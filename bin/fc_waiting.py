@@ -329,14 +329,19 @@ def _go(proj):
     return f"go:{ver.get('head') or int(verify.stat().st_mtime)}", layers.exists() and layers.stat().st_mtime >= verify.stat().st_mtime
 
 def _open_wanted(proj, c):
-    """Open the condition unless an item with its key is open, or was closed by anything other than `settled` (a no, a decision, a push),
-    or it is an ask whose question ids an open ask of the same issue already holds every one of (a reminder is the same ask)."""
+    """Open the condition unless an item with its key is open, or was closed by anything other than `settled` (a no, a decision, a push).
+    An ask whose question ids an open ask of the same issue already holds every one of is a reminder (the same ask, left as it is), or
+    else a question asked anew (the gate lets one through only when its text changed): it closes that ask as `replaced` and stands in its place."""
     items = load(proj)["items"]
-    if c["kind"] == "answer" and c["ids"] and any(i.get("kind") == "answer" and _is_open(i) and i.get("issue") == c["issue"]
-                                                  and set(c["ids"]) <= set(i.get("ids") or []) for i in items):
+    if any(i["key"] == c["key"] and (_is_open(i) or i.get("closed_by") != "settled") for i in items):
         return
-    if not any(i["key"] == c["key"] and (_is_open(i) or i.get("closed_by") != "settled") for i in items):
-        open_item(proj, c["kind"], c["key"], c["line"], c["recommendation"], c["ids"], c["issue"])
+    if c["kind"] == "answer" and c["ids"]:
+        covering = [i for i in items if i.get("kind") == "answer" and _is_open(i) and i.get("issue") == c["issue"] and set(c["ids"]) <= set(i.get("ids") or [])]
+        if covering and c["line"].lower().startswith("reminder:"):
+            return
+        for i in covering:
+            close_item(proj, i["key"], "replaced")
+    open_item(proj, c["kind"], c["key"], c["line"], c["recommendation"], c["ids"], c["issue"])
 
 def _sync(proj, events, probe=True):
     """Bring the list up to date and return the open items; lets a failure through. Without `probe` the terminal host is never asked."""

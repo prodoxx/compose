@@ -206,6 +206,40 @@ class Ask(unittest.TestCase):
         self.assertEqual(len(self.sent()), 1)
         self.assertFalse((self.proj / "results" / "crew" / "shop-architect.refused").exists())
 
+    def test_a_question_reworded_or_given_another_recommendation_since_it_was_asked_is_asked_again(self):
+        reworded = "- Q2: Which sign-in provider, given SSO is required? - Recommendation: Clerk - every screen signs in\n"
+        another = "- Q2: Which auth? - Recommendation: Okta - every screen signs in\n"
+        self.ask_on_map("## Not yet specified\n" + QUESTION)
+        self.assertIn("already asked", self.ask_on_map("## Not yet specified\n" + QUESTION))  # the same text is still not asked twice
+        for text in (reworded, another):
+            with self.subTest(text):
+                self.assertNotIn("already asked", self.ask_on_map("## Not yet specified\n" + text))
+                self.assertIn("already asked", self.ask_on_map("## Not yet specified\n" + text))  # and the new text is asked once
+        self.assertEqual(len(self.sent()), 3)
+
+    def test_a_reworded_question_has_its_own_one_reminder(self):
+        again = "- Q2: Which sign-in provider? - Recommendation: Okta - SSO\n"
+        remind = "reminder: NEB-1: 1 question Q2; recommendation Okta"
+        self.ask_on_map("## Not yet specified\n" + QUESTION)
+        self.ask_on_map("## Not yet specified\n" + QUESTION, msg=remind)
+        self.assertIn("reminder is spent", self.ask_on_map("## Not yet specified\n" + QUESTION, msg=remind))
+        self.ask_on_map("## Not yet specified\n" + again)
+        self.assertNotIn("not reported", self.ask_on_map("## Not yet specified\n" + again, msg=remind))
+        self.assertEqual(len(self.sent()), 4)
+
+    def test_a_reworded_question_asked_with_unchanged_ones_keeps_the_time_the_unchanged_ones_were_asked(self):
+        two = "- Q1: Which db? - Recommendation: SQLite - hosting\n" + QUESTION
+        self.ask_on_map("## Not yet specified\n" + two, msg="NEB-1: 2 questions Q1-Q2; recommendation a")
+        path = self.proj / "results" / "asked.json"
+        before = json.loads(path.read_text())
+        before["/NEB-1/Q1"]["at"] = "2026-11-01 09:00:00"
+        path.write_text(json.dumps(before))
+        self.ask_on_map("## Not yet specified\n" + two.replace("Clerk", "Okta"), msg="NEB-1: 2 questions Q1-Q2; recommendation a")
+        self.assertEqual(len(self.sent()), 2)
+        after = json.loads(path.read_text())
+        self.assertEqual(after["/NEB-1/Q1"]["at"], "2026-11-01 09:00:00")
+        self.assertNotEqual(after["/NEB-1/Q2"]["sig"], before["/NEB-1/Q2"]["sig"])
+
     def test_an_ask_that_names_an_open_question_outside_the_questions_form_is_refused(self):
         for msg in ("NEB-1 Q2: which auth? Recommendation: Clerk", "NEB-1: Q2 which auth, Clerk or our own?", "Q2 on NEB-1: auth; recommendation Clerk"):
             with self.subTest(msg):

@@ -254,6 +254,16 @@ class Conditions(unittest.TestCase):
         self.report(self.lead, "needs-user", "NEB-1: 2 questions Q2, Q3", at="2026-11-17 11:05:00")  # a new question: a new ask
         self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj)], ["WAIT1", "WAIT2"])
 
+    def test_a_question_asked_anew_replaces_the_open_ask_it_rewrites(self):
+        self.report(self.lead, "needs-user", "NEB-1: 1 question Q2; recommendation Clerk")
+        fc_waiting.sync(self.proj)
+        self.report(self.lead, "needs-user", "NEB-1: 1 question Q2; recommendation Okta", at="2026-11-17 11:00:00")
+        [item] = fc_waiting.sync(self.proj)
+        self.assertEqual((item["id"], item["recommendation"], item["ids"]), ("WAIT2", "Okta", ["Q2"]))
+        self.assertEqual([(i["id"], i["closed_by"]) for i in self.stored()], [("WAIT1", "replaced"), ("WAIT2", None)])
+        self.report(self.lead, "needs-user", "reminder: NEB-1: 1 question Q2; recommendation Okta", at="2026-11-17 12:00:00")
+        self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj)], ["WAIT2"])  # its reminder is the same item again
+
     def test_an_item_closed_by_a_decision_stays_closed_while_its_report_is_still_the_last_line(self):
         self.report(self.lead, "needs-user", "NEB-1: 1 question Q1")
         fc_waiting.sync(self.proj)

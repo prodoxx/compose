@@ -159,16 +159,26 @@ def questions_in(section):
         out.setdefault(m.group(1), q)
     return out
 
+def open_questions(bodies):
+    """The open questions written under Not yet specified on those maps, by id; the first map that writes an id wins."""
+    found = {}
+    for desc in bodies.values():
+        for cid, q in questions_in(fc_change.map_section(desc, "Not yet specified")).items():
+            found.setdefault(cid, q)
+    return found
+
+def question_sig(q):
+    """What the product owner would read of a question, as the ask records it: a question reworded, or given another recommendation or
+    reason, is another ask. Empty when no map was read (Linear down): then an id is the whole of what is known."""
+    return json.dumps([q["question"], q["recommendation"], q["why"]]) if q else ""
+
 def format_problems(bodies, ids):
     """Why the asked questions cannot go out as written on the maps: one missing from every Not yet specified, one with no recommendation,
     or one whose question lists lettered options (the product owner is asked open, brainstorming style; options sit in the recommendation).
     Nothing when no map was read (Linear down): the format is checked where it can be."""
     if not bodies:
         return []
-    found = {}
-    for desc in bodies.values():
-        for cid, q in questions_in(fc_change.map_section(desc, "Not yet specified")).items():
-            found.setdefault(cid, q)
+    found = open_questions(bodies)
     return [f"{i} is not written under Not yet specified on {', '.join(bodies)}" if i not in found else
             f"{i} has no recommendation" if not found[i]["recommendation"] else
             f"{i} lists lettered options: ask it open and put the options in its recommendation"
@@ -240,7 +250,9 @@ def ask_gate(proj, message, hop=""):
     path = proj / "results" / "asked.json"
     asked = json.loads(path.read_text()) if path.exists() else {}
     key = lambda i: f"{scope}/{i}"
-    old = [i for i in open_ids if key(i) in asked]
+    written = open_questions(bodies)
+    sigs = {i: question_sig(written.get(i)) for i in open_ids}
+    old = [i for i in open_ids if key(i) in asked and asked[key(i)].get("sig", "") == sigs[i]]
     if old and len(old) == len(open_ids):
         first = asked[key(old[0])]
         if not reminder or any(asked[key(i)].get("reminded") for i in old):
@@ -249,6 +261,7 @@ def ask_gate(proj, message, hop=""):
         for i in old:
             asked[key(i)]["reminded"] = True
     for i in open_ids:
-        asked.setdefault(key(i), {"at": time.strftime("%Y-%m-%d %H:%M:%S")})
+        if i not in old:  # a question reworded since it was asked is asked anew: the new text, its time, its one reminder
+            asked[key(i)] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "sig": sigs[i]}
     fc_core.atomic_write(path, json.dumps(asked, indent=1))
     return message
