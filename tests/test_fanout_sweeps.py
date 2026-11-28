@@ -194,7 +194,8 @@ class RiskWide(unittest.TestCase):
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()).resolve() / "p"; (self.proj / "results").mkdir(parents=True)
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [], "issues": {}}))
-        self.layers = [{"branch": f"compose/p-layer-{n:02d}", "tasks": [f"{n:03d}"]} for n in range(1, 7)]
+        self.layers = [{"branch": f"compose/p-layer-{n:02d}", "tasks": [f"{n:03d}"],
+                        "base": f"compose/p-layer-{n - 1:02d}" if n > 1 else "main"} for n in range(1, 7)]
         self.names, self.said, self.meet = [f"{n:03d}" for n in range(1, 7)], [], Meeting(3)
         def sh(cmd, *a, **k):
             if cmd[:2] == ["git", "rev-parse"]:
@@ -212,7 +213,7 @@ class RiskWide(unittest.TestCase):
             p.start(); self.addCleanup(p.stop)
 
     def assess(self):
-        return fc_prrisk.assess("/repo", self.proj, self.layers, self.names, "main", [])
+        return fc_prrisk.assess("/repo", self.proj, self.layers, self.names, [])
 
     def lines(self):
         return [f"risk   low     layer {n} of 6 (compose/p-layer-{n:02d})  layer {n} is small" if n != 5 else
