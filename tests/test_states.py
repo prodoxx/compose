@@ -93,6 +93,10 @@ class TeamNames(unittest.TestCase):
         with mock.patch("sys.stderr", io.StringIO()) as err:
             self.assertTrue(fc.fc_briefs.fc_planstate.linear_planning("JOB-2"))
         self.assertEqual((self.lin.state["JOB-2"], err.getvalue().strip()), ("Planning", "linear JOB-2 -> Planning"))
+        fc.fc_briefs.fc_planstate.planner_started(self.proj, "p-planner-job-2", "JOB-2")
+        self.assertTrue(fc.fc_briefs.fc_planstate.linear_planned(self.proj, "p-planner-job-2"))  # the plan is written: ready to be built
+        self.assertEqual(self.lin.state["JOB-2"], "Ready for Dev")
+        self.assertIn("linear JOB-2 -> Ready for Dev", self.said)
 
     def test_a_state_flag_takes_either_name_and_a_list_asks_for_both(self):
         team = fc_linear.linear_issue("JOB-1")["team"]

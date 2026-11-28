@@ -183,6 +183,7 @@ compose moves an issue to the first name in the list that the team has, and read
 - A canceled state needs no entry: compose knows it by its type, whatever it is called.
 - A team in the same workspace that has compose's own names is read and moved as before.
 - Planning is found by name, and made when the team has none; name the team's own planning state under `"Planning"` to use that one.
+- An issue goes to Planning when `compose planner` starts on it, and to Todo (here Ready for Dev) when that planner reports `done`.
 - `compose workspace` lists the active workspace's table.
 
 ## Crew models

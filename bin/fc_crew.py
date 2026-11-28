@@ -1,6 +1,6 @@
 import ast, json, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_reports, fc_manager
+import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_manager
 
 
 # ---------- `crew`: teammates, the Claude sessions in the project's space, reporting upward ----------
@@ -475,6 +475,7 @@ def cmd_report(a):
     crew_attention(proj, a.as_, a.state, message)
     print(f"reported {a.as_} {a.state}")
     if a.state == "done":
+        fc_config.LINEAR_KEY and fc_planstate.linear_planned(proj, a.as_)  # a planner's plan is written: its issue leaves Planning
         if a.as_ == fc_herdr.agent_name(proj.name, "orchestrator"):
             teardown(proj)  # the project is finished: nothing it started should stay open
             if (proj / "results" / "clean.json").exists():

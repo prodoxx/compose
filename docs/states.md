@@ -128,6 +128,7 @@ stateDiagram-v2
     state "Todo / Backlog" as Todo
     [*] --> Todo: the planner creates the task issue
     Todo --> Planning: a planner starts on a feature or a story
+    Planning --> Todo: its planner reports done
     Planning --> InProgress: a task of it is dispatched
     Todo --> InProgress: dispatched
     InProgress --> InProgress: failed, the failure as a comment
@@ -141,7 +142,9 @@ stateDiagram-v2
 
 A feature or a story is in Planning while its plan is being written: `compose planner` moves the issue it plans there from Todo or Backlog, and nowhere else.
 A team with no Planning state gets one, unstarted, between Todo and In Progress.
-Planning is as open as Todo: readiness judges the story, the factory can start it, and it leaves Planning by the roll-up below.
+When the planner reports `done`, its plan is written and the issue moves from Planning to Todo, which a team may call Ready for Dev.
+So on the board, Planning holds what is being planned and Todo holds what is planned and can be built.
+Planning is as open as Todo: readiness judges the story, the factory can start it, and an issue still in Planning when a task of it is dispatched leaves by the roll-up below.
 A task issue is never in Planning.
 
 These are compose's names for the states.

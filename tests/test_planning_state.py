@@ -16,11 +16,11 @@ PLANNING = {"id": "s-pl", "name": "Planning", "type": "unstarted", "position": 1
 class LinearPlanning(unittest.TestCase):
     """A planner starting on an issue moves it from Todo or Backlog to Planning, making the state in a team that has none."""
     def setUp(self):
-        self.state, self.states, self.sent, self.fail = "Todo", [dict(s) for s in STATES], [], None
+        self.state, self.states, self.sent, self.broken = "Todo", [dict(s) for s in STATES], [], None
         def gql(query, variables):
             if query.lstrip().startswith("mutation"):
-                if self.fail:
-                    raise RuntimeError(self.fail)
+                if self.broken:
+                    raise RuntimeError(self.broken)
                 self.sent.append((query.split("{")[1].split("(")[0].strip(), variables))
                 return {"workflowStateCreate": {"success": True, "workflowState": dict(PLANNING)}, "issueUpdate": {"success": True}}
             state = next(s for s in self.states if s["name"] == self.state)
@@ -60,8 +60,48 @@ class LinearPlanning(unittest.TestCase):
         self.assertEqual(self.sent, [])
 
     def test_a_failed_write_is_one_line_on_stderr_and_never_raised(self):
-        self.fail = "HTTP 403: not allowed to change the team's workflow"
+        self.broken = "HTTP 403: not allowed to change the team's workflow"
         self.assertEqual(self.planning(), (False, "linear neb-7 not moved to Planning: HTTP 403: not allowed to change the team's workflow"))
+
+
+class Planned(unittest.TestCase):
+    """A planner's `done` report says its plan is written: the issue it planned leaves Planning for Todo, ready to be built."""
+    def setUp(self):
+        LinearPlanning.setUp(self)
+        self.states.append(dict(PLANNING))
+        self.proj = Path(tempfile.mkdtemp())
+        planstate.planner_started(self.proj, "shop-planner-neb-7", "NEB-7")
+
+    def done(self, name="shop-planner-neb-7"):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            return planstate.linear_planned(self.proj, name), out.getvalue().strip()
+
+    def test_the_planned_issue_moves_from_planning_to_todo_once(self):
+        self.state = "Planning"
+        moved, said = self.done()
+        self.assertEqual((moved, self.sent), (True, [("issueUpdate", {"id": "i-1", "s": "s-t"})]))
+        self.assertIn("linear NEB-7 -> Todo", said)
+        self.assertEqual(self.done(), (False, ""))  # a second done from the same session plans nothing
+        self.assertEqual(len(self.sent), 1)
+
+    def test_an_issue_that_left_planning_and_a_teammate_that_is_no_planner_move_nothing(self):
+        self.state = "Planning"
+        self.assertEqual(self.done("shop-orchestrator"), (False, ""))
+        self.state = "In Progress"  # a task of it was dispatched while the planner wrote the rest
+        self.assertEqual(self.done(), (False, ""))
+        self.assertEqual(self.sent, [])
+
+    def test_a_failed_move_is_one_line_and_never_raised(self):
+        self.state, self.broken = "Planning", "HTTP 500"
+        self.assertEqual(self.done(), (False, "linear NEB-7 not moved out of Planning: HTTP 500"))
+
+    def test_two_planners_of_one_project_are_each_heard_for_their_own_issue(self):
+        planstate.planner_started(self.proj, "shop-planner", "NEB-1")
+        self.assertEqual(json.loads((self.proj / "results" / "planning.json").read_text()), {"shop-planner-neb-7": "NEB-7", "shop-planner": "NEB-1"})
+        self.state = "Planning"
+        self.done("shop-planner")
+        self.assertEqual(json.loads((self.proj / "results" / "planning.json").read_text()), {"shop-planner-neb-7": "NEB-7"})
 
 
 class PlannerBrief(unittest.TestCase):
@@ -74,15 +114,18 @@ class PlannerBrief(unittest.TestCase):
                 mock.patch.object(fc.fc_briefs, "_known", return_value=None), mock.patch.object(fc.fc_briefs, "_prd", return_value=None), \
                 mock.patch.object(planstate, "linear_planning") as planning, contextlib.redirect_stdout(io.StringIO()):
             fc.fc_briefs.cmd_planner(type("A", (), {"extra": None, "issue": issue}))
+        self.heard = planstate._plans(proj)
         return [c.args[0] for c in planning.call_args_list]
 
     def test_the_planned_issue_is_marked_the_feature_by_default_or_the_story_named(self):
         self.assertEqual(self.run_planner(), ["NEB-1"])
         self.assertEqual(self.run_planner("NEB-7"), ["NEB-7"])
+        self.assertEqual(self.heard, {"shop-planner-neb-7": "NEB-7"})  # the planner whose `done` moves the story on
 
     def test_nothing_is_marked_without_a_key_or_without_an_issue(self):
         self.assertEqual(self.run_planner(key=None), [])
         self.assertEqual(self.run_planner(link=False), [])
+        self.assertEqual(self.heard, {})
 
 
 class Open(unittest.TestCase):
