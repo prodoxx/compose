@@ -18,7 +18,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
      Notes. Stories missing: cut them in ship order, each the thinnest slice that works end to end and
      unblocks the next, at most 5 criteria, each `- AC<n>: Given ..., When ..., Then ...` (0w); each story opens with `As a <role>, I want <goal>, so that <benefit>.` and keeps files, code and exact values under `## Notes` (0w: the planning and decision log). Split cues: "all", "every", several When/Then pairs, several
      outside systems. No split fits: a time-boxed probe answers the unknown first, then the split. Create them
-     with `compose linear create` (label `deep-dive` where a story's how is not obvious) and report
+     with `compose linear create` (label `deep-dive` where a story's how is not obvious; `--skip-qa` per step 3) and report
      `working "stories <issue>: <n> created: <titles>"`; nobody waits for a go. Then check and cut each story.
    - Story: check and cut this story only.
    A story or epic labeled `deep-dive`: read its `<issue id>: tech doc` before cutting, and fold what the tech doc decides into each task brief: implementers never read Linear.
@@ -51,7 +51,11 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    `compose explore --project {slug} --extra - | compose crew start --role explore --project {slug} --brief -`
    Story fails: report `blocked "<story>: not specced: <gap list>"`; gaps go in one story comment.
 
-3. Cut each checked story into task issues with `compose linear create`. A task is right-sized when all hold:
+3. Skip QA: manual QA is a person who is not technical using the app as a user would. A story that gives them nothing to
+   see or try (backend only, infra, tooling, a migration, a design in Figma) takes `--skip-qa` on create, or
+   `compose linear update <story> --skip-qa` when it exists; the CLI adds the team's Skip QA label when the team keeps one,
+   and adds it to every task by itself. A story with any change a user can see or do keeps no mark.
+   Cut each checked story into task issues with `compose linear create`. A task is right-sized when all hold:
    - one or two files in `files:` (a named lockfile does not count), one test command, at most five acceptance criteria
    - `route: check-only` and no `protected:` by default: `test:` is the check that shows the work exists (the unit's test file, the build, a lint, a probe); a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` instead and gets a writer
    - test command runs only its own test: its file, or a name filter (-t, -k, -run, --grep) whenever another open task writes to the same test file, so its gate never fails on cases that land later

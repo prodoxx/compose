@@ -661,7 +661,7 @@ class LinearUpdate(unittest.TestCase):
                          (1, "team Engineering has no label 'deep-dive'; compose linear labels --create deep-dive makes it"))
 
     def test_nothing_to_change_refuses_before_reading_the_issue(self):
-        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                    "or a body: --section, --append, or --description with --file or stdin")
         self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7")), want)
         self.assertEqual(self.calls, [])
