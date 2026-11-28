@@ -730,7 +730,7 @@ class MarkReady(unittest.TestCase):
         story["children"]["nodes"] = [task("ENG-21", "Todo", "Bug", desc="Goal\n\n```compose\nid: 001\n```\n"), task("ENG-22", "Done", "Task"),
                                       task("ENG-23", "Todo", "Task", "Skip QA"), task("ENG-24", "Canceled", "Task"), task("ENG-25", "Todo", "Bug")]
         self.children = [story]
-        self.parent = {"id": "id-ENG-0", "identifier": "ENG-0", "children": {"nodes": [self.node("ENG-1", "Todo", "Ready", tasks=())]}}  # features are not tasks
+        self.parent = {"id": "id-ENG-0", "identifier": "ENG-0", "children": {"nodes": [self.node("ENG-1", "Todo", "Ready", tasks=())]}}
         self.team.append({"id": "l-skip qa", "name": "skip QA"})
         self.mark("ENG-2", "ENG-1")
         self.assertEqual(self.updates, [{"id": "id-ENG-21", "labels": ["l-bug", "l-skip qa"]}, {"id": "id-ENG-22", "labels": ["l-task", "l-skip qa"]}])
@@ -738,7 +738,28 @@ class MarkReady(unittest.TestCase):
         self.updates.clear(); self.team.pop()  # a team without the label: nothing is marked
         self.mark("ENG-2", "ENG-1")
         self.assertEqual(self.updates, [])
-        self.assertIn('{ name: { eqIgnoreCase: "Skip QA" } }', fc.fc_linear.READY_ROOT)
+
+    def test_the_workspace_names_the_label_and_the_labels_that_always_take_it(self):
+        group = {"name": "Type"}
+        story, design = self.node("ENG-2", "Todo", "Ready"), self.node("ENG-3", "Todo", "Ready")
+        story["children"]["nodes"] = [{"id": "id-ENG-21", "identifier": "ENG-21", "state": {"name": "Todo"}, "labels": {"nodes": [{"id": "l-tt", "name": "Tech Task", "parent": group}]}},
+                                      {"id": "id-ENG-22", "identifier": "ENG-22", "state": {"name": "Todo"}, "labels": {"nodes": [{"id": "l-tt2", "name": "Tech Task", "parent": None}]}},
+                                      {"id": "id-ENG-23", "identifier": "ENG-23", "state": {"name": "Todo"}, "labels": {"nodes": [{"id": "l-task", "name": "Task"}]}}]
+        design["labels"]["nodes"].append({"id": "l-dt", "name": "Design Task", "parent": group})  # an always label on a story's own issue counts too
+        self.children = [story, design]
+        self.team.append({"id": "l-noqa", "name": "No QA"})
+        with mock.patch.object(fc.fc_config, "LINEAR_SKIP_QA", {"label": "No QA", "always": ["Type > Tech Task", "Design Task"]}):
+            self.mark("ENG-2", "ENG-3")
+        self.assertCountEqual(self.updates, [{"id": "id-ENG-3", "labels": ["l-ready", "l-dt", "l-noqa"]}, {"id": "id-ENG-21", "labels": ["l-tt", "l-noqa"]}])  # Task is no longer named
+        self.updates.clear(); design["labels"]["nodes"] = [{"id": "l-dt", "name": "Design Task", "parent": group}]  # marked and made Ready in one pass
+        with mock.patch.object(fc.fc_config, "LINEAR_SKIP_QA", {"label": "No QA", "always": ["Design Task"]}):
+            self.mark("ENG-2", "ENG-3")
+        self.assertEqual(self.updates, [{"id": "id-ENG-3", "labels": ["l-dt", "l-noqa"]}, {"id": "id-ENG-3", "labels": ["l-dt", "l-noqa", "l-ready"]}])
+        for bad, said in (([], "linear_skip_qa must be an object"), ({"lable": "x"}, "linear_skip_qa must be an object"),
+                          ({"label": " "}, "linear_skip_qa.label must be"), ({"always": "Task"}, "linear_skip_qa.always must be a list")):
+            with mock.patch.object(fc.fc_config, "LINEAR_SKIP_QA", bad), self.assertRaises(SystemExit) as e:
+                fc.fc_linear.fc_labels.skip_qa()
+            self.assertIn(said, str(e.exception))
 
     def test_no_ready_label_on_the_team_raises_before_any_update(self):
         self.team = [{"id": "l-bug", "name": "Bug"}, {"id": "l-not", "name": "Not Ready"}]
@@ -917,7 +938,7 @@ class DeliveryPlan(unittest.TestCase):
             self.node("NEB-9", "In Review", ["Design"])])
         fc.fc_linear.linear_plan("NEB-7")
         self.assertEqual([k for k, _ in self.sent], ["root", "children", "grandchildren", "documents", "documentCreate", "issueUpdate", "documentUpdate"])
-        self.assertEqual(self.sent[:4], [("root", {"id": "NEB-7"}), ("children", {"id": "NEB-7", "after": None}), ("grandchildren", {"id": "id-NEB-7", "after": None}),
+        self.assertEqual(self.sent[:4], [("root", {"id": "NEB-7", "qa": "Skip QA"}), ("children", {"id": "NEB-7", "after": None}), ("grandchildren", {"id": "id-NEB-7", "after": None}),
                                          ("documents", {"id": "p-NEB-7", "after": None})])  # the map is the feature: its own flat reads, never a nested tree
         story = lambda i, s, ls, b: {"id": i, "title": "T " + i, "url": "u/" + i, "state": s, "labels": ls, "blockers": b}
         self.sections.assert_called_once_with([{"id": "NEB-7", "title": "T NEB-7", "url": "u/NEB-7", "stories": [
@@ -1074,7 +1095,7 @@ class ReadyQueries(unittest.TestCase):
         root = self.query("LINEAR_READY_ROOT")
         self.assertNotIn("children", root)
         self.assertNotIn("ReadyNode", root)
-        self.assertIn('team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: "Skip QA" } }] }) { nodes { id name } } }', root)
+        self.assertIn('team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: $qa } }] }) { nodes { id name } } }', root)
         self.assertRegex(root, r"parent \{ id identifier title url description project \{ id \} labels\(first: 10\)")
         self.assertTrue(self.query("LINEAR_READY_CHILDREN").endswith(fc.fc_linear.READY_NODE))
         self.assertTrue(self.query("LINEAR_READY_GRANDCHILDREN").endswith(fc.fc_linear.READY_NODE))

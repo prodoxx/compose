@@ -92,6 +92,7 @@ Everything else you edit by hand.
 | `branch_prefix` | a string | `compose/` | The start of every new project's branch. |
 | `max_stack_prs` | a whole number | `10` | The most PRs one stack opens; adjacent layers fold past it. |
 | `linear_states` | a map of compose's state to the team's name, or a list of names | none | The team's own names for the Linear states compose works by, see [Linear state names](workspaces.md#linear-state-names). |
+| `linear_skip_qa` | `{"label": <name>, "always": [<label names>]}`, both optional | `{"label": "Skip QA", "always": ["Task"]}` | The label for work manual testers skip, and the labels whose issues always take it, see [Skip QA](workspaces.md#skip-qa). |
 | `notify.ntfy` | an `http://` or `https://` topic URL | none (off) | Sends a phone notification for a gate only you can clear, see [Phone notifications](#phone-notifications). |
 
 A command's own flag always wins over the config.
@@ -282,7 +283,7 @@ A workspace is one set of keys plus optional overrides.
 A name under `workspaces` holds the same keys as the top level, and the active one is merged over the top level one level deep:
 
 - For a plain value (`parallel`, `claude_parallel`, `verify_parallel`, `branch_prefix`, `max_stack_prs`), the workspace's value replaces the top-level one.
-- For `models`, `env`, `providers`, `notify` and `linear_states`, the workspace's entries replace the top-level entries of the same name, and the top-level entries it does not name stay.
+- For `models`, `env`, `providers`, `notify`, `linear_states` and `linear_skip_qa`, the workspace's entries replace the top-level entries of the same name, and the top-level entries it does not name stay.
 - That is one level only.
   A workspace's `models.crew` replaces the whole top-level `models.crew`, and a workspace's `providers.ollama` replaces the whole top-level `providers.ollama`, so give it its own `base_url` and `models`.
 

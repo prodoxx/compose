@@ -363,15 +363,15 @@ def open_questions(description):
 # The Ready marks and the delivery plan read a feature or epic as flat pages, never a nested tree: a connection costs its `first`
 # times what it holds, so a page of 50 children with 25 relations of 10 labels stays near 20,000 points where the same tree
 # nested two levels deep cost millions, most of the key's 3,000,000 points an hour, in one call.
-READY_NODE = """fragment ReadyNode on Issue { id identifier title url description state { name type } labels(first: 10) { nodes { id name } }
+READY_NODE = """fragment ReadyNode on Issue { id identifier title url description state { name type } labels(first: 10) { nodes { id name parent { name } } }
   inverseRelations(first: 25) { nodes { type issue { identifier state { name type } labels(first: 10) { nodes { name } } parent { identifier parent { identifier } } } } } }"""
 READY_ROOT = """id identifier title url description project { id } labels(first: 10) { nodes { name } }
-  team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: "Skip QA" } }] }) { nodes { id name } } }
+  team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: $qa } }] }) { nodes { id name } } }
   parent { id identifier title url description project { id } labels(first: 10) { nodes { name } } }
   inverseRelations(first: 25) { nodes { type issue { identifier state { name type } labels(first: 10) { nodes { name } } } } }"""
-LINEAR_READY_ROOT = "query($id: String!) { issue(id: $id) { %s } }" % READY_ROOT
+LINEAR_READY_ROOT = "query($id: String!, $qa: String!) { issue(id: $id) { %s } }" % READY_ROOT
 # ready_reads: what linear_mark_ready reads, for many features at once (Linear's id filter takes identifiers too).
-LINEAR_READY_ROOTS = """query($ids: [ID!], $after: String) { issues(first: 50, after: $after, filter: { id: { in: $ids } }) {
+LINEAR_READY_ROOTS = """query($ids: [ID!], $qa: String!, $after: String) { issues(first: 50, after: $after, filter: { id: { in: $ids } }) {
   pageInfo { hasNextPage endCursor } nodes { %s } } }""" % READY_ROOT
 LINEAR_READY_KIDS = """query($ids: [ID!], $after: String) { issues(first: 50, after: $after, filter: { parent: { id: { in: $ids } } }) {
   pageInfo { hasNextPage endCursor } nodes { ...ReadyNode parent { identifier } } } }
@@ -401,7 +401,7 @@ def ready_reads(features):
     """What linear_mark_ready reads for each of `features` and their epics, in a few paged reads for all of them at once:
     {"roots": {feature: its root}, "groups": {feature or epic: its linear_group}}. A reconcile over every feature reads this
     once, not three reads per feature."""
-    roots = {n["identifier"]: n for n in linear_pages(LINEAR_READY_ROOTS, {"ids": list(features)}, "issues")} if features else {}
+    roots = {n["identifier"]: n for n in linear_pages(LINEAR_READY_ROOTS, {"ids": list(features), "qa": fc_labels.skip_qa()["label"]}, "issues")} if features else {}
     heads = {n["identifier"]: n["id"] for r in roots.values() for n in (r, r["parent"]) if n}
     kids = linear_pages(LINEAR_READY_KIDS, {"ids": list(heads.values())}, "issues") if heads else []
     grand = {}
@@ -421,7 +421,7 @@ def linear_mark_ready(feature, marked=None, reads=None):
     (In Review) blocks nothing. An issue with open questions waits. `marked`, a set, names the features and epics whose
     children this run marked already: their group is skipped, and each group marked here is added, so a reconcile over
     every feature reads each epic once. `reads`, ready_reads' answer, stands in for the reads."""
-    root = reads["roots"].get(feature) if reads else linear_gql(LINEAR_READY_ROOT, {"id": feature})["issue"]
+    root = reads["roots"].get(feature) if reads else linear_gql(LINEAR_READY_ROOT, {"id": feature, "qa": fc_labels.skip_qa()["label"]})["issue"]
     if not root:
         raise RuntimeError(f"no issue {feature}")
     ready_label = next((l["id"] for l in root["team"]["labels"]["nodes"] if l["name"].lower() == "ready"), None)
@@ -439,8 +439,9 @@ def linear_mark_ready(feature, marked=None, reads=None):
         cut = {n["identifier"] for n in group if any((c["state"]["name"] or "").lower() != "canceled" for c in n["children"]["nodes"])}
         asking = {n["identifier"] for n in group if open_questions(n.get("description"))}
         ready = {i for i in ready_ids(group, parent) if (i in cut or not stories) and i not in asking and not (stories and waiting)}
-        for task in fc_tasks.qa_missing([c for n in group for c in n["children"]["nodes"]] if stories else [], qa):  # a task made before the team kept Skip QA
+        for task in fc_tasks.qa_missing([x for n in group for x in (n, *n["children"]["nodes"])], qa):  # one made before the team kept Skip QA
             linear_gql(update, {"id": task["id"], "labels": [l["id"] for l in task["labels"]["nodes"]] + [qa["id"]]})
+            task["labels"]["nodes"].append(qa)  # the Ready write below sends the whole list: it keeps this one
             fc_core.say(f"linear {task['identifier']} -> {qa['name']}")
         for n in group:
             have = [l["id"] for l in n["labels"]["nodes"]]
@@ -463,7 +464,7 @@ LINEAR_DOCUMENT = "query($id: String!) { document(id: $id) { id title url conten
 def linear_plan(feature):
     """Keep the map's delivery plan document in step: create and link it once, then rewrite only its data sections. The map is
     the feature's epic when it has one (its features are the lanes, their stories each lane's), else the feature (one lane)."""
-    root = linear_gql(LINEAR_READY_ROOT, {"id": feature})["issue"]
+    root = linear_gql(LINEAR_READY_ROOT, {"id": feature, "qa": fc_labels.skip_qa()["label"]})["issue"]
     parent = root["parent"]
     names = lambda n: [l["name"] for l in n["labels"]["nodes"]]
     epic = bool(parent) and "epic" in [x.lower() for x in names(parent)]

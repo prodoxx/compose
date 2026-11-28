@@ -78,6 +78,7 @@ FACTORY = dict(FACTORY_DEFAULTS)  # `factory` from the config over FACTORY_DEFAU
 COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling": 150000, "idle_seconds": 180, "cooldown": 20000}
 COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAULTS: when a session is compacted at a task boundary
 LINEAR_KEY = None  # the active workspace's Linear API key, set by apply_config; never printed or passed in argv
+LINEAR_SKIP_QA = {}  # `linear_skip_qa` from the config: the Skip QA label and the labels that always take it (fc_labels.skip_qa reads and checks it)
 LINEAR_STATES = {}  # `linear_states` from the config: the workspace's own names for the Linear states compose works by (fc_states reads and checks it)
 WORKSPACE = "default"
 CREW_EFFORT = {}  # the same keys -> Claude Code --effort, for entries written as {"model": ..., "effort": ...}
@@ -194,7 +195,7 @@ def compact_off():
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -230,6 +231,7 @@ def apply_config(move=True, harness=None):
     if "high" in LOAD and "low" in LOAD and LOAD["low"] >= LOAD["high"]:
         sys.exit(f"{CONFIG_PATH}: load.low must be below load.high")
     LINEAR_STATES = st.get("linear_states") or {}
+    LINEAR_SKIP_QA = st.get("linear_skip_qa") or {}
     FACTORY = {**FACTORY_DEFAULTS, **st.get("factory", {})}
     for k, least in (("day_tickets", 1), ("turn_seconds", 10), ("offer_snooze_minutes", 1)):
         if type(FACTORY[k]) is not int or FACTORY[k] < least:

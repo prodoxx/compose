@@ -187,6 +187,33 @@ compose moves an issue to the first name in the list that the team has, and read
 - An issue goes to Planning when `compose planner` starts on it, and to Todo (here Ready for Dev) when that planner reports `done`.
 - `compose workspace` lists the active workspace's table.
 
+
+## Skip QA
+
+Manual QA is a person who is not technical testing the app as a user would.
+Work that gives them nothing to see or try carries the team's Skip QA label, when the team keeps one: compose never makes the label.
+compose adds it by itself to every compose task, and to every issue with one of the workspace's `always` labels.
+The planner adds it to a story that has nothing a user can see or try, such as backend only, infra or tooling work.
+An issue made before the team kept the label gets it the next time compose reads it.
+
+The label and the `always` list are set per workspace:
+
+```json
+"workspaces": {
+  "jobscan": {
+    "linear_skip_qa": {
+      "label": "Skip QA",
+      "always": ["Type > Tech Task", "Type > Design Task"]
+    }
+  }
+}
+```
+
+Both keys are optional: the label defaults to `Skip QA`, and `always` to `["Task"]`.
+A list replaces the default, so name `Task` in it when a standalone Task label still means a task.
+A bare name (`Design Task`) matches that label standalone or as any group's child, and `Type > Tech Task` matches only the `Type` group's child.
+The label the repo's types map in `.compose/linear.json` writes a task as counts as an `always` label too.
+
 ## Crew models
 
 `models.crew` picks each teammate's model by role, then `default`.

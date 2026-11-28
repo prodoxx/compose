@@ -340,7 +340,7 @@ def do_action(stored, act, team, today, path):
     by_id = {i["id"]: i for i in stored["issues"]}
     qa = fc_labels.skip_qa_label(team.team["labels"]["nodes"])  # never created: a team without it takes no mark
     if act["do"] == "skip-qa" and not qa:
-        return f"team {team.team['name']} has no label '{fc_labels.SKIP_QA}'"
+        return f"team {team.team['name']} has no label '{fc_labels.skip_qa()['label']}'"
     issue = fc_linear.linear_issue(act["id"])
     if act["do"] in ("cancel", "merge"):
         why = stale(issue, by_id[act["id"]]["state"])

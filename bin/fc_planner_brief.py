@@ -54,7 +54,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 3. Skip QA: manual QA is a person who is not technical using the app as a user would. A story that gives them nothing to
    see or try (backend only, infra, tooling, a migration, a design in Figma) takes `--skip-qa` on create; a story you check that
    needs it and lacks it gets `compose linear update <story> --skip-qa`. The CLI adds the team's Skip QA label when the team keeps one,
-   and adds it to every task by itself, old ones too. A story with any change a user can see or do keeps no mark.
+   and adds it by itself to every task, old ones too, and to every issue with a label the workspace lists in `linear_skip_qa.always`. A story with any change a user can see or do keeps no mark.
    Cut each checked story into task issues with `compose linear create`. A task is right-sized when all hold:
    - one or two files in `files:` (a named lockfile does not count), one test command, at most five acceptance criteria
    - `route: check-only` and no `protected:` by default: `test:` is the check that shows the work exists (the unit's test file, the build, a lint, a probe); a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` instead and gets a writer

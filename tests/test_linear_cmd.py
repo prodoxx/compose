@@ -889,6 +889,16 @@ class LinearTypeLabels(unittest.TestCase):
         self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("comment", "ENG-7", skip_qa=True)),
                          (1, "--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it"))
 
+    def test_the_workspace_names_the_skip_qa_label_and_the_labels_that_always_take_it(self):
+        self.loose("Task", "No QA", "Tech Task"); self.group("Tech Task", "Design Task", "Story")
+        with mock.patch.object(fc.fc_config, "LINEAR_SKIP_QA", {"label": "No QA", "always": ["Type > Tech Task", "Design Task"]}):
+            self.assertEqual(self.created("Type > Tech Task")[0], ["type-tech task", "no qa"])
+            self.assertEqual(self.created("Type > Design Task")[0], ["type-design task", "no qa"])
+            self.assertEqual(self.created("Task")[0], ["task"])  # the list replaces the default, so Task is no longer named
+            self.assertEqual(self.created("Type > Story")[0], ["type-story"])
+            self.run_verb("create", title="Fix it", label=["Type > Story"], skip_qa=True)
+            self.assertEqual(next(v["in"]["labelIds"] for q, v in self.calls if "issueCreate" in q), ["type-story", "no qa"])
+
     def test_a_reconcile_labels_new_tickets_with_the_type_child_and_creates_no_loose_copy(self):
         import fc_reconcile
         self.group("Story")
