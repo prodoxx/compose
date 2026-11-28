@@ -52,7 +52,7 @@ The active workspace is merged over the top level:
     "fallback": null,
     "fallback_after": 2,
     "test_reader": "claude:claude-haiku-5-5",
-    "fix": "<default: implementer>",
+    "fix": "<default: fallback, or the next tier up>",
     "crew": {
       "planner": {
         "model": "pi:openai/gpt-6-astra",
@@ -121,6 +121,7 @@ Set it at the top level, or in one workspace to override it there.
 | `run` | `--parallel`, else `parallel`, else 3; Claude Code tasks also stop at `claude_parallel` |
 | `resume` | `--parallel`, else `parallel`, else the halted run's value; Claude Code tasks also stop at `claude_parallel` |
 | `testcrews` | `parallel` when set, else every writer at once; Claude Code writers also stop at `claude_parallel` |
+| `verify` | `--parallel`, else `verify_parallel` in `verify.json`, else `verify_parallel` here, else `parallel`, else 6; Claude Code fixers also stop at `claude_parallel` |
 
 `testcrews` prints the tasks past the cap, with the command that starts them.
 

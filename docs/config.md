@@ -77,7 +77,7 @@ Everything else you edit by hand.
 | `models.test_reader` | a `claude:` or `codex:` model id, or `null` | `claude:claude-haiku-5-5` | Reads a failed test run and writes the fix brief. `null` sends the raw output. |
 | `models.review` | a `claude:` model id, or an OpenRouter model id | unset: the `.env`'s `TEXT_MODEL` | Reviews the diff in `verify` and `compose review`, and confirms each finding. A `claude:` id runs Claude Code on the subscription, with no tools and none of your customizations. |
 | `models.readiness` | a `claude:` model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5`, effort `high` | Judges a technical story (labeled deep-dive on it, its feature or its epic, or one Jev rates technical) in `compose readiness`, after Jev. Runs Claude Code on the subscription, with no tools and none of your customizations. |
-| `models.fix` | a model id, or `{ "model", "effort" }` | the implementer | The model of verify's fix rounds. A project's `verify.json` `fix_model` beats it. |
+| `models.fix` | a model id, or `{ "model", "effort" }` | `models.fallback`, or the next tier up from the implementer; the implementer when there is neither | The model of verify's first fix round; later rounds step up from it. A project's `verify.json` `fix_model` beats it. |
 | `models.crew` | a map of role to entry | none | The model of each teammate role, see [Crew models](#crew-models). |
 | `models.tiers` | a map of `cheap`, `standard`, `frontier` to a list of entries | see [Model tiers](#model-tiers-prices-and-the-frontier-budget) | The models of each tier, in order. A tier you leave out keeps its default list. |
 | `prices` | a map of model id to 2 or 4 numbers | the built-in list | Dollars per million tokens, see [Model tiers](#model-tiers-prices-and-the-frontier-budget). |
@@ -86,6 +86,7 @@ Everything else you edit by hand.
 | `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. |
 | `parallel` | a whole number of 1 or more | `run` and `resume` use 3, `testcrews` starts all at once | How many agents start at once. |
 | `claude_parallel` | a whole number of 1 or more | `3` | The cap on Claude Code sessions among those agents. |
+| `verify_parallel` | a whole number of 1 or more | `parallel`, else `6` | How many tasks, layers, e2e shards and fixers a verify works on at once. A project's `verify.json` `verify_parallel` and `verify --parallel` beat it. |
 | `branch_prefix` | a string | `compose/` | The start of every new project's branch. |
 | `max_stack_prs` | a whole number | `10` | The most PRs one stack opens; adjacent layers fold past it. |
 | `linear_states` | a map of compose's state to the team's name, or a list of names | none | The team's own names for the Linear states compose works by, see [Linear state names](workspaces.md#linear-state-names). |
@@ -278,7 +279,7 @@ A workspace is one set of keys plus optional overrides.
 `default` is the top level of the file itself, so it always exists and is active when `workspace` is unset.
 A name under `workspaces` holds the same keys as the top level, and the active one is merged over the top level one level deep:
 
-- For a plain value (`parallel`, `claude_parallel`, `branch_prefix`, `max_stack_prs`), the workspace's value replaces the top-level one.
+- For a plain value (`parallel`, `claude_parallel`, `verify_parallel`, `branch_prefix`, `max_stack_prs`), the workspace's value replaces the top-level one.
 - For `models`, `env`, `providers`, `notify` and `linear_states`, the workspace's entries replace the top-level entries of the same name, and the top-level entries it does not name stay.
 - That is one level only.
   A workspace's `models.crew` replaces the whole top-level `models.crew`, and a workspace's `providers.ollama` replaces the whole top-level `providers.ollama`, so give it its own `base_url` and `models`.
@@ -302,6 +303,10 @@ A name ending in `_API_KEY` is treated as a secret and kept out of logs, but key
 - `claude_parallel` is a second cap for Claude Code sessions only, because parallel Claude writers slow a machine more than the same number of pi calls.
   pi and OpenCode tasks do not count against it.
   A task that only falls back to Claude mid-run is not counted either.
+- `verify_parallel` is how wide a verify works: the tasks it judges, the layers it checks, the e2e shards it runs and the fixers it starts at once ([verify.md](verify.md#side-by-side)).
+  `verify --parallel` wins, then `verify_parallel` in the project's `verify.json`, then this, then `parallel`, then 6.
+  Fixers that run in Claude Code also stop at `claude_parallel`, and e2e shards stop at 4 unless `verify.json` sets `e2e_parallel`.
+  `compose stack --submit` checks its layers at the same width.
 - A value that is not a whole number of 1 or more stops every command.
 
 ## Branch names and stack size
@@ -359,7 +364,7 @@ A bad entry stops the command with one line that names the entry.
 | `providers.<name> needs a base_url such as http://localhost:11434/v1` | Give it a `base_url` that starts with `http://` or `https://`. |
 | `providers.<name>.models must be a list of model ids` | Make `models` a list of strings, or remove it. |
 | `<model> is not in providers.<name>.models: <the list>` | Add the model to the list, or use one that is in it. |
-| `parallel must be a whole number of 1 or more` | Same for `claude_parallel`. |
+| `parallel must be a whole number of 1 or more` | Same for `claude_parallel` and `verify_parallel`. |
 | `linear_states.<name>: compose has no such state` | Use one of Backlog, Todo, Planning, In Progress, In Review, Done as the key. |
 | `linear_states.<name> must be the team's name for <state>, or a list of names` | Give the state a name, or a list of names with the one compose writes first. |
 | `linear_states.<name>: '<team name>' already stands for <state>` | A team's state is one of compose's states, not two: remove it from one entry. |

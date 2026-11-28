@@ -16,6 +16,7 @@ import fc_auth, fc_core, fc_harness
 # `default` is the top level itself; it always exists and is active when `workspace` is unset.
 # `parallel` is how many agents start at once: the tasks of run and resume (else 3) and testcrews' writers (else all at once).
 # A command's own flag wins. designcrews never reads it: Figma's per-minute write rate limit caps its builders.
+# `verify_parallel` is how wide a verify fans out (fc_fanout.width: tasks, layers, e2e shards, fixers at once); unset, `parallel`, else 6.
 # `claude_parallel` (default 3) caps the Claude Code sessions of those commands that run at once, apart from the pi and OpenCode ones:
 # parallel Opus writers slow a machine more than the same number of GLM calls.
 # A model id names its harness: `pi:<provider/model>` runs pi, `claude:<model-id>` runs Claude Code with that model, bare

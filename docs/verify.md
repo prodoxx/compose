@@ -5,6 +5,26 @@ It runs on your machine, pushes nothing, and makes no network calls except to mo
 
 Run it with `compose verify --project <name>`.
 
+## Side by side
+
+Verify works on several things at once, so a long stack does not go through it one task, one layer and one case at a time.
+`verify_parallel` is how many: `--parallel N`, else `verify_parallel` in `verify.json`, else `verify_parallel` in `~/.compose/config.json`, else its `parallel`, else 6.
+The first line of a verify says it: `verify start project=<name> fix_rounds=2 parallel=6`.
+
+| What | Side by side |
+|---|---|
+| Route catch-up, acceptance, sufficiency | One task per slot: each task's own issue and model call. |
+| Review | The perspectives, and the packs of a diff too big for one reviewer. |
+| e2e | Shards, each a whole stage in a worktree of its own ([e2e shards](#e2e-shards)). |
+| Fix round | One fixer per group of findings, each in a worktree of its own ([Fixers side by side](#fixers-side-by-side)). |
+| Layer checks | One layer per worktree. |
+| Risk | One call per layer. |
+
+Nothing two of them share is written by both.
+A shard, a fixer and a layer check each stand in a side worktree of their own: a copy of the CLI's worktree with the same installs, env files and `.compose`, leased when the work starts and handed back to the treehouse pool when the verify ends.
+When the pool has no slot left, verify says `verify worktrees  N of M` with the reason and works in what it has, down to the one worktree it always had.
+`--parallel 1` is the old verify: one of everything, in order.
+
 ## Config
 
 Verify reads `.compose/<project>/verify.json`.
@@ -24,11 +44,13 @@ Verify reads `.compose/<project>/verify.json`.
 ```
 
 `commit_convention` (`{"types": [...], "example": "feat: ..."}`) makes every commit the CLI makes, and every teammate brief, start with a type prefix: tests are `test`, docs `docs`, dependencies and config `chore` or `build`, fixes `fix`, the rest `feat`.
-`checks` also gate `compose stack --submit`: each layer is checked on its own tree, bottom up, and a failing layer refuses the submit.
+`checks` also gate `compose stack --submit`: each layer is checked on its own tree, and a failing layer refuses the submit.
+The layers with a command to run are checked side by side, each in a worktree of its own, up to `verify_parallel` at a time (`layers start N layer(s), M with a command to run, K at a time`).
+A layer's lines print together, bottom up, once it and the layers below it are done.
 Every layer is checked even after one fails, so the refusal names each layer that fails on its own tree, and one fix covers them all.
 When the failing command is green on the top layer, the refusal says `it passes on the top layer: this layer needs a commit from above it`.
 A full `verify` runs the same gate once its stages pass (a smoke run, `--review-only`, and a verify with no open layers do not): it stands the review layers as a submit would, with the tasks a submit would hold left out, runs the layers' checks, and prints `layers FAIL  N of M layer(s) fail on their own tree` with each refusal, so a layer that only fails on its own tree is found by the verify and not by a separate submit for each one.
-When every layer passes and the project's review is on, the same run judges how risky each layer is to merge: one call to the review model per layer, on that layer's own diff, told the tasks it holds and the review findings still open on its files.
+When every layer passes and the project's review is on, the same run judges how risky each layer is to merge: one call to the review model per layer (side by side), on that layer's own diff, told the tasks it holds and the review findings still open on its files.
 Each answer prints as a `risk` line (`risk   medium  layer 2 of 3 (...)  <one sentence>`) and is kept in `results/risk.json`, where `compose stack` reads it for the PR's `## Risk Assessment`.
 The levels are no-mistakes' own: low is well-bounded or straightforward, medium is safe to merge first with follow-ups, high should not be merged without a person's explicit approval.
 A layer whose tree and the tree below it are unchanged is not judged again (`--fresh` judges all), and a call that fails prints `risk   not assessed` and never fails the verify.
@@ -61,7 +83,9 @@ If the submit stops, it is tried no more: a layer that needs `--update` (a force
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.
 One that names no branch (a project made before init recorded it holds `main`, also in a repository whose trunk is `master`) reads as the repository's default branch.
-`fix_model` overrides the fix model, which defaults to the implementer.
+`fix_model` names the model of the first fix round, in place of `models.fix` in the config ([Fixers side by side](#fixers-side-by-side)).
+`verify_parallel` is how many tasks, layers, e2e shards and fixers this project's verify works on at once ([Side by side](#side-by-side)).
+`e2e_parallel` is how many e2e shards it runs; `1` keeps every case in one stage ([e2e shards](#e2e-shards)).
 `database` records the database targets the project started on, one entry per git-ignored env file and variable (`{".env DATABASE_URL": "localhost:5433/dtt"}`: host, port and name, never the credentials); `init` writes it, or the first `run` or `verify` of an older project.
 A start stops while a target differs from the record or an env file sets one the record lacks, until the user confirms the new target and the entry is updated, so no run touches a database the user did not confirm.
 `env_file` replaces `~/.compose/.env` for this project.
@@ -73,6 +97,8 @@ A start stops while a target differs from the record or an env file sets one the
    A fix round runs only the `test:` commands of the tasks whose files its fix changed, and the full checks once, after every other stage passed.
    A fix that changes a file no task names runs the full checks.
 2. **review** makes one fast-model review per perspective.
+   A diff over one reviewer's cut (150000 characters) is not cut there any more: it goes out in packs of whole files, each reviewed side by side (`review N packs of whole files`), and the result is every pack's findings.
+   A pack's plan lists the tasks that own its files first, because a reviewer reads only the start of a long plan.
    Each high or medium finding then gets a confirmation call that must quote the wrong line and say how it must read.
    A quote that is not in the code, or a line that must read as it already does, drops the finding, and only confirmed highs fail.
    The reply is read from the first object that holds the verdict, whatever prose or fence surrounds it, and asked once more when it has none.
@@ -123,7 +149,7 @@ A start stops while a target differs from the record or an env file sets one the
    An e2e case measures the rendered build when its `assert` is `compose figma match` ([Measuring a build against its Figma node](#measuring-a-build-against-its-figma-node)).
 5. **e2e** has jev drive a real browser to each case's goal.
    Then the case's `assert` checks the real DOM or log.
-6. **fix** sends confirmed findings to the fix model.
+6. **fix** sends confirmed findings to fixers ([Fixers side by side](#fixers-side-by-side)).
    Protected files are reverted, and the stages rerun for up to `--fix` rounds before they escalate.
    A confirmed finding in a file a lower layer's task lists and the top task does not is held for the team lead: it is printed as `held` and still fails the review, but no fix round starts for it, because a fix commits on the top layer and the round would be reverted for the lower layer's file.
    Dismiss it when it is false, else cut a top task that lists the file.
@@ -274,9 +300,50 @@ Sufficiency never changes verify's pass or fail, whatever `acceptance_gate` says
 `LINEAR_URL` replaces the Linear GraphQL endpoint (`https://api.linear.app/graphql`) for the CLI's Linear calls, except the key check of `doctor` and the preflight.
 An e2e case points it at a fake server on `$E2E_PORT` to drive `run` with nothing written on Linear.
 
+## Fixers side by side
+
+A fix round deals its findings to fixers, so one slow or wrong fix does not hold the others.
+
+- Review and acceptance findings go by the task that owns the file (`files:`), else by the file.
+- The failed checks are one group, the failed e2e cases one, and the design mismatches one, because several of those mostly share one cause.
+- Each group gets a fixer in a side worktree stood on the stack top, up to `verify_parallel` at once (Claude Code fixers also stop at `claude_parallel`).
+  Its prompt holds its own findings, and the first line of each finding the other fixers hold, which it must leave alone.
+- Each fix is judged alone, by the rules of a single fixer: it stays in the stack's files, on the top layer, and answers something in its own group's part of the report.
+- The fixes that stand are carried to the stack top in the groups' order, one commit each.
+  A fix that no longer applies there, because an earlier one changed the same lines, is left out whole: `fix    [e2e] left out: it does not apply on top of the fixes before it`.
+  Its findings come up again in the next round's stages.
+- A rejected fix is left out the same way and kept in `rejected_fixes` with its `group`.
+  The round goes on when one or more fixes were committed, and verify ends FAIL when none was and one was rejected.
+
+With one group, a width of 1, no stack, or fewer than two side worktrees, the round is one fixer in the verify worktree, as before.
+
+The first round's model is `fix_model` in `verify.json`, else `models.fix` in the config.
+With neither set it is the stronger model the config already names for a task the fast one keeps missing: `models.fallback`, or the next tier up from the implementer.
+A weak first fix costs a whole round of every stage, so the round starts where the second round used to.
+Every later round moves one step up again when there is one.
+With no stronger model configured, every round uses the implementer.
+
+## e2e shards
+
+The e2e cases are dealt to shards round robin, so each shard keeps the order of its own cases.
+There are `e2e_parallel` shards when `verify.json` sets it, else `verify_parallel` up to 4, and never more than the cases: each shard is a dev server and a Chromium.
+
+- The first shard runs in the verify worktree, each other one in a side worktree on the same commit, made ready with the same `install` and `generate`.
+  Paths in `e2e`, `e2e_setup` and `e2e_env` that name the verify worktree are moved to the shard's own.
+- Each shard is a whole stage: its own `$E2E_PORT` and `$E2E_CLIENT_PORT`, its own `e2e_setup`, its own browser and profile.
+- A case that passes in a shard has passed.
+- A case that does not pass in a shard is not a verdict yet, because another shard may have changed something they share (one database, one seeded user).
+  It prints `e2e    again ... it runs again alone, and only that run counts`, and runs again alone in the verify worktree once every shard has ended.
+- A tool error is retried once in its shard, as before, and is not run again alone.
+- `results/verify.json` keeps one record per case in the cases' order, with `again_alone: true` on a case that ran twice.
+
+Cases that only work in one order, each leaving the state the next one needs, set `"e2e_parallel": 1`.
+`--prove` and `--prototype` always run one stage.
+Verify shards only in the CLI's own worktree; on a plain checkout with no stack it runs one stage.
+
 ## e2e rules
 
-- Each stage gets fresh ports `$E2E_PORT` and `$E2E_CLIENT_PORT`.
+- Each stage, and each shard of one, gets fresh ports `$E2E_PORT` and `$E2E_CLIENT_PORT`.
   Verify expands them in every value of a case (`url`, `goal`, its `env`) and in `e2e_env`, and sets them for `e2e_setup`, `setup`, `driver`, and `assert`.
   Never hardcode a port.
 - Start servers in `e2e_setup` with a plain `&`.
