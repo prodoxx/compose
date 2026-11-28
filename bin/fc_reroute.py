@@ -4,10 +4,12 @@ import json
 import os
 import re
 import sys
+import threading
 
 import fc_config
 import fc_core
 import fc_evidence
+import fc_fanout
 import fc_ledger
 import fc_linear
 import fc_linearapi
@@ -142,7 +144,8 @@ PROGRESS_EVERY = 10  # a sweep over more tasks than this says how far it is ever
 def catch_up(repo, proj, tasks, ids, trunk, kinds):
     """One reassessment per passed task for the triggers of `kinds` not yet fired; `{id: why}` for each route not recorded.
     A sweep over many tasks says so when it starts and every PROGRESS_EVERY tasks, and reads each issue's comments once
-    (fc_evidence.remembered): a verify of 105 tasks was silent for 20 minutes while it read them."""
+    (fc_evidence.remembered): a verify of 105 tasks was silent for 20 minutes while it read them. The tasks go through
+    fc_fanout.each: one at a time in every command but a verify, which works on its width of them at once (each its own issue)."""
     failed = {}
     if not fc_config.LINEAR_KEY or fc_policy.skipped():
         return failed
@@ -150,32 +153,43 @@ def catch_up(repo, proj, tasks, ids, trunk, kinds):
     feature = json.loads((proj / "linear.json").read_text()).get("feature") if (proj / "linear.json").exists() else None
     if len(ids) > PROGRESS_EVERY:
         fc_core.say(f"reroute  checking {len(ids)} task(s) on Linear for routes to record")
+    started, count = [0], threading.Lock()
+
+    def one(id):
+        """None, else why the task's route was not recorded."""
+        with count:
+            started[0] += 1
+            n = started[0]
+        if n % PROGRESS_EVERY == 0 and n < len(ids):
+            fc_core.say(f"reroute  {n} of {len(ids)} tasks")
+        meta = by_id.get(id)
+        if not meta or not meta.get("linear"):
+            return None
+        result = proj / "results" / f"{id}.json"
+        try:
+            if not result.exists() or json.loads(result.read_text()).get("status") != "passed":
+                return None
+            run_id = fc_ledger.run_id(proj, id)
+            done = fired(meta["linear"])
+            base, branch = layer_base(repo, proj, id, trunk), fc_worktree.task_branch(repo, proj, id)
+            outside = "scope" in kinds and diff_signals(repo, meta, base, branch)["outside"]
+            ledger = []
+            if any(k in LEDGER for k in kinds):
+                rows = fc_evidence.task_rows(meta["linear"], feature, meta["id"])
+                ledger = [t for t in ledger_triggers(repo, proj, meta, rows) if t in kinds]
+            triggers = [t for t in (["diff"] if "diff" in kinds else []) + (["scope"] if outside else []) + ledger if (t, run_id) not in done]
+            if triggers:
+                reassess(repo, proj, meta, tasks, triggers, run_id, base, branch)
+        except fc_models.PaymentRequired:
+            raise
+        except Exception as e:
+            return str(e)
+        return None
+
     with fc_evidence.remembered():
-        for n, id in enumerate(ids, 1):
-            if n % PROGRESS_EVERY == 0 and n < len(ids):
-                fc_core.say(f"reroute  {n} of {len(ids)} tasks")
-            meta = by_id.get(id)
-            if not meta or not meta.get("linear"):
-                continue
-            result = proj / "results" / f"{id}.json"
-            try:
-                if not result.exists() or json.loads(result.read_text()).get("status") != "passed":
-                    continue
-                run_id = fc_ledger.run_id(proj, id)
-                done = fired(meta["linear"])
-                base, branch = layer_base(repo, proj, id, trunk), fc_worktree.task_branch(repo, proj, id)
-                outside = "scope" in kinds and diff_signals(repo, meta, base, branch)["outside"]
-                ledger = []
-                if any(k in LEDGER for k in kinds):
-                    rows = fc_evidence.task_rows(meta["linear"], feature, meta["id"])
-                    ledger = [t for t in ledger_triggers(repo, proj, meta, rows) if t in kinds]
-                triggers = [t for t in (["diff"] if "diff" in kinds else []) + (["scope"] if outside else []) + ledger if (t, run_id) not in done]
-                if triggers:
-                    reassess(repo, proj, meta, tasks, triggers, run_id, base, branch)
-            except fc_models.PaymentRequired:
-                raise
-            except Exception as e:
-                failed[id] = str(e)
+        for id, why in zip(ids, fc_fanout.each(one, ids)):
+            if why is not None:
+                failed[id] = why
     return failed
 
 

@@ -3,7 +3,7 @@ for a broken criterion, and a task whose rendered build no e2e case measures say
 input alone, and a build with none of the node's styling passed every criterion about words (#496)."""
 import hashlib, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor
-import fc_core, fc_config, fc_tasks, fc_models, fc_worktree, fc_designmatch, fc_review, fc_accept
+import fc_core, fc_config, fc_fanout, fc_tasks, fc_models, fc_worktree, fc_designmatch, fc_review, fc_accept
 
 
 CODE_CAP = 60000   # characters of a task's files the judge reads
@@ -149,7 +149,7 @@ def stage(repo, proj, cfg, a, report, findings):
         return True
     t1 = time.time()
     env = {**fc_core.load_env(cfg.get("env_file", fc_config.ENV_FILE)), **os.environ}
-    with ThreadPoolExecutor(max_workers=4) as ex:
+    with ThreadPoolExecutor(max_workers=max(4, fc_fanout.WIDTH)) as ex:  # four at once as ever, more when the verify is wider
         tasks = list(ex.map(lambda m: judge_task(env, repo, proj, m, getattr(a, "fresh", False)), metas))
     dismissed = {d["id"]: d["reason"] for d in fc_review.read_dismissed(proj)}
     rows = []

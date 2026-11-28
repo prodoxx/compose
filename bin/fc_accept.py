@@ -1,6 +1,6 @@
 import hashlib, json, os, re, threading
 from concurrent.futures import ThreadPoolExecutor
-import fc_core, fc_config, fc_tasks, fc_evidence, fc_ledger, fc_models, fc_worktree, fc_review
+import fc_core, fc_config, fc_fanout, fc_tasks, fc_evidence, fc_ledger, fc_models, fc_worktree, fc_review
 
 
 # TypeSafe answers HTTP 400 max_tokens_exceeded for a state of about 35k characters of dense text (30k passes, 40k fails); the old 150k cap never fit.
@@ -168,6 +168,7 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
                "UNCLEAR": "Cannot be decided from the code shown."}
     threshold = cfg.get("acceptance_threshold", 0.6)
     rows, model, states, keys, reused, asis = [], None, {}, {}, [], []
+    asks = []  # (task id, criteria, questions, where its rows go in `rows`): put to Jev once every task is read, a verify's width at once
     hunks, cur = [], None
     for line in diff.split("\n"):
         if line.startswith("diff --git "):
@@ -208,13 +209,16 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
                                "instructions": {"criterion": text, "task": meta["id"], "rules": rules}}
                      for i, text in enumerate(crits)}
         states[meta["id"]] = {"task": meta.get("title", ""), "code": code, "files": files}
-        out = fc_models.jev_ask(env, cfg, states[meta["id"]], questions, "Jev acceptance")
+        asks.append((meta["id"], crits, questions, len(rows)))
+        rows += [None] * len(crits)
+    outs = fc_fanout.each(lambda ask: fc_models.jev_ask(env, cfg, states[ask[0]], ask[2], "Jev acceptance"), asks)
+    for (tid, crits, _, at), out in zip(asks, outs):
         model = out.get("model", model)
         for i, text in enumerate(crits):
             a = out.get("answers", {}).get(f"c{i}", {})
             probs = a.get("probabilities", {})
-            rows.append({"task": meta["id"], "criterion": text, "choice": a.get("choice"), "p_met": round(probs.get("MET", 0), 3),
-                         "p_not_met": round(probs.get("NOT_MET", 0), 3), "confidence": a.get("confidence")})
+            rows[at + i] = {"task": tid, "criterion": text, "choice": a.get("choice"), "p_met": round(probs.get("MET", 0), 3),
+                            "p_not_met": round(probs.get("NOT_MET", 0), 3), "confidence": a.get("confidence")}
     if reused:
         fc_core.say(f"jev    acceptance {len(reused)} of {len(reused) + len(states)} tasks unchanged since their last verify, not rejudged")
     if rejudged:
@@ -241,12 +245,10 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
         except Exception as e:  # noqa: BLE001
             r["confirmed"], r["evidence"], r["judge_error"] = False, str(e), True
         return r
-    with ThreadPoolExecutor(max_workers=6) as ex:
+    with ThreadPoolExecutor(max_workers=max(6, fc_fanout.WIDTH)) as ex:  # six at once as ever, more when the verify is wider
         list(ex.map(confirm, [r for r in suspects if not r.get("reused")]))
     failed = [r for r in suspects if r.get("confirmed")]
-    for r in judged:
-        if not r.get("dismissed"):
-            fc_models.reask_criterion(env, cfg, states[r["task"]], choices, rules, r, "Jev acceptance")
+    fc_fanout.each(lambda r: fc_models.reask_criterion(env, cfg, states[r["task"]], choices, rules, r, "Jev acceptance"), [r for r in judged if not r.get("dismissed")])
     # MET passes, and so does a criterion its task's passing test proves or the team lead dismissed; UNCLEAR and a NOT_MET the confirm call did not confirm block as unproven.
     unclear = [r for r in rows if r["choice"] != "MET" and not r.get("confirmed") and not r.get("dismissed")]
     proven_by_test(repo, proj, [r for r in unclear if not r.get("judge_error") and not r.get("reused")])
@@ -351,21 +353,20 @@ def sufficiency_events(meta, rows, answers, threshold, run_id, commit_sha):
 def jev_sufficiency(cfg, proj, repo, acceptance=None):
     """Jev judges each task's criteria from its counted evidence; the events are recorded on the task issue and returned.
     `acceptance` is the round's acceptance report: a task whose verdict it reused, and whose kept verdict sufficiency judged
-    at an earlier verify, is not judged again."""
+    at an earlier verify, is not judged again. The tasks go through fc_fanout.each: a verify judges its width of them at once,
+    each on its own issue."""
     env = {**fc_core.load_env(cfg.get("env_file", fc_config.ENV_FILE)), **os.environ}
     threshold = cfg.get("acceptance_threshold", 0.6)
     f = proj / "linear.json"
     feature = json.loads(f.read_text()).get("feature") if f.exists() else None
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()
     reused = {r["task"] for r in (acceptance or {}).get("criteria") or [] if r.get("reused")}
-    out, seen, skipped = [], 0, 0
-    for meta in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)):
-        if not fc_tasks.parse_criteria(meta["body"]) or not meta.get("linear"):
-            continue
-        seen += 1
-        if meta["id"] in reused and sufficiency_judged(proj, meta["id"]):
-            skipped += 1
-            continue
+    metas = [m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)) if fc_tasks.parse_criteria(m["body"]) and m.get("linear")]
+    todo = [m for m in metas if not (m["id"] in reused and sufficiency_judged(proj, m["id"]))]
+    out, seen, skipped = [], len(metas), len(metas) - len(todo)
+
+    def one(meta):
+        """(the task's events, the line it says): its rows read, Jev asked, the events recorded on its own issue."""
         try:
             rows = [r for r in fc_ledger.counted(repo, proj, meta, fc_evidence.task_rows(meta["linear"], feature, meta["id"]))
                     if r["phase"] not in ("sufficiency", "cost", "design")]  # a design row is about the node, never proof of a criterion
@@ -380,10 +381,22 @@ def jev_sufficiency(cfg, proj, repo, acceptance=None):
             fc_ledger.record_task(repo, proj, meta, events)
             mark_sufficiency(proj, meta["id"])
             count = lambda v: sum(e["result"] == v for e in events)
-            fc_core.say(f"jev    sufficiency {meta['id']}: {count('proven')} proven, {count('unproven')} unproven, {count('contradicted')} contradicted")
-            out += events
+            return events, f"jev    sufficiency {meta['id']}: {count('proven')} proven, {count('unproven')} unproven, {count('contradicted')} contradicted"
         except Exception as e:
-            fc_core.say(f"jev    sufficiency {meta['id']}: not judged ({str(e)[:200]})")
+            return [], f"jev    sufficiency {meta['id']}: not judged ({str(e)[:200]})"
+
+    def told(meta):
+        """`one`, its line said at once when the tasks go one by one; a wide verify says the lines in the tasks' order once all are judged."""
+        events, line = one(meta)
+        if fc_fanout.WIDTH <= 1:
+            fc_core.say(line)
+            line = None
+        return events, line
+
+    for events, line in fc_fanout.each(told, todo):
+        if line:
+            fc_core.say(line)
+        out += events
     if skipped:
         fc_core.say(f"jev    sufficiency {skipped} of {seen} tasks judged on this same code at their last verify, not rejudged")
     return out

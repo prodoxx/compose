@@ -11,7 +11,7 @@ fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
 import fc_reroute  # noqa: E402  (nothing imports it into `fc` yet; compose.py put bin/ on sys.path)
-import fc_depth, fc_evidence, fc_ledger, fc_policy, fc_route, fc_routectx, fc_routerec  # noqa: E402  (the modules fc_reroute holds: a later test file swaps sys.modules)
+import fc_depth, fc_evidence, fc_fanout, fc_ledger, fc_policy, fc_route, fc_routectx, fc_routerec  # noqa: E402  (the modules fc_reroute holds: a later test file swaps sys.modules)
 
 FILES = ["src/keep.py", "src/new.py", "src/gone.py", "src/a.py", "src/b.py"]
 SIGNALS = {"changed": [{"path": "docs/note.md", "added": 1, "deleted": 0}, {"path": "src/greet.py", "added": 1, "deleted": 0}], "lines": 2, "outside": ["docs/note.md"], "untouched": []}
@@ -475,8 +475,8 @@ class VerifyCatchUp(unittest.TestCase):
         for t in ("001", "002"):
             (proj / "results" / f"{t}.json").write_text(json.dumps({"id": t, "status": "passed"}))
         order = mock.Mock(); order.catch_up.configure_mock(**catch_up)
-        a = mock.Mock(repo=str(repo), project="p", fix=0, skip_review=True, skip_e2e=True, review_only=False)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), \
+        a = mock.Mock(repo=str(repo), project="p", fix=0, skip_review=True, skip_e2e=True, review_only=False, parallel=1)
+        with mock.patch.object(fc_fanout, "WIDTH", 1), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), \
              mock.patch.object(fc.fc_verify, "verify_root", return_value=(repo, "main", None)), mock.patch.object(fc.fc_verify, "verify_rounds", order.rounds), \
              mock.patch.object(fc.fc_core, "say", order.say), mock.patch.object(fc.fc_models, "payment_halt", order.halt), mock.patch.object(fc.fc_config, "LINEAR_KEY", key), \
              mock.patch.object(fc.fc_worktree, "stack_order", return_value=["t/001", "t/002"]), mock.patch.object(fc_depth, "record_depth"), mock.patch.object(fc_reroute, "layer_base", return_value="main"), \

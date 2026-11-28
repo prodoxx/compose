@@ -3,6 +3,7 @@ description derived from them. fc_ledger writes the rows."""
 import contextlib
 import json
 import re
+import threading
 
 import fc_core
 import fc_linear
@@ -25,6 +26,8 @@ def parse_comment(body):
 
 _MEMO = {}  # issue -> its comments, while a `remembered()` block is open
 _REMEMBERING = [False]
+_GATES = {}  # issue -> the lock its first reader holds while it reads: a sweep on threads still reads each issue once
+_GATES_LOCK = threading.Lock()
 
 @contextlib.contextmanager
 def remembered():
@@ -41,11 +44,26 @@ def remembered():
     finally:
         _REMEMBERING[0] = False
         _MEMO.clear()
+        _GATES.clear()
 
 def comments(issue):
-    """Every comment of the issue (`body`, `createdAt`), all pages, oldest first; a missing issue raises. Remembered inside `remembered()`."""
-    if _REMEMBERING[0] and issue in _MEMO:
+    """Every comment of the issue (`body`, `createdAt`), all pages, oldest first; a missing issue raises. Remembered inside `remembered()`:
+    of the threads of a sweep that ask for one issue at once (every task asks for the feature's), one reads it and the rest wait for
+    what it read. A read that raised is remembered by no one: the next asker reads again."""
+    if not _REMEMBERING[0]:
+        return read_comments(issue)
+    with _GATES_LOCK:
+        gate = _GATES.setdefault(issue, threading.Lock())
+    with gate:  # held for this one issue's read only: other issues are read beside it
+        if issue not in _MEMO:
+            nodes = read_comments(issue)
+            if _REMEMBERING[0]:
+                _MEMO[issue] = nodes
+            return nodes
         return _MEMO[issue]
+
+def read_comments(issue):
+    """`comments`, read from Linear now."""
     nodes, cursor = [], None
     while True:
         data = fc_linear.linear_gql(COMMENTS, {"id": issue, "after": cursor})["issue"]
@@ -55,8 +73,6 @@ def comments(issue):
         if not data["comments"]["pageInfo"]["hasNextPage"]:
             break
         cursor = data["comments"]["pageInfo"]["endCursor"]
-    if _REMEMBERING[0]:
-        _MEMO[issue] = nodes
     return nodes
 
 def rows(issue, task_id=None, run_id=None, criterion_id=None):

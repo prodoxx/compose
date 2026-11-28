@@ -52,10 +52,7 @@ def record_route(proj, meta, section):
                          {"id": meta["linear"], "in": {"description": new}})
     fc_linear_cmd.await_write(lambda: read().get("description"), issue.get("description"), new)
     fc_linear.linear_comment({"id": issue["id"]}, section)
-    path = proj / "results" / "tasks.json"
-    cache = json.loads(path.read_text())
-    cache["issues"][meta["linear"]]["description"] = new
-    fc_core.atomic_write(path, json.dumps(cache, indent=2))
+    fc_tasks.set_cached_description(proj, meta["linear"], new)
 
 
 def cmd_route(a):

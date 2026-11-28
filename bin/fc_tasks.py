@@ -193,6 +193,14 @@ def set_cached_state(proj, tid, state):
         fc_core.atomic_write(path, json.dumps(cache, indent=2))
     return before
 
+def set_cached_description(proj, issue, text):
+    """Record in the stored tasks that Linear now holds `text` as the issue's description (a route just written into it)."""
+    path = proj / "results" / "tasks.json"
+    with _cache_lock:  # a sweep on threads records one task's route beside another's: each reads and writes the whole file
+        cache = json.loads(path.read_text())
+        cache["issues"][issue]["description"] = text
+        fc_core.atomic_write(path, json.dumps(cache, indent=2))
+
 def load_tasks(proj, required=False, hint=""):
     """The tasks as the team lead last synced them from Linear. Commands that act on tasks require a sync."""
     if required and not (proj / "results" / "tasks.json").exists():

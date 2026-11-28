@@ -3,7 +3,7 @@ The fast model judges each layer's own diff when a verify passes (assess, run by
 results/risk.json; the stack only reads it (risk_lines), so writing a PR's text still calls no model."""
 import json, re
 from pathlib import Path
-import fc_config, fc_core, fc_models, fc_routerec, fc_tasks
+import fc_config, fc_core, fc_fanout, fc_models, fc_routerec, fc_tasks
 
 MARK = {"low": "✅", "medium": "⚠️", "high": "🚨"}
 RATIONALE_CHARS = 300  # one sentence; a longer reply is cut at a word and ends in `...`
@@ -61,20 +61,23 @@ def assess(repo, proj, layers, names, below, tasks, findings=(), fresh=False):
     the answers, replacing the file: a layer no longer in the stack loses its entry. `findings` are the review's confirmed ones;
     each layer is told those on the files it changes. A layer whose tree and the tree below it are the ones judged before is not
     asked about again unless `fresh`. A call that fails or a reply that is no assessment leaves the layer without one (its PR has no
-    section) and says so: this never fails a verify."""
+    section) and says so: this never fails a verify. The layers go through fc_fanout.each: a verify judges its width of them at once."""
     env = {**fc_models.fast_env(), **({"TEXT_MODEL": fc_config.REVIEW_MODEL} if fc_config.REVIEW_MODEL else {})}
     issues = fc_tasks.linear_cache(Path(proj)).get("issues") or {}
-    kept, out, prev = read_kept(proj), {}, below
-    for i, (l, name) in enumerate(zip(layers, names), 1):
+    kept, out, below_of = read_kept(proj), {}, [below, *(l["branch"] for l in layers)]
+
+    def one(job):
+        """(the layer's entry or None, the lines it says): its kept answer, or one call to the model about its own diff."""
+        i, l, name = job
+        prev = below_of[i - 1]
         label, trees = f"layer {i} of {len(layers)} ({l['branch']})", {"below": tree(repo, prev), "tree": tree(repo, l["branch"])}
-        rng, prev = f"{prev}...{l['branch']}", l["branch"]
         old = kept.get(name)
         if old and not fresh and {k: old.get(k) for k in trees} == trees:
-            out[name] = old
+            entry = old
         else:
-            diff = fc_core.sh(["git", "diff", rng], repo, check=False).stdout
+            diff = fc_core.sh(["git", "diff", f"{prev}...{l['branch']}"], repo, check=False).stdout
             if not diff.strip():
-                continue
+                return None, []
             files = set(CHANGED.findall(diff))
             notes = [f"- [{f.get('severity')}] {str(f.get('file') or '').removeprefix('./')}{':' + str(f['line']) if f.get('line') else ''}: {f.get('note')}"
                      for f in findings if str(f.get("file") or "").removeprefix("./") in files]
@@ -85,12 +88,26 @@ def assess(repo, proj, layers, names, below, tasks, findings=(), fresh=False):
                 v = fc_models.fast_object(env, SYSTEM, user, SHAPE, "risk_level", max_tokens=500)
                 level, why = str(v.get("risk_level") or "").strip().lower(), " ".join(str(v.get("risk_rationale") or "").split())
             except Exception as e:  # noqa: BLE001  the verdict stands without it
-                fc_core.say(f"risk   not assessed  {label}: {type(e).__name__}: {str(e)[:200]}")
-                continue
+                return None, [f"risk   not assessed  {label}: {type(e).__name__}: {str(e)[:200]}"]
             if level not in MARK or not why:
-                fc_core.say(f"risk   not assessed  {label}: the reply names no level and reason")
-                continue
-            out[name] = {"level": level, "rationale": why if len(why) <= RATIONALE_CHARS else why[:RATIONALE_CHARS - 3].rsplit(" ", 1)[0] + "...", **trees}
-        fc_core.say(f"risk   {out[name]['level']:<6}  {label}  {out[name]['rationale']}")
+                return None, [f"risk   not assessed  {label}: the reply names no level and reason"]
+            entry = {"level": level, "rationale": why if len(why) <= RATIONALE_CHARS else why[:RATIONALE_CHARS - 3].rsplit(" ", 1)[0] + "...", **trees}
+        return entry, [f"risk   {entry['level']:<6}  {label}  {entry['rationale']}"]
+
+    def told(job):
+        """`one`, its lines said at once when the layers go one by one; a wide verify says them in the layers' order once all are judged."""
+        entry, said = one(job)
+        if fc_fanout.WIDTH <= 1:
+            for line in said:
+                fc_core.say(line)
+            said = []
+        return entry, said
+
+    jobs = [(i, l, name) for i, (l, name) in enumerate(zip(layers, names), 1)]
+    for (_, _, name), (entry, said) in zip(jobs, fc_fanout.each(told, jobs)):
+        if entry:
+            out[name] = entry
+        for line in said:
+            fc_core.say(line)
     fc_core.atomic_write(kept_file(proj), json.dumps(out, indent=2))
     return out

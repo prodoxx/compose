@@ -2,7 +2,7 @@
 batch on the task or feature issue, retried, and kept in memory while unsaved. Stages hand it events and never write
 Linear themselves; fc_evidence reads the rows back and derives the `## Evidence` section."""
 
-import hashlib, json, secrets, time
+import hashlib, json, secrets, threading, time
 
 import fc_core, fc_evidence, fc_linear, fc_tasks
 
@@ -23,15 +23,17 @@ def criterion_ids(meta):
 def run_id(proj, tid, fresh=False):
     """The task's run id, kept in results/runs.json; a new one when it has none or `fresh` is true."""
     f = proj / "results" / "runs.json"
-    runs = json.loads(f.read_text()) if f.exists() else {}
-    if fresh or tid not in runs:
-        runs[tid] = secrets.token_hex(6)
-        (proj / "results").mkdir(exist_ok=True)
-        fc_core.atomic_write(f, json.dumps(runs, indent=2))
-    return runs[tid]
+    with _LOCK:  # two tasks given an id at once each read and write the whole file
+        runs = json.loads(f.read_text()) if f.exists() else {}
+        if fresh or tid not in runs:
+            runs[tid] = secrets.token_hex(6)
+            (proj / "results").mkdir(exist_ok=True)
+            fc_core.atomic_write(f, json.dumps(runs, indent=2))
+        return runs[tid]
 
 UNSAVED = []
 SAVED = set()
+_LOCK = threading.RLock()  # around every change of UNSAVED, SAVED and runs.json: a verify's sweeps record one task's rows beside another's
 
 def comment_text(rows):
     """One comment holding a batch of rows in an `evidence` fenced block."""
@@ -58,12 +60,13 @@ def add_row(issue, rows):
     if not issue or not fc_linear.linear_ready():
         return True
     seen, batch = set(), []
-    unsure = any(t[0] == issue for t in UNSAVED)  # an earlier call gave up on rows whose last write may have landed
-    for r in [t[1] for t in UNSAVED if t[0] == issue] + list(rows):
-        if (issue, r["event_id"]) in SAVED or r["event_id"] in seen:
-            continue
-        seen.add(r["event_id"])
-        batch.append(r)
+    with _LOCK:
+        unsure = any(t[0] == issue for t in UNSAVED)  # an earlier call gave up on rows whose last write may have landed
+        for r in [t[1] for t in UNSAVED if t[0] == issue] + list(rows):
+            if (issue, r["event_id"]) in SAVED or r["event_id"] in seen:
+                continue
+            seen.add(r["event_id"])
+            batch.append(r)
     if not batch:
         return True
     err = ""
@@ -71,18 +74,21 @@ def add_row(issue, rows):
         try:
             if n or unsure:
                 there = landed(issue, batch)
-                SAVED.update((issue, e) for e in there)
+                with _LOCK:
+                    SAVED.update((issue, e) for e in there)
                 batch = [r for r in batch if r["event_id"] not in there]
             if batch:
                 fc_linear.linear_comment(fc_linear.linear_issue(issue), comment_text(batch))
+            with _LOCK:  # never held across the call to Linear above
                 SAVED.update((issue, r["event_id"]) for r in batch)
-            UNSAVED[:] = [t for t in UNSAVED if t[0] != issue]
+                UNSAVED[:] = [t for t in UNSAVED if t[0] != issue]
             return True
         except Exception as e:
             err = str(e)
             if n < 2:
                 time.sleep(2)
-    UNSAVED[:] = [t for t in UNSAVED if t[0] != issue] + [(issue, r) for r in batch]
+    with _LOCK:
+        UNSAVED[:] = [t for t in UNSAVED if t[0] != issue] + [(issue, r) for r in batch]
     fc_core.say(f"ledger {issue}: evidence not saved after 3 tries, kept in memory: "
                 f"{', '.join(r['event_id'] for r in batch)} ({err[:200]})")
     return False
