@@ -139,6 +139,9 @@ class Secrets(unittest.TestCase):
             (home / d / "1.json").write_text("{}")
         for f in ("load.json", "load.lock", "shed.json"):  # the machine-wide load hold, its lock and the shed's state
             (home / f).write_text("{}")
+        (home / "compact").mkdir()
+        for name in ("inflight-w1-p7Q.json", "pane-w1-p7Q.json"):  # another session's compaction: a Stop hook judging a turn, a handoff marker
+            fc.fc_core.atomic_write(home / "compact" / name, "{}")
         go.touch()
         out, err = p.communicate(timeout=30)
         self.assertEqual(p.returncode, 0, err)
