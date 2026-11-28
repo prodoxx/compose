@@ -85,7 +85,7 @@ class RunWrites(Repo):
             return {"id": meta["id"], "status": meta["status"] if "status" in meta else "passed", "attempts": 2, "seconds": 3.0, "cost": 0.1, "branch": "-", "log": []}
         real = fc.fc_run
         fc.fc_core.LEDGER.rows.clear()
-        with mock.patch.object(real, "preflight"), mock.patch.object(real.fc_proc, "keep_awake"), mock.patch.object(real.fc_herdr, "herdr_space"), \
+        with mock.patch.object(real, "preflight"), mock.patch.object(real, "move_behind_stack"), mock.patch.object(real.fc_proc, "keep_awake"), mock.patch.object(real.fc_herdr, "herdr_space"), \
                 mock.patch.object(real.fc_blockers, "released", return_value=({}, {})), mock.patch.object(real.fc_implement, "run_task", run_task), \
                 mock.patch.object(real, "triage"), mock.patch.object(real.fc_fast, "run_events", return_value=[]), mock.patch.object(real.fc_stack, "register_stack"), mock.patch.object(real.fc_core, "say"):
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:

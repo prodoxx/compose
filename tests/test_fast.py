@@ -136,7 +136,7 @@ class UnprovenRun(unittest.TestCase):
             on_start and on_start(proj, task["id"])
             return {"id": task["id"], "title": task["id"], "status": statuses[task["id"]], "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b", "log": []}
         a = mock.Mock(trunk="trunk", attempts=1, parallel=parallel, no_stack=True, redo=False)
-        with mock.patch.object(fc.fc_core, "say") as say, mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
+        with mock.patch.object(fc.fc_core, "say") as say, mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
              mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc.fc_run, "reflect_task"), mock.patch.object(fc.fc_linear, "linear_reconcile"), \
              mock.patch.object(fc.fc_implement, "run_task", run_task), mock.patch.object(fc_fast, "run_events", side_effect=lambda proj, repo, meta, r: [meta["id"], r["status"]]), \
              mock.patch.object(self.costevent, "run_event", return_value=None), mock.patch.object(self.ledger, "record_task") as record,mock.patch("builtins.print") as out, self.assertRaises(SystemExit) as e:
@@ -211,7 +211,7 @@ class UnprovenRun(unittest.TestCase):
         self.assertFalse(fc.fc_run.joins_live_run(a))
         marker()
         tasks = [{"id": "001", "model": "m"}, {"id": "004", "model": "m"}]
-        with mock.patch.object(fc.fc_run, "preflight") as pre, mock.patch.object(fc.fc_core, "say") as say:
+        with mock.patch.object(fc.fc_run, "preflight") as pre, mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_core, "say") as say:
             fc.fc_run.run_tasks(repo, proj, tasks, a)
         self.assertEqual(sorted(f.name for f in (proj / "results" / "run-queue").glob("*.json")), ["004.json"])  # 001 is in the run already
         self.assertEqual(pre.call_args.args[0] - {None}, {"m", fc.fc_models.fallback_for("m")} - {None})
@@ -229,7 +229,7 @@ class UnprovenRun(unittest.TestCase):
         mock.patch.object(fc.fc_run, "QUEUE_POLL", 0.01).start()
         a = SimpleNamespace(cmd="run", repo=str(repo), project="p", only="052")
         stop = None
-        with mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_core, "say") as say:
+        with mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_core, "say") as say:
             try:
                 fc.fc_run.run_tasks(repo, proj, [{"id": "052", "model": "m"}], a)
             except SystemExit as e:
@@ -265,7 +265,7 @@ class UnprovenRun(unittest.TestCase):
         a = SimpleNamespace(cmd="run", repo=str(repo), project="p", only="001,004")
         mock.patch.object(fc.fc_core, "project_dir", lambda a: proj).start()
         (proj / "results" / "run.json").write_text(json.dumps({"pid": os.getppid(), "tasks": ["002"]}))  # started before run --only could join
-        with mock.patch.object(fc.fc_run, "preflight"), self.assertRaises(SystemExit) as e:
+        with mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_run, "move_behind_stack"), self.assertRaises(SystemExit) as e:
             fc.fc_run.run_tasks(repo, proj, [{"id": "001", "model": "m"}, {"id": "004", "model": "m"}], a)
         self.assertIn(f"live run (pid {os.getppid()}) predates", str(e.exception))
         self.assertIn("wait for it to end or stop it", str(e.exception))

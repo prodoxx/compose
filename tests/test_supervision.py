@@ -1002,7 +1002,7 @@ class RunStop(unittest.TestCase):
         task = lambda *a: release.wait(5) or finished.set() or {}  # still running at the exit: the stop waits on no task
         exit = lambda code: exits.append((code, finished.is_set())) or release.set() or sys.exit(code)
         with mock.patch("concurrent.futures.wait", side_effect=KeyboardInterrupt), mock.patch.object(fc.fc_run.os, "_exit", exit), \
-                mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_herdr, "herdr_space"), mock.patch.object(fc.fc_proc, "stop", side_effect=stop) as stopped, \
+                mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space"), mock.patch.object(fc.fc_proc, "stop", side_effect=stop) as stopped, \
                 mock.patch.object(fc.fc_implement, "run_task", task), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
             try:
                 fc.fc_run.run_tasks(proj, proj, [{"id": "001", "model": "pi:p/primary"}], SimpleNamespace(attempts=1, parallel=1, trunk="main", no_stack=True))

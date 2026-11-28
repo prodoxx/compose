@@ -123,7 +123,7 @@ class RunLoadGate(unittest.TestCase):
         patches = [mock.patch.object(fc_load, "update", update), mock.patch.object(fc_load, "off", lambda force=False: force) if not env else mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "1"}),
                    mock.patch("os.cpu_count", return_value=8), mock.patch.object(R, "QUEUE_POLL", 0.01),
                    mock.patch.object(R.fc_core, "say", lambda m, *a, **k: lines.append(m)), mock.patch.object(R.fc_implement, "run_task", run_task),
-                   mock.patch.object(R.fc_credit, "check", return_value=None), mock.patch.object(R, "preflight"), mock.patch.object(R.fc_proc, "keep_awake"),
+                   mock.patch.object(R.fc_credit, "check", return_value=None), mock.patch.object(R, "preflight"), mock.patch.object(R, "move_behind_stack"), mock.patch.object(R.fc_proc, "keep_awake"),
                    mock.patch.object(R.fc_blockers, "released", return_value=({}, {})), mock.patch.object(R.fc_herdr, "herdr_space"),
                    mock.patch.object(R.fc_history, "record"), mock.patch.object(R.fc_fast, "run_events", return_value=[]), mock.patch.object(R.fc_ledger, "record_task"), mock.patch.object(R, "triage"),
                    mock.patch.object(R.fc_reroute, "after_run", return_value=None), mock.patch.object(R.fc_core, "current_branch", return_value="main")]

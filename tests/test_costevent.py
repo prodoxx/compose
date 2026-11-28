@@ -93,7 +93,7 @@ class RunBatch(unittest.TestCase):
         tasks = [{"id": t, "model": "pi:x/glm", "body": "## Acceptance criteria\n* works\n", **kv} for t, kv in tasks.items()]
         run_task = lambda repo, proj, meta, attempts: {"id": meta["id"], "title": "t", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-", **results[meta["id"]]}
         patches = [mock.patch.object(fc.fc_implement, "run_task", run_task), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None),
-                   mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc.fc_core, "say"), mock.patch("sys.stdout", io.StringIO())]
+                   mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc.fc_core, "say"), mock.patch("sys.stdout", io.StringIO()), mock.patch.object(fc.fc_run, "move_behind_stack")]
         if saved: patches.append(mock.patch.object(fc_ledger, "record_task", return_value=True))
         else: patches += [mock.patch.object(fc.fc_linear, "linear_ready", return_value=True), mock.patch.object(fc.fc_linear, "linear_issue", return_value={}), mock.patch.object(fc.fc_linear, "linear_reconcile"),
                           mock.patch.object(fc.fc_linear, "linear_comment", side_effect=RuntimeError("down")), mock.patch("time.sleep")]

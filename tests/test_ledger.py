@@ -265,7 +265,7 @@ class RunEvidence(unittest.TestCase):
         (self.proj / "results").mkdir()
         passed = lambda repo, proj, meta, attempts: {"id": meta["id"], "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-"}
         task = {"id": "004", "model": "pi:x/glm", "linear": "ENG-4", "body": self.BODY}
-        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), \
+        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), \
                 mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), mock.patch.object(fc.fc_run, "triage", lambda *x: None), \
                 mock.patch.object(fc_ledger, "record") as record, mock.patch.object(fc_ledger, "record_task") as record_task, \
                 mock.patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit):
@@ -578,7 +578,7 @@ class RedoRunId(unittest.TestCase):
         (self.proj / "results").mkdir(exist_ok=True)
         passed = lambda repo, proj, meta, attempts: {"id": meta["id"], "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-"}
         t1, t3 = self.tasks[0], self.tasks[2]
-        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), \
+        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), \
                 mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), mock.patch.object(fc.fc_run, "triage", lambda *x: None), \
                 mock.patch.object(fc_ledger, "run_events", side_effect=lambda proj, repo, meta, r: [meta["id"], r["status"]]), \
                 mock.patch.object(fc.fc_run.fc_costevent, "run_event", side_effect=lambda proj, meta, r, final: f"cost of {final}"), \

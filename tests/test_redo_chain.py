@@ -202,7 +202,7 @@ class ResumeAfterRedo(unittest.TestCase):
         results = lambda: {"001": {"id": "001", "status": "payment_required", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-",
                                    "log": [{"payment_required": {"provider": "p", "message": "m"}}]}}
         real = fc.fc_run
-        with mock.patch.object(real, "preflight"), mock.patch.object(real.fc_proc, "keep_awake"), \
+        with mock.patch.object(real, "preflight"), mock.patch.object(real, "move_behind_stack"), mock.patch.object(real.fc_proc, "keep_awake"), \
              mock.patch.object(real.fc_blockers, "released", return_value=({}, {})), mock.patch.object(real.fc_herdr, "herdr_space"), \
              mock.patch.object(real.fc_implement, "run_task", lambda repo, proj, meta, attempts: results()[meta["id"]]), \
              mock.patch.dict(os.environ, {"COMPOSE_REDO": "1"}):
@@ -248,7 +248,7 @@ class RunChain(unittest.TestCase):
             self.calls.append("linearize")
             fc.fc_layers.STACK_STOP = self.stop
         self.stop, self.unchain = "", ()
-        for p in (mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None),
+        for p in (mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None),
                   mock.patch.object(fc.fc_core, "current_branch", return_value="trunk"), mock.patch.object(fc.fc_blockers, "released", return_value=({}, {})),
                   mock.patch.object(fc.fc_worktree, "stack_order", return_value=["fast/p/010"]), mock.patch.object(fc.fc_worktree, "stack_worktree"),
                   mock.patch.object(fc.fc_worktree, "task_branch", lambda repo, proj, tid: f"fast/p/{tid}"),
@@ -327,7 +327,7 @@ class UnprovenRestart(unittest.TestCase):
         tasks = [{"id": t, "title": t, "after": "", "files": [], "protected": [], "test": "true", "model": "m", "body": ""} for t in ids]
         done = lambda *x, **k: {"id": x[2]["id"], "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b"}
         a = mock.Mock(trunk="trunk", attempts=3, parallel=1, no_stack=True, redo=redo)
-        with mock.patch.object(fc.fc_core, "say") as say, mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
+        with mock.patch.object(fc.fc_core, "say") as say, mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
              mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch("builtins.print"), \
              mock.patch.object(fc.fc_run.fc_fast, "run_events", return_value=[]), mock.patch.object(fc.fc_run.fc_ledger, "record_task"), \
              mock.patch.object(fc.fc_implement, "run_task", mock.Mock(side_effect=lambda r, p, m, n, **k: done(r, p, m))) as run_task, \

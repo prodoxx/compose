@@ -432,7 +432,7 @@ class RunHook(unittest.TestCase):
         run_task = lambda r, p, meta, n: {"id": meta["id"], "title": meta["id"], "status": (status or {}).get(meta["id"], "passed"), "attempts": 1, "seconds": 1.0, "cost": 0.0,
                                           "branch": f"b/{meta['id']}", "log": pay if (status or {}).get(meta["id"]) == "payment_required" else []}
         order = mock.Mock(); order.after.return_value = hook
-        with mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_herdr, "herdr_space"), mock.patch.object(fc.fc_core, "say"), \
+        with mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space"), mock.patch.object(fc.fc_core, "say"), \
              mock.patch.object(fc.fc_implement, "run_task", run_task), mock.patch.object(fc_ledger, "run_events", return_value=[]), mock.patch.object(fc_ledger, "record_task"), mock.patch.object(fc.fc_models, "payment_halt", order.halt), mock.patch.object(fc.fc_run, "triage", order.triage), \
              mock.patch.object(fc_reroute, "after_run", order.after), mock.patch("builtins.print", order.print), self.assertRaises(SystemExit) as e:
             fc.fc_run.run_tasks(repo, proj, tasks, mock.Mock(trunk="main", attempts=1, parallel=1, no_stack=True))

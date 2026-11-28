@@ -103,7 +103,7 @@ class LinearStates(unittest.TestCase):
         self.lin.state.update({"ENG-1": "In Progress", "ENG-2": "In Progress", "ENG-3": "In Review", "ENG-4": "In Review"})
         (self.proj / "results").mkdir()
         passed = lambda repo, proj, meta, attempts: {"id": meta["id"], "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-"}
-        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), \
+        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), \
                 mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), mock.patch.object(fc.fc_run, "triage", lambda *x: None), \
                 redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
             fc.fc_run.run_tasks(Path("."), self.proj, [{"id": "004", "model": "pi:x/glm", "linear": "ENG-4"}],

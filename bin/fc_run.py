@@ -222,6 +222,17 @@ def claude_capped(ready, running_models, free, metas):
         out.append(p)
     return out
 
+def move_behind_stack(repo, proj):
+    """Move the project branch onto the rebased copy of its tip that the stack holds, when the stack was rebased onto a new base by
+    hand and the branch was left behind: every task is cloned from the branch and chained onto it, so each would end `unchained`.
+    Exits, nothing cloned, with the command that does it when git will not move the branch (`--keep` holds the user's changes)."""
+    on = fc_core.current_branch(repo)
+    if copy := fc_layers.trunk_copy(repo, proj, on):
+        if fc_core.sh(["git", "reset", "-q", "--keep", copy], repo, check=False).returncode:
+            sys.exit(f"preflight stopped; nothing was cloned or run. {on} sits on the old base of the stack, which was rebased without it: "
+                     f"move it with `git -C {repo} reset --keep {copy}`, then run again")
+        fc_core.say(f"moved      {on} onto {copy[:9]}, its rebased copy in the stack (the stack was rebased onto a new base and left it behind; the old tip is in its reflog)")
+
 def run_tasks(repo, proj, tasks, a):
     for m in tasks: m["model"] = fc_tierpin.start_model(proj, m)  # each implementer starts on its tier
     if joins_live_run(a):
@@ -232,6 +243,7 @@ def run_tasks(repo, proj, tasks, a):
         sys.exit("preflight stopped; nothing was cloned or run. " + why)
     models = {m["model"] for m in tasks}
     preflight(models | {fc_models.fallback_for(m) for m in models})
+    move_behind_stack(repo, proj)
     a.trunk = a.trunk or fc_core.current_branch(repo)  # the branch the user started on is the stack's trunk; it is never switched
     released, still = fc_blockers.released(repo, proj, tasks, a.trunk)  # said first: which outside blockers git lets go, and why the rest hold
     for b, proof in released.items():

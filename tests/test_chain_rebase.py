@@ -244,5 +244,62 @@ class SetAside(unittest.TestCase):
         self.assertEqual(fc.fc_worktree.replace_branch(Path("."), self.proj, "fast/p/009"), "")
 
 
+class TrunkBehind(unittest.TestCase):
+    """#500: the stack was rebased onto a new base by hand and the project branch (the trunk) was left on the old one."""
+    TIP = "1700000000\tdev@example.com\tAdd the profile endpoint"
+
+    def sh(self, cmd, cwd=None, check=True, **kw):
+        self.calls.append(cmd[1:])
+        out, rc = "", 0
+        if cmd[1] == "log" and cmd[2] == "-1":
+            out = f"old1\t{self.TIP}"
+        elif cmd[1] == "log":
+            out = "\n".join(self.held)
+        elif cmd[1] == "reset":
+            rc = self.reset_rc
+        return subprocess.CompletedProcess(cmd, rc, out + "\n", "")
+
+    def setUp(self):
+        self.calls, self.held, self.reset_rc, self.said = [], [], 0, []
+        for p in (mock.patch.object(fc.fc_core, "sh", self.sh), mock.patch.object(fc.fc_core, "say", self.said.append),
+                  mock.patch.object(fc.fc_core, "current_branch", return_value="compose/b"),
+                  mock.patch.object(L, "chain_order", return_value=["compose/b-001"])):
+            p.start(); self.addCleanup(p.stop)
+
+    def test_the_copy_of_the_trunks_tip_in_a_layer_is_found_by_its_author_date_and_subject(self):
+        self.held = ["new9\t1700000099\tdev@example.com\tThe layer's own change", f"new1\t{self.TIP}"]
+        self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "new1")
+        self.assertIn(["log", "--format=%H%x09%at%x09%ae%x09%s", "compose/b-001", "--not", "compose/b"], self.calls)
+
+    def test_layers_that_stand_on_the_trunk_hold_no_copy_of_its_tip(self):
+        self.held = ["new9\t1700000099\tdev@example.com\tThe layer's own change", "new8\t1700000000\tdev@example.com\tAnother subject"]
+        self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
+        self.held = []
+        self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
+
+    def test_a_project_with_no_layer_asks_git_nothing(self):
+        with mock.patch.object(L, "chain_order", return_value=[]):
+            self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
+        self.assertEqual(self.calls, [])
+
+    def test_run_moves_the_project_branch_onto_the_copy_and_says_so(self):
+        self.held = [f"newcopy1234\t{self.TIP}"]
+        fc.fc_run.move_behind_stack(Path("/w"), Path("p"))
+        self.assertIn(["reset", "-q", "--keep", "newcopy1234"], self.calls)
+        (line,) = self.said
+        self.assertTrue(line.startswith("moved      compose/b onto newcopy12"), line)
+
+    def test_run_leaves_a_project_branch_the_layers_stand_on(self):
+        fc.fc_run.move_behind_stack(Path("/w"), Path("p"))
+        self.assertEqual(([c for c in self.calls if c[0] == "reset"], self.said), ([], []))
+
+    def test_run_stops_with_the_command_when_git_will_not_move_the_branch(self):
+        self.held, self.reset_rc = [f"newcopy1234\t{self.TIP}"], 1
+        with self.assertRaises(SystemExit) as stop:
+            fc.fc_run.move_behind_stack(Path("/w"), Path("p"))
+        self.assertIn("nothing was cloned or run", str(stop.exception))
+        self.assertIn("git -C /w reset --keep newcopy1234", str(stop.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

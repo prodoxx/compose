@@ -105,7 +105,7 @@ class Regress(unittest.TestCase):
         ran, a, self.flow.return_value = [], mock.Mock(trunk="trunk", attempts=3, parallel=1, no_stack=True, redo=False), flow
         def run_task(repo, proj, m, attempts):
             ran.append(m["id"]); return dict(self.res, id=m["id"], status="unproven" if m["id"] == "001" else "passed")
-        with mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
+        with mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
              mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc_fast, "run_events", return_value=[]), mock.patch.object(fc_ledger, "record_task"), mock.patch.object(fc.fc_implement, "run_task", run_task), mock.patch("builtins.print") as out, self.assertRaises(SystemExit), \
              mock.patch.object(fc_regress, "regress", side_effect=lambda *x: {**x[3], "status": status, "proof": None}) as rg:
             fc.fc_run.run_tasks(self.repo, self.proj, [dict(self.meta), dict(self.meta, id="002", after="001")], a)
