@@ -188,6 +188,8 @@ At a story boundary the factory runs `compose crew restart --role orchestrator`:
 It never restarts a team lead that is mid-turn, and it leaves one in place while a run, a verify or a teammate is live, a question is unanswered, or its handoff was not rewritten since its last story ended.
 After a compaction, `compose reenter` points the team lead at its handoff as well as its brief, and the compactor types the prompt that resumes it from there.
 `compose crew restart --force` restarts one that has work in flight, from the handoff and the project's state; mid-turn it always refuses.
+A team lead that reported `done` has usually had its tab closed already: `crew restart` replaces it all the same, with the same takeover brief and the same copy of the first brief, and only skips closing a tab.
+`--model` on the restart starts the fresh one on another model.
 A `run` or `verify` it started keeps going meanwhile.
 Those work in their own session, so a closed tab or a crashed session never ends them.
 Only outside herdr do the engineering manager and the team lead run `watch` themselves; inside herdr the hook parks the manager's watches too.

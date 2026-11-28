@@ -388,7 +388,7 @@ def main():
             s.add_argument("--force", action="store_true", help="stop: close it even though it has not reported done; start: start although the Mac's battery is nearly empty; restart: restart the team lead although work is in flight or its handoff is stale (never mid-turn)")
             s.add_argument("--cwd", help="start: run the session in its own new worktree of this repo (a plain folder: in it) instead of the project worktree")
             s.add_argument("--work-repo", help="start: work on its own new worktree of this repo from a session in the project worktree, so a repo Claude Code never trusted (the CLI's own checkout) never shows the trust prompt")
-            s.add_argument("--model", help="start: claude:<model-id>, or a name under models.crew (e.g. small); default models.crew[<role>], then models.crew.default")
+            s.add_argument("--model", help="start, restart: claude:<model-id>, or a name under models.crew (e.g. small); default models.crew[<role>], then models.crew.default")
             s.add_argument("--harness", help="start: the harness whose `harnesses` block picks the crew's models, when this session's own is not detected, as in Codex")
             s.add_argument("--takeover", action="store_true", help="start, stop: drive the project from this session although another live engineering manager session does (its teammates then report here)")
         if name == "models":

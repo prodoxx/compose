@@ -225,12 +225,38 @@ class Restart(Base):
         self.assertEqual(len(self.started), 1)
         self.assertEqual(crew.crew_record(self.proj, NAME)["closed"]["why"], "crew restart --force")
 
-    def test_no_live_lead_says_how_to_start_one(self):
+    def test_a_lead_whose_tab_closed_after_done_is_restarted_with_the_takeover_brief_and_the_first_brief_kept(self):
+        """#502: `crew restart` exited with `no live team lead`, so the restart was rebuilt by hand and lost both."""
+        brief = crew.crew_dir(self.proj) / f"{NAME}.brief.md"
+        brief.write_text("the first brief\n")
+        crew.crew_closed(self.proj, NAME, "reported done; tab closes when the turn ends")
+        self.agents.clear()
+        lead.cmd_crew(self.args(brief="next job", model="claude:big"))
+        self.assertEqual(self.closed(), [])
+        (a,) = self.started
+        self.assertEqual((a.action, a.role, a.model), ("start", "orchestrator", "claude:big"))
+        self.assertIn(str(crew.handoff_path(self.proj, NAME)), a.brief)
+        self.assertTrue(a.brief.rstrip().endswith("next job"))
+        self.assertEqual(lead.first_brief_path(self.proj, NAME).read_text(), "the first brief\n")
+        self.assertEqual(crew.crew_reports(self.proj, NAME)[-1]["state"], "working")
+
+    def test_a_lead_whose_tab_closed_before_it_reported_done_still_needs_force(self):
+        self.report(NAME, "working", "run started")
         self.agents.clear()
         with self.assertRaises(SystemExit) as cm:
             lead.cmd_crew(self.args())
-        self.assertIn("no live team lead", str(cm.exception))
+        self.assertIn("not done", str(cm.exception))
+        self.assertEqual(self.started, [])
+
+    def test_a_project_that_never_had_a_lead_says_how_to_start_one(self):
+        (crew.crew_dir(self.proj) / f"{NAME}.json").unlink()
+        with self.assertRaises(SystemExit) as cm:
+            lead.cmd_crew(self.args())
+        self.assertIn("no team lead", str(cm.exception))
         self.assertIn("crew start", str(cm.exception))
+
+    def test_the_first_brief_path_takes_a_project_given_as_a_string(self):
+        self.assertEqual(lead.first_brief_path(str(self.proj), NAME), lead.first_brief_path(self.proj, NAME))
 
     def test_only_the_team_lead_restarts(self):
         a = self.args()

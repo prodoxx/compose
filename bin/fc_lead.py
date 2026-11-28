@@ -104,8 +104,8 @@ def _gone(name, space):
         time.sleep(1)
 
 def restart(a):
-    """`crew restart --role orchestrator`: close the team lead and start a fresh one under its name, briefed to read the handoff. Waits for
-    the end of its turn rather than cut it; refuses while work is in flight or the handoff is stale, unless --force."""
+    """`crew restart --role orchestrator`: close the team lead (when its tab is still open) and start a fresh one under its name, briefed to read
+    the handoff. Waits for the end of its turn rather than cut it; refuses while work is in flight or the handoff is stale, unless --force."""
     proj = fc_core.project_dir(a)
     if (a.role or "").strip().lower() != "orchestrator":
         sys.exit(f"usage: compose crew restart --project {proj.name} --role orchestrator [--brief \"<job>\" | --brief -] [--force]  (only the team lead restarts: its state is in its handoff)")
@@ -118,8 +118,9 @@ def restart(a):
     if listed is None:
         sys.exit("the terminal host did not answer its agent list; nothing was restarted")
     agents = listed.get("agents") or []
-    if not c or fc_fleet.tab_closed(c, agents):
-        sys.exit(f"no live team lead {name}; start one with: compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -")
+    if not c:
+        sys.exit(f"no team lead {name} was ever started; start one with: compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -")
+    gone = fc_fleet.tab_closed(c, agents)  # a lead that reported done has its tab closed: it is replaced all the same, there is just no tab to close
     midturn, why = gaps(proj, agents)
     if midturn:
         sys.exit(f"{name} is mid-turn; restarting it now would cut off what it is doing, with --force too. Wait for its turn to end (`compose crew read --project {proj.name} --role orchestrator --lines 40`), then run this again")
@@ -133,7 +134,8 @@ def restart(a):
     if not first.exists() and brief_file.exists():
         first.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(brief_file, first)
-    fc_fleet.close_teammate(c)
+    if not gone:
+        fc_fleet.close_teammate(c)
     fc_crew.crew_closed(proj, name, "crew restart" + (" --force" if why else ""))
     if not _gone(c.get("agent", name), c.get("space")):
         sys.exit(f"{name}'s tab is closed but the host still lists it; run `compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -` once it is gone")

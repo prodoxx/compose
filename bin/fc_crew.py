@@ -19,6 +19,7 @@ def crew_reports(proj, name):
     return [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
 
 def scratch_dir(proj, name=None):
+    proj = Path(proj)
     return proj / "scratch" / name if name else proj / "scratch"
 
 def handoff_path(proj, name):
