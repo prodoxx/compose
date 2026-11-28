@@ -93,7 +93,7 @@ def claude_once(cwd, prompt, timeout=900, model=None, tools="Read,Edit,Write,Bas
         raise RuntimeError(f"claude -p error: {str(out.get('result', ''))[:300]}")
     usage = out.get("usage", {})
     tokens_in = usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
-    fc_core.LEDGER.add("claude-subscription", tokens_in, usage.get("output_tokens", 0), 0.0)
+    fc_core.LEDGER.add("claude-subscription", tokens_in, usage.get("output_tokens", 0), 0.0, reference=out.get("total_cost_usd"))
     reply = str(out.get("result", ""))
     return None, (reply if keep is None else reply[-keep:]), out.get("num_turns", 0), {"tokens_in": tokens_in, "tokens_out": usage.get("output_tokens", 0),
                                                                                 "cost": 0.0, "reference_cost": out.get("total_cost_usd")}
@@ -116,7 +116,7 @@ def claude_json(system, user, model, timeout=300, effort=None):
         raise RuntimeError(f"claude -p error: {str(out.get('result') or p.stderr or p.stdout)[:300]}")
     usage = out.get("usage", {})
     tokens_in = usage.get("input_tokens", 0) + usage.get("cache_read_input_tokens", 0) + usage.get("cache_creation_input_tokens", 0)
-    fc_core.LEDGER.add("claude-subscription", tokens_in, usage.get("output_tokens", 0), 0.0)
+    fc_core.LEDGER.add("claude-subscription", tokens_in, usage.get("output_tokens", 0), 0.0, reference=out.get("total_cost_usd"))
     return str(out.get("result") or "")
 
 def claude_trusted(path):

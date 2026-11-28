@@ -81,8 +81,8 @@ class RunWrites(Repo):
         tasks = [{"id": t, "title": t, "files": [], "protected": [], "test": "true", "body": "", "model": "m"} for t in ids]
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
         def run_task(repo, proj, meta, attempts):
-            fc.fc_core.LEDGER.add("prov", 1000, 200, cost=0.1)
-            return {"id": meta["id"], "status": meta["status"] if "status" in meta else "passed", "attempts": 2, "seconds": 3.0, "cost": 0.1, "branch": "-", "log": []}
+            fc.fc_core.LEDGER.add("prov", 1000, 200, cost=0.1, reference=0.25)
+            return {"id": meta["id"], "status": meta["status"] if "status" in meta else "passed", "attempts": 2, "seconds": 3.0, "cost": 0.1, "reference_cost": 0.25, "branch": "-", "log": []}
         real = fc.fc_run
         fc.fc_core.LEDGER.rows.clear()
         with mock.patch.object(real, "preflight"), mock.patch.object(real, "move_behind_stack"), mock.patch.object(real.fc_proc, "keep_awake"), mock.patch.object(real.fc_herdr, "herdr_space"), \
@@ -99,6 +99,7 @@ class RunWrites(Repo):
         self.assertEqual([e["kind"] for e in first], ["run-start", "task", "task", "run-end"])
         self.assertEqual((first[1]["task"], first[1]["model"], first[1]["attempts"], first[1]["outcome"]), ("001", "m", 2, "passed"))
         self.assertEqual((first[-1]["tasks"], first[-1]["passed"], first[-1]["outcome"], first[-1]["providers"]["prov"]), (2, 2, "passed", {"calls": 2, "tokens_in": 2000, "tokens_out": 400}))
+        self.assertEqual((first[1]["reference_cost"], first[-1]["reference_cost"]), (0.25, 0.5))  # a Claude Code task's list price, kept beside the $0 it paid
         shutil.rmtree(self.proj / "results" / "crew", ignore_errors=True)
         (self.proj / "results" / "run.log").unlink(missing_ok=True)
         self.run_tasks(["001", "002"], only="002")  # the rerun overwrites run-cost.json and the log, not the history

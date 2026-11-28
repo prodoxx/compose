@@ -93,6 +93,12 @@ class UnprovenLinear(unittest.TestCase):
         self.moved = [c.kwargs for c in roll.call_args_list]
         return [[c.args[1:] for c in m.call_args_list] for m in (move, comment, roll)]
 
+    def test_a_subscription_tasks_comment_names_its_list_price(self):
+        _, comment, _ = self.event("unproven", {**self.RESULT, "cost": 0.0, "reference_cost": 0.4365, "model": "claude:claude-sonnet-5-5"})
+        self.assertIn("2 attempt(s), ~$0.4365, model `claude:claude-sonnet-5-5`;", comment[0][0])
+        _, comment, _ = self.event("passed", {**self.RESULT, "cost": 0.0, "reference_cost": 0.4365})
+        self.assertIn("2 attempt(s), ~$0.4365, model", comment[0][0])
+
     def test_unproven_keeps_the_task_in_progress_with_its_one_line_comment_and_rolls_up_its_parent_as_in_progress(self):
         move, comment, roll = self.event("unproven", self.RESULT)
         self.assertEqual(move, [("In Progress",)])

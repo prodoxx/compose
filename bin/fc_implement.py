@@ -463,8 +463,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                 entry["reader"] = {"model": fc_config.TEST_READER, "usage": reader}
                 cost, reference_cost = fc_attempt.tally(cost, reference_cost, reader)
                 progress("running")
-        fc_core.say(f"{tid} attempt {n} {verdict}  {fc_core.fmt(entry['seconds'])}  tools={tools}  lines={lines}  refused={entry['refused']}  ${usage['cost']:.4f}"
-            + (f"  reader ${reader['cost']:.4f}" + (f" (list ${reader['reference_cost']:.4f})" if reader.get("reference_cost") else "") if reader else "")
+        fc_core.say(f"{tid} attempt {n} {verdict}  {fc_core.fmt(entry['seconds'])}  tools={tools}  lines={lines}  refused={entry['refused']}  {fc_core.money(usage['cost'], usage.get('reference_cost'))}"
+            + (f"  reader {fc_core.money(reader['cost'], reader.get('reference_cost'))}" if reader else "")
             + (f"  OVER {fc_config.MAX_DIFF_LINES}" if over else "") + (f"  new docs: {', '.join(new_docs)}" if new_docs else "")
             + (f"  outside files: {', '.join(stray)}" if stray else "") + (f"  broke: {', '.join(broke)[:160]}" if broke else "")
             + (f"  cannot tell if red on base: {'; '.join(cannot)[:300]}" if cannot else ""))
@@ -532,7 +532,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     status = fc_attempt.final_status(status, fast)
     diff = fc_core.sh(["git", "diff", base, "--stat"], wt, check=False).stdout
     total = round(time.time() - started, 1)
-    fc_core.say(f"{tid} {status:10} total {fc_core.fmt(total)}  attempts={spent()}  ${cost:.4f}")
+    fc_core.say(f"{tid} {status:10} total {fc_core.fmt(total)}  attempts={spent()}  {fc_core.money(cost, reference_cost)}")
     if isinstance(session, dict):
         fc_fleet.label(session, status, cost, state="idle")
     if status in ("passed", "unproven"):  # its branch is the record; a missed task's pane stays for the team lead to read and steer

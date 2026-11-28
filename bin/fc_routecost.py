@@ -2,6 +2,7 @@
 
 import json
 
+import fc_core
 import fc_tasks
 import fc_routerec
 
@@ -46,5 +47,5 @@ def summary(rows):
         for value in (*values, "-"):
             rs = [r for r in rows if r[kind] == value]
             if rs:
-                out.append(f"  {kind + ' ' + value:34} {len(rs):>5} {sum(r['attempts'] for r in rs):>4} {sum(r['escalations'] for r in rs):>4} {sum(r['fix_rounds'] for r in rs):>4} {'$' + format(sum(r['cost'] for r in rs), '.4f'):>9}")
+                out.append(f"  {kind + ' ' + value:34} {len(rs):>5} {sum(r['attempts'] for r in rs):>4} {sum(r['escalations'] for r in rs):>4} {sum(r['fix_rounds'] for r in rs):>4} {fc_core.money(sum(r['cost'] for r in rs), sum(r['reference_cost'] for r in rs)):>9}")
     return out

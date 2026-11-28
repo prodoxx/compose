@@ -193,8 +193,9 @@ A Codex session with no `harnesses.codex` block also puts every entry of these l
 
 `prices` gives the list price of a model in dollars per million tokens: two numbers (input, output) or four (input, output, cache write, cache read).
 Your entries are added to the built-in ones and win over them.
-`compose status` uses them for the spend of each tier, as reference dollars at list prices for a Claude Code call and as real dollars for any other model.
-A model with no price shows `+?` beside its tier.
+`compose status` and `compose cost` use them for the spend of each tier and of each teammate, as reference dollars at list prices for a Claude Code call and as real dollars for any other model.
+A model with no price shows `+?` beside its tier and `?` beside its teammate.
+A model that is on no tier, such as `claude:claude-fable-5-2` with the default tiers, is shown in an `other` row of the tier spend, and it is not counted against the frontier limit.
 
 ```json
 "prices": { "pi:ollama/qwen3-coder:30b": [0, 0], "claude:claude-opus-5-5": [4, 20, 5, 0.2] }

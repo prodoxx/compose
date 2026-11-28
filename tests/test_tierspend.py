@@ -24,13 +24,31 @@ class TierSpend(unittest.TestCase):
         for k in ("CREW_MODELS", "CREW_EFFORT", "CREW_FALLBACK"): self.addCleanup(setattr, fc.fc_config, k, {})
 
     def test_ref_dollars_prices_four_numbers_two_numbers_and_unpriced(self):
-        self.assertAlmostEqual(fc_tierspend.ref_dollars("claude-opus-5-5", 1e6, 1e6, 1e6, 1e6), 29.2)
-        self.assertAlmostEqual(fc_tierspend.ref_dollars("claude:claude-opus-5-5", 1e6, 0, 0, 0), 4)
-        self.assertIsNone(fc_tierspend.ref_dollars("pi:x/y", 1e6, 0, 0, 0))
+        self.assertAlmostEqual(fc_cost.ref_dollars("claude-opus-5-5", 1e6, 1e6, 1e6, 1e6), 29.2)
+        self.assertAlmostEqual(fc_cost.ref_dollars("claude:claude-opus-5-5", 1e6, 0, 0, 0), 4)
+        self.assertIsNone(fc_cost.ref_dollars("pi:x/y", 1e6, 0, 0, 0))
         self.config({}, prices={"pi:a/b": [1, 2], "claude:claude-opus-5-5": [1, 1]})
-        self.assertAlmostEqual(fc_tierspend.ref_dollars("pi:a/b", 1e6, 1e6, 1e6, 1e6), 5)
-        self.assertAlmostEqual(fc_tierspend.ref_dollars("claude-opus-5-5", 1e6, 0, 0, 1e6), 2)
-        self.assertAlmostEqual(fc_tierspend.ref_dollars("claude-haiku-5-5", 1e6, 0, 0, 0), 0.10)
+        self.assertAlmostEqual(fc_cost.ref_dollars("pi:a/b", 1e6, 1e6, 1e6, 1e6), 5)
+        self.assertAlmostEqual(fc_cost.ref_dollars("claude-opus-5-5", 1e6, 0, 0, 1e6), 2)
+        self.assertAlmostEqual(fc_cost.ref_dollars("claude-haiku-5-5", 1e6, 0, 0, 0), 0.10)
+        self.assertAlmostEqual(fc_cost.ref_dollars("claude-fable-5-2", 1e6, 1e6, 1e6, 1e6), 72.75)
+
+    def test_a_model_on_no_tier_is_shown_under_other_and_never_dropped(self):
+        """The default tiers name claude-fable-5-1 only: a claude-fable-5-2 teammate or task had no tier and its spend was in no total (#501)."""
+        self.config({})
+        proj = Path(tempfile.mkdtemp()) / ".compose" / "p"; (proj / "results").mkdir(parents=True)
+        (proj / "results" / "001.json").write_text(json.dumps({"id": "001", "status": "passed", "model": "claude:claude-fable-5-2", "cost": 0.0, "reference_cost": 1.5}))
+        (proj / "results" / "002.json").write_text(json.dumps({"id": "002", "status": "blocked"}))
+        rows = [row("claude-fable-5-2", "fix1", 1e6, 1e6), row("claude-unpriced-9-9", "fix2", 1e6), row("claude-opus-5-5", "run", 5e6)]
+        with mock.patch.object(fc_cost, "rows", return_value=rows):
+            got = fc_tierspend.spend(proj)
+            self.assertEqual(list(got), [*fc.fc_tiers.ORDER, "other"])
+            self.assertAlmostEqual(got["other"]["ref"], 10 + 50 + 1.5); self.assertIs(got["other"]["unpriced"], True)
+            self.assertEqual(fc_tierspend.lines(proj)[-1], f"  {'other':12} {0.0:>9.4f} {61.5:>9.4f}+?")
+            self.assertAlmostEqual(fc_tierspend.frontier(proj), 0)
+        with mock.patch.object(fc_cost, "rows", return_value=[]):
+            (proj / "results" / "001.json").unlink()
+            self.assertEqual(list(fc_tierspend.spend(proj)), list(fc.fc_tiers.ORDER))  # no spend, no row
 
     def test_a_prices_value_that_is_not_an_object_exits_naming_the_file_and_key(self):
         for bad in ([1, 2], "cheap", 3, None):

@@ -278,6 +278,35 @@ class CostRows(unittest.TestCase):
             self.assertEqual(line.index(row["role"], len(row["name"])), col, line)
         self.assertIn(" - ", lines[1])
 
+class CostDollars(unittest.TestCase):
+    """`compose cost` and the `status` cost line price each teammate at list price; a model with no price is marked, never dropped (#501)."""
+    M = 1_000_000
+
+    def row(self, name, model, role="fix", tokens=(M, M, M, M), note=""):
+        return dict(zip(("name", "role", "model", "turns", "input", "cache_created", "cache_read", "output", "note"), (name, role, model, 1, *tokens, note)))
+
+    def test_each_teammate_has_its_list_price_and_the_total_adds_them(self):
+        rows = [self.row("a-opus", "claude-opus-5-5"), self.row("b-fable", "claude-fable-5-2"), self.row("c-pi", "pi:x/y", "tests"), self.row("d-none", "claude-opus-5-5", tokens=(None,) * 4, note="no session log"),
+                self.row("prov", "", "run")]
+        with mock.patch.dict(fc_cost.fc_config.PRICES, {"pi:x/y": (1, 2)}):
+            lines = fc_cost.render(rows).splitlines()
+            self.assertEqual([l.split()[-1] for l in lines[1:4]], ["~$29.2000", "~$72.7500", "$5.0000"])
+            self.assertEqual(lines[0].split()[-2:], ["dollars", "note"])
+            self.assertTrue(lines[4].endswith("log"), lines[4])  # no session: nothing to price
+            self.assertTrue(lines[-1].endswith("$5.0000 ~$101.9500"), lines[-1])
+            self.assertEqual(fc_cost.money(rows), "$5.0000 ~$101.9500")
+
+    def test_a_model_with_no_price_shows_a_question_mark_and_the_total_says_so(self):
+        rows = [self.row("a", "claude-opus-5-5"), self.row("b", "claude-unpriced-9-9")]
+        lines = fc_cost.render(rows).splitlines()
+        self.assertEqual([l.split()[-1] for l in lines[1:]], ["~$29.2000", "?", "~$29.2000+?"])
+        self.assertEqual(fc_cost.money(rows), "~$29.2000+?")
+
+    def test_the_ledger_and_money_helper_mark_list_prices_with_a_tilde(self):
+        self.assertEqual([fc.fc_core.money(*a) for a in ((0.0123, 0), (0.0, 0.4365), (0.01, 0.4365), (0.0, None))], ["$0.0123", "~$0.4365", "$0.0100 ~$0.4365", "$0.0000"])
+        self.assertEqual(fc.fc_core.money(0.0, 0.43, 2), "~$0.43")
+
+
 class CostCommand(unittest.TestCase):
     ROWS = [{"name": "shop-planner", "role": "planner", "model": "claude-opus-5-5", "turns": 3, "input": 11, "cache_created": 22, "cache_read": 33, "output": 44, "note": ""}]
     TOTAL = {"input": 11, "cache_created": 22, "cache_read": 33, "output": 44, "turns": 3, "teammates": 1}
@@ -316,7 +345,7 @@ class CostCommand(unittest.TestCase):
         with self.fake(), mock.patch.object(fc.fc_status, "board", return_value={"trunk": "main", "rows": [], "layers": {}, "stack": ""}):
             lines = fc.fc_status.render_status(self.repo, [self.proj, other]).splitlines()
         heads = [i for i, line in enumerate(lines) if line.startswith("project ")]
-        self.assertEqual([lines[i + 1] for i in heads], ["  cost  11in  22cc  33cr  44out  (4 teammates)", "  cost  11in  22cc  33cr  44out  (6 teammates)"])
+        self.assertEqual([lines[i + 1] for i in heads], ["  cost  11in  22cc  33cr  44out  (4 teammates)  ~$0.0010", "  cost  11in  22cc  33cr  44out  (6 teammates)  ~$0.0010"])
         self.assertEqual(sum(line.startswith("  cost  ") for line in lines), 2)
 
 

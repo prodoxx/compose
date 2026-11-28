@@ -53,7 +53,8 @@ JEV_DIR = Path(__file__).resolve().parent.parent / "jev"  # the browser agent ve
 BUILTIN_PRICES = {"openrouter/openai/gpt-oss-120b": (0.35, 0.75), "openrouter-fast/openai/gpt-oss-120b@preset/gpt-oss-120b-cerebras": (0.35, 0.75),
                   "openrouter-fast/z-ai/glm-5.3-flash@preset/glm-5-3-flash-fast": (0.15, 0.50),
                   "claude:claude-opus-5-5": (4, 20, 5, 0.20), "claude:claude-sonnet-5-5": (2, 10, 2.50, 0.10),
-                  "claude:claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude:claude-fable-5-1": (10, 50, 12.50, 0.25)}
+                  "claude:claude-haiku-5-5": (0.10, 0.50, 0.125, 0.01), "claude:claude-fable-5-1": (10, 50, 12.50, 0.25),
+                  "claude:claude-fable-5-2": (10, 50, 12.50, 0.25)}
 PRICES = dict(BUILTIN_PRICES)
 CONFIG_PATH = Path(os.environ.get("COMPOSE_CONFIG", Path.home() / ".compose" / "config.json"))
 ENV_FILE = CONFIG_PATH.parent / ".env"  # TEXT_MODEL* (the fast model: review unless models.review, jev's text helper) and TYPESAFE_MODEL; keys live in auth.json; the process env wins

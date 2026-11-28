@@ -10,7 +10,7 @@ import fc_config
 import fc_core
 
 FILE = "history.jsonl"
-FIELDS = ("task", "model", "attempts", "seconds", "cost", "outcome", "route", "tier", "tasks", "passed", "round", "rounds", "parallel", "providers")  # a line keeps nothing else
+FIELDS = ("task", "model", "attempts", "seconds", "cost", "reference_cost", "outcome", "route", "tier", "tasks", "passed", "round", "rounds", "parallel", "providers")  # a line keeps nothing else
 SHOWN = 40  # lines `status --history` prints when it is not told how many
 
 
@@ -68,5 +68,5 @@ def render(entries):
         return "history  none"
     rows = [f"{e['at']}  {e['project']}  {e['kind']:12} {e.get('task', ''):4} {e.get('model', ''):28} "
             f"{'x' + str(e['attempts']) if 'attempts' in e else '':3} {fc_core.fmt(e['seconds']) if 'seconds' in e else '':>9} "
-            f"{'$' + format(e['cost'], '.4f') if 'cost' in e else '':>9}  {e.get('outcome', '')}".rstrip() for e in entries]
-    return "\n".join(rows + [f"total cost ${sum(e.get('cost') or 0 for e in entries if e['kind'] in ('task', 'verify-end')):.4f} (task and verify-end lines)"])
+            f"{fc_core.money(e['cost'], e.get('reference_cost')) if 'cost' in e else '':>9}  {e.get('outcome', '')}".rstrip() for e in entries]
+    return "\n".join(rows + [f"total cost {fc_core.money(*(sum(e.get(k) or 0 for e in entries if e['kind'] in ('task', 'verify-end')) for k in ('cost', 'reference_cost')))} (task and verify-end lines)"])

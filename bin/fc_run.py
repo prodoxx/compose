@@ -406,7 +406,7 @@ def run_tasks(repo, proj, tasks, a):
                             pending[q] = [d for d in pending[q] if d != metas[p]["id"]]
                     continue
                 results.append(r)
-                fc_history.record(proj, repo, "task", task=r["id"], model=metas[p].get("model"), attempts=r["attempts"], seconds=round(r["seconds"], 1), cost=r["cost"], outcome=r["status"],
+                fc_history.record(proj, repo, "task", task=r["id"], model=metas[p].get("model"), attempts=r["attempts"], seconds=round(r["seconds"], 1), cost=r["cost"], reference_cost=r.get("reference_cost"), outcome=r["status"],
                                   **fc_retro.task_facts(proj, metas[p]))
                 events =fc_fast.run_events(proj, repo, metas[p], r)
                 cost = fc_costevent.run_event(proj, metas[p], r, events[-1]) if events else None
@@ -442,14 +442,14 @@ def run_tasks(repo, proj, tasks, a):
     print()
     print(f"{'task':6} {'status':18} {'attempts':8} {'time':>9} {'cost':>9}  branch")
     for r in results:
-        print(f"{r['id']:6} {r['status']:18} {r['attempts']:<8} {fc_core.fmt(r['seconds']):>9} {'$' + format(r['cost'], '.4f'):>9}  {r['branch']}")
+        print(f"{r['id']:6} {r['status']:18} {r['attempts']:<8} {fc_core.fmt(r['seconds']):>9} {fc_core.money(r['cost'], r.get('reference_cost')):>9}  {r['branch']}")
     passed = sum(r["status"] == "passed" for r in results)
     halt = halt or fc_reroute.after_run(repo, proj, results, tasks, a.trunk)
     if passed:
         triage(repo, proj, [r["id"] for r in results if r["status"] == "passed"])
     fc_core.say(f"run done   {passed}/{len(results)} passed  wall {fc_core.fmt(total)}  sum of task time {fc_core.fmt(sum(r['seconds'] for r in results))}")
     fc_core.say(fc_core.LEDGER.line())
-    fc_history.record(proj, repo, "run-end", tasks=len(results), passed=passed, seconds=round(total, 1), cost=fc_core.LEDGER.snapshot()["total"],
+    fc_history.record(proj, repo, "run-end", tasks=len(results), passed=passed, seconds=round(total, 1), cost=fc_core.LEDGER.snapshot()["total"], reference_cost=fc_core.LEDGER.snapshot().get("reference"),
                       providers=fc_history.providers(fc_core.LEDGER.snapshot()), outcome="halted" if halt else "passed" if passed == len(results) else "failed")
     if passed and not a.no_stack:
         fc_stack.register_stack(repo, proj, a.trunk)

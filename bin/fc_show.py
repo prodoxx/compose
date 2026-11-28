@@ -22,9 +22,9 @@ def _number(x):
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
-def _cost(total):
-    """`$<total to two places>`, or `cost not recorded` when `total` is not a number: a cost is never invented."""
-    return f"${total:.2f}" if _number(total) else "cost not recorded"
+def _cost(total, reference=None):
+    """`$<total to two places>` (`~$<list price>` when a subscription paid nothing), or `cost not recorded` when `total` is not a number: a cost is never invented."""
+    return fc_core.money(total, reference if _number(reference) else 0, 2) if _number(total) else "cost not recorded"
 
 
 def _took(seconds):
@@ -64,7 +64,7 @@ def summary(proj, what, repo=None):
             if end["kind"] == "run-start":
                 return "run: did not finish"
             count = f"{end['passed']}/{end['tasks']} passed" if _number(end.get("passed")) and _number(end.get("tasks")) else "count not recorded"
-            return f"run {count}, {_took(end.get('seconds'))}, {_cost(end.get('cost'))}"
+            return f"run {count}, {_took(end.get('seconds'))}, {_cost(end.get('cost'), end.get('reference_cost'))}"
         lines = _run_log(proj)
         done = [m for m in map(RUN_DONE.search, lines) if m]
         starts = [i for i, l in enumerate(lines) if RUN_START in l]
@@ -72,13 +72,13 @@ def summary(proj, what, repo=None):
             return "run: did not finish"
         if not done:
             return "run: none finished on record"
-        return f"run {done[-1][1]}, {done[-1][2]}, {_cost(_read_json(results / 'run-cost.json').get('total'))}"
+        return f"run {done[-1][1]}, {done[-1][2]}, {_cost(*(_read_json(results / 'run-cost.json').get(k) for k in ('total', 'reference')))}"
     data = _read_json(results / "verify.json")
     if not data:
         return "verify: none on record"
     cost, passed = data.get("cost"), data.get("passed")
     outcome = ("verify passed" if passed else "verify failed") if isinstance(passed, bool) else "verify: outcome not recorded"
-    return f"{outcome}, {_took(data.get('seconds'))}, {_cost(cost.get('total') if isinstance(cost, dict) else None)}"
+    return f"{outcome}, {_took(data.get('seconds'))}, {_cost(*(cost.get(k) for k in ('total', 'reference')) if isinstance(cost, dict) else (None,))}"
 
 
 def cmd_show(a):

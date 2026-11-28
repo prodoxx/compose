@@ -31,11 +31,16 @@ def fmt(seconds):
 def say(msg):
     print(f"[{now()}] {msg}", flush=True)
 
+def money(cost, reference=0.0, places=4):
+    """A cost for a person to read: the dollars paid, `~$` for the list price of Claude Code calls on the subscription (which paid nothing), both when a task had both."""
+    real, listed = f"${cost:.{places}f}", f"~${reference or 0:.{places}f}"
+    return real if not reference else listed if not cost else f"{real} {listed}"
+
 class Ledger:
-    """Tokens and dollars per provider. cost=None means tokens are known but no price is configured."""
+    """Tokens and dollars per provider. cost=None means tokens are known but no price is configured. `reference` is the list price of a call that paid nothing (Claude Code on the subscription)."""
     def __init__(self):
         self.lock, self.rows = threading.Lock(), {}
-    def add(self, provider, tokens_in=0, tokens_out=0, cost=None, calls=1):
+    def add(self, provider, tokens_in=0, tokens_out=0, cost=None, calls=1, reference=None):
         with self.lock:
             r = self.rows.setdefault(provider, {"calls": 0, "tokens_in": 0, "tokens_out": 0, "cost": 0.0, "priced": True})
             r["calls"] += calls; r["tokens_in"] += tokens_in; r["tokens_out"] += tokens_out
@@ -43,14 +48,18 @@ class Ledger:
                 r["priced"] = False
             else:
                 r["cost"] += cost
+            if reference:
+                r["reference"] = r.get("reference", 0.0) + reference
     def total(self):
         return sum(r["cost"] for r in self.rows.values())
+    def reference(self):
+        return sum(r.get("reference", 0.0) for r in self.rows.values())
     def line(self):
-        parts = [f"{p} ${r['cost']:.4f}" + ("" if r["priced"] else "+?") + f" ({r['calls']} calls, {r['tokens_in']}in/{r['tokens_out']}out)"
+        parts = [f"{p} {money(r['cost'], r.get('reference', 0.0))}" + ("" if r["priced"] else "+?") + f" ({r['calls']} calls, {r['tokens_in']}in/{r['tokens_out']}out)"
                  for p, r in sorted(self.rows.items())]
-        return "cost  " + "  ".join(parts) + f"  total ${self.total():.4f}" if parts else "cost  none"
+        return "cost  " + "  ".join(parts) + f"  total {money(self.total(), self.reference())}" if parts else "cost  none"
     def snapshot(self):
-        return {**{p: dict(r) for p, r in self.rows.items()}, "total": round(self.total(), 6)}
+        return {**{p: dict(r) for p, r in self.rows.items()}, "total": round(self.total(), 6), **({"reference": round(self.reference(), 6)} if self.reference() else {})}
 
 LEDGER = Ledger()
 

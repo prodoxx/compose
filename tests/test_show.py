@@ -47,6 +47,12 @@ class Show(unittest.TestCase):
         self.assertEqual(fc_show.summary(self.proj, "run", self.proj.parent), f"run 4/4 passed, {fc.fc_core.fmt(600.0)}, $0.05")
         self.assertEqual(self.show("run", line=True), f"run 4/4 passed, {fc.fc_core.fmt(600.0)}, $0.05\n")
 
+    def test_a_run_on_the_subscription_shows_its_list_price(self):
+        self.run_end(tasks=4, passed=4, seconds=600.0, cost=0.0, reference_cost=0.43, outcome="passed")
+        self.assertEqual(fc_show.summary(self.proj, "run", self.proj.parent), f"run 4/4 passed, {fc.fc_core.fmt(600.0)}, ~$0.43")
+        self.verify(passed=True, seconds=42.0, cost={"total": 0.0, "reference": 1.5})
+        self.assertEqual(fc_show.summary(self.proj, "verify"), "verify passed, 42.0s, ~$1.50")
+
     def run_start(self, **fields):
         fc.fc_history.record(self.proj, self.proj.parent, "run-start", **fields)
 

@@ -1,9 +1,20 @@
 import json
 from pathlib import Path
 
-import fc_sessions
+import fc_config, fc_core, fc_sessions
 
 FIELDS = ("turns", "input", "cache_created", "cache_read", "output")
+
+
+def ref_dollars(model, input, cache_created, cache_read, output):
+    """The list price of one call in dollars: (input, output) or (input, output, cache write, cache read) per million
+    tokens, a two-number price charging cache tokens at its input price; None when the model has no price."""
+    price = fc_config.PRICES.get(model) or fc_config.PRICES.get("claude:" + model)
+    if price is None:
+        return None
+    if len(price) == 2:
+        return ((input + cache_created + cache_read) * price[0] + output * price[1]) / 1e6
+    return (input * price[0] + output * price[1] + cache_created * price[2] + cache_read * price[3]) / 1e6
 
 
 def rows(proj: Path, runs=()) -> list[dict]:
@@ -58,26 +69,43 @@ def rows(proj: Path, runs=()) -> list[dict]:
     return out
 
 
+def priced(r):
+    """(real, list) dollars of a teammate row: a Claude Code model's are list dollars, any other model's real ones. None when its
+    session's model has no price; (0, 0) for a run provider or a teammate with no session."""
+    if r["role"] == "run" or r["input"] is None:
+        return (0.0, 0.0)
+    d = ref_dollars(r["model"], r["input"], r["cache_created"], r["cache_read"], r["output"])
+    return None if d is None else (0.0, d) if r["model"].startswith("claude") else (d, 0.0)
+
+
 def total(rows) -> dict:
     t = {k: sum(r[k] or 0 for r in rows) for k in FIELDS}
     t["teammates"] = sum(1 for r in rows if r["role"] != "run")
     return t
 
 
+def money(rows):
+    """The teammates' dollars for a person to read (`~$` list prices, `$` real), `+?` when a model has no price."""
+    ps = [priced(r) for r in rows]
+    return fc_core.money(sum(p[0] for p in ps if p), sum(p[1] for p in ps if p)) + ("+?" if None in ps else "")
+
+
 def render(rows) -> str:
     if not rows:
         return "cost  none"
     head = {"name": "name", "role": "role", "model": "model", "turns": "turns", "input": "input",
-            "cache_created": "cache created", "cache_read": "cache read", "output": "output", "note": "note"}
+            "cache_created": "cache created", "cache_read": "cache read", "output": "output", "dollars": "dollars", "note": "note"}
     t = total(rows)
-    tot = {"name": "total", "role": "", "model": "", "note": "", **t,
-           "cache_created": t["cache_created"], "cache_read": t["cache_read"]}
-    w = {k: max(len(str(head[k])), *(len(fmt(r[k])) for r in [*rows, tot])) for k in head}
-    lines = ["  ".join(str(head[k]).ljust(w[k]) for k in head).rstrip()]
-    for r in rows:
-        lines.append("  ".join(fmt(r[k]).ljust(w[k]) for k in head).rstrip())
-    lines.append("  ".join(fmt(tot[k]).ljust(w[k]) for k in head).rstrip())
-    return "\n".join(lines)
+    tot = {"name": "total", "role": "", "model": "", "note": "", **t, "dollars": money(rows)}
+    cells = [{k: fmt(r[k]) for k in head if k != "dollars"} | {"dollars": cell(r)} for r in rows] + [{k: fmt(tot[k]) for k in head}]
+    w = {k: max(len(head[k]), *(len(c[k]) for c in cells)) for k in head}
+    return "\n".join("  ".join(c[k].ljust(w[k]) for k in head).rstrip() for c in [head, *cells])
+
+
+def cell(r):
+    """A row's dollars: `~$` list price, `$` real dollars, `?` when its model has no price, `-` for a run provider or a teammate with no session."""
+    p = priced(r)
+    return "?" if p is None else "-" if r["role"] == "run" or r["input"] is None else fc_core.money(*p)
 
 
 def fmt(v):

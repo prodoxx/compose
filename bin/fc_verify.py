@@ -377,7 +377,7 @@ def fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, re
             fc_worktree.ready_checkout(main, wt, install=cfg.get("install"), generate=cfg.get("generate"))
             r = fix(wt, "\n\n".join(parts), fc_fixround.group_report(report, parts), say, fc_fixround.others_note(groups, name))
             r["patch"] = fc_sidetrees.patch(wt, r["fixed"]) if r["fixed"] and not r["why"] else ""
-            say(f"fix    done  {fc_core.fmt(time.time() - t1):>8}  tools={r['tools']} changed={'yes' if r['fixed'] else 'no'}  ${r['usage']['cost']:.4f}")
+            say(f"fix    done  {fc_core.fmt(time.time() - t1):>8}  tools={r['tools']} changed={'yes' if r['fixed'] else 'no'}  {fc_core.money(r['usage']['cost'], r['usage'].get('reference_cost'))}")
             return r
         finally:
             free.put(wt)
@@ -476,7 +476,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
                 if r["foreign"]:
                     fc_core.say(f"fix    next  {rejected[-1]['next']}")
                 break
-            fc_core.say(f"fix    done  {fc_core.fmt(time.time() - t1):>8}  tools={r['tools']} changed={'yes' if fixed else 'no'}  ${r['usage']['cost']:.4f}")
+            fc_core.say(f"fix    done  {fc_core.fmt(time.time() - t1):>8}  tools={r['tools']} changed={'yes' if fixed else 'no'}  {fc_core.money(r['usage']['cost'], r['usage'].get('reference_cost'))}")
             if fixed:
                 fc_core.sh(["git", "--literal-pathspecs", "add", "-A", "--", *fixed], repo)
                 fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", fix_message(r["reply"], fixed, fc_core.commit_convention(proj)), "--", *fixed], repo, check=False)
@@ -522,7 +522,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     fc_core.say((f"review {'PASS' if ok else 'FAIL'} (review and acceptance only; the full verify runs the checks and e2e)" if review_only else
                  f"smoke {'PASS' if ok else 'FAIL'} ({', '.join('no ' + x for x in left_out)})" if left_out else f"verify {'PASS' if ok else 'FAIL'}")
                 + f"  wall {fc_core.fmt(final['seconds'])}  rounds={len(rounds)}")
-    fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], outcome="pass" if ok else "fail")
+    fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], reference_cost=final["cost"].get("reference"), outcome="pass" if ok else "fail")
     if ok and not left_out:
         fc_linear.linear_reconcile(proj, verified=True)
     fc_core.say(fc_core.LEDGER.line())

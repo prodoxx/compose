@@ -238,20 +238,20 @@ def linear_event(proj, meta, event, result=None):
         if meta.get("id"):  # the stored tasks say so from here on: what waits on this task reads it there, until the next sync
             fc_tasks.set_cached_state(proj, meta["id"], state)
         if event == "passed":
-            linear_comment(issue, f"Passed: branch `{result['branch']}`, {result['attempts']} attempt(s), ${result['cost']:.4f}, model `{result['model']}`.")
+            linear_comment(issue, f"Passed: branch `{result['branch']}`, {result['attempts']} attempt(s), {fc_core.money(result['cost'], result.get('reference_cost'))}, model `{result['model']}`.")
         elif event == "hand_done":
             linear_comment(issue, f"Finished by hand: {result['note']}")
         elif event == "unproven":
             last = (result.get("log") or [{}])[-1]
             why = f" Why: {last['error']}." if "proof" in result and last.get("error") else ""
-            linear_comment(issue, f"Unproven: branch `{result['branch']}` passes its tests after {result['attempts']} attempt(s), ${result['cost']:.4f}, model `{result['model']}`; its regression test is not proven yet.{why}")
+            linear_comment(issue, f"Unproven: branch `{result['branch']}` passes its tests after {result['attempts']} attempt(s), {fc_core.money(result['cost'], result.get('reference_cost'))}, model `{result['model']}`; its regression test is not proven yet.{why}")
         elif event != "dispatched" and result.get("retrospective"):  # the task's retrospective (fc_retro): what each attempt did and why it missed
             linear_comment(issue, result["retrospective"])
         elif event != "dispatched":
             last = (result.get("log") or [{}])[-1]
             tail = (last.get("test_output") or "").strip().splitlines()
             why = last.get("contradiction") or last.get("error") or (tail[-1] if tail else "no detail")
-            linear_comment(issue, f"{result['status']} after {result['attempts']} attempt(s) (${result['cost']:.4f}, model `{result['model']}`): {why[:400]}")
+            linear_comment(issue, f"{result['status']} after {result['attempts']} attempt(s) ({fc_core.money(result['cost'], result.get('reference_cost'))}, model `{result['model']}`): {why[:400]}")
         parent = (issue.get("parent") or {}).get("identifier")
         if parent:
             linear_roll_up(proj, parent, moved={issue["identifier"]: state})

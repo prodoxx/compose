@@ -228,6 +228,15 @@ class RouteColumns(unittest.TestCase):
         self.assertEqual(self.table(), {"001": ("FAST test-first", "3", "2", "2", "$0.4200"), "002": ("-", "0", "0", "1", "$0.0000"),
                                         "003": ("STANDARD fix-then-regression-test", "0", "0", "1", "$0.0000"), "004": ("DEEP -", "0", "0", "0", "$0.0000")})
 
+    def test_a_claude_task_shows_its_list_price_not_zero_dollars(self):
+        """A Claude Code task paid $0 on the subscription: `status` read `cost` alone and showed $0.0000 for every one (#501)."""
+        self.write("tasks.json", {"tasks": [{"id": "001", "title": "t"}, {"id": "002", "title": "u"}]})
+        self.write("001.json", {"id": "001", "status": "passed", "attempts": 1, "cost": 0.0, "reference_cost": 0.4365, "model": "claude:claude-sonnet-5-5", "log": []})
+        self.write("002.json", {"id": "002", "status": "passed", "attempts": 1, "cost": 0.02, "model": "pi:x", "log": []})
+        out = fc.fc_status.render_status(self.repo, [self.proj])
+        self.assertEqual({t: c[-1] for t, c in self.table().items()}, {"001": "~$0.4365", "002": "$0.0200"})
+        self.assertIn("workflow -                             2    2    0    0 $0.0200 ~$0.4365", out)
+
     def test_status_needs_no_verify_json_and_no_sync_cache_and_reads_no_linear(self):
         self.write("tasks.json", {"feature": {}, "tasks": [{"id": "001", "title": "t", "linear": "XX-1"}]})
         self.write("001.json", {"status": "passed", "attempts": 1, "log": [self.FALL]})
@@ -248,7 +257,13 @@ class RouteSummary(unittest.TestCase):
         self.summary = fc_routecost.summary
 
     def rows(self, *specs):
-        return [dict(zip(("workflow", "depth", "attempts", "escalations", "fix_rounds", "cost"), s)) for s in specs]
+        return [dict(zip(("workflow", "depth", "attempts", "escalations", "fix_rounds", "cost", "reference_cost"), (*s, 0.0))) for s in specs]
+
+    def test_a_subscription_tasks_list_price_shows_with_a_tilde_beside_what_was_paid(self):
+        rows = self.rows(("test-first", "FAST", 1, 0, 0, 0.0)) + [dict(self.rows(("test-first", "FAST", 1, 0, 0, 0.0))[0], reference_cost=0.4365)]
+        self.assertEqual(self.summary(rows)[1].split()[-1], "~$0.4365")
+        rows[0]["cost"] = 0.01
+        self.assertEqual(self.summary(rows)[1].split()[-2:], ["$0.0100", "~$0.4365"])
 
     def test_the_example_gives_the_header_and_a_line_per_value_that_has_rows(self):
         self.assertEqual(self.summary(self.rows(("test-first", "FAST", 1, 0, 0, 0.0123), ("test-first", "FAST", 3, 1, 2, 0.0456), ("-", "-", 0, 0, 0, 0.0))), [

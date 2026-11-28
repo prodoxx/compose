@@ -50,6 +50,10 @@ class Text(unittest.TestCase):
             self.assertIn(word, fc.fc_retro.text(result(status, [])), status)
         self.assertIn("- no attempt ran", fc.fc_retro.text(result("interrupted", [])))
 
+    def test_a_subscription_task_shows_its_list_price_where_it_paid_nothing(self):
+        self.assertEqual(fc.fc_retro.text({**result("failed", [RED]), "cost": 0.0, "reference_cost": 0.4365}).splitlines()[0],
+                         "Retrospective: failed after 1 attempt(s), a code miss, model `pi:glm`, ~$0.4365.")
+
 
 class Record(unittest.TestCase):
     def setUp(self):
@@ -173,3 +177,11 @@ class Command(unittest.TestCase):
         self.assertEqual(out[-2], "by outcome: passed 2, failed 1, already_green 1, rejected_size 1")
         self.assertEqual(out[-1], "verify: 2 run(s) · pass 1 (50%) · rounds mean 1.5")
         self.assertIn("m3", self.retro(history=True, project=None))
+
+    def test_the_history_report_shows_the_list_price_of_tasks_a_subscription_ran(self):
+        for task, model, ref in (("001", "claude:sonnet", 0.25), ("002", "claude:sonnet", 0.125), ("003", "claude:opus", 1.0)):
+            fc_history.record(self.proj, self.repo, "task", task=task, model=model, attempts=1, outcome="passed", cost=0.0, reference_cost=ref)
+        fc_history.record(self.proj, self.repo, "task", task="004", model="pi:glm", attempts=1, outcome="passed", cost=0.5)
+        out = self.retro(history=True).splitlines()
+        self.assertEqual(out[0], "tasks 4 · passed 4 (100%) · first try 4 (100%) · $0.5000 ~$1.3750")
+        self.assertEqual([l.split("first try")[1].split(None, 2)[2:] for l in out[2:5]], [["~$0.3750"], ["~$1.0000"], ["$0.5000"]])

@@ -250,6 +250,16 @@ class ClaudeJson(unittest.TestCase):
                 self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
 
 
+    def test_a_call_on_the_subscription_puts_its_list_price_in_the_ledger_beside_its_zero_cost(self):
+        out = json.dumps({"result": "{}", "total_cost_usd": 0.25, "usage": {"input_tokens": 3, "output_tokens": 2}})
+        for call in (lambda: fc_claude.claude_json("s", "u", "claude:claude-opus-5-5"), lambda: fc_claude.claude_once(Path(tempfile.mkdtemp()), "p")):
+            ledger = fc_core.Ledger()
+            with mock.patch.object(fc_core, "LEDGER", ledger), mock.patch.object(fc_claude.fc_proc, "run", return_value=mock.Mock(stdout=out, stderr="", returncode=0)):
+                call()
+            self.assertEqual((ledger.total(), ledger.reference(), ledger.snapshot()["reference"]), (0.0, 0.25, 0.25))
+            self.assertEqual(ledger.line(), "cost  claude-subscription ~$0.2500 (1 calls, 3in/2out)  total ~$0.2500")
+
+
 class StoryReadiness(unittest.TestCase):
     def setUp(self):
         self.tree, self.updates = tree(), []

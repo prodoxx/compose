@@ -76,7 +76,7 @@ def attempt_lines(result):
 def text(result, kind=None):
     """The retrospective as the issue's comment and the planner's reading: the outcome, each attempt, and what a miss of this kind calls for."""
     kind = kind or kind_of(result)
-    lines = [f"Retrospective: {result.get('status')} after {result.get('attempts', 0)} attempt(s), a {kind} miss, model `{result.get('model', '')}`, ${result.get('cost') or 0:.4f}."]
+    lines = [f"Retrospective: {result.get('status')} after {result.get('attempts', 0)} attempt(s), a {kind} miss, model `{result.get('model', '')}`, {fc_core.money(result.get('cost') or 0, result.get('reference_cost'))}."]
     lines += [f"- {l}" for l in attempt_lines(result)] or ["- no attempt ran"]
     lines.append(f"Next: {NEXT[kind]}")
     return "\n".join(lines)
@@ -148,6 +148,11 @@ def learnings_draft(proj, retros=None):
                       "## Watch out", *(watch or ["- (nothing the reader tied to a file)"])]) + "\n"
 
 
+def money(entries):
+    """The dollars of history lines: what they paid, and the list price of what a subscription ran for nothing."""
+    return fc_core.money(sum(e.get("cost") or 0 for e in entries), sum(e.get("reference_cost") or 0 for e in entries))
+
+
 def rate(n, d):
     return f"{n} ({100 * n // d}%)" if d else "0"
 
@@ -167,11 +172,11 @@ def history_report(repo, project=None):
         for k, es in sorted(groups.items(), key=lambda kv: -len(kv[1])):
             ok = [e for e in es if e.get("outcome") in PASSED]
             first = [e for e in ok if e.get("attempts") == 1]
-            lines.append(f"  {k:40.40} tasks {len(es):4}  passed {rate(len(ok), len(es)):>10}  first try {rate(len(first), len(es)):>10}  ${sum(e.get('cost') or 0 for e in es):.4f}")
+            lines.append(f"  {k:40.40} tasks {len(es):4}  passed {rate(len(ok), len(es)):>10}  first try {rate(len(first), len(es)):>10}  {money(es)}")
         return lines
     ok = [e for e in tasks if e.get("outcome") in PASSED]
     first = [e for e in ok if e.get("attempts") == 1]
-    out = [f"tasks {len(tasks)} · passed {rate(len(ok), len(tasks))} · first try {rate(len(first), len(tasks))} · ${sum(e.get('cost') or 0 for e in tasks):.4f}"]
+    out = [f"tasks {len(tasks)} · passed {rate(len(ok), len(tasks))} · first try {rate(len(first), len(tasks))} · {money(tasks)}"]
     out += block("model", "model") + block("route", "route") + block("tier", "tier")
     out.append("by outcome: " + ", ".join(f"{k} {n}" for k, n in Counter(e.get("outcome") or "-" for e in tasks).most_common()))
     ends = [e for e in entries if e.get("kind") == "verify-end"]
