@@ -102,6 +102,14 @@ def hand_task(issue):
     """An issue labelled Task that carries no compose block: work done by hand (a lowfi flow in Frame0), never dispatched."""
     return not TASK_BLOCK.search(issue.get("description") or "") and any(l.lower() == "task" for l in issue.get("labels") or ())
 
+def qa_missing(children, qa):
+    """The tasks among a feature's stories' `children` that lack the team's Skip QA label `qa` (None: the team keeps none, so
+    nothing): every task needs no manual QA, so one made before the team kept the label, or by hand, gets it when compose next
+    reads it. A task is a child carrying a compose block, or a label named Task (a hand task); a canceled one is left as it is."""
+    task = lambda c: TASK_BLOCK.search(c.get("description") or "") or any(l["name"].lower() == "task" for l in (c.get("labels") or {}).get("nodes") or ())
+    return [c for c in children if qa and task(c) and ((c.get("state") or {}).get("name") or "").lower() not in CANCELED
+            and qa["id"] not in {l["id"] for l in c["labels"]["nodes"]}]
+
 def sync_tasks(proj, data, repo=None, several=False):
     """Store the feature and its tasks, as the team lead read them from Linear, in results/tasks.json. Returns the tasks. With `repo`
     (this repo's `<owner>/<name>`), a task whose block names another repo is no task here: it is kept under "elsewhere", and a task it

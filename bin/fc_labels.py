@@ -182,13 +182,18 @@ def is_task(labels, types=None):
     return any(l["name"].lower() in names for l in labels)
 
 
+def skip_qa_label(nodes):
+    """The team's Skip QA label, matched by name in any case, or None."""
+    return next((l for l in _usable(nodes) if _eq(l["name"], SKIP_QA)), None)
+
+
 def qa_mark(nodes, labels, wanted, types=None, have=(), team="the team"):
     """([the team's Skip QA label], note) to add to an issue that gets `labels`: every task needs no manual QA, and `wanted`
     (`--skip-qa`) says a story needs none. Nothing when the team keeps no Skip QA label, with a note when it was asked for, or
     when the issue (`have`, `labels`) carries it already."""
     if not (wanted or is_task(labels, types)):
         return [], None
-    found = next((l for l in _usable(nodes) if _eq(l["name"], SKIP_QA)), None)
+    found = skip_qa_label(nodes)
     if not found:
         return [], (f"team {team} has no label '{SKIP_QA}': nothing marked" if wanted else None)
     return ([], None) if found["id"] in {l["id"] for l in [*have, *labels]} else ([found], None)

@@ -7,6 +7,7 @@ import fc_core, fc_config, fc_crew, fc_herdr, fc_fleet, fc_labels, fc_layout, fc
 SORTS = ("keep", "cancel", "merge", "verify")
 LABELS = ("Epic", "Feature", "Story")
 RUNNING = ("In Progress", "In Review")
+CHANGES = ("title", "drop_ready", "deep_dive", "skip_qa")  # what a kept ticket can take
 HEADS = {"cancel": "Canceled in the {project} reconcile ({date}), on the product owner's go.",
          "merge": "Canceled in the {project} reconcile ({date}), on the product owner's go: merged into {id} ({title}).",
          "drop-ready": "Ready label removed in the {project} reconcile ({date}): it needs shaping before it can be ready.",
@@ -116,10 +117,12 @@ def entry_problems(e, by_id, got, sheet):
     if sort not in SORTS:
         return [f"{i} has sort {sort!r}, not one of {' '.join(SORTS)}"]
     out = []
-    if sort == "verify" and any(e.get(k) for k in ("title", "drop_ready", "deep_dive")):
+    if sort == "verify" and any(e.get(k) for k in CHANGES):
         out.append(f"{i} is sorted verify: it takes no changes")
-    elif sort != "keep" and any(e.get(k) for k in ("title", "drop_ready", "deep_dive")):
-        out.append(f"{i} is sorted {sort}: title, drop_ready and deep_dive belong to keep")
+    elif sort != "keep" and any(e.get(k) for k in CHANGES):
+        out.append(f"{i} is sorted {sort}: title, drop_ready, deep_dive and skip_qa belong to keep")
+    if e.get("skip_qa") and "story" not in [l.lower() for l in by_id.get(i, {}).get("labels", [])]:
+        out.append(f"{i} takes skip_qa but is no story: compose marks every task itself, and an epic or a feature takes none")
     if sort == "cancel" and not e.get("reason"):
         out.append(f"{i} is canceled without a reason")
     if e.get("reason") and not sheet["reasons"].get(e["reason"], "").strip():
@@ -168,6 +171,8 @@ def check_sheet(sheet, issues):
             problems.append(f"new {n.get('key')} has parent {n.get('parent')}, which is neither a kept open ticket nor an earlier new ticket")
         if n.get("label") not in LABELS:
             problems.append(f"new {n.get('key')} has label {n.get('label')!r}, not one of {', '.join(LABELS)}")
+        elif n.get("skip_qa") and n["label"] != "Story":
+            problems.append(f"new {n.get('key')} takes skip_qa but is a {n['label']}: only a story takes it")
         keys.add(n.get("key"))
     return problems
 
@@ -204,9 +209,10 @@ def render_proposal(stored):
         ("Rename", "\n".join(f'- {e["id"]}: "{by_id[e["id"]]["title"]}" becomes "{e["title"]}"' for e in keeps if e.get("title"))),
         ("Ready removed (needs shaping)", grouped([e for e in keeps if e.get("drop_ready")], sheet["reasons"], lambda e: f"- {t(e['id'])}")),
         ("Label deep-dive", "\n".join(f"- {t(e['id'])}" for e in keeps if e.get("deep_dive"))),
-        ("New tickets", "\n".join(f"- {n['key']} {n.get('title') or '(untitled)'} ({n.get('label') or '?'} under {n.get('parent') or '?'}, needs shaping" + (", deep-dive" if n.get("deep_dive") else "") + ")" for n in sheet["new"])),
+        ("Label Skip QA (nothing to test by hand)", "\n".join(f"- {t(e['id'])}" for e in keeps if e.get("skip_qa"))),
+        ("New tickets", "\n".join(f"- {n['key']} {n.get('title') or '(untitled)'} ({n.get('label') or '?'} under {n.get('parent') or '?'}, needs shaping" + (", deep-dive" if n.get("deep_dive") else "") + (", Skip QA" if n.get("skip_qa") else "") + ")" for n in sheet["new"])),
         ("Left for you to verify", "\n".join(f"- {t(e['id'])}" for e in of("verify"))),
-        ("Keep", "\n".join(f"- {t(e['id'])}" for e in keeps if not (e.get("title") or e.get("drop_ready") or e.get("deep_dive")))),
+        ("Keep", "\n".join(f"- {t(e['id'])}" for e in keeps if not any(e.get(k) for k in CHANGES))),
     ]
     c = counts(got)
     head = f"{len(got)} open tickets: {c['keep']} kept, {c['verify']} left for you to verify, {c['cancel']} canceled, {c['merge']} merged; {len(sheet['new'])} new."
@@ -288,6 +294,7 @@ def actions(stored):
     out = [{"key": f"{e['id']}:title", "do": "title", "id": e["id"], "title": e["title"]} for e in keeps if e.get("title")]
     out += [{"key": f"{e['id']}:drop-ready", "do": "drop-ready", "id": e["id"], "reason": e.get("reason")} for e in keeps if e.get("drop_ready")]
     out += [{"key": f"{e['id']}:deep-dive", "do": "deep-dive", "id": e["id"]} for e in keeps if e.get("deep_dive")]
+    out += [{"key": f"{e['id']}:skip-qa", "do": "skip-qa", "id": e["id"]} for e in keeps if e.get("skip_qa")]
     ends = sorted((e for e in got.values() if e["sort"] in ("cancel", "merge")), key=lambda e: -depth(e["id"], by_id))
     out += [{"key": f"{e['id']}:{e['sort']}", "do": e["sort"], "id": e["id"], "reason": e.get("reason"), "into": e.get("into")} for e in ends]
     out += [{"key": f"{n['key']}:create", "do": "create", "new": n} for n in stored["new"]]
@@ -331,6 +338,9 @@ def do_action(stored, act, team, today, path):
     if act["do"] == "create":
         return create_ticket(stored, act["new"], team)
     by_id = {i["id"]: i for i in stored["issues"]}
+    qa = fc_labels.skip_qa_label(team.team["labels"]["nodes"])  # never created: a team without it takes no mark
+    if act["do"] == "skip-qa" and not qa:
+        return f"team {team.team['name']} has no label '{fc_labels.SKIP_QA}'"
     issue = fc_linear.linear_issue(act["id"])
     if act["do"] in ("cancel", "merge"):
         why = stale(issue, by_id[act["id"]]["state"])
@@ -347,8 +357,8 @@ def do_action(stored, act, team, today, path):
     elif act["do"] == "drop-ready":
         fc_linear.linear_gql(UPDATE_ISSUE, {"id": issue["id"], "in": {"removedLabelIds": [team.label("Ready")], "addedLabelIds": [team.label(fc_linear.NEEDS_SHAPING)]}})
     else:
-        fc_linear.linear_gql(UPDATE_ISSUE, {"id": issue["id"], "in": {"addedLabelIds": [team.label("deep-dive")]}})
-    if act["do"] != "deep-dive":
+        fc_linear.linear_gql(UPDATE_ISSUE, {"id": issue["id"], "in": {"addedLabelIds": [qa["id"] if act["do"] == "skip-qa" else team.label("deep-dive")]}})
+    if act["do"] not in ("deep-dive", "skip-qa"):
         fc_linear.linear_comment(issue, comment_for(stored, act, today))
 
 def create_ticket(stored, n, team):
@@ -359,6 +369,8 @@ def create_ticket(stored, n, team):
         raise RuntimeError(f"team {team.team['name']} has no Backlog state")
     inp = {"teamId": team.id, "projectId": stored["project"]["id"], "title": n.get("title") or "", "description": fc_layout.laid_out(n.get("body") or "", [n["label"]]),
            "stateId": backlog["id"], "labelIds": [team.label(name) for name in names]}
+    if n.get("skip_qa") and (qa := fc_labels.skip_qa_label(team.team["labels"]["nodes"])):
+        inp["labelIds"].append(qa["id"])
     parent = stored["created"].get(n["parent"], n["parent"])
     if n["parent"] in {x["key"] for x in stored["new"]} and n["parent"] not in stored["created"]:
         raise RuntimeError(f"its parent {n['parent']} was not created")
@@ -463,7 +475,7 @@ def change_lines(stored):
             continue
         n = sum(1 for e in got.values() if e.get("under") == a["id"])
         head = name(a["id"]) + (f", and the {n} open ticket{'s' if n != 1 else ''} under it" if n else "")
-        tail = {"title": f'renamed "{a.get("title")}" (was "{by_id[a["id"]]["title"]}")', "drop-ready": "Ready label removed (needs shaping)", "deep-dive": "labeled deep-dive",
+        tail = {"title": f'renamed "{a.get("title")}" (was "{by_id[a["id"]]["title"]}")', "drop-ready": "Ready label removed (needs shaping)", "deep-dive": "labeled deep-dive", "skip-qa": "labeled Skip QA",
                 "cancel": "Canceled", "merge": f"Canceled, merged into {a.get('into')}"}[a["do"]]
         tails.setdefault(a["id"], (head, []))[1].append(tail)
     for e in got.values():

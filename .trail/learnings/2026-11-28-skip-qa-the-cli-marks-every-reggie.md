@@ -27,10 +27,14 @@ touches:
 - Stories need judgment (backend only, infra, tooling, a migration, a Figma design), so the planner passes `--skip-qa` on create, or `update <story> --skip-qa` for a story that exists. The planner brief's step 3 says so.
 - A flag instead of `--label "Skip QA"`: a missing label makes `--label` exit, and the planner would have to read the team's labels first. `--skip-qa` on a team without the label prints a note and creates the issue anyway.
 
+- Backfill, at the product owner's word: an old ticket gets the label when compose next checks it, not in a one-off sweep. Tasks: every Ready refresh (linear_mark_ready, after sync, roll-ups, clean, `compose ready`, the delivery reconcile) adds it to each task under the feature's stories that lacks it. It reads tasks it already reads, so it costs one write per task, once. A task there is an issue with a compose block or a Task label, so a renamed task label (Tech Task) needs no types map; canceled tasks are left.
+- Stories: the planner adds `--skip-qa` to a story it checks that needs it, and a reconcile sheet takes `skip_qa` on a kept or new story. Apply never makes the label: a team without it skips the action.
+
 ## Tried and ruled out
-- Marking in reconcile's new tickets: it creates only Epic, Feature and Story, as needs-shaping, so the planner judges them later.
+- A one-off sweep command over every ticket: stories need judgment, so it would be a reconcile anyway, and tasks are covered where compose already reads them.
 
 ## Watch out
-- fc_linear_cmd.py sits at 598 of 600 lines; the logic is in fc_labels.qa_mark.
+- fc_linear_cmd.py sits at 598 and fc_linear.py at 592 of 600 lines; the logic is in fc_labels and fc_tasks (fc_labels ranks below fc_tasks, so it cannot read TASK_BLOCK).
+- Live check 2026-11-29: Linear takes the `or:` label filter the Ready read now uses; both Jobscan teams keep `Skip QA`.
 
-In the code: bin/fc_labels.py (SKIP_QA, is_task, qa_mark), bin/fc_linear_cmd.py (with_qa, state_and_labels, label_changes), bin/fc_planner_brief.py step 3, docs/cli.md.
+In the code: bin/fc_labels.py (SKIP_QA, skip_qa_label, is_task, qa_mark), bin/fc_tasks.py qa_missing, bin/fc_linear.py linear_mark_ready, bin/fc_reconcile.py (skip_qa, the skip-qa action), sections/0k.md, bin/fc_linear_cmd.py (with_qa, state_and_labels, label_changes), bin/fc_planner_brief.py step 3, docs/cli.md.

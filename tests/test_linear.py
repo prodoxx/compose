@@ -723,6 +723,23 @@ class MarkReady(unittest.TestCase):
         self.assertEqual(fc.fc_linear.linear_mark_ready("ENG-1", marked={"ENG-0"}), [{"id": "ENG-2", "title": "T ENG-2"}])
         self.assertEqual(self.reads, [("root", "ENG-1"), ("children", "ENG-1"), ("grandchildren", "id-ENG-1")])
 
+    def test_every_live_task_without_skip_qa_gets_it_when_the_team_keeps_the_label(self):
+        task = lambda ident, state, *labels, desc="": {"id": "id-" + ident, "identifier": ident, "state": {"name": state}, "description": desc,
+                                                       "labels": {"nodes": [{"id": "l-" + n.lower(), "name": n} for n in labels]}}
+        story = self.node("ENG-2", "Todo", "Ready")
+        story["children"]["nodes"] = [task("ENG-21", "Todo", "Bug", desc="Goal\n\n```compose\nid: 001\n```\n"), task("ENG-22", "Done", "Task"),
+                                      task("ENG-23", "Todo", "Task", "Skip QA"), task("ENG-24", "Canceled", "Task"), task("ENG-25", "Todo", "Bug")]
+        self.children = [story]
+        self.parent = {"id": "id-ENG-0", "identifier": "ENG-0", "children": {"nodes": [self.node("ENG-1", "Todo", "Ready", tasks=())]}}  # features are not tasks
+        self.team.append({"id": "l-skip qa", "name": "skip QA"})
+        self.mark("ENG-2", "ENG-1")
+        self.assertEqual(self.updates, [{"id": "id-ENG-21", "labels": ["l-bug", "l-skip qa"]}, {"id": "id-ENG-22", "labels": ["l-task", "l-skip qa"]}])
+        self.assertEqual(self.said, ["linear ENG-21 -> skip QA", "linear ENG-22 -> skip QA"])
+        self.updates.clear(); self.team.pop()  # a team without the label: nothing is marked
+        self.mark("ENG-2", "ENG-1")
+        self.assertEqual(self.updates, [])
+        self.assertIn('{ name: { eqIgnoreCase: "Skip QA" } }', fc.fc_linear.READY_ROOT)
+
     def test_no_ready_label_on_the_team_raises_before_any_update(self):
         self.team = [{"id": "l-bug", "name": "Bug"}, {"id": "l-not", "name": "Not Ready"}]
         self.children = [self.node("ENG-2", "Todo"), self.node("ENG-3", "Done", "Ready")]
@@ -1057,7 +1074,7 @@ class ReadyQueries(unittest.TestCase):
         root = self.query("LINEAR_READY_ROOT")
         self.assertNotIn("children", root)
         self.assertNotIn("ReadyNode", root)
-        self.assertIn('team { labels(first: 5, filter: { name: { eqIgnoreCase: "Ready" } }) { nodes { id name } } }', root)
+        self.assertIn('team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: "Skip QA" } }] }) { nodes { id name } } }', root)
         self.assertRegex(root, r"parent \{ id identifier title url description project \{ id \} labels\(first: 10\)")
         self.assertTrue(self.query("LINEAR_READY_CHILDREN").endswith(fc.fc_linear.READY_NODE))
         self.assertTrue(self.query("LINEAR_READY_GRANDCHILDREN").endswith(fc.fc_linear.READY_NODE))

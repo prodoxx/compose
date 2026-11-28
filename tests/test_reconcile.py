@@ -366,6 +366,32 @@ class Reconcile(unittest.TestCase):
         self.assertIn("NEB-4:merge skipped: already Canceled", out)
         self.assertEqual(sorted(self.linear.labels_made), ["deep-dive", "needs-shaping"])
 
+    def test_skip_qa_marks_a_kept_or_new_story_with_the_teams_label_and_never_creates_it(self):
+        self.issues[3]["labels"] = ["Story"]
+        bad = sheet(keep=["NEB-1", "NEB-3", "NEB-5"], tickets=[{"id": "NEB-2", "sort": "keep", "skip_qa": True}, {"id": "NEB-4", "sort": "verify", "skip_qa": True}],
+                    new=[{"key": "N1", "title": "t", "parent": "NEB-1", "label": "Feature", "skip_qa": True}])
+        problems = fc.fc_reconcile.check_sheet(bad, self.issues)
+        for p in ("NEB-2 takes skip_qa but is no story: compose marks every task itself, and an epic or a feature takes none",
+                  "NEB-4 is sorted verify: it takes no changes", "new N1 takes skip_qa but is a Feature: only a story takes it"):
+            self.assertIn(p, problems)
+        self.linear.seed(self.issues)
+        raw = {"keep": ["NEB-1", "NEB-2", "NEB-3", "NEB-5"], "tickets": [{"id": "NEB-4", "sort": "keep", "skip_qa": True}], "reasons": {},
+               "new": [{"key": "N1", "title": "Nightly export job", "parent": "NEB-2", "label": "Story", "skip_qa": True}]}
+        self.out("check", file=self.sheet(raw))
+        text = self.out("show")
+        self.assertIn("## Label Skip QA (nothing to test by hand)", text); self.assertIn("- NEB-4 NEB-4 title", text)
+        self.assertIn("- N1 Nightly export job (Story under NEB-2, needs shaping, Skip QA)", text)
+        out = self.attempt("apply", go="yes")  # the team keeps no Skip QA label: nothing is marked, and none is made
+        self.assertIn("NEB-4:skip-qa skipped: team Engineering has no label 'Skip QA'", out)
+        self.assertEqual((self.linear.labels_made, self.linear.created[0]["labelIds"]), ([], ["l-Story", "l-needs-shaping"]))
+        self.linear.labels.append({"id": "l-skip", "name": "Skip QA"})
+        self.attempt("apply", go="yes")
+        self.assertIn(("issueUpdate", "NEB-4", {"id": "NEB-4", "in": {"addedLabelIds": ["l-skip"]}}), self.linear.mutations)
+        self.assertEqual(self.linear.comments_on("NEB-4"), 0)
+        stored = {"project": {"id": "p1"}, "created": {}, "new": []}
+        fc.fc_reconcile.create_ticket(stored, {"key": "N2", "title": "Job", "parent": "NEB-2", "label": "Story", "skip_qa": True}, fc.fc_reconcile.Team("t1"))
+        self.assertEqual(self.linear.created[-1]["labelIds"], ["l-Story", "l-needs-shaping", "l-skip"])
+
     def test_a_new_ticket_under_a_new_ticket_gets_the_identifier_the_first_was_given(self):
         self.checked()
         path = fc.fc_reconcile.sheet_path("p1")

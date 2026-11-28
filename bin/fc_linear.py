@@ -1,7 +1,7 @@
 import json, re, sys
 from pathlib import Path
 from typing import Callable, Optional
-import fc_core, fc_config, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
+import fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
 
 
 # A connection costs its `first` times what it holds, and the API key's hour is 3,000,000 points shared by the whole fleet: 50 relations and 20
@@ -366,7 +366,7 @@ def open_questions(description):
 READY_NODE = """fragment ReadyNode on Issue { id identifier title url description state { name type } labels(first: 10) { nodes { id name } }
   inverseRelations(first: 25) { nodes { type issue { identifier state { name type } labels(first: 10) { nodes { name } } parent { identifier parent { identifier } } } } } }"""
 READY_ROOT = """id identifier title url description project { id } labels(first: 10) { nodes { name } }
-  team { labels(first: 5, filter: { name: { eqIgnoreCase: "Ready" } }) { nodes { id name } } }
+  team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: "Skip QA" } }] }) { nodes { id name } } }
   parent { id identifier title url description project { id } labels(first: 10) { nodes { name } } }
   inverseRelations(first: 25) { nodes { type issue { identifier state { name type } labels(first: 10) { nodes { name } } } } }"""
 LINEAR_READY_ROOT = "query($id: String!) { issue(id: $id) { %s } }" % READY_ROOT
@@ -428,7 +428,7 @@ def linear_mark_ready(feature, marked=None, reads=None):
     if not ready_label:
         raise RuntimeError("team has no label 'Ready'; compose linear labels --create Ready makes it")
     update = "mutation($id: String!, $labels: [String!]!) { issueUpdate(id: $id, input: {labelIds: $labels}) { success } }"
-    out = []
+    qa, out = fc_labels.skip_qa_label(root["team"]["labels"]["nodes"]), []
     waiting = any(r["type"] == "blocks" and not fc_plan.base_built(r["issue"]["state"]["name"] or "", [l["name"] for l in r["issue"]["labels"]["nodes"]])
                   for r in root["inverseRelations"]["nodes"])
     for node, stories in ((root, True), (root["parent"], False)):
@@ -439,6 +439,9 @@ def linear_mark_ready(feature, marked=None, reads=None):
         cut = {n["identifier"] for n in group if any((c["state"]["name"] or "").lower() != "canceled" for c in n["children"]["nodes"])}
         asking = {n["identifier"] for n in group if open_questions(n.get("description"))}
         ready = {i for i in ready_ids(group, parent) if (i in cut or not stories) and i not in asking and not (stories and waiting)}
+        for task in fc_tasks.qa_missing([c for n in group for c in n["children"]["nodes"]] if stories else [], qa):  # a task made before the team kept Skip QA
+            linear_gql(update, {"id": task["id"], "labels": [l["id"] for l in task["labels"]["nodes"]] + [qa["id"]]})
+            fc_core.say(f"linear {task['identifier']} -> {qa['name']}")
         for n in group:
             have = [l["id"] for l in n["labels"]["nodes"]]
             if n["identifier"] in ready:
