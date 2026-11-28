@@ -1,5 +1,6 @@
 """The extra worktrees a verify works in side by side: a layer's checks, an e2e shard and a fixer each stand in one of their own, so
 none of them switches or writes the checkout another reads. Imports only lower modules."""
+import subprocess
 from pathlib import Path
 import fc_core, fc_worktree
 
@@ -23,6 +24,19 @@ def at(wt, rev):
     fc_core.sh(["git", "checkout", "-q", "--force", "--detach", rev], wt)
     fc_core.sh(["git", "clean", "-fdq"], wt)
     return wt
+
+
+def patch(wt, files):
+    """What the side worktree `wt` changed in `files` since its HEAD, as one patch (new, deleted and binary files too), to carry to another checkout."""
+    fc_core.sh(["git", "--literal-pathspecs", "add", "-A", "--", *files], wt)
+    return fc_core.sh(["git", "--literal-pathspecs", "diff", "--cached", "--binary", "HEAD", "--", *files], wt).stdout
+
+
+def apply(root, text):
+    """Apply `patch`'s text to the checkout `root` and its index, whole or not at all: "" when it went in, else git's reason (it
+    touches lines another patch already changed, or a file `root` holds changed). Nothing is left half applied."""
+    p = subprocess.run(["git", "apply", "--index", "--whitespace=nowarn", "-"], cwd=root, input=text, capture_output=True, text=True)
+    return "" if p.returncode == 0 else (p.stderr or p.stdout).strip()[-300:] or "git apply failed"
 
 
 def release(repo, proj):

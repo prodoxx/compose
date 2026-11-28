@@ -1,7 +1,9 @@
-"""The decisions of a verify fix round: whether the checkout moved under it, which files a round reverts or may commit, and which
-confirmed findings it cannot land (a lower layer owns their file). Imports only lower modules."""
+"""The decisions of a verify fix round: whether the checkout moved under it, which files a round reverts or may commit, which
+confirmed findings it cannot land (a lower layer owns their file), how its findings are dealt to fixers that work side by side, and
+one fixer's prompt and turn. Imports only lower modules."""
+import os, time
 from pathlib import Path
-import fc_tasks, fc_worktree
+import fc_core, fc_config, fc_tasks, fc_worktree, fc_claude, fc_models, fc_implement, fc_review, fc_fanout
 
 def checkout_moved(stood_on, now):
     """Whether the branch the stages ran on is not the one verify started on: a fix commit stays on its branch, only a checkout moves it ("" is a detached HEAD)."""
@@ -56,3 +58,111 @@ def held_findings(main, proj, confirmed):
 def cut_top_task(foreign, top):
     """What to do about a fix that belongs to a lower layer: only a task above the stack can change those files."""
     return f"cut a new top task (id above {top}) whose files: lists {', '.join(sorted(foreign))}, run it, then verify again"
+
+
+class Finding(str):
+    """One finding of a verify round: its text, as a fixer reads it, that also knows what it is about. `kind` is the stage it came
+    from (review, acceptance, check, e2e, design; "" when the stage did not say), `file` the file it names, `task` the task it
+    names, and `ref` the report item behind it (the review finding, the check's or the case's record)."""
+    def __new__(cls, text, kind="", file="", task="", ref=None):
+        s = super().__new__(cls, text)
+        s.kind, s.file, s.task, s.ref = kind, str(file or "").removeprefix("./"), task, ref
+        return s
+
+class Found(str):
+    """A round's findings as one text, the form verify always passed around, that keeps the findings apart in `parts`."""
+    parts = ()
+
+def found(parts):
+    """The round's findings joined into one text (blank line between two), each still its own entry of `.parts`."""
+    s = Found("\n\n".join(parts))
+    s.parts = list(parts)
+    return s
+
+def fix_groups(parts, tasks):
+    """The findings dealt to fixers: [(name, [finding, ...])], in the order each group's first finding came. A review or acceptance
+    finding goes with the others of the task that owns its file (`files:`), else with the others on the same file; failed checks
+    are one group, failed e2e cases one, design mismatches one: several of those mostly share one cause, and two fixers on one
+    cause fix it twice. A finding whose stage did not say what it is (a plain text) goes in `findings`, so a round of only those is
+    one fixer, as before."""
+    code, groups = fc_tasks.code_tasks(tasks), {}
+    for p in parts:
+        kind, f = getattr(p, "kind", ""), getattr(p, "file", "")
+        if kind in ("review", "acceptance"):
+            owner = getattr(p, "task", "") or next((t["id"] for t in code if f and f in t["files"]), "")
+            name = f"task {owner}" if owner else f"file {f}" if f else kind
+        else:
+            name = {"check": "checks", "": "findings"}.get(kind, kind)
+        groups.setdefault(name, []).append(p)
+    return list(groups.items())
+
+def group_report(report, group):
+    """The part of the round's report one group's fix must answer (fc_verify.fix_answers): its own review findings, and the failed
+    checks, e2e cases or design mismatches only when the group holds those. A group with a finding of no kind gets the whole report."""
+    kinds = {getattr(p, "kind", "") for p in group}
+    if "" in kinds:
+        return report
+    out = {"review": {"confirmed": [p.ref for p in group if p.kind == "review" and p.ref is not None]}}
+    out.update({k: report[k] for k, kind in (("checks", "check"), ("scoped", "check"), ("e2e", "e2e"), ("design", "design")) if kind in kinds and k in report})
+    return out
+
+OTHERS_CHARS = 3000  # of the other fixers' findings a fixer is shown: the first line of each
+
+def others_note(groups, name):
+    """What a fixer is told about the fixers beside it: the first line of each finding the others hold, so it leaves those alone."""
+    lines = [f"- ({n}) {str(p).strip().splitlines()[0][:200]}" for n, g in groups if n != name for p in g if str(p).strip()]
+    return "\n".join(lines)[:OTHERS_CHARS]
+
+def fix_model(cfg, rnd):
+    """The model of fix round `rnd` (0 is the first). verify.json `fix_model`, else the config's `models.fix`, is the first round's
+    when set. Unset, the first round starts on the stronger model the config already names for a task the fast one keeps missing
+    (fc_models.fallback_for: `models.fallback`, or the next tier up), since a weak first fix costs a whole round of every stage;
+    with none it is the fast implementer. Every later round moves one step up again when there is one."""
+    model = cfg.get("fix_model") or os.environ.get("COMPOSE_FIX_MODEL") or fc_models.fallback_for(fc_config.DEFAULT_MODEL) or fc_config.DEFAULT_MODEL
+    for _ in range(rnd):
+        model = fc_models.fallback_for(model) or model
+    return model
+
+def fixers_at_once(model, groups, places):
+    """How many fixers run at once: no more than the groups, the places to stand, verify's width, or (Claude Code fixers) `claude_parallel`."""
+    return max(1, min(groups, places, fc_fanout.WIDTH, fc_config.CLAUDE_PARALLEL if fc_claude.is_claude(model) else groups))
+
+def fix_prompt(root, text, protected, context="", pack="", others=""):
+    """A fixer's whole prompt: where it works, the findings that are its own, and, beside other fixers, what is theirs."""
+    return (f"REPOSITORY ROOT: {root}\nEvery edit must be under that root.\n\n" +
+            (f"CONTEXT PACK from trail (exact file:line). Use it instead of exploring.\n{pack}\n\n" if pack else "") +
+            "Verification of this repository failed. Fix ONLY the findings below with the smallest change. "
+            f"Do not edit these files: {', '.join(protected) or 'none'}. Do not weaken or delete tests. "
+            "Keep behavior the tests already cover. Keep the code simple; do not restructure; " + fc_review.SIMPLICITY_BAR.replace("no hardening.", "no hardening beyond the findings.") + " "
+            + (f"DESIGN CONTEXT (authoritative; never contradict it): {context} " if context else "") +
+            "Fix the app for a real user, never for the test harness: do not add labels, text, attributes, or "
+            "shortcuts aimed at the test bot or the e2e script; if a finding is the harness's fault, change nothing. "
+            "Do not run tests or checks: after your turn verify runs the tests of what you changed, and every check once the rest passes. Do not explain, just edit; your whole reply is one line, "
+            "a plain description of the change you made (like 'Save submissions in one transaction'), never about this process."
+            + ("\n\nOTHER FIXERS work beside you, each in a copy of its own, on the findings listed here. They are not yours: do not fix them, "
+               "and when one of them is the cause of yours, change nothing.\n" + others if others else "")
+            + "\n\nFINDINGS:\n" + text[:30000])
+
+def fixer_turn(root, model, prompt, say):
+    """One fixer's turn in `root`: (reply, tool calls, usage). A rate limit waits 30 s, or moves to the model's fallback at once; any
+    other failure moves to the fallback when there is one. A turn that still fails is a reply that says so, with no change.
+    PaymentRequired is never caught: the verify halts on it."""
+    back = fc_models.fallback_for(model)
+    try:
+        return fc_implement.implementer(root, model, prompt)[1:]
+    except fc_models.PaymentRequired:
+        raise
+    except fc_models.RateLimited as e:
+        say(f"fix    {e.why}; " + (f"retrying on {back}" if back else "waiting 30s and retrying once"))
+        if not back:
+            time.sleep(30)
+    except Exception as e:  # noqa: BLE001
+        if not back:
+            return f"fix call failed: {e}", 0, {"cost": 0.0}
+        say(f"fix    {model} errored; retrying on {back}")
+    try:
+        return fc_implement.implementer(root, back or model, prompt)[1:]
+    except fc_models.PaymentRequired:
+        raise
+    except Exception as e2:  # noqa: BLE001
+        return f"fix call failed: {e2}", 0, {"cost": 0.0}
