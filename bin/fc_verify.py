@@ -43,16 +43,21 @@ def review_inputs(repo, proj, cfg, tasks=None, diff=None):
         if omitted:
             parts.append("==== NOT INCLUDED IN THIS PACK (too large; not a finding) ====\n" + "\n".join(omitted))
         diff = "\n\n".join(parts)
-    elif len(diff) > 150000:
-        diff = diff[:150000] + "\n\n==== PACK TRUNCATED HERE BY THE TOOL (not a finding) ===="
-    plan = fc_tasks.linear_cache(proj)["feature"].get("description", "")  # the feature issue's description is the plan
-    plan += "\n\n" + "\n\n".join(f"# Task {t['id']}: {t['title']}\n{t['body']}" for t in tasks)
-    if cfg.get("review_context"):
-        # Design intent reviewers must not contradict (for example: test credentials come from env by design).
-        plan = "DESIGN CONTEXT FROM THE PROJECT (authoritative; do not report these as findings):\n" + str(cfg["review_context"]) + "\n\n" + plan
+    plan = review_plan(proj, cfg, tasks)  # a diff over a reviewer's cut stays whole here: fc_review.review_packs deals it out in packs of whole files
     docs = "\n\n".join(f"==== {d} ====\n{(repo / d).read_text()}" for d in cfg.get("docs", []) if (repo / d).exists())
     protected = sorted({f for t in tasks for f in t["protected"]})
     return diff, plan, docs, protected
+
+def review_plan(proj, cfg, tasks, files=None):
+    """The plan the reviewers read: the project's design context, the feature's description, then every task's brief. With `files` (one
+    pack of a diff too big for one reviewer) the tasks that own one of them come first: a reviewer reads only the start of a long plan."""
+    own = [t for t in tasks if files and set(files) & set(t["files"] + t["protected"])]
+    plan = fc_tasks.linear_cache(proj)["feature"].get("description", "")  # the feature issue's description is the plan
+    plan += "\n\n" + "\n\n".join(f"# Task {t['id']}: {t['title']}\n{t['body']}" for t in own + [t for t in tasks if t not in own])
+    if cfg.get("review_context"):
+        # Design intent reviewers must not contradict (for example: test credentials come from env by design).
+        plan = "DESIGN CONTEXT FROM THE PROJECT (authoritative; do not report these as findings):\n" + str(cfg["review_context"]) + "\n\n" + plan
+    return plan
 
 def issue_line(i):
     """One review finding on one line: its [severity/perspective], file:line, and note."""
@@ -157,7 +162,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
         t1 = time.time()
         fc_fleet.stage(panes, "review", "working")
         diff, plan, docs, _ = review_inputs(repo, proj, cfg)
-        rv = fc_review.llm_review(cfg, diff, plan, docs, bool(checks_pass), fc_review.read_dismissed(proj))
+        rv = fc_review.review_packs(cfg, diff, plan, docs, bool(checks_pass), fc_review.read_dismissed(proj), lambda files: review_plan(proj, cfg, fc_tasks.load_tasks(proj), files))
         rv["seconds"] = round(time.time() - t1, 1)
         report["review"] = rv
         ok &= rv["pass"]  # review always gates; the jev acceptance stage below is advisory unless asked to gate
@@ -284,6 +289,7 @@ def cmd_verify(a):
         fc_models.payment_halt(repo, proj, "verify", [], {"fix": a.fix, "skip_e2e": a.skip_e2e, "skip_review": a.skip_review}, e)
     finally:
         fc_sidetrees.release(repo, proj)
+        fc_fanout.WIDTH = 1  # the width was this verify's: whatever the process does next is a plain loop again
         if wt is not None:
             fc_core.sh(["git", "checkout", "-q", "--detach", fc_core.current_branch(repo)], wt, check=False)  # free the top branch again
 

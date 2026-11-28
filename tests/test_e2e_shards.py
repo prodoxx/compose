@@ -161,11 +161,10 @@ class Shards(unittest.TestCase):
                 ok, report, _, out = self.stage(list("abc"), **kw)
                 self.assertTrue(ok); self.one_stage(out, 3); self.assertEqual(self.leases, []); self.assertEqual(len(report["e2e"]), 3)
 
-    def test_a_root_with_uncommitted_changes_is_one_stage(self):
+    def test_what_a_check_left_in_the_clis_worktree_does_not_cost_the_shards(self):
         self.dirty = ["app.py"]
         _, _, _, out = self.stage(list("abc"))
-        self.assertIn("one stage, not 3 shards", out); self.assertIn("app.py", out)
-        self.one_stage(out.split("\n", 1)[1], 3); self.assertEqual(self.leases, [])
+        self.assertIn("3 case(s) in 3 shard(s) side by side", out); self.assertEqual(len(self.leases), 1)
 
     def test_fewer_leased_worktrees_mean_fewer_shards_and_none_means_one_stage(self):
         self.leased = self.sides[:1]

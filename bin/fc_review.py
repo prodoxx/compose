@@ -1,10 +1,11 @@
 """The reviewer: fast-model reviews of a diff, one per perspective, each high or medium finding confirmed by an independent call."""
 
-import hashlib, json, os, time
+import hashlib, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import fc_config
 import fc_core
+import fc_fanout
 import fc_models
 
 
@@ -90,6 +91,40 @@ def well_formed(i):
     reasoning returns objects of loose thoughts or the schema echoed back; those are not findings."""
     return (isinstance(i, dict) and isinstance(i.get("file"), str) and i["file"].strip() != "" and i.get("severity") in ("high", "medium", "low")
             and isinstance(i.get("note"), str) and i["note"].strip() != "" and (i.get("line") is None or type(i["line"]) is int))
+
+PACK_CHARS = 150000  # of a diff one reviewer reads
+FILE_START = re.compile(r"(?m)^(?=diff --git |==== .+ ====$)")  # where a file starts in a git diff, or in verify's pack of whole files
+
+def diff_packs(diff, cap=None):
+    """The diff as packs of whole files, each within `cap` (else PACK_CHARS), in the diff's order: [(text, [file, ...])]. A file is
+    never split; one over `cap` is a pack of its own, and the reviewer reads its start. A diff within `cap` is one pack."""
+    cap = cap or PACK_CHARS
+    if len(diff) <= cap:
+        return [(diff, [])]
+    packs = []
+    for part in [x for x in FILE_START.split(diff) if x]:
+        m = re.match(r"diff --git a/.+? b/(.+)\n|==== (.+) ====\n", part)
+        name = [m.group(1) or m.group(2)] if m else []
+        if packs and len(packs[-1][0]) + len(part) <= cap:
+            packs[-1] = (packs[-1][0] + part, packs[-1][1] + name)
+        else:
+            packs.append((part, name))
+    return packs
+
+def review_packs(cfg, diff, plan, docs_text, tests_pass, dismissed=(), plan_of=None):
+    """llm_review of the whole diff. One over a reviewer's cut (PACK_CHARS) used to be reviewed up to the cut and no further, so a
+    long stack's later files had no review; it now goes out in packs of whole files (diff_packs), a verify's width of them side by
+    side, and the reviews are one result: every pack's issues, a pass only when every pack passes. `plan_of(files)` gives a pack
+    the plan with the tasks that own its files first."""
+    packs = diff_packs(diff)
+    if len(packs) == 1:
+        return llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed)
+    fc_core.say(f"review {len(packs)} packs of whole files, side by side: the diff is {len(diff)} characters and one reviewer reads {PACK_CHARS}")
+    got = fc_fanout.each(lambda p: llm_review(cfg, p[0], plan_of(p[1]) if plan_of else plan, docs_text, tests_pass, dismissed), packs)
+    skipped = list({d["id"]: d for r in got for d in r.get("dismissed", [])}.values())
+    errors = [r["error"] for r in got if r.get("error")]
+    return {"pass": all(r["pass"] for r in got), "issues": [i for r in got for i in r["issues"]], "confirmed": [i for r in got for i in r["confirmed"]],
+            "malformed": sum(r.get("malformed", 0) for r in got), "packs": len(packs), **({"dismissed": skipped} if skipped else {}), **({"error": "; ".join(errors)[:600]} if errors else {})}
 
 def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
     """Parallel fast-model reviews, one per perspective, then a confirmation pass on each high or medium finding.

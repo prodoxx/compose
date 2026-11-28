@@ -3,7 +3,7 @@ stand, the cases are dealt to shards, each a whole stage of its own in a worktre
 did not pass beside the others is run again alone before it counts. Imports only lower modules."""
 import os, re, shutil, subprocess, tempfile, threading, time
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_layergate
+import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_fixround, fc_layergate
 
 E2E_SHARDS = 4  # the most shards unless verify.json `e2e_parallel` says: each is a dev server and a Chromium
 PORTS = set()  # the fresh ports this process handed out: two shards never get the same one
@@ -111,7 +111,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
             fc_fleet.stage(panes, stage, "idle" if r["exit"] == 0 else "blocked", verdict.strip())
             fc_jev.say_case(f"{case.get('name')}{note}", r, verdict)
             if r["exit"] and not r["tool_error"]:  # a tool crash is not the app's failure: no fixer gets it
-                findings.append(f"E2E failed: {case.get('name')}\n{r['stdout']}\n{r['stderr']}")
+                findings.append(fc_fixround.Finding(f"E2E failed: {case.get('name')}\n{r['stdout']}\n{r['stderr']}", "e2e", ref=r))
             done(i, r)
     finally:
         if profile:  # browser-harness keeps one daemon per BU_NAME alive; end ours with the browser it drove
@@ -123,12 +123,11 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
 
 def places(repo, cfg, proj, n):
     """Where `n` shards stand: the verify root, then up to n - 1 side worktrees on the root's HEAD. Only the root (one stage) when
-    verify does not stand in the CLI's worktree, or the root holds a change no commit carries: a side worktree would run other code."""
+    verify does not stand in the CLI's worktree: a person's checkout may hold changes no commit carries, and a side worktree would
+    run other code. The CLI's worktree holds only commits and what a check left behind; a case that needs such a leftover fails
+    in its shard and passes when it runs again alone in the root."""
     main = cfg.get("main_repo")
     if n <= 1 or not main or not proj:
-        return [repo]
-    if dirty := fc_worktree.dirty_paths(repo):
-        fc_core.say(f"e2e    one stage, not {n} shards: {repo} holds changes no commit carries ({', '.join(dirty[:5])}), and a shard's own worktree would not have them")
         return [repo]
     head = fc_core.sh(["git", "rev-parse", "HEAD"], repo).stdout.strip()
     return [repo, *(fc_sidetrees.at(wt, head) for wt in fc_sidetrees.lease(main, proj, head, n - 1))]
