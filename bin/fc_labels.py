@@ -17,6 +17,7 @@ SEP = ">"
 # The team's labels as every resolving read asks for them: a child's group, and whether a group takes one child per issue.
 TEAM_LABELS = "labels(first: 250) { nodes { id name isGroup groupType parent { id name } } }"
 ISSUE_LABELS = "labels { nodes { id name parent { id name } } }"  # an issue's own, for the single-select drop
+SKIP_QA = "Skip QA"  # the label a team marks work with that its manual testers, people who use the app as a user would, skip
 
 
 class Missing(LookupError):
@@ -172,6 +173,25 @@ def changes(nodes, have, added, dropped, types=None, team="the team"):
         if labels:
             out[key] = list(dict.fromkeys(l["id"] for l in labels))
     return out, notes
+
+
+def is_task(labels, types=None):
+    """Whether any of the resolved `labels` makes the issue a task: one named Task, or the label the types map writes a task as."""
+    target = (types or {}).get("task")
+    names = {"task"} | ({split(target)[1].lower()} if target else set())
+    return any(l["name"].lower() in names for l in labels)
+
+
+def qa_mark(nodes, labels, wanted, types=None, have=(), team="the team"):
+    """([the team's Skip QA label], note) to add to an issue that gets `labels`: every task needs no manual QA, and `wanted`
+    (`--skip-qa`) says a story needs none. Nothing when the team keeps no Skip QA label, with a note when it was asked for, or
+    when the issue (`have`, `labels`) carries it already."""
+    if not (wanted or is_task(labels, types)):
+        return [], None
+    found = next((l for l in _usable(nodes) if _eq(l["name"], SKIP_QA)), None)
+    if not found:
+        return [], (f"team {team} has no label '{SKIP_QA}': nothing marked" if wanted else None)
+    return ([], None) if found["id"] in {l["id"] for l in [*have, *labels]} else ([found], None)
 
 
 def list_filter(names, types=None):

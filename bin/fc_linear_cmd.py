@@ -78,18 +78,22 @@ def resolved(team, names, types=None):
         out.append(label)
     return out
 
-def label_ids(team, names, types=None):
-    return [l["id"] for l in resolved(team, names, types)]
+def with_qa(team, labels, wanted, types=None, have=()):
+    """`labels` and the team's Skip QA label when the issue needs no manual QA (fc_labels.qa_mark), printing its note."""
+    mark, note = fc_labels.qa_mark(team["labels"]["nodes"], labels, wanted, types, have, team["name"])
+    if note:
+        print(note)
+    return labels + mark
 
-def state_and_labels(team, a, types=None):
+def state_and_labels(team, a, types=None, skip_qa=False):
     out = {}
     if a.state:
         s = next((s for s in team["states"]["nodes"] if s["name"].lower() == fc_states.canonical(a.state).lower()), None)
         if not s:
             sys.exit(f"team {team['name']} has no state '{a.state}'")
         out["stateId"] = s["id"]
-    if a.label:
-        out["labelIds"] = label_ids(team, a.label, types)
+    if labels := with_qa(team, resolved(team, a.label or (), types), skip_qa, types) if a.label or skip_qa else []:
+        out["labelIds"] = [l["id"] for l in labels]
     return out
 
 def label_changes(team, a, have=(), types=None):
@@ -97,11 +101,11 @@ def label_changes(team, a, have=(), types=None):
     as --label (fc_labels). A bare --drop-label takes off every label on the issue the name could mean, and one the issue lacks
     is skipped with a note, since Linear refuses the update for it. Each added label also takes off what single-select allows only one of (fc_labels.single_select) from `have`, the
     issue's labels, in the same update, saying so."""
-    if not (a.add_label or a.drop_label):
+    if not (a.add_label or a.drop_label or (a.skip_qa and not a.label)):
         return {}
     if a.label:
         sys.exit("update takes --label (the whole list) or --add-label/--drop-label, not both")
-    added = resolved(team, a.add_label or (), types)
+    added = with_qa(team, resolved(team, a.add_label or (), types), a.skip_qa, types, have)
     try:
         out, notes = fc_labels.changes(team["labels"]["nodes"], have, added, a.drop_label or (), types, team["name"])
     except fc_labels.Missing as e:
@@ -356,7 +360,7 @@ def verb_create(a):
     team = fc_linear.linear_gql("query($id: String!) { team(id: $id) { name states { nodes { id name } } %s } }" % fc_labels.TEAM_LABELS,
                                 {"id": p["team"]["id"]})["team"]
     inp = {"teamId": p["team"]["id"], "projectId": p["id"], "title": a.title, "description": fc_layout.laid_out(one_block("", read_body(a)), ids(a.label))}
-    inp.update(state_and_labels(team, a, fc_labels.types_map(a.repo)))
+    inp.update(state_and_labels(team, a, fc_labels.types_map(a.repo), a.skip_qa))
     inp.update(priority(a))
     if a.parent:
         inp["parentId"] = fc_linear.linear_issue(a.parent)["id"]
@@ -384,8 +388,8 @@ def verb_update(a):
         sys.exit("update needs an issue id")
     writes = writes_body(a, "update")
     add, drop = ids(a.add_blocked_by), ids(a.drop_blocked_by)
-    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.priority is not None or a.blocked_by is not None or add or drop):
-        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.skip_qa or a.priority is not None or a.blocked_by is not None or add or drop):
+        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                  "or a body: --section, --append, or --description with --file or stdin")
     if a.title and (why := fc_core.long_title(a.title)):
         sys.exit(f"update: {why}")
@@ -401,7 +405,7 @@ def verb_update(a):
     if a.parent:
         inp["parentId"] = fc_linear.linear_issue(a.parent)["id"]
     types = fc_labels.types_map(a.repo)
-    inp.update(state_and_labels(issue["team"], a, types))
+    inp.update(state_and_labels(issue["team"], a, types, a.skip_qa and bool(a.label)))
     inp.update(label_changes(issue["team"], a, (issue.get("labels") or {}).get("nodes") or [], types))
     inp.update(prio)
     same = False
@@ -579,6 +583,8 @@ def cmd_linear(a):
         sys.exit(fc_config.needs_linear_key("compose linear"))
     if a.action != "update" and (getattr(a, "add_label", None) or getattr(a, "drop_label", None)):
         sys.exit("--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label")
+    if a.action not in ("create", "update") and getattr(a, "skip_qa", None):
+        sys.exit("--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it")
     if a.action != "update" and (getattr(a, "add_blocked_by", None) or getattr(a, "drop_blocked_by", None)):
         sys.exit("--add-blocked-by and --drop-blocked-by change an existing issue: compose linear update <id> takes them, and create takes --blocked-by")
     if a.action != "cancel" and getattr(a, "quote", None):

@@ -35,7 +35,7 @@ class LinearProject(unittest.TestCase):
     def args(self, action, *target, **kw):
         return SimpleNamespace(**{**dict(repo=str(self.repo), project=None, action=action, target=list(target), body=False, comments=False, json=False,
                                          append=False, description=False, any_project=False, fresh=False, label=None, parent=None, search=None, state=None,
-                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None), **kw})
+                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None), **kw})
 
     def fails(self, fn, *args):
         err = io.StringIO()
@@ -867,6 +867,27 @@ class LinearTypeLabels(unittest.TestCase):
         self.assertEqual(f(["Story", "bug"]), {"name": {"in": ["Story", "bug"]}})
         self.assertEqual(f(["Type > Story", "bug"]), {"or": [{"name": {"in": ["bug"]}}, {"and": [{"name": {"eqIgnoreCase": "Story"}}, {"parent": {"name": {"eqIgnoreCase": "Type"}}}]}]})
         self.assertEqual(f(["task"], {"task": "Type > Tech Task"}), {"or": [{"and": [{"name": {"eqIgnoreCase": "Tech Task"}}, {"parent": {"name": {"eqIgnoreCase": "Type"}}}]}]})
+
+    def test_every_task_gets_the_teams_skip_qa_label_and_a_story_only_when_asked(self):
+        self.loose("Task", "Story", "Skip QA")
+        self.assertEqual(self.created("Task", "Bug"), (["task", "bug", "skip qa"], ["created ENG-12"]))
+        self.assertEqual(self.created("Story"), (["story"], ["created ENG-12"]))  # a story is for a person to test unless the planner says otherwise
+        self.run_verb("create", title="Fix it", label=["Story"], skip_qa=True)
+        self.assertEqual(next(v["in"]["labelIds"] for q, v in self.calls if "issueCreate" in q), ["story", "skip qa"])
+        self.assertEqual(self.updated(skip_qa=True), ({"addedLabelIds": ["skip qa"]}, ["updated ENG-7"]))  # keeps the issue's other labels
+        self.assertEqual(self.updated(label=["Task"])[0], {"labelIds": ["task", "skip qa"]})
+        self.have = ["skip qa"]
+        self.assertEqual(self.updated(skip_qa=True), (None, ["unchanged ENG-7: nothing to change, so nothing was sent"]))
+
+    def test_a_mapped_task_label_gets_skip_qa_and_a_team_without_the_label_marks_nothing(self):
+        self.group("Tech Task", "Story"); self.link({"types": {"task": "Type > Tech Task"}})
+        self.assertEqual(self.created("Task"), (["type-tech task"], ["label Task: Type > Tech Task (types.task in .compose/linear.json)", "created ENG-12"]))
+        out = self.run_verb("create", title="Fix it", label=["Story"], skip_qa=True)
+        self.assertEqual(out, ["label Story: Type > Story", "team Engineering has no label 'Skip QA': nothing marked", "created ENG-12"])
+        self.loose("skip qa")  # matched case-insensitively
+        self.assertEqual(self.created("Task")[0], ["type-tech task", "skip qa"])
+        self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("comment", "ENG-7", skip_qa=True)),
+                         (1, "--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it"))
 
     def test_a_reconcile_labels_new_tickets_with_the_type_child_and_creates_no_loose_copy(self):
         import fc_reconcile

@@ -453,11 +453,11 @@ class VerifyModels(unittest.TestCase):
             fc_config.apply_config(move=False)
         return fc_config.REVIEW_MODEL, fc_config.FIX_MODEL, fc_config.FIX_LAST_RESORT, fc_config.FIX_STUCK_MINUTES
 
-    def test_unset_opus_reviews_and_fixes_at_high_effort_and_fable_is_the_last_resort_after_20_minutes(self):
+    def test_unset_opus_reviews_and_fixes_at_high_effort_and_fable_at_medium_is_the_last_resort_after_20_minutes(self):
         for harness in (None, "claude"):
             with self.subTest(harness):
                 self.assertEqual(self.apply({}, harness), ("claude:claude-opus-5-5", "claude:claude-opus-5-5", "claude:claude-fable-5-2", 20))
-                self.assertEqual([fc_config.effort_for(m) for m in ("claude:claude-opus-5-5", "claude:claude-fable-5-2")], ["high", "high"])
+                self.assertEqual([fc_config.effort_for(m) for m in ("claude:claude-opus-5-5", "claude:claude-fable-5-2")], ["high", "medium"])
 
     def test_the_config_names_each_of_them_and_null_turns_the_review_model_or_the_last_resort_off(self):
         got = self.apply({"models": {"review": "claude:claude-sonnet-5-5", "fix": "pi:x/y", "fix_last_resort": {"model": "claude:claude-opus-5-5", "effort": "max"}}, "fix_stuck_minutes": 7.5})

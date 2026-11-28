@@ -42,7 +42,7 @@ FIX_MODEL = None  # `models.fix`, else VERIFY_MODEL (set by apply_config); None 
 # The last resort of a verify's fix rounds (`models.fix_last_resort`, null turns it off): it takes a round only once the fixers are stuck,
 # FIX_STUCK_MINUTES (`fix_stuck_minutes`) after the first fix round began or when the rounds are spent. Never the first model to try.
 FIX_LAST_RESORT = None
-LAST_RESORT_MODEL = ("claude:claude-fable-5-2", "high")
+LAST_RESORT_MODEL = ("claude:claude-fable-5-2", "medium")
 FIX_STUCK_MINUTES = 20
 READINESS_MODEL = ("claude:claude-opus-5-5", "high")  # the stronger judge of a technical story's readiness: `models.readiness`, a claude: id or {"model", "effort"}
 NIGHT_MODEL = ("claude:claude-opus-5-5", "high")  # the overnight lead: `models.night`, a claude: id or {"model", "effort"}

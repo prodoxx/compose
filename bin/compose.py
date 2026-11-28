@@ -185,6 +185,8 @@ def main():
                 s.add_argument(flag, action="append", help=text)
             for flag in ("--parent", "--search", "--state", "--priority", "--title", "--file", "--section", "--expect", "--create", "--into"):
                 s.add_argument(flag)
+            s.add_argument("--skip-qa", action="store_true", help="create/update: mark the issue with the team's Skip QA label, when it keeps one: "
+                           "nothing a person using the app could test by hand (every task gets it on its own)")
             s.add_argument("--add", help="repos: list this <owner>/<name> in the project's ## Repos section")
             s.add_argument("--about", help="repos --add: the one line on what lives in that repo")
             s.add_argument("--drop", help="repos: take this <owner>/<name> out of the list")

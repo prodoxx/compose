@@ -321,7 +321,7 @@ Opus fixes by default: every round's model is `fix_model` in `verify.json`, else
 A weak fix costs a whole round of every stage, so no round starts on the fast implementer unless you name it.
 The review uses the same default (`models.review`).
 
-Fable is the last resort, and only for fixes: `fix_last_resort` in `verify.json`, else `models.fix_last_resort`, else `claude:claude-fable-5-2`.
+Fable is the last resort, and only for fixes: `fix_last_resort` in `verify.json`, else `models.fix_last_resort`, else `claude:claude-fable-5-2` at medium effort.
 It takes a round only once the fixers are stuck, never the first one:
 
 - `fix_stuck_minutes` (default 20, in `verify.json` or the config) after the first fix round began, when verify still fails, it takes the rounds left: `fix    stuck after 21m of fixing: <model> takes the rounds left`.
