@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_tasks, fc_worktree, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr
+import fc_core, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -29,7 +29,12 @@ def lease_push(b, head):
 def layer_gate(a, repo, proj, layers, trunk, wt):
     """The gate of a submit, run once the layers stand and before anything is pushed: fc_layergate.layer_checks, then every layer whose open PR
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on."""
-    if why := fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False)):
+    fc_fanout.widen(fc_core.project_config(proj), getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
+    try:
+        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False))
+    finally:
+        fc_sidetrees.release(repo, proj)
+    if why:
         return why
     below = fc_stack.layer_base(repo, proj, trunk)
     for i, l in enumerate(layers, 1):

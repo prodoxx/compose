@@ -1,8 +1,9 @@
 """The gate a stack's layers pass before they are submitted, and now also when a verify passes (#456): each review layer is checked on its own
-tree, bottom up, and every layer that fails is named. `fc_ship` runs it for a submit, `fc_verify` for a verify. Imports only lower modules."""
-import hashlib, json, re, subprocess, time
+tree, and every layer that fails is named. `fc_ship` runs it for a submit, `fc_verify` for a verify. At a width above 1 (fc_fanout.WIDTH) the
+layers are checked side by side, each in a worktree of its own (fc_sidetrees). Imports only lower modules."""
+import hashlib, json, queue, re, subprocess, threading, time
 from pathlib import Path
-import fc_core, fc_proc, fc_tasks, fc_worktree, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
+import fc_core, fc_proc, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
 
 def at_root(value, olds, root):
     """`value` with every absolute path under one of `olds` (the project worktree, the main checkout) moved under `root`, in
@@ -37,12 +38,14 @@ def run_check(wt, c):
             return code, out
         fc_core.say(f"layers tool error; retrying once  {c}")
 
-def checked(label, outs):
-    """A `run` for fc_gate.check_state that runs each check with run_check, says how it went under `label`, and keeps its output in `outs`."""
+def checked(label, outs, say=None, move=None):
+    """A `run` for fc_gate.check_state that runs each check with run_check, says how it went under `label`, and keeps its output in `outs`.
+    `say` takes the line in fc_core.say's place (a layer checked beside others keeps its lines together); `move` gives the command as
+    it runs in a side worktree, while the line, the output's key and every record keep the command as the project wrote it."""
     def run(c, wt, limit, env=None):
         t1 = time.time()
-        code, outs[c] = run_check(wt, c)
-        fc_core.say(f"layers {'ok  ' if code == 0 else 'FAIL'} {fc_core.fmt(time.time() - t1):>8}  {label}  {c}")
+        code, outs[c] = run_check(wt, move(c) if move else c)
+        (say or fc_core.say)(f"layers {'ok  ' if code == 0 else 'FAIL'} {fc_core.fmt(time.time() - t1):>8}  {label}  {c}")
         return subprocess.CompletedProcess(c, code, outs[c], "")
     return run
 
@@ -69,17 +72,20 @@ def install_refusal(name, e, base="", again="compose stack --submit"):
             f" (verify.json `install`):\n{e}\n" + ("Nothing was pushed. " if again == "compose stack --submit" else "") + f"Make the install pass on {'the base' if base else 'this layer'}"
             f" (a lockfile in step with its package files, the tool on PATH), then run `{again}` again")
 
-def against_base(repo, cfg, wt, base, top, failed, ran):
+BASE_RUNS = threading.Lock()  # one layer at a time runs commands on the base, so two layers that fail the same command run it there once
+
+def against_base(repo, cfg, wt, base, top, failed, ran, say=None, move=None):
     """{command: (new, touched, accepted, unknown)} for the failing ids of a layer (`failed`: command -> ids), judged by what the same
     command does on `base`, the commit the stack grows from. `new`: ids that pass there; `touched`: ids that fail there too, in a test or
     module the stack's diff (base to `top`) changes; `accepted`: ids that fail there too and the stack does not touch; `unknown`: the
-    base run timed out or named no failing test, so nothing can be told apart. The base runs each command once (`ran`).
-    InstallFailed when the install fails on the base."""
-    todo = [c for c in failed if c not in ran]
-    if todo:
-        fc_core.sh(["git", "checkout", "-q", "--detach", base], wt)
-        ready(repo, wt, cfg)
-        ran.update(fc_gate.check_state(checked(f"base {base[:9]}", {}), todo, wt, 0))
+    base run timed out or named no failing test, so nothing can be told apart. The base runs each command once (`ran`), also when
+    layers checked side by side share `ran`. `say` and `move` are `checked`'s. InstallFailed when the install fails on the base."""
+    with BASE_RUNS:
+        todo = [c for c in failed if c not in ran]
+        if todo:
+            fc_core.sh(["git", "checkout", "-q", "--detach", base], wt)
+            ready(repo, wt, cfg)
+            ran.update(fc_gate.check_state(checked(f"base {base[:9]}", {}, say, move), todo, wt, 0))
     touched, verdict = fc_gate.touches(wt, base, fc_core.sh(["git", "diff", "--name-only", base, top], repo).stdout.split()), {}
     for c, ids in failed.items():
         old = [t for t in ids if t in ran[c]["failing"]]
@@ -157,64 +163,104 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
     seen = json.loads(kept.read_text()) if kept.exists() else {}
     top, below = fc_core.sh(["git", "rev-parse", layers[-1]["branch"]], repo).stdout.strip(), fc_stack.layer_base(repo, proj, trunk)
     base = fc_core.sh(["git", "merge-base", below, top], repo, check=False).stdout.strip() or fc_core.sh(["git", "rev-parse", below], repo).stdout.strip()
-    on_base, accepted, own, refused = {}, 0, set(checks), []
+    on_base, own = {}, set(checks)
     top_tree = fc_green.tree_of(repo, top)
+    keep, trees = threading.Lock(), queue.Queue()  # `keep` guards layer-checks.json; `trees` holds the worktrees no layer stands in
     def refusal(name, c, out, why, below):
         """layer_refusal, and when the layer is below the top and the command is green on the top layer's tree, why: the layer lacks a commit that sits above it."""
         above = below and fc_green.taken(proj, top_tree, c, fresh) is not None
         return layer_refusal(name, c, out, "; ".join(x for x in (why, NEEDS_ABOVE if above else "") if x), again)
+    plans = []
     for i, l in enumerate(layers, 1):
-        before = len(refused)
         tip = fc_core.sh(["git", "rev-parse", l["branch"]], repo).stdout.strip()
-        name = f"layer {i} of {len(layers)} ({l['branch']})"
         cmds = at_root(layer_commands(proj, l, checks, i == len(layers)), roots, wt)
         stamp = f"{tip}:{hashlib.sha1(json.dumps(cmds).encode()).hexdigest()[:12]}"
-        lean = f"{stamp}:{base}:{top}"
+        plans.append((i, l, tip, cmds, stamp, f"{stamp}:{base}:{top}", fc_green.tree_of(repo, tip)))
+    def check(plan, say):
+        """One layer: ([what refuses it, each written when called], the failing tests accepted from the base, the install refusal that ends the gate or None)."""
+        i, l, tip, cmds, stamp, lean, tree = plan
+        name = f"layer {i} of {len(layers)} ({l['branch']})"
         if unchanged_layer(seen, l["branch"], stamp, lean, fresh):
-            fc_core.say(f"layers ok    {name}  unchanged since its checks passed")
-            continue
-        fc_core.say(f"layers scope {name}  " + ("its tasks' tests and every check" if i == len(layers) else "its tasks' tests and the cheap checks") + (": " + "; ".join(cmds) if cmds else ": nothing to run"))
-        tree, checked_out = fc_green.tree_of(repo, tip), False
-        failed, outs = {}, {}
-        for c in cmds:
-            if line := fc_green.taken(proj, tree, c, fresh):
-                fc_core.say(f"layers {name}  {line}")
-                continue
-            if not checked_out:  # a layer whose commands are all green on its tree is not even checked out
-                fc_core.sh(["git", "checkout", "-q", "--detach", tip], wt)
-                try:
-                    ready(repo, wt, cfg)
-                except InstallFailed as e:  # the install is the environment's: every layer after it would fail on it the same way
-                    return [*refused, install_refusal(name, e, again=again)]
-                checked_out = True
-            state = fc_gate.check_state(checked(name, outs), [c], wt, 0)[c]
-            fc_green.record(proj, tree, c, state["exit"])
-            kind, detail = check_outcome(state, i == len(layers), c, own, outs[c])
-            if kind == "later":
-                fc_core.say(f"layers later {name}  `{c}`: this layer does not define the script {detail} yet: it waits for the layer that adds it, and the top runs every check")
-                continue
-            if kind == "refuse":
-                refused.append(refusal(name, c, outs[c], detail, i < len(layers)))
-                break
-            if kind == "fail":
-                failed[c] = detail
-        if len(refused) > before:  # refused on a command that names no failing test: this layer is done, the layers above it are still checked
-            continue
-        leaned = False
+            say(f"layers ok    {name}  unchanged since its checks passed")
+            return [], 0, None
+        say(f"layers scope {name}  " + ("its tasks' tests and every check" if i == len(layers) else "its tasks' tests and the cheap checks") + (": " + "; ".join(cmds) if cmds else ": nothing to run"))
+        here, failed, outs, accepted = None, {}, {}, 0
+        move = lambda c: c if here == wt else at_root(c, (wt,), here)  # the command where this layer stands; every record keeps it as written for the CLI's worktree
         try:
-            verdicts = against_base(repo, cfg, wt, base, top, failed, on_base) if failed else {}
-        except InstallFailed as e:
-            return [*refused, install_refusal(name, e, base, again)]
-        for c, (new, hit, ok, unknown) in verdicts.items():
-            if why := base_why(new, hit, ok, unknown, base):
-                refused.append(refusal(name, c, outs[c], why, i < len(layers)))
-                break
-            accepted, leaned = accepted + len(ok), True
-            fc_core.say(f"layers base  {name}  `{c}` fails on the base {base[:9]} too and the stack does not touch it, accepted: {ids_text(ok)}")
-        if len(refused) > before:
-            continue
-        seen[l["branch"]] = lean if leaned else stamp
-        fc_core.atomic_write(kept, json.dumps(seen, indent=2))
+            for c in cmds:
+                if line := fc_green.taken(proj, tree, c, fresh):
+                    say(f"layers {name}  {line}")
+                    continue
+                if here is None:  # a layer whose commands are all green on its tree is not even checked out
+                    here = trees.get()
+                    if here == wt:
+                        fc_core.sh(["git", "checkout", "-q", "--detach", tip], wt)
+                    else:
+                        fc_sidetrees.at(here, tip)
+                    try:
+                        ready(repo, here, cfg)
+                    except InstallFailed as e:  # the install is the environment's: every layer after it would fail on it the same way
+                        return [], 0, install_refusal(name, e, again=again)
+                state = fc_gate.check_state(checked(name, outs, say, move), [c], here, 0)[c]
+                fc_green.record(proj, tree, c, state["exit"])
+                kind, detail = check_outcome(state, i == len(layers), c, own, outs[c])
+                if kind == "later":
+                    say(f"layers later {name}  `{c}`: this layer does not define the script {detail} yet: it waits for the layer that adds it, and the top runs every check")
+                    continue
+                if kind == "refuse":  # refused on a command that names no failing test: this layer is done, the layers above it are still checked
+                    return [lambda c=c, detail=detail: refusal(name, c, outs[c], detail, i < len(layers))], 0, None
+                if kind == "fail":
+                    failed[c] = detail
+            try:
+                verdicts = against_base(repo, cfg, here, base, top, failed, on_base, say, move) if failed else {}
+            except InstallFailed as e:
+                return [], 0, install_refusal(name, e, base, again)
+            for c, (new, hit, ok, unknown) in verdicts.items():
+                if why := base_why(new, hit, ok, unknown, base):
+                    return [lambda c=c, why=why: refusal(name, c, outs[c], why, i < len(layers))], 0, None
+                accepted += len(ok)
+                say(f"layers base  {name}  `{c}` fails on the base {base[:9]} too and the stack does not touch it, accepted: {ids_text(ok)}")
+            with keep:
+                seen[l["branch"]] = lean if verdicts else stamp
+                fc_core.atomic_write(kept, json.dumps(seen, indent=2))
+            return [], accepted, None
+        finally:
+            if here is not None:
+                trees.put(here)
+    to_run = sum(not unchanged_layer(seen, l["branch"], stamp, lean, fresh) and any(fc_green.taken(proj, tree, c, fresh) is None for c in cmds)
+                 for _, l, _, cmds, stamp, lean, tree in plans)
+    sides = fc_sidetrees.lease(repo, proj, top, min(fc_fanout.WIDTH, to_run) - 1) if min(fc_fanout.WIDTH, to_run) > 1 else []
+    for t in (wt, *sides):
+        trees.put(t)
+    refused, accepted = [], 0
+    if not sides:
+        for plan in plans:
+            found, ok, install = check(plan, lambda line: fc_core.say(line))
+            if install:
+                return [*refused, install]
+            refused, accepted = refused + [f() for f in found], accepted + ok
+    else:
+        fc_core.say(f"layers start {len(layers)} layer(s), {to_run} with a command to run, {len(sides) + 1} at a time, each in a worktree of its own; "
+                    "a layer's lines come once it and the layers below it are done")
+        lines, nxt, said, stop = {}, [1], threading.Lock(), threading.Event()
+        def work(plan):
+            """check, with the layer's lines held until every layer below it has said its own. A layer that has not started when an install failed is not checked, as in the one loop."""
+            buffer = []
+            got = None if stop.is_set() else check(plan, buffer.append)
+            if got and got[2]:
+                stop.set()
+            with said:
+                lines[plan[0]] = buffer
+                while nxt[0] in lines:
+                    for line in lines.pop(nxt[0]):
+                        fc_core.say(line)
+                    nxt[0] += 1
+            return got
+        for got in fc_fanout.each(work, plans, len(sides) + 1):
+            if got and got[2]:
+                return [*refused, got[2]]
+            if got:
+                refused, accepted = refused + [f() for f in got[0]], accepted + got[1]
     if refused:
         fc_core.say(f"layers FAIL  {len(refused)} of {len(layers)} layer(s) fail on their own tree")
         return refused
