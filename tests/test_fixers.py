@@ -80,24 +80,41 @@ class Findings(unittest.TestCase):
 
 
 class Model(unittest.TestCase):
-    def model(self, cfg, rnd, env=None, fallbacks=None):
+    def model(self, cfg, rnd, env=None, fallbacks=None, stuck=False, fix="opus", last="fable"):
         fallbacks = fallbacks or {}
         with mock.patch.object(fc_config, "DEFAULT_MODEL", "fast"), mock.patch.object(fc_models, "fallback_for", lambda m: fallbacks.get(m)), \
+                mock.patch.object(fc_config, "FIX_MODEL", fix), mock.patch.object(fc_config, "FIX_LAST_RESORT", last), \
                 mock.patch.dict(os.environ, {"COMPOSE_FIX_MODEL": env} if env else {}):
             os.environ.pop("COMPOSE_FIX_MODEL", None) if not env else None
-            return fc_fixround.fix_model(cfg, rnd)
+            return fc_fixround.fix_model(cfg, rnd, stuck)
 
-    def test_the_first_round_starts_on_the_stronger_model_the_config_names_and_later_rounds_step_up_again(self):
-        up = {"fast": "strong", "strong": "frontier"}
-        self.assertEqual([self.model({}, r, fallbacks=up) for r in (0, 1, 2)], ["strong", "frontier", "frontier"])
+    def test_every_round_is_opus_until_the_fixers_are_stuck_and_never_steps_up_by_itself(self):
+        up = {"fast": "strong", "opus": "fable"}  # the tiers put Fable above Opus: a later round still does not take it
+        self.assertEqual([self.model({}, r, fallbacks=up) for r in (0, 1, 2)], ["opus", "opus", "opus"])
 
-    def test_with_no_stronger_model_it_is_the_fast_one_every_round(self):
-        self.assertEqual([self.model({}, r) for r in (0, 1)], ["fast", "fast"])
+    def test_the_last_resort_takes_the_round_only_once_stuck_whatever_the_fix_model_is(self):
+        self.assertEqual([self.model({}, r, stuck=True) for r in (0, 2)], ["fable", "fable"])
+        self.assertEqual(self.model({"fix_model": "mine"}, 1, "theirs", stuck=True), "fable")
+        self.assertEqual(self.model({"fix_last_resort": "other"}, 1, stuck=True), "other")
 
-    def test_a_model_the_project_or_the_config_names_is_the_first_rounds_and_steps_up_after(self):
+    def test_with_no_last_resort_a_stuck_round_stays_on_the_fix_model(self):
+        self.assertEqual(self.model({}, 2, stuck=True, last=None), "opus")
+        self.assertEqual(self.model({"fix_last_resort": False}, 2, stuck=True), "opus")  # a project turns it off
+
+    def test_a_model_the_project_or_the_config_names_is_every_rounds(self):
         up = {"fast": "strong", "mine": "strong", "theirs": "strong"}
-        self.assertEqual([self.model({"fix_model": "mine"}, r, "theirs", up) for r in (0, 1)], ["mine", "strong"])
-        self.assertEqual([self.model({}, r, "theirs", up) for r in (0, 1)], ["theirs", "strong"])
+        self.assertEqual([self.model({"fix_model": "mine"}, r, "theirs", up) for r in (0, 1)], ["mine", "mine"])
+        self.assertEqual([self.model({}, r, "theirs", up) for r in (0, 1)], ["theirs", "theirs"])
+
+    def test_a_session_of_another_harness_with_no_model_named_starts_on_the_fallback_and_steps_up(self):
+        up = {"fast": "strong", "strong": "frontier"}
+        self.assertEqual([self.model({}, r, fallbacks=up, fix=None, last=None) for r in (0, 1, 2)], ["strong", "frontier", "frontier"])
+        self.assertEqual([self.model({}, r, fix=None, last=None) for r in (0, 1)], ["fast", "fast"])
+
+    def test_the_last_resort_and_the_stuck_time_come_from_verify_json_then_the_config(self):
+        with mock.patch.object(fc_config, "FIX_LAST_RESORT", "fable"), mock.patch.object(fc_config, "FIX_STUCK_MINUTES", 20):
+            self.assertEqual((fc_fixround.last_resort({}), fc_fixround.last_resort({"fix_last_resort": "x"}), fc_fixround.last_resort({"fix_last_resort": None})), ("fable", "x", None))
+            self.assertEqual((fc_fixround.stuck_after({}), fc_fixround.stuck_after({"fix_stuck_minutes": 5}), fc_fixround.stuck_after({"fix_stuck_minutes": 0})), (1200, 300, 0))
 
     def test_fixers_at_once_stop_at_the_groups_the_places_the_width_and_claude_parallel_for_claude(self):
         with mock.patch.object(fc_fanout, "WIDTH", 4), mock.patch.object(fc_config, "CLAUDE_PARALLEL", 2):
@@ -371,3 +388,83 @@ class Rounds(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Stuck(unittest.TestCase):
+    """verify_rounds hands a round to the last resort only once the fixers are stuck: the time is up, or the rounds are spent."""
+
+    def rounds(self, fails, fix=2, last="fable", minutes=20, clock=None, findings="finding"):
+        """verify_rounds whose stages fail `fails` times, then pass; each fix changes a.py. (exit code, the model of each fix round, said)."""
+        repo, proj = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        ran, models, said = [0], [], []
+        def stages(*a, **k):
+            ran[0] += 1
+            return (ran[0] > fails, {"e2e": [{"name": "n", "exit": 1}]} if ran[0] <= fails else {}, findings if ran[0] <= fails else "")
+        def fix_in(place, proj, cfg, model, *a, **k):
+            models.append(model)
+            return {"reply": "Fix a", "tools": 1, "usage": {"cost": 0}, "fixed": ["a.py"], "added": set(), "stray": [], "foreign": {}, "why": None, "top": None}
+        now = iter(clock) if clock else None
+        with mock.patch.object(fc.fc_verify, "run_stages", stages), mock.patch.object(fc.fc_verify, "review_inputs", return_value=(0, 0, 0, [])), \
+                mock.patch.object(fc.fc_tasks, "load_tasks", return_value=list(TASKS)), mock.patch.object(fc.fc_change, "reflect", return_value=(Path("/p/r.json"), {})), \
+                mock.patch.object(fc.fc_core, "sh", return_value=mock.Mock(stdout="", stderr="", returncode=0)), mock.patch.object(fc.fc_worktree, "stack_order", return_value=[]), \
+                mock.patch.object(fc.fc_worktree, "review_base", return_value="main"), mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=[]), \
+                mock.patch.object(fc.fc_verify.fc_reroute, "after_round", return_value=([], {})), mock.patch.object(fc.fc_core, "say", said.append), \
+                mock.patch.object(fc.fc_verify, "fix_in", fix_in), mock.patch.object(fc_config, "FIX_MODEL", "opus"), mock.patch.object(fc_config, "FIX_LAST_RESORT", last), \
+                mock.patch.object(fc_config, "FIX_STUCK_MINUTES", minutes), \
+                mock.patch.object(fc_fixround, "stuck_after", (lambda cfg: next(now)) if now else fc_fixround.stuck_after):
+            with self.assertRaises(SystemExit) as cm:
+                fc.fc_verify.verify_rounds(repo, proj, {}, SimpleNamespace(fix=fix, skip_review=True), [], time.time())
+        return cm.exception.code, models, [s for s in said if s.startswith("fix    stuck")]
+
+    def test_a_verify_its_first_fix_clears_never_reaches_the_last_resort(self):
+        self.assertEqual(self.rounds(1), (0, ["opus"], []))
+        self.assertEqual(self.rounds(2), (0, ["opus", "opus"], []))
+
+    def test_with_the_rounds_spent_and_verify_still_failing_the_last_resort_gets_one_last_round(self):
+        code, models, said = self.rounds(3)
+        self.assertEqual((code, models, said), (0, ["opus", "opus", "fable"], ["fix    stuck with the fix rounds spent: fable takes one last round"]))
+        code, models, said = self.rounds(9)  # it fails that round too: verify ends, with no round after the last resort's
+        self.assertEqual((code, models, len(said)), (1, ["opus", "opus", "fable"], 1))
+
+    def test_once_the_stuck_time_is_up_the_last_resort_takes_the_rounds_left_and_no_extra_one(self):
+        code, models, said = self.rounds(9, fix=3, clock=[10 ** 9, 0, 0, 0])  # not yet at the second round, up at the third
+        self.assertEqual((code, models), (1, ["opus", "opus", "fable"]))
+        self.assertRegex(said[0], r"^fix    stuck after \S+ of fixing: fable takes the rounds left$")
+        self.assertEqual(len(said), 1)
+
+    def test_the_first_fix_round_is_never_the_last_resorts_however_short_the_stuck_time(self):
+        self.assertEqual(self.rounds(2, minutes=0)[1], ["opus", "fable"])
+
+    def test_no_last_resort_no_fix_rounds_or_nothing_to_fix_adds_no_round(self):
+        self.assertEqual(self.rounds(9, last=None)[:2], (1, ["opus", "opus"]))
+        self.assertEqual(self.rounds(9, fix=0)[:2], (1, []))
+        self.assertEqual(self.rounds(9, findings="   ")[:2], (1, []))
+
+
+class VerifyModels(unittest.TestCase):
+    """The config's models for a verify: Opus audits and fixes unless it says otherwise, Fable is the fixers' last resort."""
+    def setUp(self):
+        saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))
+        env = dict(os.environ); self.addCleanup(lambda: (os.environ.clear(), os.environ.update(env)))
+        os.environ.pop("COMPOSE_FIX_MODEL", None)
+
+    def apply(self, cfg, harness=None):
+        with mock.patch.object(fc_config, "read_config", return_value=cfg), mock.patch.object(fc_config, "session_harness", return_value=harness):
+            fc_config.apply_config(move=False)
+        return fc_config.REVIEW_MODEL, fc_config.FIX_MODEL, fc_config.FIX_LAST_RESORT, fc_config.FIX_STUCK_MINUTES
+
+    def test_unset_opus_reviews_and_fixes_at_high_effort_and_fable_is_the_last_resort_after_20_minutes(self):
+        for harness in (None, "claude"):
+            with self.subTest(harness):
+                self.assertEqual(self.apply({}, harness), ("claude:claude-opus-5-5", "claude:claude-opus-5-5", "claude:claude-fable-5-2", 20))
+                self.assertEqual([fc_config.effort_for(m) for m in ("claude:claude-opus-5-5", "claude:claude-fable-5-2")], ["high", "high"])
+
+    def test_the_config_names_each_of_them_and_null_turns_the_review_model_or_the_last_resort_off(self):
+        got = self.apply({"models": {"review": "claude:claude-sonnet-5-5", "fix": "pi:x/y", "fix_last_resort": {"model": "claude:claude-opus-5-5", "effort": "max"}}, "fix_stuck_minutes": 7.5})
+        self.assertEqual(got, ("claude:claude-sonnet-5-5", "pi:x/y", "claude:claude-opus-5-5", 7.5))
+        self.assertEqual(self.apply({"models": {"review": None, "fix_last_resort": None}})[::2], (None, None))
+
+    def test_a_bad_last_resort_effort_or_stuck_time_stops_the_config(self):
+        for cfg in ({"models": {"fix_last_resort": {"model": "claude:claude-fable-5-2", "effort": "minimal"}}}, {"fix_stuck_minutes": -1}, {"fix_stuck_minutes": "20"}):
+            with self.subTest(cfg), self.assertRaises(SystemExit):
+                self.apply(cfg)

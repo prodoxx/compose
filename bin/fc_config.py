@@ -8,7 +8,7 @@ import fc_auth, fc_core, fc_harness
 # ~/.compose/config.json: top-level settings, and `workspaces` whose active entry (`workspace`) overrides them. It never
 # holds a key: every key lives in auth.json (fc_auth), and old ones are moved there on the next apply_config.
 #   {"workspace": "work",
-#    "models": {"implementer": "pi:..." or {"model": "pi:...", "effort": "high"}, "fallback": "pi:..." or null, "fallback_after": 2, "test_reader": "claude:<id>" or null, "fix": "pi:...",
+#    "models": {"implementer": "pi:..." or {"model": "pi:...", "effort": "high"}, "fallback": "pi:..." or null, "fallback_after": 2, "test_reader": "claude:<id>" or null, "fix": "claude:<id>", "fix_last_resort": "claude:<id>" or null,
 #               "crew": {"orchestrator": "claude:<id>", "<role>": "claude:<id>", "default": "claude:<id>", "small": "claude:<id>"}},
 #    "env": {"OTHER_VAR": "..."},
 #    "parallel": 20,
@@ -32,8 +32,18 @@ FALLBACK_AFTER = 2
 # Reads a failed test run and writes the implementer's short fix brief, in Claude Code with read-only tools. None sends the raw tail alone.
 TEST_READER = "claude:claude-haiku-5-5"
 # Reviews a diff in verify and `compose review`, and confirms each finding: `models.review` in the config. A `claude:<id>` runs
-# Claude Code on the subscription, any other id the OpenRouter fast-model endpoint. None keeps the .env's TEXT_MODEL.
+# Claude Code on the subscription, any other id the OpenRouter fast-model endpoint. None keeps the .env's TEXT_MODEL. apply_config sets
+# VERIFY_MODEL when the config names none.
 REVIEW_MODEL = None
+# What a verify audits and fixes with unless the config says: Opus reviews the diff (`models.review`) and takes the fix rounds (`models.fix`).
+# apply_config sets both for a session whose harness is Claude Code or unknown; another harness keeps its own models.
+VERIFY_MODEL = "claude:claude-opus-5-5"
+FIX_MODEL = None  # `models.fix`, else VERIFY_MODEL (set by apply_config); None leaves fc_fixround.fix_model on the implementer's fallback
+# The last resort of a verify's fix rounds (`models.fix_last_resort`, null turns it off): it takes a round only once the fixers are stuck,
+# FIX_STUCK_MINUTES (`fix_stuck_minutes`) after the first fix round began or when the rounds are spent. Never the first model to try.
+FIX_LAST_RESORT = None
+LAST_RESORT_MODEL = ("claude:claude-fable-5-2", "high")
+FIX_STUCK_MINUTES = 20
 READINESS_MODEL = ("claude:claude-opus-5-5", "high")  # the stronger judge of a technical story's readiness: `models.readiness`, a claude: id or {"model", "effort"}
 NIGHT_MODEL = ("claude:claude-opus-5-5", "high")  # the overnight lead: `models.night`, a claude: id or {"model", "effort"}
 JEV_DIR = Path(__file__).resolve().parent.parent / "jev"  # the browser agent verify's e2e cases drive: its own uv project
@@ -184,7 +194,7 @@ def compact_off():
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -289,7 +299,21 @@ def apply_config(move=True, harness=None):
     FALLBACK_MODEL = sides["fallback"][0] if "fallback" in sides else models.get("fallback", FALLBACK_MODEL)
     FALLBACK_AFTER = int(models.get("fallback_after", FALLBACK_AFTER))
     TEST_READER = models.get("test_reader", TEST_READER)
-    REVIEW_MODEL = models.get("review", REVIEW_MODEL)
+    ours = harness in (None, "claude")  # a session of another harness may have no Claude Code to run these in
+    REVIEW_MODEL = models.get("review", VERIFY_MODEL if ours else None)
+    FIX_MODEL = sides["fix"][0] if "fix" in sides else VERIFY_MODEL if ours else None
+    last = model_entry(models["fix_last_resort"]) if models.get("fix_last_resort") else None if "fix_last_resort" in models or not ours else LAST_RESORT_MODEL
+    if last and not (isinstance(last[0], str) and last[0]):
+        sys.exit(f"{CONFIG_PATH}: models.fix_last_resort must be a model id, {{\"model\": ..., \"effort\": ...}}, or null")
+    if last and last[1]:
+        check_effort("models.fix_last_resort", *last)
+        EFFORTS.setdefault(last[0], last[1])
+    if ours:
+        EFFORTS.setdefault(VERIFY_MODEL, "high")
+    FIX_LAST_RESORT = last[0] if last else None
+    FIX_STUCK_MINUTES = st.get("fix_stuck_minutes", 20)
+    if type(FIX_STUCK_MINUTES) not in (int, float) or FIX_STUCK_MINUTES < 0:
+        sys.exit(f"{CONFIG_PATH}: fix_stuck_minutes must be a number of 0 or more, not {FIX_STUCK_MINUTES!r}")
     if "readiness" in models:
         READINESS_MODEL = entry(models["readiness"])
         if not (isinstance(READINESS_MODEL[0], str) and READINESS_MODEL[0].startswith("claude:")):

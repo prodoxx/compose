@@ -113,12 +113,25 @@ def others_note(groups, name):
     lines = [f"- ({n}) {str(p).strip().splitlines()[0][:200]}" for n, g in groups if n != name for p in g if str(p).strip()]
     return "\n".join(lines)[:OTHERS_CHARS]
 
-def fix_model(cfg, rnd):
-    """The model of fix round `rnd` (0 is the first). verify.json `fix_model`, else the config's `models.fix`, is the first round's
-    when set. Unset, the first round starts on the stronger model the config already names for a task the fast one keeps missing
-    (fc_models.fallback_for: `models.fallback`, or the next tier up), since a weak first fix costs a whole round of every stage;
-    with none it is the fast implementer. Every later round moves one step up again when there is one."""
-    model = cfg.get("fix_model") or os.environ.get("COMPOSE_FIX_MODEL") or fc_models.fallback_for(fc_config.DEFAULT_MODEL) or fc_config.DEFAULT_MODEL
+def last_resort(cfg):
+    """The model that takes a fix round only once the fixers are stuck: verify.json `fix_last_resort` (false turns it off for the
+    project), else the config's `models.fix_last_resort` (Fable unless it says otherwise); None when there is none."""
+    return (cfg["fix_last_resort"] or None) if "fix_last_resort" in cfg else fc_config.FIX_LAST_RESORT
+
+def stuck_after(cfg):
+    """Seconds after the first fix round began at which the fixers count as stuck: `fix_stuck_minutes` in verify.json, else in the config."""
+    return 60 * cfg.get("fix_stuck_minutes", fc_config.FIX_STUCK_MINUTES)
+
+def fix_model(cfg, rnd, stuck=False):
+    """The model of fix round `rnd` (0 is the first). Every round is verify.json `fix_model`, else the config's `models.fix`, else
+    Opus (fc_config.FIX_MODEL): a weak fix costs a whole round of every stage. Once the fixers are `stuck` (stuck_after has passed, or
+    the rounds are spent and verify still fails) the round is the last resort's (last_resort), and never before. A session of
+    another harness, with no model named, starts on the implementer's fallback and moves one step up each round, as it did."""
+    if stuck and last_resort(cfg):
+        return last_resort(cfg)
+    if model := cfg.get("fix_model") or os.environ.get("COMPOSE_FIX_MODEL") or fc_config.FIX_MODEL:
+        return model
+    model = fc_models.fallback_for(fc_config.DEFAULT_MODEL) or fc_config.DEFAULT_MODEL
     for _ in range(rnd):
         model = fc_models.fallback_for(model) or model
     return model

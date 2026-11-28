@@ -52,7 +52,7 @@ The active workspace is merged over the top level:
     "fallback": null,
     "fallback_after": 2,
     "test_reader": "claude:claude-haiku-5-5",
-    "fix": "<default: fallback, or the next tier up>",
+    "fix": "<default: claude:claude-opus-5-5>",
     "crew": {
       "planner": {
         "model": "pi:openai/gpt-6-astra",

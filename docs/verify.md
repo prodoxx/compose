@@ -83,7 +83,7 @@ If the submit stops, it is tried no more: a layer that needs `--update` (a force
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.
 One that names no branch (a project made before init recorded it holds `main`, also in a repository whose trunk is `master`) reads as the repository's default branch.
-`fix_model` names the model of the first fix round, in place of `models.fix` in the config ([Fixers side by side](#fixers-side-by-side)).
+`fix_model` names the model of the fix rounds, in place of `models.fix` in the config (Opus by default), and `fix_last_resort` and `fix_stuck_minutes` the model that takes over once they are stuck, and when ([Fixers side by side](#fixers-side-by-side)).
 `verify_parallel` is how many tasks, layers, e2e shards and fixers this project's verify works on at once ([Side by side](#side-by-side)).
 `e2e_parallel` is how many e2e shards it runs; `1` keeps every case in one stage ([e2e shards](#e2e-shards)).
 `database` records the database targets the project started on, one entry per git-ignored env file and variable (`{".env DATABASE_URL": "localhost:5433/dtt"}`: host, port and name, never the credentials); `init` writes it, or the first `run` or `verify` of an older project.
@@ -317,11 +317,19 @@ A fix round deals its findings to fixers, so one slow or wrong fix does not hold
 
 With one group, a width of 1, no stack, or fewer than two side worktrees, the round is one fixer in the verify worktree, as before.
 
-The first round's model is `fix_model` in `verify.json`, else `models.fix` in the config.
-With neither set it is the stronger model the config already names for a task the fast one keeps missing: `models.fallback`, or the next tier up from the implementer.
-A weak first fix costs a whole round of every stage, so the round starts where the second round used to.
-Every later round moves one step up again when there is one.
-With no stronger model configured, every round uses the implementer.
+Opus fixes by default: every round's model is `fix_model` in `verify.json`, else `models.fix` in the config, else `claude:claude-opus-5-5` at high effort.
+A weak fix costs a whole round of every stage, so no round starts on the fast implementer unless you name it.
+The review uses the same default (`models.review`).
+
+Fable is the last resort, and only for fixes: `fix_last_resort` in `verify.json`, else `models.fix_last_resort`, else `claude:claude-fable-5-2`.
+It takes a round only once the fixers are stuck, never the first one:
+
+- `fix_stuck_minutes` (default 20, in `verify.json` or the config) after the first fix round began, when verify still fails, it takes the rounds left: `fix    stuck after 21m of fixing: <model> takes the rounds left`.
+- When the `--fix` rounds are spent and verify still fails, it gets one last round: `fix    stuck with the fix rounds spent: <model> takes one last round`.
+  So a verify with `--fix 2` may run a third fix round, and no round follows the last resort's.
+
+`"fix_last_resort": false` in `verify.json`, or `"fix_last_resort": null` under `models`, turns it off, and `--fix 0` starts no fixer at all.
+A session of another harness (Codex, say) with no fix model named keeps its own: the implementer's fallback, one step up each round.
 
 ## e2e shards
 

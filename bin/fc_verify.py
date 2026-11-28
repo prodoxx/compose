@@ -407,7 +407,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         nonlocal lap
         fc_history.record(proj, repo, "verify-round", round=len(rounds), outcome="pass" if ok else "fail", seconds=round(time.time() - lap, 1))
         lap = time.time()
-    for rnd in range(a.fix + 1):
+    budget, fixing, stuck = a.fix, None, False  # the fix rounds left to start, when the first one began, and whether the last resort has the next
+    for rnd in itertools.count():
         if cfg.get("main_repo"):  # a fix round may have changed the lockfile
             fc_worktree.ready_checkout(cfg["main_repo"], repo, install=cfg.get("install"), generate=cfg.get("generate"))
         ok, report, findings = run_stages(repo, proj, cfg, a, tests)
@@ -430,8 +431,14 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         if failed:
             ok = False
             break
-        if ok or rnd == a.fix:
+        if ok or (rnd >= budget and (stuck or not a.fix or not findings.strip() or not fc_fixround.last_resort(cfg))):
             break
+        if rnd >= budget or (fixing and time.time() - fixing >= fc_fixround.stuck_after(cfg) and fc_fixround.last_resort(cfg)):
+            if not stuck:  # the rounds are spent, or the time is up, and verify still fails: the last resort takes over, with one round more when none is left
+                fc_core.say(f"fix    stuck {'after ' + fc_core.fmt(time.time() - fixing) + ' of fixing' if rnd < budget else 'with the fix rounds spent'}: {fc_fixround.last_resort(cfg)} takes "
+                            + ("the rounds left" if rnd < budget else "one last round"))
+            budget, stuck = max(budget, rnd + 1), True
+        fixing = fixing or time.time()
         if not findings.strip():
             if (report.get("review") or {}).get("held"):
                 fc_core.say("fix    skip  every confirmed finding is in a lower layer's file (see held above): no fix round can land it; dismiss it or cut a top task")
@@ -444,7 +451,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             break
         _, _, _, protected = review_inputs(repo, proj, cfg)
         main = cfg.get("main_repo") or repo
-        t1, model, top = time.time(), fc_fixround.fix_model(cfg, rnd), fc_fixround.top_task(main, proj)
+        t1, model, top = time.time(), fc_fixround.fix_model(cfg, rnd, stuck), fc_fixround.top_task(main, proj)
         fc_tasks.mark_fixing(proj, rnd + 1)
         fix = lambda place, text, rep, say=fc_core.say, others="": fix_in(place, proj, cfg, model, rep, text, protected, allowed, top, say, others)
         groups = fc_fixround.fix_groups(getattr(findings, "parts", None) or [findings], fc_tasks.load_tasks(proj))

@@ -75,9 +75,10 @@ Everything else you edit by hand.
 | `models.fallback` | a model id, `{ "model", "effort" }`, or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
 | `models.fallback_after` | a whole number | `2` | Failed attempts on the task's own model before the fallback takes over. |
 | `models.test_reader` | a `claude:` or `codex:` model id, or `null` | `claude:claude-haiku-5-5` | Reads a failed test run and writes the fix brief. `null` sends the raw output. |
-| `models.review` | a `claude:` model id, or an OpenRouter model id | unset: the `.env`'s `TEXT_MODEL` | Reviews the diff in `verify` and `compose review`, and confirms each finding. A `claude:` id runs Claude Code on the subscription, with no tools and none of your customizations. |
+| `models.review` | a `claude:` model id, an OpenRouter model id, or `null` | `claude:claude-opus-5-5` | Reviews the diff in `verify` and `compose review`, confirms each finding, and judges each layer's risk. A `claude:` id runs Claude Code on the subscription, with no tools and none of your customizations. `null` uses the `.env`'s `TEXT_MODEL` through OpenRouter, as does a session of another harness when it is unset. |
 | `models.readiness` | a `claude:` model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5`, effort `high` | Judges a technical story (labeled deep-dive on it, its feature or its epic, or one Jev rates technical) in `compose readiness`, after Jev. Runs Claude Code on the subscription, with no tools and none of your customizations. |
-| `models.fix` | a model id, or `{ "model", "effort" }` | `models.fallback`, or the next tier up from the implementer; the implementer when there is neither | The model of verify's first fix round; later rounds step up from it. A project's `verify.json` `fix_model` beats it. |
+| `models.fix` | a model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5` at `high` | The model of verify's fix rounds, every round until the fixers are stuck. A project's `verify.json` `fix_model` beats it. |
+| `models.fix_last_resort` | a model id, `{ "model", "effort" }`, or `null` | `claude:claude-fable-5-2` at `high` | Takes a fix round only once the fixers are stuck: `fix_stuck_minutes` after the first fix round began, or when the fix rounds are spent and verify still fails (one last round). Never the first model to try. `null` turns it off. A project's `verify.json` `fix_last_resort` beats it. |
 | `models.crew` | a map of role to entry | none | The model of each teammate role, see [Crew models](#crew-models). |
 | `models.tiers` | a map of `cheap`, `standard`, `frontier` to a list of entries | see [Model tiers](#model-tiers-prices-and-the-frontier-budget) | The models of each tier, in order. A tier you leave out keeps its default list. |
 | `prices` | a map of model id to 2 or 4 numbers | the built-in list | Dollars per million tokens, see [Model tiers](#model-tiers-prices-and-the-frontier-budget). |
@@ -86,6 +87,7 @@ Everything else you edit by hand.
 | `env` | a map of name to value | none | Environment variables set for the CLI and everything it starts. |
 | `parallel` | a whole number of 1 or more | `run` and `resume` use 3, `testcrews` starts all at once | How many agents start at once. |
 | `claude_parallel` | a whole number of 1 or more | `3` | The cap on Claude Code sessions among those agents. |
+| `fix_stuck_minutes` | a number of 0 or more | `20` | How long after a verify's first fix round began its fixers count as stuck, so the last resort takes the rounds left. A project's `verify.json` `fix_stuck_minutes` beats it. |
 | `verify_parallel` | a whole number of 1 or more | `parallel`, else `6` | How many tasks, layers, e2e shards and fixers a verify works on at once. A project's `verify.json` `verify_parallel` and `verify --parallel` beat it. |
 | `branch_prefix` | a string | `compose/` | The start of every new project's branch. |
 | `max_stack_prs` | a whole number | `10` | The most PRs one stack opens; adjacent layers fold past it. |
