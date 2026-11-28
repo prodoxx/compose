@@ -1,0 +1,187 @@
+import hermetic  # first: no test sees the real home
+import contextlib, importlib.machinery, importlib.util, io, os, sys, tempfile, threading, unittest
+from pathlib import Path
+from unittest import mock
+os.environ["HERDR_ENV"] = ""
+
+_spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoader("fc", str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")))
+fc = importlib.util.module_from_spec(_spec)
+for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
+_spec.loader.exec_module(fc)
+import fc_e2e, fc_fanout, fc_sidetrees  # noqa: E402
+
+PASS = {"exit": 0, "stdout": "", "stderr": ""}
+FAIL = {"exit": 3, "stdout": "the list is empty", "stderr": ""}
+TOOL = {"exit": 1, "stdout": "", "stderr": "JEV_GAVE_UP: jev ended blocked after 0 steps\n"}
+
+
+class Dealing(unittest.TestCase):
+    def test_cases_are_dealt_round_robin_with_their_index_and_each_shard_keeps_its_order(self):
+        self.assertEqual(fc_e2e.deal(list("abcde"), 2), [[(0, "a"), (2, "c"), (4, "e")], [(1, "b"), (3, "d")]])
+        self.assertEqual(fc_e2e.deal(list("ab"), 1), [[(0, "a"), (1, "b")]])
+
+    def test_the_shard_count_is_e2e_parallel_else_the_width_up_to_4_and_never_more_than_the_cases(self):
+        with mock.patch.object(fc_fanout, "WIDTH", 6):
+            self.assertEqual(fc_e2e.shard_count({}, 9), 4)
+            self.assertEqual(fc_e2e.shard_count({}, 2), 2)
+            self.assertEqual(fc_e2e.shard_count({"e2e_parallel": 8}, 9), 8)
+            self.assertEqual(fc_e2e.shard_count({"e2e_parallel": 1}, 9), 1)
+        with mock.patch.object(fc_fanout, "WIDTH", 1):
+            self.assertEqual(fc_e2e.shard_count({}, 9), 1)
+        for bad in (0, "2", True):
+            with self.subTest(bad), self.assertRaises(SystemExit):
+                fc_e2e.shard_count({"e2e_parallel": bad}, 3)
+
+    def test_two_stages_never_get_the_same_fresh_port(self):
+        with mock.patch.object(fc.fc_core, "free_port", side_effect=[5001, 5001, 5001, 5002]), mock.patch.object(fc_e2e, "PORTS", set()):
+            self.assertEqual([fc_e2e.fresh_port(), fc_e2e.fresh_port()], [5001, 5002])
+
+
+class Shards(unittest.TestCase):
+    """e2e_stage with a project: the cases run in shards side by side, each a stage of its own in a place of its own."""
+    def setUp(self):
+        self.root, self.main, self.proj = (Path(tempfile.mkdtemp()) for _ in range(3))
+        self.sides = [Path(tempfile.mkdtemp()) for _ in range(3)]
+        for side in self.sides:  # the project's e2e scripts, mirrored into each worktree as stack_worktree does: at_root moves a `.compose` path only to a file that is there
+            (side / ".compose" / "p" / "e2e").mkdir(parents=True)
+            for n in "abcde":
+                (side / ".compose" / "p" / "e2e" / f"{n}.py").write_text("")
+        self.lock = threading.Lock()
+        self.outcome = {}  # (case name, "beside" | "alone") -> record, PASS when absent; "alone" is the run after a FAIL beside
+        self.leased, self.dirty = self.sides, []
+
+    def stage(self, names, cfg=None, proj=True, width=6, gate=None):
+        cases = [{"name": n, "url": f"http://localhost:$E2E_PORT/{n}", "goal": "g", "assert": f"python {self.root}/.compose/p/e2e/{n}.py"} for n in names]
+        cfg = {"e2e": cases, "e2e_setup": f"cd {self.root} && serve $E2E_PORT", "e2e_browser": False, "main_repo": self.main, "install": "bun i", **(cfg or {})}
+        self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready = [], [], [], [], [], []
+
+        def jev(case, repo):
+            with self.lock:
+                before = [c for c in self.calls if c[0] == case["name"]]
+                self.calls.append((case["name"], repo, case["env"]["E2E_PORT"], case["env"]["BU_NAME"], case["url"], case["assert"], case.get("record_dir")))
+            if gate:
+                gate(repo)
+            kind = "alone" if before and self.outcome.get((case["name"], "beside"), PASS) is FAIL else "beside"
+            return dict(self.outcome.get((case["name"], kind), PASS))
+
+        def popen(cmd, **k):
+            with self.lock:
+                self.setups.append((str(k["cwd"]), cmd))
+            return mock.Mock(pid=0)
+        report, findings, out = {"e2e": []}, [], io.StringIO()
+        with mock.patch.object(fc.fc_jev, "jev_e2e", jev), mock.patch.object(fc.fc_jev, "reap_orphans", side_effect=lambda: self.reaped.append(1) or []), \
+                mock.patch.object(fc_e2e.subprocess, "Popen", popen), mock.patch.object(fc.fc_jev, "await_setup"), mock.patch.object(fc.fc_jev, "stop_group"), \
+                mock.patch.object(fc.fc_jev, "kill_listeners"), mock.patch.object(fc.fc_jev, "harness_daemons", return_value=set()), mock.patch.object(fc.fc_jev, "end_new_daemons"), \
+                mock.patch.object(fc_sidetrees, "lease", side_effect=lambda repo, proj, at, n: self.leases.append((repo, proj, at, n)) or self.leased[:n]), \
+                mock.patch.object(fc_sidetrees, "at", side_effect=lambda wt, rev: self.stood.append((wt, rev)) or wt), \
+                mock.patch.object(fc.fc_worktree, "ready_checkout", side_effect=lambda repo, wt, **k: self.ready.append((repo, wt, k))), \
+                mock.patch.object(fc.fc_worktree, "dirty_paths", side_effect=lambda repo: self.dirty), \
+                mock.patch.object(fc.fc_core, "sh", return_value=mock.Mock(stdout="abc123\n", returncode=0)), \
+                mock.patch.object(fc.fc_fleet, "stage"), mock.patch.object(fc_fanout, "WIDTH", width), contextlib.redirect_stdout(out):
+            ok = fc_e2e.e2e_stage(self.root, cfg, {}, report, findings, self.proj / "results", proj=self.proj if proj else None)
+        return ok, report, findings, out.getvalue()
+
+    def test_cases_run_in_shards_at_the_same_time_each_in_its_own_place_with_its_own_ports_name_and_setup(self):
+        together, first = threading.Barrier(3, timeout=10), set()
+
+        def gate(repo):
+            with self.lock:
+                new = repo not in first
+                first.add(repo)
+            if new:
+                together.wait()  # three shards hold a case each at the same moment, or this times out and the test fails
+        ok, report, findings, out = self.stage(list("abcde"), cfg={"e2e_parallel": 3}, gate=gate)
+        self.assertTrue(ok); self.assertEqual(findings, [])
+        by_place = {}
+        for name, repo, port, bu, url, check, _ in self.calls:
+            by_place.setdefault(repo, []).append((name, port, bu, url, check))
+        self.assertEqual({p: [c[0] for c in v] for p, v in by_place.items()}, {self.root: ["a", "d"], self.sides[0]: ["b", "e"], self.sides[1]: ["c"]})
+        self.assertEqual(len({v[0][1] for v in by_place.values()}), 3)  # a port of its own
+        self.assertEqual(len({v[0][2] for v in by_place.values()}), 3)  # a BU_NAME of its own
+        for place, v in by_place.items():
+            self.assertEqual({c[1] for c in v}, {v[0][1]})  # one stage: one port for all its cases
+            for name, port, _, url, check in v:
+                self.assertEqual(url, f"http://localhost:{port}/{name}")
+                self.assertEqual(check, f"python {place}/.compose/p/e2e/{name}.py")  # a path that names the root names the shard's own worktree
+        self.assertEqual(sorted(self.setups), sorted((str(p), f"cd {p} && serve $E2E_PORT") for p in by_place))
+        self.assertEqual(self.leases, [(self.main, self.proj, "abc123", 2)])
+        self.assertEqual(self.stood, [(self.sides[0], "abc123"), (self.sides[1], "abc123")])
+        self.assertEqual(sorted(self.ready, key=str), sorted([(self.main, s, {"install": "bun i", "generate": None}) for s in self.sides[:2]], key=str))
+        self.assertEqual(len(self.reaped), 1)
+        self.assertIn("5 case(s) in 3 shard(s) side by side", out)
+
+    def test_the_report_keeps_the_cases_order_and_screenshots_are_numbered_by_the_whole_list(self):
+        self.outcome = {(n, "beside"): {**PASS, "stdout": n} for n in "abcde"}
+        _, report, _, _ = self.stage(list("abcde"), cfg={"e2e_parallel": 2})
+        self.assertEqual([r["stdout"] for r in report["e2e"]], list("abcde"))
+        self.assertEqual(sorted(Path(c[6]).name for c in self.calls), ["01-a", "02-b", "03-c", "04-d", "05-e"])
+        self.assertTrue(all("seconds" in r and "again" not in r for r in report["e2e"]))
+
+    def test_a_case_that_fails_in_a_shard_and_passes_alone_passes(self):
+        self.outcome = {("b", "beside"): FAIL}
+        ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 3})
+        self.assertTrue(ok); self.assertEqual(findings, [])
+        self.assertEqual([c[:2] for c in self.calls if c[0] == "b"], [("b", self.sides[0]), ("b", self.root)])
+        self.assertEqual([(r["exit"], r.get("again_alone", False)) for r in report["e2e"]], [(0, False), (0, True), (0, False)])
+        self.assertIn("b  did not pass beside the other shards; it runs again alone", out)
+        self.assertIn("b (run again alone)", out)
+        self.assertNotIn("FAIL", out)
+
+    def test_a_case_that_fails_alone_too_fails_and_is_a_finding_once(self):
+        self.outcome = {("b", "beside"): FAIL, ("b", "alone"): FAIL}
+        ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 3})
+        self.assertFalse(ok)
+        self.assertEqual(findings, ["E2E failed: b\nthe list is empty\n"])
+        self.assertEqual([r["exit"] for r in report["e2e"]], [0, 3, 0])
+        self.assertEqual(sum("FAIL" in l for l in out.splitlines()), 1)
+
+    def test_a_tool_error_is_retried_in_its_shard_and_never_run_again_alone(self):
+        self.outcome = {("b", "beside"): TOOL}
+        ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 3})
+        self.assertFalse(ok); self.assertEqual(findings, [])
+        self.assertEqual([c[1] for c in self.calls if c[0] == "b"], [self.sides[0], self.sides[0]])
+        self.assertTrue(report["e2e"][1]["tool_error"]); self.assertIn("TOOL ERROR", out); self.assertNotIn("alone)", out)
+
+    def test_a_shard_that_cannot_stand_leaves_its_cases_to_a_run_alone(self):
+        with mock.patch.object(fc.fc_layergate, "at_root", side_effect=RuntimeError("no install")):
+            ok, report, _, out = self.stage(list("abcd"), cfg={"e2e_parallel": 2})
+        self.assertTrue(ok); self.assertEqual(len(report["e2e"]), 4)
+        self.assertEqual([c[:2] for c in self.calls], [("a", self.root), ("c", self.root), ("b", self.root), ("d", self.root)])
+        self.assertIn("shard 2 of 2 stopped (no install); its cases run alone", out)
+
+    def one_stage(self, out, n):
+        self.assertEqual([c[1] for c in self.calls], [self.root] * n)
+        self.assertEqual(len({c[2] for c in self.calls}), 1)
+        self.assertNotIn("shard", out); self.assertEqual(len(self.setups), 1)
+
+    def test_one_shard_is_one_stage_in_the_root_as_before(self):
+        for why, kw in (("e2e_parallel 1", {"cfg": {"e2e_parallel": 1}}), ("a width of 1", {"width": 1}), ("no project (prove)", {"proj": False}),
+                        ("no CLI worktree", {"cfg": {"main_repo": None}})):
+            with self.subTest(why):
+                ok, report, _, out = self.stage(list("abc"), **kw)
+                self.assertTrue(ok); self.one_stage(out, 3); self.assertEqual(self.leases, []); self.assertEqual(len(report["e2e"]), 3)
+
+    def test_a_root_with_uncommitted_changes_is_one_stage(self):
+        self.dirty = ["app.py"]
+        _, _, _, out = self.stage(list("abc"))
+        self.assertIn("one stage, not 3 shards", out); self.assertIn("app.py", out)
+        self.one_stage(out.split("\n", 1)[1], 3); self.assertEqual(self.leases, [])
+
+    def test_fewer_leased_worktrees_mean_fewer_shards_and_none_means_one_stage(self):
+        self.leased = self.sides[:1]
+        _, report, _, out = self.stage(list("abcde"), cfg={"e2e_parallel": 4})
+        self.assertEqual({c[1] for c in self.calls}, {self.root, self.sides[0]}); self.assertIn("5 case(s) in 2 shard(s)", out)
+        self.assertEqual(self.leases[0][3], 3); self.assertEqual(len(report["e2e"]), 5)
+        self.leased = []
+        _, _, _, out = self.stage(list("abc"))
+        self.one_stage(out, 3)
+
+    def test_one_stage_fails_a_case_at_once_with_its_finding(self):
+        self.outcome = {("b", "beside"): FAIL}
+        ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 1})
+        self.assertFalse(ok); self.assertEqual(len(findings), 1); self.assertEqual([c[0] for c in self.calls], list("abc"))
+        self.assertNotIn("alone", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

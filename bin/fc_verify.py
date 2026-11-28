@@ -1,7 +1,7 @@
-import itertools, json, os, queue, re, shutil, subprocess, sys, tempfile, time
+import itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees
+import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -58,92 +58,7 @@ def issue_line(i):
     """One review finding on one line: its [severity/perspective], file:line, and note."""
     return f"[{i.get('severity')}/{i.get('perspective')}] {i.get('file')}{':' + str(i['line']) if i.get('line') else ''}: {' '.join(i.get('note', '').split())}"
 
-def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep=False):
-    """Every e2e case against one shared setup. Returns whether all passed. Runs beside review and jev, which only call models.
-    With `results` (the project's results/), a jev case that does not pass keeps its step screenshots in results/e2e/, and with
-    `keep` one that passes does too. `retry` False runs a harness failure once: prove expects failures and reads them itself."""
-    ok = True
-    stage_setup = None
-    # The stage owns its lifecycle: fresh ports each run (the config uses $E2E_PORT / $E2E_CLIENT_PORT), and whatever
-    # it started (setup's process group, plus anything left listening on its ports that was not before) ends with it,
-    # pass, fail, exception, Ctrl-C, SIGTERM or SIGHUP, so no server or browser outlives a round to answer the next one.
-    # A verify killed outright ends nothing; the next stage ends that one's browser (reap_orphans).
-    for gone in fc_jev.reap_orphans():
-        fc_core.say(f"e2e    ended the browser of a verify that is gone: {gone}")
-    env = {k: str(v) for k, v in (cfg.get("e2e_env") or {}).items()}
-    env.update(E2E_PORT=str(fc_core.free_port()), E2E_CLIENT_PORT=str(fc_core.free_port()))
-    env = fc_jev.expand_ports(env, env)
-    # Never the product owner's Chrome: without BU_CDP_URL, browser-harness attaches to the running Chrome and waits for approval.
-    # So the stage launches its own Chromium on a fresh port and profile, unless e2e_env names one or e2e_browser is false.
-    profile = None if "BU_CDP_URL" in env or cfg.get("e2e_browser") is False else tempfile.mkdtemp(prefix=f"fc-e2e-browser-{os.getpid()}-")
-    if profile:
-        cdp = fc_core.free_port()
-        env.update(BU_CDP_URL=f"http://127.0.0.1:{cdp}", BU_NAME=f"fc-e2e-{cdp}")
-    if "BU_CDP_URL" in env:  # bp has no default port, so a driver's or assert's bp reaches this stage's browser
-        env.setdefault("BP_PORT", env["BU_CDP_URL"].rstrip("/").rsplit(":", 1)[1])
-    env.setdefault("BU_NAME", f"fc-e2e-{fc_core.free_port()}")  # every stage names its daemons, so it ends its own and no one else's
-    cfg = {**cfg, "e2e": [fc_jev.expand_ports(c, env) for c in cfg.get("e2e", [])]}
-    ports = fc_jev.e2e_ports(cfg, env)
-    busy = {p for p in ports if fc_core.port_listening(p)}
-    daemons = fc_jev.harness_daemons(env["BU_NAME"])
-    shots = Path(results) / "e2e" if results else None
-    if shots:
-        shutil.rmtree(shots, ignore_errors=True)  # only the last run's cases
-
-    def end_stage():
-        """End what the stage started: from its `finally`, and from a SIGTERM or SIGHUP (fc_proc.HOOKS), which skips that."""
-        if stage_setup:
-            fc_jev.stop_group(stage_setup)
-        fc_jev.kill_listeners(ports - busy)
-        fc_jev.end_new_daemons(env["BU_NAME"], daemons)
-        if profile:
-            shutil.rmtree(profile, ignore_errors=True)
-    hook = f"e2e stage {env['BU_NAME']}"
-    fc_proc.HOOKS[hook] = end_stage
-    try:
-        if profile:
-            # Headless unless the project asks to watch (e2e_headed): an unattended verify runs while the display sleeps, and a
-            # headed Chromium then stops painting, so screenshots and clicks time out. compose's own test suite forces
-            # headless (COMPOSE_E2E_HEADLESS=1), so testing the tool never pops a window on the product owner's screen.
-            headless = not cfg.get("e2e_headed") or os.environ.get("COMPOSE_E2E_HEADLESS") == "1"
-            if not headless:  # a watched window needs the display awake (cmd_verify already holds this for its whole run)
-                fc_proc.keep_awake()
-            p = fc_core.sh(["bp", "launch", "about:blank", "--profile", profile, *(["--headless"] if headless else [])], repo, timeout=30, check=False,
-                   env={**os.environ, "BP_PORT": env["BP_PORT"]})
-            if p.returncode:  # the cases then fail on the dead CDP port, which reads as a tool error, not the app's
-                fc_core.say(f"e2e    browser launch failed: {(p.stderr or p.stdout).strip()[-300:]}")
-        if cfg.get("e2e_setup"):
-            # One setup (for example a local server) for the whole stage; per-case `setup` still works for one-offs.
-            stage_setup = subprocess.Popen(cfg["e2e_setup"], shell=True, cwd=repo, env={**fc_core.clean_env(), **env}, stdin=subprocess.DEVNULL,
-                                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-            fc_jev.await_setup(cfg["e2e_setup"], env, cfg.get("e2e_setup_wait", 3))
-        for i, case in enumerate(cfg.get("e2e", [])):
-            t1 = time.time()
-            stage = f"e2e {case.get('name', i)}"[:40]
-            fc_fleet.stage(panes, stage, "working")
-            record = {"record_dir": str(shots / f"{i + 1:02d}-{re.sub(r'[^A-Za-z0-9._-]+', '-', str(case.get('name', 'case')))[:60]}"), "keep_record": keep} \
-                if shots and not case.get("driver") else {}
-            run_case = lambda: fc_jev.jev_e2e({**case, **record, "env": {**env, **(case.get("env") or {})}}, repo)
-            r = run_case()
-            if retry and r["exit"] and fc_jev.tool_error(r["stdout"] + r["stderr"]):
-                fc_core.say(f"e2e    tool error in {case.get('name')}; retrying once")
-                r = run_case()
-            r["tool_error"] = bool(r["exit"]) and fc_jev.tool_error(r["stdout"] + r["stderr"])
-            r["seconds"] = round(time.time() - t1, 1)
-            report["e2e"].append(r)
-            ok &= r["exit"] == 0
-            verdict = "ok  " if r["exit"] == 0 else "TOOL ERROR" if r["tool_error"] and retry else "FAIL"  # prove expects its cases to fail: a blocked jev is not a tool error there
-            fc_fleet.stage(panes, stage, "idle" if r["exit"] == 0 else "blocked", verdict.strip())
-            fc_jev.say_case(case.get("name"), r, verdict)
-            if r["exit"] and not r["tool_error"]:  # a tool crash is not the app's failure: no fixer gets it
-                findings.append(f"E2E failed: {case.get('name')}\n{r['stdout']}\n{r['stderr']}")
-    finally:
-        if profile:  # browser-harness keeps one daemon per BU_NAME alive; end ours with the browser it drove
-            fc_core.sh(["uv", "run", "--quiet", "python", "-c", f"from browser_harness.admin import restart_daemon; restart_daemon({env['BU_NAME']!r})"],
-               fc_config.JEV_DIR, timeout=30, check=False)
-        end_stage()
-        fc_proc.HOOKS.pop(hook, None)  # only now: a SIGTERM during the slow daemon stop above still ends the rest
-    return ok
+e2e_stage = fc_e2e.e2e_stage  # the stage lives in fc_e2e; run_stages, prove and the tests reach it by this name
 
 def fix_tests(tasks, files):
     """The test commands that cover a fix: each code task's `test:` whose `files:` or `protected:` holds a file the fix
@@ -237,7 +152,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
     pool = ThreadPoolExecutor(max_workers=1)
     if not a.skip_e2e and cfg.get("e2e") and not review_only:
         fc_load.wait(fc_core.say, getattr(a, "force", False))
-    e2e = pool.submit(e2e_stage, repo, cfg, panes, report, findings, proj / "results") if not a.skip_e2e and cfg.get("e2e") and not review_only else None
+    e2e = pool.submit(e2e_stage, repo, cfg, panes, report, findings, proj / "results", proj=proj) if not a.skip_e2e and cfg.get("e2e") and not review_only else None
     if not a.skip_review and cfg.get("review", True):
         t1 = time.time()
         fc_fleet.stage(panes, "review", "working")
