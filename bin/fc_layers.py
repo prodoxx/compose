@@ -464,8 +464,8 @@ def differing_files(changed, tasks, held):
 
 def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=(), landed=()):
     """Cut the project into review layers on `base`: branches `<layer_prefix>layer-NN`, each at most `budget` counted lines
-    (groundwork first, then tasks with their tests), rebuilt from the commits every time. Returns [{branch, tasks, lines,
-    generated, commits, units, tested}] (units: the commits of each entry of tasks, in order; tested: the tasks whose `test` the gate
+    (groundwork first, then tasks with their tests), rebuilt from the commits every time. Returns [{branch, base, tasks, lines,
+    generated, commits, units, tested}] (base: what the layer was cut on, `base` for the lowest and the tip below for the rest; units: the commits of each entry of tasks, in order; tested: the tasks whose `test` the gate
     runs on the layer: the lowest one that holds a task's code and every test commit written for it). The layers are built on a detached HEAD and
     the layer branches move only once all of them are built and add up to the same tree as the task chain; else nothing is
     changed, STACK_STOP says why, and it returns None."""
@@ -516,7 +516,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
         for u in g:
             for f, n in u["generated"].items():
                 gen[f] = gen.get(f, 0) + n
-        layers.append({"branch": branch, "tasks": [u["name"] for u in g], "keys": [u["key"] for u in g], "lines": sum(u["lines"] for u in g), "generated": gen,
+        layers.append({"branch": branch, "base": prev, "tasks": [u["name"] for u in g], "keys": [u["key"] for u in g], "lines": sum(u["lines"] for u in g), "generated": gen,
                        "commits": [c for cs in units for c in cs], "units": units,
                        **({"fold_cap": max_prs} if folded else {})})
         for u in g:

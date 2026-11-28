@@ -151,8 +151,11 @@ def layer_why(proj, l, metas, layers):
 def reviewer_command(cmd, repo):
     """`cmd` as a reviewer can run it from a checkout of the repository, or None: a path under this machine's checkout of the repository
     (the project worktree, the main checkout) becomes relative to it, and a command that still names an absolute path under the home
-    directory, or a script in the git-ignored `.compose/` (machine-local), is left out."""
+    directory, or a script in the git-ignored `.compose/` (machine-local), is left out. A checkout path that a command strips off
+    as a prefix (`${PWD#<root>/}`) is the reviewer's own checkout root there, `$(git rev-parse --show-toplevel)`: made relative, the
+    prefix would be empty and strip nothing."""
     for root in sorted({str(repo), str(fc_core.main_checkout(repo))}, key=len, reverse=True):
+        cmd = re.sub(r"(\$\{\w+#)" + re.escape(root) + r"(/?\})", r"\1$(git rev-parse --show-toplevel)\2", cmd)
         cmd = re.sub(re.escape(root) + r"/", "", cmd)
         cmd = re.sub(re.escape(root) + r"(?![\w.-])", ".", cmd)
     home = str(Path.home())

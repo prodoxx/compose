@@ -122,7 +122,7 @@ class LayerPassVerify(unittest.TestCase):
             kw["gate"](repo, proj, layers, trunk, "/wt")
             return [layers]
         with mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_stack, "register_stack", side_effect=stand), \
-                mock.patch.object(fc.fc_layergate, "layer_refusals", return_value=refused), mock.patch.object(fc.fc_stack, "layer_base", return_value="origin/main"), \
+                mock.patch.object(fc.fc_layergate, "layer_refusals", return_value=refused), \
                 mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[{"id": "001", "kind": "code"}]), mock.patch.object(fc.fc_tasks, "code_tasks", side_effect=lambda ts: ts), \
                 mock.patch.object(fc.fc_layergate.fc_prrisk, "assess") as assess:
             self.assertEqual(fc.fc_layergate.layer_pass("/main", proj, type("A", (), {"fresh": True})(), [{"file": "a.py"}]), refused)
@@ -130,7 +130,7 @@ class LayerPassVerify(unittest.TestCase):
 
     def test_layer_pass_has_each_layers_risk_judged_once_every_layer_passes(self):
         proj, layers, assess = self.layer_pass_risk([])
-        assess.assert_called_once_with("/main", proj, layers, ["001", "002"], "origin/main", [{"id": "001", "kind": "code"}], [{"file": "a.py"}], True)
+        assess.assert_called_once_with("/main", proj, layers, ["001", "002"], [{"id": "001", "kind": "code"}], [{"file": "a.py"}], True)
 
     def test_layer_pass_judges_no_risk_for_layers_that_fail_or_a_project_with_its_review_off(self):
         self.layer_pass_risk(["r1"])[2].assert_not_called()

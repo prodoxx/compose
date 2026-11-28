@@ -243,6 +243,12 @@ class PrBody(FakeCommits):
         s = self.body(["001"], self.TASK_COMMITS[:1], verify={"passed": True, "rounds": [{"checks": checks}]})
         self.assertEqual(s["How it was tested"], ["- Build 001: `python3 -m unittest tests.toggle`", "- Project checks: `bun test src/a.test.ts`", "- compose verify passed"])
 
+    def test_a_checkout_path_a_command_strips_off_stays_a_prefix_the_reviewers_checkout_supplies(self):
+        """#498: `${PWD#<checkout>/}` lost its prefix to the relative-path rewrite and stripped nothing (`${PWD#}`)."""
+        want = "docker exec -w /var/www/html/${PWD#$(git rev-parse --show-toplevel)/} web vendor/bin/phpunit"
+        self.assertEqual(fc.fc_stack.reviewer_command(f"docker exec -w /var/www/html/${{PWD#{self.repo}/}} web vendor/bin/phpunit", self.repo), want)
+        self.assertEqual(fc.fc_stack.reviewer_command(f"docker exec -w /var/www/html/${{PWD#{self.repo}}} web vendor/bin/phpunit", self.repo), want.replace(")/}", ")}"))
+
     LONG = "file -b icons/icon-128.png | grep -q '^PNG image data, 128 x 128' && git diff --quiet main -- public/"
 
     def test_a_long_command_is_named_by_its_task_and_folded_into_the_commands_to_rerun(self):

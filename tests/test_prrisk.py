@@ -10,7 +10,7 @@ ROUTE = ("Build it.\n\n## Route\n\n* workflow: test-first\n* depth: DEEP\n* deci
          "* reason: 3 files under src; floor DEEP from Auth\n* verification requirements: login e2e\n* context hash: h\n")
 DIFFS = {"main...compose/p-layer-01": "diff --git a/auth.py b/auth.py\n--- a/auth.py\n+++ b/auth.py\n@@\n+token = read()\n",
          "compose/p-layer-01...compose/p-layer-02": "diff --git a/menu.py b/menu.py\n--- a/menu.py\n+++ b/menu.py\n@@\n+open()\n"}
-LAYERS = [{"branch": "compose/p-layer-01", "tasks": ["groundwork", "001"]}, {"branch": "compose/p-layer-02", "tasks": ["002"]}]
+LAYERS = [{"branch": "compose/p-layer-01", "base": "main", "tasks": ["groundwork", "001"]}, {"branch": "compose/p-layer-02", "base": "compose/p-layer-01", "tasks": ["002"]}]
 TASKS = [{"id": "001", "title": "Read the token", "linear": "NEB-1"}, {"id": "002", "title": "Open the menu", "linear": "NEB-2"}]
 FINDINGS = [{"file": "./auth.py", "line": 4, "severity": "medium", "note": "the token is read twice"},
             {"file": "other.py", "line": None, "severity": "low", "note": "unused import"}]
@@ -40,7 +40,7 @@ class Assess(unittest.TestCase):
             p.start(); self.addCleanup(p.stop)
 
     def assess(self, **kw):
-        return prrisk.assess("/repo", self.proj, LAYERS, ["groundwork-001", "002"], "main", TASKS, **kw)
+        return prrisk.assess("/repo", self.proj, LAYERS, ["groundwork-001", "002"], TASKS, **kw)
 
     def kept(self):
         return json.loads((self.proj / "results" / "risk.json").read_text())
@@ -91,6 +91,19 @@ class Assess(unittest.TestCase):
         self.replies = [{"risk_level": "low", "risk_rationale": "word " * 80}, {"risk_level": "low", "risk_rationale": "B."}]
         self.assess(fresh=True)
         self.assertEqual(self.kept()["groundwork-001"]["rationale"], ("word " * 59).strip() + "...")  # cut at a word
+
+    def test_a_layer_is_judged_from_the_ref_it_was_cut_on_not_from_the_review_base(self):
+        """#498: a review base (`testing`) behind its upstream has the layers cut on `origin/testing`; a diff from the stale base reads the
+        upstream's new commits as the layer's, so the model named files the layer never touched."""
+        self.trees["origin/main"] = "t0"
+        layers = [{**LAYERS[0], "base": "origin/main"}, LAYERS[1]]
+        stale = "main...compose/p-layer-01"
+        self.replies = [{"risk_level": "low", "risk_rationale": "A."}, {"risk_level": "low", "risk_rationale": "B."}]
+        with mock.patch.dict(DIFFS, {stale: DIFFS[stale] + "diff --git a/deploy.sh b/deploy.sh\n--- a/deploy.sh\n+++ b/deploy.sh\n@@\n+echo $SECRET\n",
+                                     "origin/main...compose/p-layer-01": DIFFS[stale]}):
+            prrisk.assess("/repo", self.proj, layers, ["groundwork-001", "002"], TASKS)
+        self.assertIn("+token = read()", self.asked[0][1])
+        self.assertNotIn("deploy.sh", self.asked[0][1])
 
     def test_a_layer_with_no_diff_is_not_asked_about_and_a_regrouped_layers_old_answer_is_dropped(self):
         (self.proj / "results" / "risk.json").write_text(json.dumps({"001-002": {"level": "low", "rationale": "Old.", "below": "t0", "tree": "t9"}}))

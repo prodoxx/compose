@@ -56,20 +56,21 @@ def task_notes(layer, tasks, issues):
         lines.append(f"- {m['title']}" + (f" ({built})" if built else ""))
     return lines
 
-def assess(repo, proj, layers, names, below, tasks, findings=(), fresh=False):
-    """Judge each layer (bottom first, `names` its PR file names, `below` what the bottom one grows from) on its own diff and keep
+def assess(repo, proj, layers, names, tasks, findings=(), fresh=False):
+    """Judge each layer (bottom first, `names` its PR file names) on its own diff, from the `base` it was cut on (not the review base,
+    which can sit behind the ref the lowest layer was cut on, and its upstream's commits would read as the layer's), and keep
     the answers, replacing the file: a layer no longer in the stack loses its entry. `findings` are the review's confirmed ones;
     each layer is told those on the files it changes. A layer whose tree and the tree below it are the ones judged before is not
     asked about again unless `fresh`. A call that fails or a reply that is no assessment leaves the layer without one (its PR has no
     section) and says so: this never fails a verify. The layers go through fc_fanout.each: a verify judges its width of them at once."""
     env = {**fc_models.fast_env(), **({"TEXT_MODEL": fc_config.REVIEW_MODEL} if fc_config.REVIEW_MODEL else {})}
     issues = fc_tasks.linear_cache(Path(proj)).get("issues") or {}
-    kept, out, below_of = read_kept(proj), {}, [below, *(l["branch"] for l in layers)]
+    kept, out = read_kept(proj), {}
 
     def one(job):
         """(the layer's entry or None, the lines it says): its kept answer, or one call to the model about its own diff."""
         i, l, name = job
-        prev = below_of[i - 1]
+        prev = l["base"]
         label, trees = f"layer {i} of {len(layers)} ({l['branch']})", {"below": tree(repo, prev), "tree": tree(repo, l["branch"])}
         old = kept.get(name)
         if old and not fresh and {k: old.get(k) for k in trees} == trees:

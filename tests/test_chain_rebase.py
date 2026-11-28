@@ -210,6 +210,7 @@ class AlreadyApplied(unittest.TestCase):
             layers = build()
             self.assertEqual(placed, ["t1", "c1"])
             self.assertEqual([l["commits"] for l in layers], [["H"]])  # c1 is the layer's only commit
+            self.assertEqual([l["base"] for l in layers], ["main"])  # cut on the ref build_layers was given (#498: risk reads its diff from it)
             self.assertEqual(said, ["stack  note  t1 'the subject' is on layer 1's base already; left out of the layer"])
             units[0]["commits"], same[:] = ["t1"], [1]  # nothing of its own and the tree is the layer below: the base holds it all
             self.assertEqual(build(), [])

@@ -278,7 +278,7 @@ def layer_pass(main, proj, a, findings=()):
     def gate(repo, proj, layers, trunk, wt):
         found.extend(layer_refusals(repo, proj, layers, trunk, wt, fresh, again="compose verify"))
         if not found and fc_core.project_config(proj).get("review", True):
-            fc_prrisk.assess(repo, proj, layers, fc_stack.pr_names(layers), fc_stack.layer_base(repo, proj, trunk), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), findings, fresh)
+            fc_prrisk.assess(repo, proj, layers, fc_stack.pr_names(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), findings, fresh)
     fc_layers.STACK_STOP = ""
     if not fc_stack.register_stack(main, proj, fc_core.current_branch(main), check_only=True, gate=gate):
         fc_core.say("layers not checked: the layers did not stand (see the line above); a submit stops there too")
