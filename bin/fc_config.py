@@ -8,7 +8,7 @@ import fc_auth, fc_core, fc_harness
 # ~/.compose/config.json: top-level settings, and `workspaces` whose active entry (`workspace`) overrides them. It never
 # holds a key: every key lives in auth.json (fc_auth), and old ones are moved there on the next apply_config.
 #   {"workspace": "work",
-#    "models": {"implementer": "pi:...", "fallback": "pi:..." or null, "fallback_after": 2, "test_reader": "claude:<id>" or null, "fix": "pi:...",
+#    "models": {"implementer": "pi:..." or {"model": "pi:...", "effort": "high"}, "fallback": "pi:..." or null, "fallback_after": 2, "test_reader": "claude:<id>" or null, "fix": "pi:...",
 #               "crew": {"orchestrator": "claude:<id>", "<role>": "claude:<id>", "default": "claude:<id>", "small": "claude:<id>"}},
 #    "env": {"OTHER_VAR": "..."},
 #    "parallel": 20,
@@ -20,6 +20,8 @@ import fc_auth, fc_core, fc_harness
 # parallel Opus writers slow a machine more than the same number of GLM calls.
 # A model id names its harness: `pi:<provider/model>` runs pi, `claude:<model-id>` runs Claude Code with that model, bare
 # `claude` runs Claude Code with its default model, anything else is an OpenCode model id. Teammate sessions run in pi or Claude Code.
+# models.implementer, fallback and fix, like a crew or tier entry, may be {"model": ..., "effort": ...}: Claude Code's --effort,
+# pi's --thinking, Codex's model_reasoning_effort, OpenCode's --variant.
 
 DEFAULT_MODEL = "pi:openrouter-fast/z-ai/glm-5.3-flash@preset/glm-5-3-flash-fast"  # pi harness; the OpenRouter preset pins Together, then CoreWeave
 # Takes over after FALLBACK_AFTER failed attempts (misses, errors, timeouts) on a task's model, or at once on a rate limit. None by
@@ -79,6 +81,28 @@ DEFAULT_TIERS = {"cheap": ["claude:claude-haiku-5-5", "pi:openrouter-fast/z-ai/g
 TIERS = {t: [((e.get("model"), e.get("effort")) if isinstance(e, dict) else (e, None)) for e in es] for t, es in DEFAULT_TIERS.items()}
 PROVIDERS = {}  # name -> the active settings' providers entry (base URL, optional models list), set by apply_config
 HARNESS = None  # the session's harness, set by apply_config; its block under "harnesses" picks the crew's models
+EFFORTS = {}  # implementer-side model id -> effort, from models.implementer, fallback, fix and the tier entries (implementer wins)
+EFFORT_LEVELS = {"claude": ("low", "medium", "high", "xhigh", "max"), "pi": ("off", "minimal", "low", "medium", "high", "xhigh", "max"),
+                 "codex": ("none", "minimal", "low", "medium", "high", "xhigh")}  # OpenCode's variants are its provider's own names
+
+
+def model_entry(e):
+    """(model, effort) for a model setting written as an id or as {"model": ..., "effort": ...}."""
+    return (e.get("model"), e.get("effort")) if isinstance(e, dict) else (e, None)
+
+def effort_for(model):
+    """The effort an implementer turn on `model` runs at, or None for the harness's own default."""
+    return EFFORTS.get(model)
+
+def effort_harness(model):
+    """The key of EFFORT_LEVELS that checks an effort for `model`, or None when its harness takes any name (OpenCode)."""
+    return "claude" if model == "claude" or str(model).startswith("claude:") else "pi" if str(model).startswith("pi:") else fc_harness.harness_of(model)
+
+def check_effort(where, model, effort):
+    """Exit naming `where` when `effort` is not one `model`'s harness takes."""
+    levels = EFFORT_LEVELS.get(effort_harness(model) or "")
+    if not (isinstance(effort, str) and effort) or (levels and effort not in levels):
+        sys.exit(f"{CONFIG_PATH}: {where} effort must be " + (", ".join(levels) if levels else "a non-empty string") + f" for {model}, not {effort!r}")
 
 
 def read_config():
@@ -121,7 +145,7 @@ def _stand_in_block(out, stand):
     for k in ("implementer", "fallback", "fix", "test_reader"):
         m = models.get(k, TEST_READER if k == "test_reader" else None)
         if m is not None:
-            block[k] = swap(m)
+            block[k] = {**m, "model": swap(m.get("model"))} if isinstance(m, dict) else swap(m)
     tiers = dict(models.get("tiers") or {})
     for t in TIER_NAMES:
         tiers[t] = [{**e, "model": swap(e.get("model"))} if isinstance(e, dict) else swap(e) for e in tiers.get(t, DEFAULT_TIERS[t])]
@@ -158,7 +182,7 @@ def compact_off():
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -229,7 +253,7 @@ def apply_config(move=True, harness=None):
     crew = models.get("crew") or {}  # an entry is "claude:<id>" or {"model": "claude:<id>", "effort": "high"}
     CREW_MODELS = {k: (v.get("model") if isinstance(v, dict) else v) for k, v in crew.items()}
     CREW_EFFORT = {k: v["effort"] for k, v in crew.items() if isinstance(v, dict) and v.get("effort")}
-    entry = lambda e: (e.get("model"), e.get("effort")) if isinstance(e, dict) else (e, None)
+    entry = model_entry
     CREW_FALLBACK = {k: [entry(f) for f in (v["fallback"] if isinstance(v["fallback"], list) else [v["fallback"]])]
                      for k, v in crew.items() if isinstance(v, dict) and v.get("fallback")}  # one entry or an ordered list
     tiers = models.get("tiers") or {}
@@ -244,8 +268,20 @@ def apply_config(move=True, harness=None):
         if not (isinstance(p, list) and len(p) in (2, 4) and all(isinstance(n, (int, float)) for n in p)):
             sys.exit(f"{CONFIG_PATH}: prices.{m} must be 2 or 4 numbers")
     PRICES = {**BUILTIN_PRICES, **user_prices}
-    DEFAULT_MODEL = models.get("implementer", DEFAULT_MODEL)
-    FALLBACK_MODEL = models.get("fallback", FALLBACK_MODEL)
+    sides = {k: entry(models[k]) for k in ("implementer", "fallback", "fix") if models.get(k) is not None}
+    for k, (m, e) in sides.items():
+        if not (isinstance(m, str) and m):
+            sys.exit(f"{CONFIG_PATH}: models.{k} must be a model id or {{\"model\": ..., \"effort\": ...}}, not {models[k]!r}")
+        if e is not None:
+            check_effort(f"models.{k}", m, e)
+    for t in TIER_NAMES:
+        for m, e in TIERS[t]:
+            if e is not None:
+                check_effort(f"models.tiers.{t} {m}", m, e)
+    EFFORTS = {m: e for t in TIER_NAMES for m, e in TIERS[t] if e}
+    EFFORTS.update({m: e for k in ("fix", "fallback", "implementer") if k in sides for m, e in [sides[k]] if e})
+    DEFAULT_MODEL = sides["implementer"][0] if "implementer" in sides else models.get("implementer", DEFAULT_MODEL)
+    FALLBACK_MODEL = sides["fallback"][0] if "fallback" in sides else models.get("fallback", FALLBACK_MODEL)
     FALLBACK_AFTER = int(models.get("fallback_after", FALLBACK_AFTER))
     TEST_READER = models.get("test_reader", TEST_READER)
     REVIEW_MODEL = models.get("review", REVIEW_MODEL)
@@ -258,9 +294,9 @@ def apply_config(move=True, harness=None):
     NIGHT_MODEL = entry(models["night"]) if "night" in models else ("claude:claude-opus-5-5", "high")
     if not (isinstance(NIGHT_MODEL[0], str) and NIGHT_MODEL[0].startswith("claude:")):
         sys.exit(f"{CONFIG_PATH}: models.night must be a claude: model id")
-    if "fix" in models:
-        os.environ["COMPOSE_FIX_MODEL"] = models["fix"]
-    for m in [m for m in (models.get("implementer"), models.get("fallback"), models.get("fix"), models.get("test_reader"), *CREW_MODELS.values(),
+    if "fix" in sides:
+        os.environ["COMPOSE_FIX_MODEL"] = sides["fix"][0]
+    for m in [m for m in (*(m for m, _ in sides.values()), models.get("test_reader"), *CREW_MODELS.values(),
                           *(f[0] for fs in CREW_FALLBACK.values() for f in fs)) if isinstance(m, str)]:
         if (hit := provider_of(m)) and (ids := PROVIDERS[hit[0]].get("models")) and hit[1] not in ids:
             sys.exit(f"{CONFIG_PATH}: {m} is not in providers.{hit[0]}.models: {', '.join(ids)}")
@@ -397,9 +433,9 @@ def cmd_workspace(a):
     for ours, own in (st.get("linear_states") or {}).items() if isinstance(st.get("linear_states"), dict) else ():
         print(f"linear state {ours} is {' or '.join(own) if isinstance(own, list) else own} in {current}")
     m = st.get("models", {})
-    print(f"implementer {m.get('implementer', DEFAULT_MODEL)}\nfallback    {m.get('fallback', FALLBACK_MODEL)} after {m.get('fallback_after', FALLBACK_AFTER)} failed attempts\n"
-          f"test reader {m.get('test_reader', TEST_READER)}\nfix         {m.get('fix', '(implementer)')}")
     show = lambda e: (f"{e.get('model')}" + (f" ({e['effort']} effort)" if e.get("effort") else "")) if isinstance(e, dict) else str(e)
+    print(f"implementer {show(m.get('implementer', DEFAULT_MODEL))}\nfallback    {show(m.get('fallback', FALLBACK_MODEL))} after {m.get('fallback_after', FALLBACK_AFTER)} failed attempts\n"
+          f"test reader {m.get('test_reader', TEST_READER)}\nfix         {show(m['fix']) if m.get('fix') else '(implementer)'}")
     for role, entry in (m.get("crew") or {}).items():
         fb = entry.get("fallback") if isinstance(entry, dict) else None
         fbs = fb if isinstance(fb, list) else [fb] if fb else []  # one fallback or an ordered list of them

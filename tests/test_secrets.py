@@ -270,7 +270,7 @@ class Secrets(unittest.TestCase):
             self.assertClean(r.data.decode(), names=False)
             self.assertIn(fc.fc_core.REDACTED, r.data.decode())
         seen = []
-        with mock.patch.object(fc.fc_models, "pi_turn", lambda cwd, model, prompt, session, timeout: seen.append(prompt) or ("s", "", 0, {})):
+        with mock.patch.object(fc.fc_models, "pi_turn", lambda cwd, model, prompt, session, timeout, effort=None: seen.append(prompt) or ("s", "", 0, {})):
             fc.fc_implement.implementer(str(self.root), "pi:x/y", f"fix this: {KEY}")
         self.assertEqual(seen, [f"fix this: {fc.fc_core.REDACTED}"])
 

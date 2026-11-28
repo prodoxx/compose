@@ -50,7 +50,7 @@ def merge_models(cfg):
 
 def probe_implementer(cfg):
     """(True, [pass line]) or (False, [provider's message, *PRESET_STEPS]) from fc_models.model_available on cfg's implementer."""
-    model = cfg.get("models", {}).get("implementer", DEFAULT_MODELS["implementer"])
+    model = fc_config.model_entry(cfg.get("models", {}).get("implementer", DEFAULT_MODELS["implementer"]))[0]
     ok, why = fc_models.model_available(model)
     if ok:
         return True, [f"implementer {model}: {why}"]

@@ -71,8 +71,10 @@ def _codex_events(text):
             tout += u.get("output_tokens", 0)
     return reply, tools, {"tokens_in": tin, "tokens_out": tout, "cost": 0.0}
 
-def _codex_once(cid, cwd, prompt, read_only=False):
+def _codex_once(cid, cwd, prompt, read_only=False, effort=None):
     argv = ["codex", "-a", "never", "exec", "--json", "--ephemeral", "--skip-git-repo-check"] + (["-m", cid] if cid is not None else [])
+    if effort:
+        argv += ["-c", f"model_reasoning_effort={json.dumps(effort)}"]
     if read_only:
         argv += ["-s", "read-only"]
     else:
@@ -160,8 +162,8 @@ def probe_result(model, p):
 def crew_argv(model, effort, prompt, skill, cwd, results, work=None, more=()):
     return HARNESSES[harness_of(model)]["argv"](model_id(model), effort, prompt, skill, cwd, results, work, more)
 
-def once_command(model, cwd, prompt, read_only=False):
-    return HARNESSES[harness_of(model)]["once"](model_id(model), cwd, prompt, read_only)
+def once_command(model, cwd, prompt, read_only=False, effort=None):
+    return HARNESSES[harness_of(model)]["once"](model_id(model), cwd, prompt, read_only, effort)
 
 def once_result(model, p):
     key = harness_of(model)

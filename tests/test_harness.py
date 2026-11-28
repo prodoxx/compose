@@ -1320,7 +1320,7 @@ class CodexImplementer(unittest.TestCase):
 
     def test_codex_turn_runs_once_with_the_row_argv_and_returns_its_result(self):
         self.assertEqual(fc.fc_implement.implementer("/w", "codex:gpt-6-sol", "do it", timeout=50), self.RESULT)
-        self.cmd.assert_called_once_with("codex:gpt-6-sol", "/w", "do it")
+        self.cmd.assert_called_once_with("codex:gpt-6-sol", "/w", "do it", effort=None)
         self.run.assert_called_once_with(["codex", "x"], cwd="/w", env={"H": "1"}, timeout=50)
         self.assertEqual(self.res.call_args.args[0], "codex:gpt-6-sol"); self.assertIs(self.res.call_args.args[1], self.run.return_value)
 

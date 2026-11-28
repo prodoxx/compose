@@ -71,13 +71,13 @@ Everything else you edit by hand.
 |---|---|---|---|
 | `workspace` | a workspace name | `default` | The active workspace. |
 | `workspaces` | a map of name to settings | none | Per-workspace overrides, see [Workspaces](#workspaces). |
-| `models.implementer` | a model id | GLM 5.3 Flash on OpenRouter | The model that implements each task. |
-| `models.fallback` | a model id or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
+| `models.implementer` | a model id, or `{ "model", "effort" }` | GLM 5.3 Flash on OpenRouter | The model that implements each task, see [Implementer effort](#implementer-effort). |
+| `models.fallback` | a model id, `{ "model", "effort" }`, or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
 | `models.fallback_after` | a whole number | `2` | Failed attempts on the task's own model before the fallback takes over. |
 | `models.test_reader` | a `claude:` or `codex:` model id, or `null` | `claude:claude-haiku-5-5` | Reads a failed test run and writes the fix brief. `null` sends the raw output. |
 | `models.review` | a `claude:` model id, or an OpenRouter model id | unset: the `.env`'s `TEXT_MODEL` | Reviews the diff in `verify` and `compose review`, and confirms each finding. A `claude:` id runs Claude Code on the subscription, with no tools and none of your customizations. |
 | `models.readiness` | a `claude:` model id, or `{ "model", "effort" }` | `claude:claude-opus-5-5`, effort `high` | Judges a technical story (labeled deep-dive on it, its feature or its epic, or one Jev rates technical) in `compose readiness`, after Jev. Runs Claude Code on the subscription, with no tools and none of your customizations. |
-| `models.fix` | a model id | the implementer | The model of verify's fix rounds. A project's `verify.json` `fix_model` beats it. |
+| `models.fix` | a model id, or `{ "model", "effort" }` | the implementer | The model of verify's fix rounds. A project's `verify.json` `fix_model` beats it. |
 | `models.crew` | a map of role to entry | none | The model of each teammate role, see [Crew models](#crew-models). |
 | `models.tiers` | a map of `cheap`, `standard`, `frontier` to a list of entries | see [Model tiers](#model-tiers-prices-and-the-frontier-budget) | The models of each tier, in order. A tier you leave out keeps its default list. |
 | `prices` | a map of model id to 2 or 4 numbers | the built-in list | Dollars per million tokens, see [Model tiers](#model-tiers-prices-and-the-frontier-budget). |
@@ -124,6 +124,28 @@ A model id names the harness that runs it.
   With no fallback it gets a fresh session after a wait and the attempt is not counted.
 - `bench` never falls back.
 - `fix` is read once at startup and set as `COMPOSE_FIX_MODEL`.
+
+## Implementer effort
+
+`models.implementer`, `models.fallback` and `models.fix` each take a model id, or `{"model": ..., "effort": ...}` as a crew entry does.
+
+```json
+"models": { "implementer": { "model": "claude:claude-sonnet-5-5", "effort": "high" } }
+```
+
+- Every implementer turn on that model runs at that effort, whichever task, fallback or fix round it is.
+- Each harness gets it in its own flag:
+
+| Harness | Flag | Levels |
+|---|---|---|
+| Claude Code | `--effort` | `low`, `medium`, `high`, `xhigh`, `max` |
+| pi | `--thinking` | `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max` |
+| Codex | `model_reasoning_effort` | `none`, `minimal`, `low`, `medium`, `high`, `xhigh` |
+| OpenCode | `--variant` | the provider's own variant names |
+
+- A level the harness does not take stops every command at startup, naming the setting.
+- With no effort, pi runs at `low` thinking and every other harness at its own default.
+- A task that starts on a tier's model (see [Model tiers](#model-tiers-prices-and-the-frontier-budget)) runs at that tier entry's effort, unless `implementer`, `fallback` or `fix` names the same model with one of its own.
 
 ## Crew models
 

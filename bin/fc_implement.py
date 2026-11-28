@@ -4,23 +4,25 @@ import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_li
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
-    is inside herdr and `task` names the project's space), anything else runs OpenCode."""
+    is inside herdr and `task` names the project's space), anything else runs OpenCode. The turn runs at the effort the config
+    gives the model (fc_config.effort_for): pi at `low` thinking when none is set, every other harness at its own default."""
+    effort = fc_config.effort_for(model)
     fake = os.environ.get("COMPOSE_FAKE_402")  # test hook: behave as if the provider refused for billing (optionally only for prompts matching)
     if fake and os.environ.get("COMPOSE_FAKE_402_MATCH", "") in prompt:
         raise fc_models.PaymentRequired(fake, "Payment required to access this resource (simulated)")
     prompt = fc_core.scrub(prompt)
     if fc_harness.harness_of(model):
-        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt), cwd=cwd, env=fc_claude.headless_env(), timeout=timeout or 900)
+        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env=fc_claude.headless_env(), timeout=timeout or 900)
         return fc_harness.once_result(model, p)
     if fc_claude.is_claude(model):
-        return fc_claude.claude_once(cwd, prompt, model=fc_claude.claude_id(model))
+        return fc_claude.claude_once(cwd, prompt, model=fc_claude.claude_id(model), effort=effort)
     if model.startswith("pi:"):
         if fc_fleet.inside() and task and task.get("space"):
-            return herdr_pi(cwd, model[3:], prompt, session, task, timeout)
-        return fc_models.pi_turn(cwd, model[3:], prompt, session, timeout)
-    return fc_models.opencode(cwd, model, prompt, session)
+            return herdr_pi(cwd, model[3:], prompt, session, task, timeout, effort)
+        return fc_models.pi_turn(cwd, model[3:], prompt, session, timeout, effort)
+    return fc_models.opencode(cwd, model, prompt, session, effort=effort)
 
-def herdr_pi(cwd, model, prompt, session, task, timeout=None):
+def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
     """One turn of an interactive pi running as a named agent of the terminal host, in its own pane of the space's `implementers` tab.
     Same contract as pi_turn(): (session, reply_text, tool_calls, usage). The session dict names the agent, its pane and tab,
     and the pi session file the turn's text and usage are read from. The team lead steers the same agent with
@@ -40,7 +42,7 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None):
         sdir.mkdir(exist_ok=True)
         args = ["--tui-mode", "regular", "--no-extensions", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []),
                 *(["-e", str(fc_readguard.PI_EXT)] if guard.exists() else []), *fc_providers.pi_args(model),
-                "--no-skills", "--no-prompt-templates", "--thinking", "low", "--session-id", str(uuid.uuid4()), "--session-dir", str(sdir), "--model", model]
+                "--no-skills", "--no-prompt-templates", "--thinking", effort or "low", "--session-id", str(uuid.uuid4()), "--session-dir", str(sdir), "--model", model]
         made = fc_fleet.start_implementer(proj, task["space"], cwd, env, name, title, args, model)
         pids = fc_fleet.agent_pids(made["pane"])
         if pids:

@@ -59,7 +59,7 @@ The reserved names are exactly the keys of this table, so a new key reserves its
 | Engineering manager | the CLI you started it in: `claude` then `/compose`, or `codex` then `$compose` | `compose setup` prints the next line |
 | Team lead | Claude Code, pi or Codex | `crew start`, through `models.crew` |
 | Teammates (every other `crew start` session) | Claude Code, pi or Codex | `crew start`, through `models.crew` |
-| Implementer, fallback, fix | Claude Code, pi, OpenCode or Codex | `models.implementer`, `models.fallback`, `models.fix` |
+| Implementer, fallback, fix | Claude Code, pi, OpenCode or Codex | `models.implementer`, `models.fallback`, `models.fix`, each with an optional effort, see [Implementer effort](config.md#implementer-effort) |
 | `test_reader` | Claude Code or Codex | `models.test_reader` |
 
 - The engineering manager is not started by compose.

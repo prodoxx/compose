@@ -3,10 +3,11 @@ from pathlib import Path
 import fc_core, fc_config, fc_claude, fc_textmodel, fc_harness, fc_proc, fc_readguard, fc_providers, fc_tiers, fc_notify
 
 
-def opencode(cwd, model, prompt, session=None, timeout=600):
-    """One OpenCode turn. Returns (session, reply_text, tool_calls, usage). Usage comes from step-finish events."""
+def opencode(cwd, model, prompt, session=None, timeout=600, effort=None):
+    """One OpenCode turn. Returns (session, reply_text, tool_calls, usage). Usage comes from step-finish events.
+    `effort` is OpenCode's --variant, the provider's own name for a reasoning effort."""
     # --dir is required: with a git worktree, opencode otherwise resolves the project root to the main checkout and edits it.
-    cmd = ["opencode", "run", "--format", "json", "--dir", str(cwd), "--model", model] + (["--session", session] if session else []) + [prompt]
+    cmd = ["opencode", "run", "--format", "json", "--dir", str(cwd), "--model", model] + (["--session", session] if session else []) + (["--variant", effort] if effort else []) + [prompt]
     # stdin must be closed: opencode run reads a piped stdin until EOF and hangs on an open one.
     # OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: its scan of ~/.claude/skills follows a symlink to a checkout holding .treehouse/ worktrees until ENAMETOOLONG, and the run never ends.
     env, key = {**fc_core.clean_env(), "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1"}, fc_config.openrouter_key()
@@ -100,7 +101,7 @@ def pi_agent_dir(cwd):
     (adir / "settings.json").write_text(json.dumps({"compaction": PI_COMPACTION}))
     return str(adir)
 
-def pi_turn(cwd, model, prompt, session=None, timeout=None):
+def pi_turn(cwd, model, prompt, session=None, timeout=None, effort=None):
     timeout = timeout or TURN_TIMEOUT
     """One turn through pi (github.com/earendil-works/pi), the lean harness: ~1K tokens of fixed context per turn against
     OpenCode's ~12K. Same contract as opencode(): (session, reply_text, tool_calls, usage). The session lives outside the
@@ -115,7 +116,7 @@ def pi_turn(cwd, model, prompt, session=None, timeout=None):
         env["OPENROUTER_API_KEY"] = os.environ["OPENROUTER_API_KEY"]
     guard = fc_readguard.guard_file(cwd)  # the extension asks the guard before each tool call
     cmd = ["pi", "-p", "--mode", "json", "--session-id", sid, "--session-dir", str(sdir), "--no-extensions", "--no-skills",
-           "--no-prompt-templates", "--thinking", "low", *fc_providers.pi_args(model), "--model", model]
+           "--no-prompt-templates", "--thinking", effort or "low", *fc_providers.pi_args(model), "--model", model]
     env.update(fc_providers.pi_env(model))
     if guard.exists():  # -e loads it despite --no-extensions; COMPOSE_READGUARD tells it which shell line runs the guard
         cmd += ["-e", str(fc_readguard.PI_EXT)]
