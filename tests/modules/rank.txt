@@ -10,6 +10,7 @@ fc_started
 fc_auth
 fc_config
 fc_pace
+fc_fanout
 fc_transcript
 fc_snapshot
 fc_compactlog
@@ -58,6 +59,7 @@ fc_herdr
 fc_fleet
 fc_installs
 fc_worktree
+fc_sidetrees
 fc_checks
 fc_pi
 fc_keys

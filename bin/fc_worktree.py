@@ -377,19 +377,20 @@ def slots(proj, update=None):
         fc_core.atomic_write(f, json.dumps(have, indent=2))
     return have
 
-def stack_worktree(repo, proj, trunk):
+def stack_worktree(repo, proj, trunk, role="stackroot"):
     """A detached worktree the CLI owns for every gh stack operation, so the user's checkout is never switched.
-    Detached because a branch checked out in the user's tree cannot be checked out again elsewhere."""
+    Detached because a branch checked out in the user's tree cannot be checked out again elsewhere. `role` names another one of
+    the same kind (verify_worktrees' `verify-N`): the same installs, env files and `.compose`, beside the first."""
     with STACK_LOCK:
-        held = slots(proj).get("stackroot")
+        held = slots(proj).get(role)
         if held and (Path(held) / ".git").exists():
             wt = Path(held)
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
         elif use_treehouse():
-            wt = slot_on(repo, trunk, f"compose:{proj.name}:stackroot", detach=True)
-            slots(proj, {"stackroot": str(wt)})
+            wt = slot_on(repo, trunk, f"compose:{proj.name}:{role}", detach=True)
+            slots(proj, {role: str(wt)})
         else:
-            wt = proj / "worktrees" / ".stackroot"
+            wt = proj / "worktrees" / f".{role}"
             if not (wt / ".git").exists():
                 fc_core.sh(["git", "worktree", "prune"], repo, check=False)
                 fc_core.sh(["git", "worktree", "add", "-q", "--detach", str(wt), trunk], repo)

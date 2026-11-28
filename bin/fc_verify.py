@@ -1,7 +1,7 @@
 import itertools, json, os, re, shutil, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge
+import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -349,7 +349,7 @@ def cmd_verify(a):
     cfg, depth, deep = fc_depth.depth_config(cfg, proj, tasks, covered := fc_depth.verified_tasks(proj, repo, tasks))
     fc_core.say(f"verify depth {depth}" + (f" (deepest task {deep})" if deep and depth != "STANDARD" else "") + (f"; {len(covered)} task(s) the last passed verify covered not counted" if covered else ""))
     left_out = (["tasks"] if not tasks else []) + (["review"] if a.skip_review else []) + (["e2e"] if a.skip_e2e and not review_only else []) + (["checks", "e2e"] if review_only else [])
-    fc_core.say(f"verify start project={proj.name} fix_rounds={a.fix}")
+    fc_core.say(f"verify start project={proj.name} fix_rounds={a.fix} parallel={fc_fanout.widen(cfg, getattr(a, 'parallel', None))}")
     rounds = []
     root, base, wt = verify_root(repo, proj, cfg)
     fc_depth.record_depth(proj, root, base_cfg, cfg, depth, deep)
@@ -366,6 +366,7 @@ def cmd_verify(a):
     except fc_models.PaymentRequired as e:
         fc_models.payment_halt(repo, proj, "verify", [], {"fix": a.fix, "skip_e2e": a.skip_e2e, "skip_review": a.skip_review}, e)
     finally:
+        fc_sidetrees.release(repo, proj)
         if wt is not None:
             fc_core.sh(["git", "checkout", "-q", "--detach", fc_core.current_branch(repo)], wt, check=False)  # free the top branch again
 

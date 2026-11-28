@@ -172,7 +172,7 @@ class VerifyDepth(unittest.TestCase):
         metas = [{"id": i, "title": "t", "files": [], "protected": [], "test": "t" + i, "body": "", "model": "m", "after": "", "linear": "ENG-" + i, "kind": k} for i, d, k in tasks]
         issues = {"ENG-" + i: {"description": "## Goal\nx\n" + ("" if d is None else f"\n## Route\n\n* workflow: test-first\n* depth: {d}\n* verification requirements: none\n")} for i, d, k in tasks}
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": metas, "issues": issues}))
-        calls, said, a = [], [], mock.Mock(repo=str(repo), project="p", skip_e2e=False, skip_review=False, fix=0, review_only=False)
+        calls, said, a = [], [], mock.Mock(repo=str(repo), project="p", skip_e2e=False, skip_review=False, fix=0, review_only=False, parallel=None)
         with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_core, "say", said.append), \
                 mock.patch.object(fc.fc_update, "refuse_while_building"), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_verify.fc_reroute, "before_verify"), \
                 mock.patch.object(fc.fc_verify, "verify_root", return_value=(repo, "main", None)), mock.patch.object(fc_depth, "record_depth", side_effect=lambda *x: calls.append(("record", x))), \

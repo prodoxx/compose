@@ -59,6 +59,7 @@ os.environ.setdefault("GRAFT_NO_IGNORE", "1")
 CREW_MODELS = {}  # models.crew from the config: role (or default, small) -> claude:<model-id>
 PARALLEL = None  # `parallel` from the config; None keeps each command's own default
 CLAUDE_PARALLEL = 3  # `claude_parallel` from the config: how many Claude Code writers (run's tasks, testcrews' test writers) run at once
+VERIFY_PARALLEL = None  # `verify_parallel` from the config: how wide a verify fans out (fc_fanout.width); None falls to `parallel`, then fc_fanout's default
 LOAD = {}  # `load` from the config: the keys that move limits() off its defaults
 FACTORY_DEFAULTS = {"day_tickets": 2, "turn_seconds": 120, "offer_snooze_minutes": 60,
                     "night_tickets": 6, "night_until": "07:00", "night_budget": 20.0, "prep_ahead": 3}
@@ -182,7 +183,7 @@ def compact_off():
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_STATES, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -207,6 +208,9 @@ def apply_config(move=True, harness=None):
     CLAUDE_PARALLEL = st.get("claude_parallel", 3)
     if type(CLAUDE_PARALLEL) is not int or CLAUDE_PARALLEL < 1:
         sys.exit(f"{CONFIG_PATH}: claude_parallel must be a whole number of 1 or more, not {CLAUDE_PARALLEL!r}")
+    VERIFY_PARALLEL = st.get("verify_parallel")
+    if VERIFY_PARALLEL is not None and (type(VERIFY_PARALLEL) is not int or VERIFY_PARALLEL < 1):
+        sys.exit(f"{CONFIG_PATH}: verify_parallel must be a whole number of 1 or more, not {VERIFY_PARALLEL!r}")
     LOAD = st.get("load", {})
     for k in ("high", "low", "warn"):
         v = LOAD.get(k, 1)
