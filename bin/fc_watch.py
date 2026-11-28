@@ -134,6 +134,8 @@ def load_events(proj, key):
     return load_lines(proj, key) + fc_shed.tick()
 
 def load_lines(proj, key):
+    if fc_load.off():
+        return []
     st = fc_load.update()
     mem = watch_mem(proj, key)
     if mem.get("load_n") is None:
@@ -142,12 +144,12 @@ def load_lines(proj, key):
     new = [e for e in st["log"] if e["n"] > mem["load_n"]]
     if not new:
         return []
-    lim = fc_load.limits()
     pane = fc_fleet.manager_record(proj).get("session")
     lines = []
     for e in new:
+        lim = e.get("limits", fc_load.limits())  # the marks of the process that wrote the entry
         if e["kind"] == "held":
-            lines.append(f"event load={e['kind']} avg={e['avg']:.1f} high={lim['high']:.1f} cores={lim['cores']}  (compose starts nothing new until the load falls below {lim['low']:.1f})")
+            lines.append(f"event load={e['kind']} avg={e['avg']:.1f} high={lim['high']:.1f} cores={lim['cores']}  ({fc_load.reason(e, lim)}; compose starts nothing new until the load falls below {lim['low']:.1f})")
         elif e["kind"] == "released":
             lines.append(f"event load={e['kind']} avg={e['avg']:.1f} low={lim['low']:.1f}")
         elif e["kind"] == "warn":

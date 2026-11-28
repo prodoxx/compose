@@ -320,7 +320,7 @@ def run_tasks(repo, proj, tasks, a):
             ready = [] if halt else [p for p, d in pending.items() if not d and p not in running.values() and p not in hold]
             free = 0 if st and st["held"] else a.parallel - len(running)  # held: no slot opens; running tasks go on
             if st and st["held"] and not held_before:
-                lim = fc_load.limits()
+                lim = st.get("held_lim", fc_load.limits())
                 fc_core.say(f"load {st['avg']:.1f} on {lim['cores']} cores: holding new task starts until it falls below {lim['low']:.1f}")
             held_before = bool(st and st["held"])
             if st and st["held"] and ready and not running:

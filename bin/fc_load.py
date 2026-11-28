@@ -13,6 +13,11 @@ def limits():
     return {"cores": cores, "high": cfg.get("high", cores * 1.5), "low": cfg.get("low", cores * 1.0), "warn": cfg.get("warn", cores * 1.25)}
 
 
+def reason(e, lim):
+    """Why a `held` entry held, in the marks `lim` of the process that decided it."""
+    return f"memory pressure level {e['level']}" if e.get("why") == "memory" else f"load {e['avg']:.1f} above {lim['high']:.1f}"
+
+
 def off(force=False):
     return bool(force) or os.environ.get("COMPOSE_NO_LOAD") == "1"
 
@@ -44,14 +49,15 @@ def update(avg=None):
     mem = memory_level()
 
     def kinds(state):
+        """A hold and a warning end below the `low` of the process that began them: two processes on different configs would otherwise undo each other's entry on every call."""
         out = []
         if (avg > lim["high"] or (mem or 0) >= 2) and not state["held"]:
             out.append("held")
-        elif avg < lim["low"] and (mem or 0) < 2 and state["held"]:
+        elif avg < state.get("held_lim", lim)["low"] and (mem or 0) < 2 and state["held"]:
             out.append("released")
         if lim["warn"] <= avg < lim["high"] and not state["warn"]:
             out.append("warn")
-        elif avg < lim["low"] and state["warn"]:
+        elif avg < state.get("warn_lim", lim)["low"] and state["warn"]:
             out.append("cleared")
         return out
 
@@ -66,12 +72,17 @@ def update(avg=None):
             for kind in kinds(state):
                 state["n"] += 1
                 entry = {"n": state["n"], "at": time.time(), "kind": kind, "avg": float(avg)}
+                by = "held_lim" if kind in ("held", "released") else "warn_lim"
+                entry["limits"] = lim if kind in ("held", "warn") else state.get(by, lim)  # the marks that decided it, for the line that tells it
                 if kind in ("held", "released"):
                     entry["why"] = "memory" if (mem or 0) >= 2 else "load"
+                    if entry["why"] == "memory":
+                        entry["level"] = mem
                     state["held"] = kind == "held"
                     state["since"] = entry["at"] if state["held"] else None
                 else:
                     state["warn"] = kind == "warn"
+                state[by] = entry["limits"]
                 state["log"] = (state["log"] + [entry])[-50:]
                 new.append(entry)
             write(path, json.dumps(state))
@@ -94,10 +105,11 @@ def since(n):
 def wait(say, force=False):
     if off(force):
         return 0.0
-    lim, t0 = limits(), time.time()
+    t0 = time.time()
     s = update()
     if not s["held"]:
         return 0.0
+    lim = s.get("held_lim", limits())  # the marks that began the hold, not this process's own
     say(f"load {s['avg']:.1f} on {lim['cores']} cores is above {lim['high']:.1f}: "
         f"waiting until it falls below {lim['low']:.1f}")
     while True:

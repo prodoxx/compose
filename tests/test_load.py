@@ -37,6 +37,27 @@ class LoadState(unittest.TestCase):
         self.assertEqual((s["held"], s["since"], s["n"], [x["kind"] for x in s["log"]]), (False, None, 2, ["held", "released"]))
         self.assertEqual((fc_load.since(1), fc_load.since(2), fc_load.since(0)), (s["new"], [], s["log"]))
 
+    def test_processes_on_two_configs_do_not_undo_each_other_a_hold_and_a_warning_end_below_the_low_that_began_them(self):
+        """The bug: a default-config process holds at 13, a process whose config has a far higher low released it on its next call, and so on for ever."""
+        def as_config(load, avg):
+            with mock.patch.object(fc_config, "LOAD", load): return fc_load.update(avg=avg)
+        mine, theirs = {}, {"high": 1000, "low": 999, "warn": 998}  # the defaults on 8 cores: high 12, low 8, warn 10
+        kinds = []
+        for _ in range(3):
+            for load in (mine, theirs): kinds += [e["kind"] for e in as_config(load, 13.0)["new"]]
+        self.assertEqual(kinds, ["held"])
+        self.assertEqual(fc_load.since(0)[0]["limits"], {"cores": 8, "high": 12.0, "low": 8.0, "warn": 10.0})
+        for avg in (9.0, 11.0): self.assertEqual((as_config(theirs, avg)["new"], as_config(mine, avg)["held"]), ([], True))
+        s = as_config(theirs, 7.0); e = s["new"][0]  # below the low that began it, whichever process sees it
+        self.assertEqual((s["held"], [x["kind"] for x in s["new"]], e["limits"]["low"]), (False, ["released", "cleared"], 8.0))  # the warning that mine wrote at 11 ends there too
+        s = as_config(mine, 11.0); self.assertEqual((s["warn"], [x["kind"] for x in s["new"]]), (True, ["warn"]))
+        for avg in (11.0, 9.0): self.assertEqual((as_config(theirs, avg)["new"], as_config(mine, avg)["warn"]), ([], True))
+        s = as_config(theirs, 7.0); self.assertEqual(([x["kind"] for x in s["new"]], s["new"][0]["limits"]["low"]), (["cleared"], 8.0))
+
+    def test_a_memory_hold_records_the_level(self):
+        with mock.patch.object(fc_load, "memory_level", return_value=2): e = fc_load.update(avg=1.0)["new"][0]
+        self.assertEqual((e["why"], e["level"]), ("memory", 2))
+
     def test_state_is_replaced_whole_from_a_temp_file_in_the_same_directory(self):
         f, seen = Path.home() / ".compose" / "load.json", []
         real = os.replace
@@ -88,6 +109,12 @@ class LoadWait(unittest.TestCase):
         self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 8.0"])
         self.assertEqual((upd.call_count, self.sleep.call_args_list), (5, [mock.call(fc_load.WAIT_POLL)] * 4))
         self.assertGreaterEqual(waited, 0.0)
+
+    def test_the_wait_names_the_marks_that_began_the_hold(self):
+        said = []
+        with mock.patch.object(fc_load, "update", side_effect=[{"held": True, "avg": 13.0, "held_lim": {"cores": 8, "high": 12.0, "low": 6.0}}, {"held": False}]):
+            fc_load.wait(said.append)
+        self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 6.0"])
 
     def test_off_switch_and_force_never_wait(self):
         for env, kw in (({"COMPOSE_NO_LOAD": "1"}, {}), ({}, {"force": True})):

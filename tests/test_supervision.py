@@ -1896,7 +1896,7 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
         self.load, self.proj = fc_load, Path(tempfile.mkdtemp()) / "hw"
         (self.proj / "results").mkdir(parents=True)
         self.json = self.proj / "results" / "watch-m.json"
-        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", return_value=(9.0,) * 3)):  # between low (8) and warn (10): update() changes nothing
+        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "0"}), mock.patch("os.getloadavg", return_value=(9.0,) * 3)):  # between low (8) and warn (10): update() changes nothing
             p.start(); self.addCleanup(p.stop)
 
     def events(self, key="m"):
@@ -1908,13 +1908,29 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
         self.assertEqual(json.loads(self.json.read_text())["load_n"], 2)
         self.load.update(avg=13.0)
         held, = self.events()
-        m = re.fullmatch(r"event load=held avg=13\.0 high=(\d+\.\d) cores=8  \(compose starts nothing new until the load falls below (\d+\.\d)\)", held)
+        m = re.fullmatch(r"event load=held avg=13\.0 high=(\d+\.\d) cores=8  \(load 13\.0 above \1; compose starts nothing new until the load falls below (\d+\.\d)\)", held)
         self.assertTrue(m, held)
         self.assertEqual(self.events(), [])
         self.load.update(avg=7.0)
         self.assertEqual(self.events(), [f"event load=released avg=7.0 low={m.group(2)}"])
         self.assertEqual(self.events(), [])
         self.assertEqual(json.loads(self.json.read_text())["load_n"], 4)
+
+    def test_a_line_names_the_reason_and_the_marks_of_the_process_that_decided_it_not_the_watch(self):
+        fc.fc_watch.watch_save(self.proj, "m", load_n=0)
+        theirs = {"cores": 8, "high": 1000, "low": 999, "warn": 998}  # a process on another config wrote these; this watch runs on the defaults
+        (Path.home() / ".compose").mkdir(exist_ok=True)
+        (Path.home() / ".compose" / "load.json").write_text(json.dumps({"held": True, "since": 1.0, "n": 2, "warn": False, "claimed": [], "memory": 2, "log": [
+            {"n": 1, "at": 1.0, "kind": "held", "avg": 6.0, "why": "load", "limits": theirs}, {"n": 2, "at": 2.0, "kind": "held", "avg": 6.0, "why": "memory", "level": 2, "limits": theirs}]}))
+        self.assertEqual(self.events(), ["event load=held avg=6.0 high=1000.0 cores=8  (load 6.0 above 1000.0; compose starts nothing new until the load falls below 999.0)",
+                                         "event load=held avg=6.0 high=1000.0 cores=8  (memory pressure level 2; compose starts nothing new until the load falls below 999.0)"])
+
+    def test_a_session_with_the_load_gate_off_gets_no_load_lines(self):
+        fc.fc_watch.watch_save(self.proj, "m", load_n=0)
+        self.load.update(avg=13.0)
+        with mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "1"}):
+            self.assertEqual(self.events(), [])
+        self.assertEqual(len(self.events()), 1)
 
     def test_a_watcher_behind_the_log_gets_every_entry_in_order_and_a_new_one_starts_at_the_end(self):
         fc.fc_watch.watch_save(self.proj, "m", load_n=0)
@@ -1953,7 +1969,7 @@ class WatchLoadWarn(unittest.TestCase):  # a warn or a cleared entry is told to 
         self.load, self.proj, self.calls = fc_load, Path(tempfile.mkdtemp()) / "hw", []
         (self.proj / "results").mkdir(parents=True)
         self.claim, self.notify = mock.Mock(return_value=True), mock.Mock()
-        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", lambda: (self.avg,) * 3),  # the last entry's avg: update() then adds nothing
+        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "0"}), mock.patch("os.getloadavg", lambda: (self.avg,) * 3),  # the last entry's avg: update() then adds nothing
                   mock.patch.object(fc.fc_herdr, "herdr", lambda *a, **k: self.calls.append(a)), mock.patch.object(fc.fc_crew, "desktop_notify", self.notify),
                   mock.patch.object(fc_load, "claim", self.claim)):
             p.start(); self.addCleanup(p.stop)
@@ -2013,7 +2029,7 @@ class WatchShed(unittest.TestCase):  # the shed's lines ride along with the load
         self.load, self.proj = fc_load, Path(tempfile.mkdtemp()) / "hw"
         (self.proj / "results").mkdir(parents=True)
         self.tick = mock.Mock(return_value=[])
-        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch("os.getloadavg", return_value=(9.0,) * 3), mock.patch.object(fc_shed, "tick", self.tick),  # 9.0: above low, below warn and high, so update() adds no entry
+        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ, {"COMPOSE_NO_LOAD": "0"}), mock.patch("os.getloadavg", return_value=(9.0,) * 3), mock.patch.object(fc_shed, "tick", self.tick),  # 9.0: above low, below warn and high, so update() adds no entry
                   mock.patch.object(fc.fc_herdr, "herdr"), mock.patch.object(fc.fc_crew, "desktop_notify"), mock.patch.object(fc_load, "claim", return_value=True)):
             p.start(); self.addCleanup(p.stop)
 
