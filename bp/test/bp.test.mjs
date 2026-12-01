@@ -230,3 +230,31 @@ test('launch falls back to the next Playwright build when the newest cannot take
   const s = await bpAsync(['shot', 'about:blank', path.join(home, 'a.png')], { BP_PORT: port, BP_SHOT_TIMEOUT: '700' });
   assert.equal(s.status, 0, s.stderr);
 });
+
+test('launch on a reused profile checks the tab it opened, not a restored tab listed first that cannot be captured yet', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bp-reuse-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const port = await freePort(); const browser = path.join(dir, 'chrome'); fakeBrowser(browser, 'ok', 'FakeChrome/157');
+  const r = await bpAsync(['launch', 'http://app.test:3000', '--profile', path.join(dir, 'profile')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '3000', FAKE_RESTORED: '3', HOME: dir });
+  t.after(() => stopFake(port, r.stdout));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /up on :\d+ pid \d+ profile .* browser FakeChrome\/157/);
+});
+
+test('launch retries a capture that fails while the tab is loading, and says what failed only when the wait is over', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bp-warm-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const browser = path.join(dir, 'chrome'); fakeBrowser(browser, 'ok', 'FakeChrome/157');
+  // Every capture fails with -32603 for the first 1.2s: launch waits it out and comes up.
+  let port = await freePort();
+  let r = await bpAsync(['launch', '--profile', path.join(dir, 'p1')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '5000', FAKE_WARMUP: '1200', HOME: dir });
+  t.after(() => stopFake(port, r.stdout));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /up on :/);
+  // A tab that never becomes ready is not called a broken build until the wait (BP_SHOT_TIMEOUT) has passed, and no browser is left up.
+  port = await freePort(); const started = Date.now();
+  r = await bpAsync(['launch', '--profile', path.join(dir, 'p2')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '1500', FAKE_WARMUP: '600000', HOME: dir });
+  t.after(() => stopFake(port, r.stdout));
+  assert.equal(r.status, 1);
+  assert.ok(Date.now() - started >= 1500, 'launch gave up before the wait was over');
+  assert.match(r.stderr, /-32603.*still failing after/);
+  assert.equal(await portAnswers(port), false, 'the browser was left running');
+});

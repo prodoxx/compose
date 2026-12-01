@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 // A stand-in for Chromium that speaks just enough CDP over a WebSocket for bp: one page target, a version, and Page.captureScreenshot,
 // which it answers with a one-pixel png, or never answers when FAKE_SHOT=hang (what Chrome for Testing 149 did on macOS).
-// Env: FAKE_SHOT=ok|hang, FAKE_PRODUCT. Flag: --remote-debugging-port=<n>.
+// Env: FAKE_SHOT=ok|hang, FAKE_PRODUCT, and for a reused profile:
+//   FAKE_RESTORED=<n>  n restored tabs are listed before the launch URL's tab, and a capture on one always fails with -32603;
+//   FAKE_WARMUP=<ms>   every capture fails with -32603 until that long after the browser started (tabs that are still loading).
+// Flags: --remote-debugging-port=<n>; the last argument that is not a flag is the launch URL.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
 
 const port = Number(process.argv.find((a) => a.startsWith('--remote-debugging-port='))?.split('=')[1]);
 const hang = process.env.FAKE_SHOT === 'hang';
 const product = process.env.FAKE_PRODUCT || 'FakeChrome/1.0';
+const launchUrl = process.argv.slice(2).filter((a) => !a.startsWith('--')).pop() || 'about:blank';
+const restored = Number(process.env.FAKE_RESTORED || 0);
+const warmup = Number(process.env.FAKE_WARMUP || 0);
+const started = Date.now();
+const pages = [...Array.from({ length: restored }, (_, i) => ({ type: 'page', targetId: `T0RESTORE${i}`, url: `http://restored.example/${i}`, title: '' })), { type: 'page', targetId: 'T0FAKE0000', url: launchUrl, title: '' }];
+const targetOf = new Map();
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
 const reply = (sock, msg) => {
@@ -16,13 +25,17 @@ const reply = (sock, msg) => {
   sock.write(Buffer.concat([head, body]));
 };
 const answer = (sock, m) => {
+  if (m.method === 'Target.attachToTarget') targetOf.set(`S${m.params.targetId}`, m.params.targetId);  // one session per target, so a capture knows which tab it is on
   const result = {
-    'Target.getTargets': { targetInfos: [{ type: 'page', targetId: 'T0FAKE0000', url: 'about:blank', title: '' }] },
-    'Target.attachToTarget': { sessionId: 'S0FAKE' },
+    'Target.getTargets': { targetInfos: pages },
+    'Target.attachToTarget': { sessionId: `S${m.params?.targetId}` },
     'Browser.getVersion': { product },
     'Page.captureScreenshot': { data: PNG },
   }[m.method] ?? {};
-  if (m.method === 'Page.captureScreenshot' && hang) return;
+  if (m.method === 'Page.captureScreenshot') {
+    if (hang) return;
+    if (targetOf.get(m.sessionId)?.startsWith('T0RESTORE') || Date.now() - started < warmup) return reply(sock, { id: m.id, error: { code: -32603, message: 'Internal error' }, ...(m.sessionId && { sessionId: m.sessionId }) });
+  }
   reply(sock, { id: m.id, result, ...(m.sessionId && { sessionId: m.sessionId }) });
 };
 

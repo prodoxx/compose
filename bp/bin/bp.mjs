@@ -96,6 +96,35 @@ const stopBrowser = async (child, exited) => {
   }
 };
 
+// What a launch proves: the tab it opened (the launch URL, not whichever page is listed first, which on a reused profile is a restored tab
+// that may still be loading) takes a screenshot. A capture that errors is tried again for BP_SHOT_TIMEOUT ms, since a tab that is not ready
+// fails the capture with -32603 and takes it a moment later; only a build that never answers one (`noShots`), or is still failing when the
+// time is up, is called broken. Returns the browser's product string.
+async function firstShot(first, bin, gone) {
+  const href = (() => { try { return new URL(first).href; } catch { return first; } })();
+  const start = Date.now(); const limit = SHOT_MS(); let last = `the tab for ${first} never opened`;
+  while (!gone() && Date.now() - start < limit) {
+    let b;
+    try {
+      b = await connect();
+      const pages = (await b.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page');
+      const mine = pages.filter((t) => t.url === first || t.url === href);
+      // The launch URL may have redirected away; once the browser has had a moment, any page that can take a shot proves the build.
+      const tries = mine.length ? mine : Date.now() - start > Math.min(3000, limit / 2) ? pages : [];
+      if (!tries.length) last = `the tab for ${first} never opened`;
+      for (const t of tries) {
+        try {
+          const { sessionId } = await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
+          await capture(b, sessionId);
+          return await b.send('Browser.getVersion', {}, undefined, 3000).then((v) => v.product, () => path.basename(bin));
+        } catch (e) { if (e.noShots) throw e; last = e.message; }
+      }
+    } catch (e) { if (e.noShots) throw e; last = e.message; } finally { b?.close(); }
+    await sleep(250);
+  }
+  throw new Error(`${last} (still failing after ${Math.round((Date.now() - start) / 1000)}s)`);
+}
+
 const cmds = {
   async launch([url], flags) {
     const ext = flags.ext || process.env.BP_EXT; const profile = flags.profile || process.env.BP_PROFILE || `/tmp/bp-profile-${PORT}`;
@@ -118,8 +147,7 @@ const cmds = {
       for (let i = 0; i < 40 && !gone; i++) {
         if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) {
           reason = null;
-          try { const b = await connect(); const { s } = await target(b); const product = await b.send('Browser.getVersion', {}, undefined, 3000).then((v) => v.product, () => path.basename(c.bin)); await capture(b, s); b.close();
-            console.log(`up on :${PORT} pid ${child.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${product}`); return; } catch (e) { reason = e.message; }
+          try { const product = await firstShot(url || 'about:blank', c.bin, () => gone); console.log(`up on :${PORT} pid ${child.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${product}`); return; } catch (e) { reason = e.message; }
           break;
         }
         await sleep(250);
