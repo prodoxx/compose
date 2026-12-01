@@ -333,6 +333,27 @@ def unknown_after(after, after_name):
     """Why `--after` cannot start when `after`, the other project's branch, is not there."""
     return f"no branch {after}: `compose init --project {after_name}` that project first"
 
+def kept_names(wt, proj):
+    """{"task_prefix": <the prefix now>} when the project has task, bench, test-writer or layer branches, else {}: those branches are named
+    from the project branch, and a new branch name must not strand them (status would read every passed task as merged, and stack
+    would find nothing). Once recorded in verify.json the prefix is fixed, as `layer_prefix` is once layers are built."""
+    if fc_worktree.own_branches(wt, proj) or fc_layers.layer_branches(wt, proj):
+        return {"task_prefix": fc_worktree.task_prefix(wt, proj)}
+    return {}
+
+def rename_branch(here, wt, proj, old, new):
+    """Rename the project's branch `old` to `new` in git and in its verify.json, and repoint the projects built on it. The task,
+    test-writer and layer branches are not renamed: the project records the prefix they have (kept_names), so tasks keep their names."""
+    kept = kept_names(wt, proj)
+    fc_core.sh(["git", "branch", "-m", old, new], wt)
+    for _, (_, p) in fc_core.all_projects(here).items():
+        cfg = fc_core.project_config(p)
+        if p == proj or cfg.get("review_base") == old:
+            fc_core.atomic_write((p / "verify.json"), json.dumps({**cfg, **({**kept, "branch": new} if p == proj else {"review_base": new, "after": fc_core.project_after(p)})}, indent=2))
+    print(f"branch {old} renamed to {new}")
+    if kept:
+        print(f"task branches keep their names ({kept['task_prefix']}NNN): they are not renamed")
+
 def cmd_init(a):
     """Create the project's worktree `../compose-<name>` on its branch (`compose/<name>`, or --branch; from the branch the user is on,
     or with --after from another project's branch, for a feature that needs that feature's code), with the
@@ -364,12 +385,7 @@ def cmd_init(a):
         if a.branch and a.branch != old:  # move the project to a new branch name: rename in git, store it, repoint projects built on it
             if branch_exists(wt, a.branch):
                 sys.exit(f"branch {a.branch} exists already")
-            fc_core.sh(["git", "branch", "-m", old, a.branch], wt)
-            for _, (_, p) in fc_core.all_projects(here).items():
-                cfg = fc_core.project_config(p)
-                if p == proj or cfg.get("review_base") == old:
-                    fc_core.atomic_write((p / "verify.json"), json.dumps({**cfg, **({"branch": a.branch} if p == proj else {"review_base": a.branch, "after": fc_core.project_after(p)})}, indent=2))
-            print(f"branch {old} renamed to {a.branch}")
+            rename_branch(here, wt, proj, old, a.branch)
         if after:
             move_onto(wt, proj, after, a.after)
     elif a.here:

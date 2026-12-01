@@ -98,5 +98,44 @@ class InitBranchNames(unittest.TestCase):
         self.assertEqual(exists.call_args.args[1], "compose/nope")
 
 
+class RenameBranch(unittest.TestCase):
+    """`init --branch` on an existing project renames its branch only: the task, test-writer and layer branches keep their names, so the
+    project records the prefix they have (#525); status and stack read the same branches before and after."""
+    def setUp(self):
+        self.wt = Path(tempfile.mkdtemp()).resolve(); self.proj = self.wt / ".compose" / "demo"
+        (self.proj / "results").mkdir(parents=True)
+        self.vfile = self.proj / "verify.json"
+        self.vfile.write_text(json.dumps({"branch": "compose/demo", "checks": []}))
+        self.own, self.layers, self.calls = [], [], []
+        sh = lambda cmd, *a, **k: self.calls.append(cmd[1:]) or subprocess.CompletedProcess(cmd, 0, "", "")
+        for p in (mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(fc.fc_core, "all_projects", lambda here: {"demo": (self.wt, self.proj)}),
+                  mock.patch.object(fc.fc_worktree, "own_branches", lambda repo, proj: self.own), mock.patch.object(fc.fc_layers, "layer_branches", lambda repo, proj: self.layers),
+                  mock.patch.object(fc.fc_worktree, "task_prefix", lambda repo, proj: json.loads(self.vfile.read_text()).get("task_prefix") or json.loads(self.vfile.read_text())["branch"] + "-"),
+                  mock.patch("builtins.print")):
+            p.start(); self.addCleanup(p.stop)
+
+    def rename(self):
+        fc.fc_init.rename_branch(self.wt, self.wt, self.proj, "compose/demo", "JOB-12-panel-tabs")
+        return json.loads(self.vfile.read_text())
+
+    def test_a_project_with_task_branches_records_their_prefix_before_the_new_branch_name(self):
+        self.own = ["compose/demo-001", "compose/demo-tests-001"]
+        self.assertEqual(self.rename(), {"branch": "JOB-12-panel-tabs", "checks": [], "task_prefix": "compose/demo-"})
+        self.assertIn(["branch", "-m", "compose/demo", "JOB-12-panel-tabs"], self.calls)
+        self.assertEqual(fc.fc_worktree.task_prefix(self.wt, self.proj), "compose/demo-")  # tasks keep their names
+
+    def test_layer_branches_alone_keep_the_prefix_too(self):
+        self.layers = ["compose/demo-layer-01"]
+        self.assertEqual(self.rename()["task_prefix"], "compose/demo-")
+
+    def test_a_recorded_prefix_is_kept_as_it_is(self):
+        self.vfile.write_text(json.dumps({"branch": "compose/demo", "task_prefix": "fast/demo/"}))
+        self.own = ["fast/demo/001"]
+        self.assertEqual(self.rename()["task_prefix"], "fast/demo/")
+
+    def test_a_project_without_any_such_branch_follows_its_new_name(self):
+        self.assertEqual(self.rename(), {"branch": "JOB-12-panel-tabs", "checks": []})
+
+
 if __name__ == "__main__":
     unittest.main()
