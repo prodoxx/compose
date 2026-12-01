@@ -112,7 +112,7 @@ class Reconcile(unittest.TestCase):
                        issue("NEB-4", parent="NEB-2"), issue("NEB-5", parent="NEB-2")]
         self.issues[2]["labels"] = ["Story", "Ready"]
         self.linear.pages = [self.issues]
-        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "lin_api_x"), (fc.fc_linear, "linear_gql", self.linear.gql)):
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "lin_api_x"), (fc.fc_linear, "linear_gql", self.linear.gql), (fc.fc_linear.time, "sleep", lambda s: None)):  # a merge looks again a second after its move
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(Path, "home", return_value=self.tmp); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc.fc_core, "worktree_branches", return_value=[(self.repo, "")]); p.start(); self.addCleanup(p.stop)  # the one checkout git would list

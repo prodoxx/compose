@@ -141,6 +141,26 @@ class Table(unittest.TestCase):
                 {"id": "JOB-4", "title": "u", "description": block.replace("001", "002"), "status": "Ready for Dev", "blockedBy": [{"id": "JOB-8", "status": "Dev In Progress"}]}]})
         self.assertEqual([(t["linear_state"], t["waits_on"]) for t in tasks], [("In Review", []), ("Todo", ["JOB-8 (In Progress)"])])
 
+    def test_a_piped_issue_in_a_state_of_the_canceled_type_is_no_task_and_holds_nothing(self):
+        # #518: a payload read from Linear by hand has no state type; Duplicate and Won't Do are Linear's own canceled-type states, and a team's own name says its type
+        proj = Path(tempfile.mkdtemp())
+        (proj / "linear.json").write_text(json.dumps({"feature": "JOB-1"}))
+        block = lambda n: f"```compose\nid: {n:03d}\nfiles: a{n}.py\ntest: true\n```"
+        issues = [{"id": "JOB-2", "title": "live", "description": block(1), "status": "Todo",
+                   "blockedBy": [{"id": "JOB-9", "status": "Duplicate"}, {"id": "JOB-8", "status": "Obsolete", "statusType": "canceled"}, {"id": "JOB-7", "status": "Todo"}]},
+                  {"id": "JOB-3", "title": "dup", "description": block(2), "status": "Duplicate"},
+                  {"id": "JOB-4", "title": "wont", "description": block(3), "status": "Won't Do"},
+                  {"id": "JOB-5", "title": "own", "description": block(4), "status": "Obsolete", "statusType": "canceled"},
+                  {"id": "JOB-6", "title": "typed todo", "description": block(5), "status": "Todo", "statusType": "unstarted"}]
+        with redirect_stdout(io.StringIO()):
+            tasks = fc.fc_tasks.sync_tasks(proj, {"feature": {"id": "JOB-1", "title": "f", "description": ""}, "issues": issues})
+        self.assertEqual([(t["linear"], t["waits_on"]) for t in tasks], [("JOB-2", ["JOB-7 (Todo)"]), ("JOB-6", [])])
+        stored = json.loads((proj / "results" / "tasks.json").read_text())["issues"]
+        self.assertEqual([stored[k]["status"] for k in ("JOB-3", "JOB-4", "JOB-5")], ["Canceled"] * 3)
+
+    def test_the_names_a_piped_payload_reads_as_canceled_stay_out_of_what_a_cancel_may_move_to(self):
+        self.assertNotIn("duplicate", fc.fc_tasks.CANCELED)  # linear_cancel picks its target by CANCELED, and a cancel never lands in Duplicate
+
     def test_a_wrong_table_stops_the_command_with_the_line_to_fix(self):
         for names, said in (({"Shipped": "Staged"}, "linear_states.Shipped: compose has no such state"), ({"Todo": 3}, "linear_states.Todo must be the team's name"),
                             ({"Todo": []}, "linear_states.Todo must be"), ({"Todo": "X", "Done": "x"}, "'x' already stands for Todo"),

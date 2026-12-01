@@ -23,8 +23,8 @@ def no_blocker(entry):
     return entry.startswith(("the route (", REPO_HOLD))
 
 TASK_BLOCK = re.compile(r"\n*```compose[ \t]*\n(.*?)\n```[ \t]*\n*", re.S)
-SYNC_SHAPE = ('{"feature": {"id", "title", "description"}, "issues": [{"id", "title", "description", "status", "parentId", "labels", '
-              '"blockedBy": ["<issue id>" or {"id", "status", "labels"}]}]}'
+SYNC_SHAPE = ('{"feature": {"id", "title", "description"}, "issues": [{"id", "title", "description", "status", "statusType", "parentId", "labels", '
+              '"blockedBy": ["<issue id>" or {"id", "status", "statusType", "labels"}]}]}'
               ": every issue under the feature, its stories' children included, and under the linear.json `design_epic` when it names one")
 WORKFLOWS = ("test-first", "implement-then-test", "fix-then-regression-test", "check-only")
 DEPTHS = ("FAST", "STANDARD", "DEEP")
@@ -126,9 +126,7 @@ def sync_tasks(proj, data, repo=None, several=False):
     if data["feature"].get("id") != feature:
         sys.exit(f"sync got feature {data['feature'].get('id')!r}, but {link} says {feature!r}")
     linked = json.loads(link.read_text())
-    # A payload read from Linear by hand names each state as the team does: here it takes compose's name, as a read by the CLI already has.
-    ours = lambda b: {**b, "status": fc_states.canonical(b.get("status"))} if isinstance(b, dict) and b.get("status") else b
-    data = {**data, "issues": [{**ours(i), **({"blockedBy": [ours(b) for b in i["blockedBy"]]} if i.get("blockedBy") else {})} for i in data["issues"]]}
+    data = piped(data)  # a payload read from Linear by hand names each state as the team does: here it takes compose's name, as a read by the CLI already has
     stories, design_epic = set(linked.get("stories") or []), linked.get("design_epic")
     if stories:  # a project scoped to stories sees those stories and their children, nothing else under the feature; the design epic's issues stay
         missing = [i["id"] for i in data["issues"] if i["id"] not in stories and "parentId" not in i]
@@ -413,6 +411,24 @@ def state_name(state):
     and a team's own spelling all read as canceled; any other state keeps its own name. A state read without its type keeps its name."""
     state = state or {}
     return "Canceled" if state.get("type") == "canceled" else state.get("name") or ""
+
+
+PIPED_CANCELED = ("duplicate", "won't do", "wont do")  # Linear's own states of the canceled type, by name: all a piped payload can say without a type
+
+def piped_status(item):
+    """The status of an issue, or a blocker, in a payload piped in by hand (sync --stdin, spec-check --stdin), as compose reads it from Linear:
+    the team's name for a state becomes compose's (fc_states.canonical), and Canceled stands for a state of the canceled type, which the payload
+    names by its optional `statusType` (Linear's `canceled`), or by Linear's own Duplicate and Won't Do. This list is no part of CANCELED, which
+    linear_cancel picks the state it moves an issue to by: a cancel never lands in Duplicate."""
+    status = fc_states.canonical(item.get("status"))
+    if str(item.get("statusType") or "").lower() == "canceled" or str(status or "").replace("’", "'").strip().lower() in PIPED_CANCELED:
+        return "Canceled"
+    return status
+
+def piped(data):
+    """The sync payload with every issue's and every blocker's status read by piped_status."""
+    ours = lambda b: {**b, "status": piped_status(b)} if isinstance(b, dict) and b.get("status") else b
+    return {**data, "issues": [{**ours(i), **({"blockedBy": [ours(b) for b in i["blockedBy"]]} if i.get("blockedBy") else {})} for i in data["issues"]]}
 
 
 def run_marker(proj):

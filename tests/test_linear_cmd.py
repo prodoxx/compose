@@ -1093,9 +1093,9 @@ class LinearCancel(unittest.TestCase):
                        "s-canceled": {"id": "s-canceled", "name": "Canceled", "type": "canceled"}, "s-duplicate": {"id": "s-duplicate", "name": "Duplicate", "type": "canceled"}}
         self.issue = {"id": "iid", "identifier": "ENG-7", "title": "Slice", "project": {"id": "p1", "name": "Shop"}, "state": {"name": "Todo", "type": "unstarted"}, "parent": None, "children": {"nodes": []}}
         self.other = {"id": "oid", "identifier": "ENG-3", "title": "Cart total", "project": {"id": "p1", "name": "Shop"}, "state": {"name": "Todo", "type": "unstarted"}, "parent": None, "children": {"nodes": []}}
-        self.calls = []
+        self.calls, self.live, self.duplicate_after_move = [], False, False
         tty = mock.Mock(**{"isatty.return_value": True, "read.side_effect": AssertionError("read stdin from a terminal")})
-        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_linear, "linear_gql", self.gql), (sys, "stdin", tty), (fc.fc_linear_cmd, "await_write", mock.Mock()), (fc.fc_core, "worktree_branches", lambda repo: [(self.repo, "main")])):
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_linear, "linear_gql", self.gql), (fc.fc_linear.time, "sleep", mock.Mock()), (sys, "stdin", tty), (fc.fc_linear_cmd, "await_write", mock.Mock()), (fc.fc_core, "worktree_branches", lambda repo: [(self.repo, "main")])):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
 
     def gql(self, query, variables):
@@ -1103,6 +1103,11 @@ class LinearCancel(unittest.TestCase):
         if "projects(" in query:
             return {"projects": {"nodes": [{"id": "p1", "name": "Shop", "url": URL, "teams": {"nodes": [{"id": "t1", "name": "Engineering", "key": "ENG"}]}}]}}
         if "mutation" in query:
+            if "issueUpdate" in query and self.live:  # a live Linear: the state the move names sticks, then it files the issue under Duplicate when told to (once)
+                s = self.states[variables["s"]]
+                self.issue["state"] = {"name": s["name"], "type": s["type"]}
+                if self.duplicate_after_move:
+                    self.issue["state"], self.duplicate_after_move = {"name": "Duplicate", "type": "canceled"}, False
             return {"ok": {"success": True}}
         item = {"ENG-7": self.issue, "ENG-3": self.other}[variables["id"]]
         return {"issue": {**item, "team": {"states": {"nodes": list(self.states.values())}}}}
@@ -1133,10 +1138,27 @@ class LinearCancel(unittest.TestCase):
         self.assertEqual(self.moved_to(), "s-canceled")
 
     def test_into_writes_the_merged_line_and_the_duplicate_relation(self):
+        self.live = True
         self.run_verb("cancel", "ENG-7", body="Same slice.", into="ENG-3")
         self.assertEqual(self.comment_body(), "Merged into ENG-3 (Cart total).\nSame slice.")
         self.assertIn("type: duplicate", self.relation_query())
         self.assertEqual(self.order(), ["commentCreate", "issueRelationCreate", "issueUpdate"])
+
+    def test_into_moves_it_again_when_linear_filed_it_under_duplicate_after_the_move(self):
+        # #518: the duplicate relation may make Linear move the issue to Duplicate, after compose's own move: a cancel never ends in Duplicate
+        self.live = self.duplicate_after_move = True
+        self.assertEqual(self.run_verb("cancel", "ENG-7", body="Same slice.", into="ENG-3"), ["canceled ENG-7"])
+        self.assertEqual(self.order(), ["commentCreate", "issueRelationCreate", "issueUpdate", "issueUpdate"])
+        self.assertEqual((self.issue["state"], [v["s"] for q, v in self.writes() if "issueUpdate" in q]), ({"name": "Canceled", "type": "canceled"}, ["s-canceled"] * 2))
+
+    def test_a_cancel_that_stuck_is_not_moved_again_and_one_without_into_reads_nothing_more(self):
+        self.live = True
+        self.run_verb("cancel", "ENG-7", body="Same slice.", into="ENG-3")
+        self.assertEqual(self.order(), ["commentCreate", "issueRelationCreate", "issueUpdate"])
+        self.calls.clear()
+        self.issue["state"] = {"name": "Todo", "type": "unstarted"}
+        self.run_verb("cancel", "ENG-7", body="x")
+        self.assertEqual(sum(1 for q, v in self.calls if "mutation" not in q and v.get("id") == "ENG-7"), 2)  # the scope read, and linear_issue
 
     def test_already_canceled_writes_nothing_and_done_or_empty_refuses(self):
         self.issue["state"] = {"name": "Canceled", "type": "canceled"}

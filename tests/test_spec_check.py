@@ -85,6 +85,14 @@ class SpecCheck(unittest.TestCase):
         self.assertEqual(lines[0], "PASS ENG-1 feature")
         self.assertEqual(sorted(lines[1:]), ["PASS ENG-2 story", "PASS ENG-3 task"])
 
+    def test_a_piped_issue_in_linears_duplicate_or_wont_do_state_is_no_task_like_a_canceled_one(self):
+        # #518: stdin has no state type, so the names Linear gives its canceled-type states are read as canceled, and a `statusType` says so for a team's own
+        dup = {**task("ENG-4", "002"), "status": "Duplicate"}
+        wont = {**task("ENG-5", "003"), "status": "Won’t Do"}
+        own = {**task("ENG-6", "004"), "status": "Obsolete", "statusType": "canceled"}
+        lines, e = self.run_cli(json.dumps(data([task("ENG-3", "001"), dup, wont, own])))
+        self.assertEqual(sorted(lines), ["PASS ENG-1 feature", "PASS ENG-2 story", "PASS ENG-3 task"])
+
     def test_fail_line_exits_1_and_bad_stdin_names_the_shape(self):
         lines, e = self.run_cli(json.dumps(data([], "## Not yet specified\n\n- which color?")))
         self.assertEqual(e.code, 1)

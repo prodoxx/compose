@@ -443,6 +443,8 @@ def cmd_spec_check(a):
         except ValueError as e:
             sys.exit(f"spec-check: stdin is not JSON ({e}); expected {fc_tasks.SYNC_SHAPE}")
         checks, base = [], "HEAD"
+        if isinstance(d, dict) and isinstance(d.get("issues"), list) and all(isinstance(i, dict) for i in d["issues"]):
+            d = fc_tasks.piped(d)  # the states as sync --stdin reads them: Duplicate and Won't Do are canceled
     else:
         proj = fc_core.project_dir(a)
         unread = fc_repolist.unread(repo)

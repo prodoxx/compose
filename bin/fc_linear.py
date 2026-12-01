@@ -1,4 +1,4 @@
-import json, re, sys
+import json, re, sys, time
 from pathlib import Path
 from typing import Callable, Optional
 import fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
@@ -108,7 +108,8 @@ MERGED = "Merged into {id} ({title})."
 
 def linear_cancel(ident: str, comment: str, into: Optional[str] = None, done: tuple = (), on_step: Optional[Callable] = None) -> bool:
     """Cancel an issue with a reason. The comment goes first, then the duplicate relation when `into` is given, and the move to the
-    team's canceled state goes last. False, nothing written, when it is already canceled; a finished or reasonless cancel raises.
+    team's canceled state goes last; with `into` it reads the issue again (up to three times, a second apart) and moves it again when Linear
+    filed it under Duplicate after the relation. False, nothing written, when it is already canceled; a finished or reasonless cancel raises.
     A caller resuming after a failure names the steps already written in `done` ("comment", "relation"); `on_step` hears each step as it lands."""
     issue = linear_issue(ident)
     state = issue["state"]
@@ -133,8 +134,14 @@ def linear_cancel(ident: str, comment: str, into: Optional[str] = None, done: tu
         linear_gql("mutation($id: String!, $o: String!) { issueRelationCreate(input: {issueId: $id, relatedIssueId: $o, type: duplicate}) { success } }",
                    {"id": issue["id"], "o": other["id"]})
         on_step and on_step("relation")
-    linear_gql("mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }",
-               {"id": issue["id"], "s": target[0]["id"]})
+    move = lambda: linear_gql("mutation($id: String!, $s: String!) { issueUpdate(id: $id, input: {stateId: $s}) { success } }",
+                              {"id": issue["id"], "s": target[0]["id"]})
+    move()
+    for _ in range(3 if other else 0):  # the duplicate relation may make Linear file the issue under Duplicate after the move: look again, and move it back
+        time.sleep(1)
+        if linear_issue(issue["identifier"])["state"]["name"].lower() in fc_tasks.CANCELED:
+            break
+        move()
     return True
 
 def linear_ready():
