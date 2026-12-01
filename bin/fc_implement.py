@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
+import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -107,7 +107,7 @@ def task_base(repo, proj, meta):
         return "HEAD", head
     # The project is one stack: linearize through the last dependency only; a layer above may sit on one being rebuilt now
     trunk = fc_core.current_branch(repo)
-    with fc_worktree.stack_hold(proj, "chaining a task onto the layers it follows"):  # read the base before another task's linearize rewrites it
+    with fc_stackhold.stack_hold(proj, "chaining a task onto the layers it follows"):  # read the base before another task's linearize rewrites it
         chain = fc_layers.linearize(repo, proj, trunk, fc_worktree.stack_worktree(repo, proj, trunk), through=unmerged)
         missing = [b for b in unmerged if b not in chain]
         if missing:

@@ -10,16 +10,16 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-W = fc.fc_worktree
+H = sys.modules["fc_stackhold"]  # compose.py does not import it itself; the modules that hold the stack worktree do
 
 # A second compose process: holds the project's stack worktree for as long as its stdin stays open, saying each step on stdout.
 PEER = """
 import sys
 sys.path.insert(0, @BIN@)
 sys.argv = ["compose", sys.argv[1]]
-import fc_worktree
-fc_worktree.HOLD_QUIET = 0.2
-with fc_worktree.stack_hold(@PROJ@, @DOING@):
+import fc_stackhold
+fc_stackhold.HOLD_QUIET = 0.2
+with fc_stackhold.stack_hold(@PROJ@, @DOING@):
     print("held", flush=True)
     if @HOLD@:
         sys.stdin.read()
@@ -88,12 +88,12 @@ class StackHold(unittest.TestCase):
     def test_one_process_holds_it_again_without_waiting_for_itself_in_any_thread_or_under_any_spelling_of_the_path(self):
         link = self.proj.parent / "link"
         link.symlink_to(self.proj)
-        with W.stack_hold(self.proj, "outer"):
-            with W.stack_hold(link, "inner"), W.stack_hold(str(self.proj), "again"):
-                self.assertEqual(W.STACK_HOLDS[W.stack_lock_file(self.proj)][0], 3)
+        with H.stack_hold(self.proj, "outer"):
+            with H.stack_hold(link, "inner"), H.stack_hold(str(self.proj), "again"):
+                self.assertEqual(H.STACK_HOLDS[H.stack_lock_file(self.proj)][0], 3)
             seen = []
             def other():
-                with W.stack_hold(self.proj, "thread"):
+                with H.stack_hold(self.proj, "thread"):
                     seen.append(1)
             t = threading.Thread(target=other, daemon=True)
             t.start()
@@ -101,26 +101,26 @@ class StackHold(unittest.TestCase):
             self.assertEqual(seen, [], "another thread of the process takes its turn after the holder, as STACK_LOCK always made it")
         t.join(5)
         self.assertEqual(seen, [1])
-        self.assertEqual(W.STACK_HOLDS, {})
+        self.assertEqual(H.STACK_HOLDS, {})
 
     def test_the_lock_is_free_again_after_the_last_hold_ends_even_when_the_block_raises(self):
         with self.assertRaises(ValueError):
-            with W.stack_hold(self.proj, "x"):
+            with H.stack_hold(self.proj, "x"):
                 raise ValueError
-        self.assertEqual(W.STACK_HOLDS, {})
+        self.assertEqual(H.STACK_HOLDS, {})
         b = self.peer("stack", "preparing it", hold=False)
         self.assertEqual(self.line(b), "held")
 
     def test_what_changes_the_stack_worktree_runs_inside_the_hold(self):
         held = []
         def probe(*a, **kw):
-            held.append(bool(W.STACK_HOLDS))
+            held.append(bool(H.STACK_HOLDS))
             return "stop here"
         with mock.patch.object(fc.fc_stack, "head_problem", probe), mock.patch.object(fc.fc_layers, "_linearize", probe):
             fc.fc_stack.register_stack(Path("/repo"), self.proj, "main")
             fc.fc_layers.linearize(Path("/repo"), self.proj, "main", Path("/wt"))
         self.assertEqual(held, [True, True])
-        self.assertEqual(W.STACK_HOLDS, {})
+        self.assertEqual(H.STACK_HOLDS, {})
 
 
 if __name__ == "__main__":

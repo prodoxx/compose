@@ -1,7 +1,7 @@
 import itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
+import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -239,7 +239,7 @@ def verify_root(repo, proj, cfg):
     trunk = fc_core.current_branch(repo)
     if not fc_worktree.stack_order(repo, proj):
         return repo, fc_worktree.review_base(repo, cfg) or trunk, None
-    with fc_worktree.stack_hold(proj, "standing the stack top for a verify"):  # no other compose process moves the checkout until the stack top stands
+    with fc_stackhold.stack_hold(proj, "standing the stack top for a verify"):  # no other compose process moves the checkout until the stack top stands
         wt = fc_worktree.stack_worktree(repo, proj, trunk)
         chain = fc_layers.linearize(repo, proj, trunk, wt)
         if fc_layers.STACK_STOP:  # the top of a partial chain lacks every layer above the stop: a pass there would claim the feature

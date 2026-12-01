@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_worktree, fc_layers, fc_prrisk
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_prrisk
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the Jira-key prefix included
@@ -402,7 +402,7 @@ def held_tasks(order, statuses, finished, after=None):
             held.append(t)
     return held
 
-@fc_worktree.holding_stack("registering the stack")
+@fc_stackhold.holding_stack("registering the stack")
 def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, check_only=False):
     """Make the project's passed task branches one gh stack, layer by layer, without touching the user's checkout. Branches built
     in parallel from trunk are rebased onto the layer below (tasks own disjoint files, so this is normally clean; a conflict
@@ -417,7 +417,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     stops the submit the same way. `check_only` (verify's gate, #456) stands the layers exactly as a submit would, held tasks left out, and runs
     `gate` on them (whatever it returns is the caller's to read, never a STOP), then stops: no gh stack is initialised, nothing is pushed, and a
     legacy branch name is left as it is. It returns [layer branches] when the layers stood, [] when they did not (STACK_STOP says why).
-    It holds the project's stack worktree from start to end (fc_worktree.stack_hold), so a `run` registering and a `stack` started
+    It holds the project's stack worktree from start to end (fc_stackhold.stack_hold), so a `run` registering and a `stack` started
     in the same minute take turns instead of moving each other's checkout (#514)."""
     if why := head_problem(repo, proj):
         fc_layers.STACK_STOP = why

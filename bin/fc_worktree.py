@@ -1,6 +1,6 @@
-import contextlib, fcntl, functools, json, os, re, shutil, sys, threading, time
+import json, os, re, shutil, sys, time
 from pathlib import Path
-import fc_core, fc_config, fc_installs, fc_tasks, fc_toolsdir
+import fc_core, fc_config, fc_installs, fc_stackhold, fc_tasks, fc_toolsdir
 
 
 # ---------- stacks (gh stack) ----------
@@ -383,9 +383,9 @@ def stack_worktree(repo, proj, trunk, role="stackroot"):
     """A detached worktree the CLI owns for every gh stack operation, so the user's checkout is never switched.
     Detached because a branch checked out in the user's tree cannot be checked out again elsewhere. `role` names another one of
     the same kind (verify_worktrees' `verify-N`): the same installs, env files and `.compose`, beside the first.
-    Held against other compose processes while it moves the checkout (stack_hold), not after it returns: a caller that goes on
+    Held against other compose processes while it moves the checkout (fc_stackhold.stack_hold), not after it returns: a caller that goes on
     working in the worktree holds it itself."""
-    with stack_hold(proj, "preparing it"):
+    with fc_stackhold.stack_hold(proj, "preparing it"):
         held = slots(proj).get(role)
         if held and (Path(held) / ".git").exists():
             wt = Path(held)
@@ -558,78 +558,6 @@ def adopt_installs(repo, wt):
             aside.unlink()
         else:
             shutil.rmtree(aside, ignore_errors=True)
-
-STACK_LOCK = threading.RLock()  # parallel tasks share one stack worktree; git there must run one thread at a time
-
-STACK_HOLDS = {}  # lock file -> [depth, open file] while this process holds a project's stack worktree; guarded by STACK_LOCK
-HOLD_REMINDER = 60  # seconds between the lines a waiting process says while the holder works
-HOLD_QUIET = 0.5  # a wait this short says nothing
-
-def stack_lock_file(proj):
-    return (Path(proj) / "results" / "stack.lock").resolve()  # one key for every spelling of the path: two locks on one file would wait on each other
-
-def hold_note(f):
-    """Who holds the stack worktree, from the note the holder wrote in its lock file: {} when it has not written one (yet)."""
-    try:
-        f.seek(0)
-        note = json.loads(f.read() or "{}")
-        return note if isinstance(note, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-@contextlib.contextmanager
-def stack_hold(proj, doing="working"):
-    """Hold the project's stack worktree (`stackroot`) against every other compose process and every other thread for the block.
-    Everything that checks out, rebases or cherry-picks there takes this first: two processes moving one checkout under each
-    other fail on git's index.lock or, worse, build a layer on the wrong base. STACK_LOCK only orders the threads of one
-    process; this flock orders processes (#514). One waits for the other and says what it waits for, and the kernel drops the
-    lock with its process, so a crashed holder strands nothing. A process that holds it takes it again freely: the file is
-    locked once, at the outermost hold. `doing` is what the holder tells a waiter it is doing (`registering the stack`)."""
-    with STACK_LOCK:
-        path = stack_lock_file(proj)
-        held = STACK_HOLDS.get(path)
-        if held:
-            held[0] += 1
-        else:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            f = open(path, "a+")
-            began = time.time()
-            said = began - HOLD_REMINDER + HOLD_QUIET
-            while True:
-                try:
-                    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    break
-                except OSError:
-                    if time.time() - said >= HOLD_REMINDER:
-                        note = hold_note(f)
-                        who = (f"`compose {note.get('command', '')}` (pid {note['pid']}, since {note.get('since', '?')}) is {note.get('doing', 'working')}"
-                               if note.get("pid") else "another compose process is working")
-                        so_far = f" ({int(time.time() - began)}s so far)" if time.time() - began >= HOLD_REMINDER else ""
-                        fc_core.say(f"stack  wait  {who} in the stack worktree of {Path(proj).name}; waiting for it{so_far}")
-                        said = time.time()
-                    time.sleep(0.05)
-            f.seek(0)
-            f.truncate()
-            f.write(json.dumps({"pid": os.getpid(), "command": sys.argv[1] if len(sys.argv) > 1 else "", "doing": doing, "since": fc_core.now()}))
-            f.flush()
-            held = STACK_HOLDS[path] = [1, f]
-        try:
-            yield
-        finally:
-            held[0] -= 1
-            if held[0] == 0:
-                del STACK_HOLDS[path]
-                held[1].close()  # closing the file releases the flock
-
-def holding_stack(doing):
-    """Decorator for a function of (repo, proj, ...) that runs holding the project's stack worktree (stack_hold)."""
-    def wrap(fn):
-        @functools.wraps(fn)
-        def held(repo, proj, *args, **kw):
-            with stack_hold(proj, doing):
-                return fn(repo, proj, *args, **kw)
-        return held
-    return wrap
 
 GENERATED_RE = re.compile(r"(^|/)(package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|bun\.lockb?|go\.sum|[^/]+\.lock)$")
 

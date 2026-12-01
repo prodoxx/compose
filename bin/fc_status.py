@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_cost, fc_core, fc_load, fc_tasks, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting
+import fc_cost, fc_core, fc_load, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting
 
 
 def project_head(repo, proj):
@@ -411,7 +411,7 @@ def cmd_top(a):
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
-    with fc_worktree.stack_hold(proj, "checking out the stack top"):  # no other compose process moves the checkout until the top stands
+    with fc_stackhold.stack_hold(proj, "checking out the stack top"):  # no other compose process moves the checkout until the top stands
         wt = fc_worktree.stack_worktree(repo, proj, trunk)
         if a.detach:
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)

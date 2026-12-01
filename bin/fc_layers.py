@@ -1,6 +1,6 @@
 import hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
 from pathlib import Path
-import fc_core, fc_config, fc_herdr, fc_tasks, fc_worktree
+import fc_core, fc_config, fc_herdr, fc_tasks, fc_stackhold, fc_worktree
 
 
 CONFIG_FILE_RE = re.compile(r"(^|/)(package(-lock)?\.json|[^/]*\.lock|pnpm-lock\.yaml|go\.(mod|sum)|requirements[^/]*\.txt|[^/]*\.(ya?ml|toml|ini)|\.[^/]*rc(\.\w+)?|[^/]*\.config\.\w+)$")
@@ -154,7 +154,7 @@ def restore_branch(repo, proj, branch, tip):
     return True
 
 def linearize(repo, proj, trunk, wt, through=(), rebuild=()):
-    with fc_worktree.stack_hold(proj, "rebasing the layers"):
+    with fc_stackhold.stack_hold(proj, "rebasing the layers"):
         return _linearize(repo, proj, trunk, wt, through, rebuild)
 
 def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):

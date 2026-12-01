@@ -58,6 +58,7 @@ fc_quick
 fc_herdr
 fc_fleet
 fc_installs
+fc_stackhold
 fc_worktree
 fc_sidetrees
 fc_checks

@@ -2,7 +2,7 @@
 none of them switches or writes the checkout another reads. Imports only lower modules."""
 import subprocess
 from pathlib import Path
-import fc_core, fc_worktree
+import fc_core, fc_stackhold, fc_worktree
 
 
 def lease(repo, proj, at, n):
@@ -49,7 +49,7 @@ def release(repo, proj):
     for role, path in list(fc_worktree.slots(proj).items()):
         if role.startswith("verify-"):
             try:
-                with fc_worktree.STACK_LOCK:
+                with fc_stackhold.STACK_LOCK:
                     if (Path(path) / ".git").exists():
                         fc_worktree.park_slot(Path(path), fc_worktree.default_branch(repo) or "HEAD")
                         fc_worktree.release_slot(repo, path)

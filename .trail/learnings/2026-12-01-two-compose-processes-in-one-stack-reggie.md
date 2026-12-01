@@ -8,11 +8,23 @@ id: l-d54f5a03
 scope: repo
 status: active
 src: agent
+touches:
+  - bin/fc_stackhold.py
+  - bin/fc_worktree.py
+  - bin/fc_stack.py
+  - bin/fc_layers.py
+  - bin/fc_implement.py
+  - bin/fc_status.py
+  - bin/fc_ship.py
+  - bin/fc_verify.py
+  - bin/fc_prove.py
+  - tests/test_stack_hold.py
+  - docs/cli.md
 ---
 
 ## Decided
 - The project's stack worktree is one checkout. Two compose processes in it died on git's index.lock or, worse, built a layer on a moved checkout (`the layers differ from ...` and `does not apply on layer 6`, both false). Two real `compose stack` on a throwaway repo failed in 6 of 6 rounds.
-- `fc_worktree.stack_hold(proj, doing)` is a flock on `<project>/results/stack.lock`, nested per process and keyed by the resolved path. Everything that checks out, rebases or cherry-picks in that worktree takes it: `register_stack` (decorator `holding_stack`), `linearize`, `stack_worktree`, `top`, `land`, the stand-up in verify and prove. The second process says `stack  wait  <what the holder does>` and goes on when it ends. A dead holder frees it, so nothing is cleared by hand.
+- `fc_stackhold.stack_hold(proj, doing)` (its own module, `bin/fc_stackhold.py`) is a flock on `<project>/results/stack.lock`, nested per process and keyed by the resolved path. Everything that checks out, rebases or cherry-picks in that worktree takes it: `register_stack` (decorator `holding_stack`), `linearize`, `stack_worktree`, `top`, `land`, the stand-up in verify and prove. The second process says `stack  wait  <what the holder does>` and goes on when it ends. A dead holder frees it, so nothing is cleared by hand.
 - `stack` does not refuse while a run is alive: the lock already lets the run finish registering first, and a preview mid-run is a real use.
 - No index.lock retry in `fc_core.sh`: compose's own processes cannot collide now, and a retry cannot fix a layer built on a moved checkout.
 

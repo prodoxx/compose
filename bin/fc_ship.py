@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr
+import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -367,7 +367,7 @@ def cmd_land(a):
         print(f"land   nothing was merged or pushed. Re-run with --yes once the user has said to land this stack")
         return
     fc_update.refuse_while_verifying(proj, repo)
-    with fc_worktree.stack_hold(proj, "landing the layers"):  # each layer is rebased in the CLI worktree: no other compose process works there until the last one is merged
+    with fc_stackhold.stack_hold(proj, "landing the layers"):  # each layer is rebased in the CLI worktree: no other compose process works there until the last one is merged
         wt = fc_worktree.stack_worktree(repo, proj, trunk)
         fc_core.atomic_write(kept, json.dumps(rec, indent=2))
         try:

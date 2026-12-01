@@ -1,7 +1,7 @@
 import hashlib, json, os, re, sys, time
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
-import fc_core, fc_config, fc_models, fc_textmodel, fc_tasks, fc_worktree, fc_layers, fc_jev, fc_layergate, fc_verify, fc_ledger
+import fc_core, fc_config, fc_models, fc_textmodel, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_jev, fc_layergate, fc_verify, fc_ledger
 
 
 # A query or fragment key that forces a flag or experiment variant for whoever opens the URL, which no real user's page carries.
@@ -141,7 +141,7 @@ def prove_root(repo, proj, cfg, only):
     if not through:
         return repo, cfg, None  # nothing is built under the first task to redo: the cases run on the project checkout
     trunk = fc_core.current_branch(repo)
-    with fc_worktree.stack_hold(proj, "standing the stack below a task for a prove"):  # no other compose process moves the checkout until the stack top stands
+    with fc_stackhold.stack_hold(proj, "standing the stack below a task for a prove"):  # no other compose process moves the checkout until the stack top stands
         wt = fc_worktree.stack_worktree(repo, proj, trunk)
         chain = fc_layers.linearize(repo, proj, trunk, wt, through)
         if fc_layers.STACK_STOP:
