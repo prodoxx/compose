@@ -372,3 +372,57 @@ class StatusPausedLine(unittest.TestCase):
     def test_paused_agents_give_one_line_in_the_order_given(self):
         lines = self.lines(self.paused((41, "implementer", "myproj"), (52, "teammate", "other"), (63, "implementer", "-")))
         self.assertEqual(lines, ["shed: paused 3: implementer 41 (myproj), teammate 52 (other), implementer 63 (-)"])
+
+
+class InterruptedRun(unittest.TestCase):
+    """A run Ctrl-C stopped is INTERRUPTED -> compose resume only while a task of it is left for resume; once each is finished, watch and status say nothing (#507)."""
+    def setUp(self):
+        self.repo, self.proj = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()) / "feat"
+        (self.proj / "results").mkdir(parents=True)
+        (self.proj / "verify.json").write_text('{"task_prefix": "task-"}')
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [{"id": i, "title": "t" + i} for i in ("899", "900", "901")]}))
+        (self.proj / "results" / "run.json").write_text(json.dumps({"pid": 999999, "started_at": "2026-11-28 23:53:58", "tasks": ["899", "900", "901"], "args": {}, "interrupted": True}))
+        board_git(self)
+
+    def finish(self, *ids, status="hand_done"):
+        for tid in ids:
+            (self.proj / "results" / f"{tid}.json").write_text(json.dumps({"status": status}))
+
+    def shown(self):
+        """(the run=ended lines of `watch --now`, whether the status project line says INTERRUPTED and `-> compose resume`, the digest's run line)."""
+        cur = {"tasks": {}, "agents": {}, "run": False, "ended": fc.fc_tasks.run_ended(self.proj), "verify": None, "halt": None, "crew": {}, "run_end": 0, "last": [0, ""]}
+        empty = {**cur, "run": cur["run"] or cur["ended"]}  # what cmd_watch --now seeds
+        watch = [e for e in fc.fc_watch.watch_events(empty, cur) if "run=ended" in e]
+        status = fc.fc_status.render_status(self.repo, [self.proj]).splitlines()[0]
+        return watch, ("INTERRUPTED" in status, "-> compose resume" in status), fc.fc_status.digest(self.repo, self.proj).split("; ")[1]
+
+    def test_a_run_with_a_task_left_keeps_the_interrupted_line_in_watch_and_status(self):
+        self.finish("899", "900")
+        watch, status, digest = self.shown()
+        self.assertTrue(len(watch) == 1 and "INTERRUPTED" in watch[0] and "`compose resume`" in watch[0], watch)
+        self.assertEqual((status, digest), ((True, True), "run interrupted"))
+
+    def test_a_task_that_failed_or_whose_result_cannot_be_read_still_counts_as_left(self):
+        self.finish("899", "900")
+        self.finish("901", status="failed")
+        self.assertEqual(fc.fc_tasks.run_ended(self.proj), "interrupted")
+        (self.proj / "results" / "901.json").write_text("{not json")
+        self.assertEqual(fc.fc_tasks.run_ended(self.proj), "interrupted")
+
+    def test_once_every_task_is_hand_done_or_passed_watch_and_status_say_nothing_about_the_run(self):
+        self.finish("899", "900")
+        self.finish("901", status="passed")
+        self.assertEqual(self.shown(), ([], (False, False), "no run"))
+        self.assertTrue((self.proj / "results" / "run.json").exists())  # only `compose resume` deletes the marker
+
+    def test_a_task_done_on_linear_is_finished_like_resume_reads_it(self):
+        self.finish("899", "900")
+        cache = json.loads((self.proj / "results" / "tasks.json").read_text())
+        cache["tasks"][2]["linear_state"] = "Done"
+        (self.proj / "results" / "tasks.json").write_text(json.dumps(cache))
+        self.assertIsNone(fc.fc_tasks.run_ended(self.proj))
+
+    def test_a_crashed_run_is_still_crashed_whatever_its_tasks_say(self):
+        self.finish("899", "900", "901")
+        (self.proj / "results" / "run.json").write_text(json.dumps({"pid": 999999, "started_at": "2026-11-28 23:53:58", "tasks": ["899", "900", "901"], "args": {}}))
+        self.assertEqual(fc.fc_tasks.run_ended(self.proj), "crashed")

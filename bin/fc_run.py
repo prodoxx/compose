@@ -481,13 +481,6 @@ def reflect_task(proj, r):
         fc_core.say(f"{r['id']} reflect failed ({str(e)[:200]}); the run goes on")
 
 
-def since_of(stamp):
-    """Epoch seconds of a `%Y-%m-%d %H:%M:%S` local time stamp as the run and halt files write it, None when it is not one."""
-    try:
-        return time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
-    except (ValueError, TypeError):
-        return None
-
 def cmd_resume(a):
     """Continue a run or verify that stopped on PAYMENT REQUIRED, from the saved state in results/resume.json."""
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
@@ -497,7 +490,7 @@ def cmd_resume(a):
         if not m or fc_tasks.pid_alive(m.get("pid")):
             sys.exit("nothing to resume: no payment halt and no interrupted run recorded for this project" + (" (a run is live)" if m else ""))
         redo = bool(m["args"].get("redo"))
-        done = {t["id"] for t in fc_tasks.load_tasks(proj, required=True) if fc_tasks.task_finished(proj, t, redo, since_of(m["started_at"]))}
+        done = {t["id"] for t in fc_tasks.load_tasks(proj, required=True) if fc_tasks.task_finished(proj, t, redo, fc_tasks.since_of(m["started_at"]))}
         state = {"command": "run", "remaining": [t for t in m["tasks"] if t not in done], "args": m["args"], "halted_at": m["started_at"], "provider": "interrupted run"}
         (proj / "results" / "run.json").unlink(missing_ok=True)
     else:  # the halt names this resume while it runs, so it waits on no one; a resume that dies leaves a dead pid and the halt waits again
@@ -508,7 +501,7 @@ def cmd_resume(a):
     ns = argparse.Namespace(repo=str(repo), project=proj.name, force=getattr(a, "force", False), **state["args"])
     if state["command"] == "run":
         require_committed(repo, proj, not getattr(ns, "no_stack", False), getattr(a, "force", False))
-        redo, since = bool(state["args"].get("redo")), since_of(state["halted_at"])
+        redo, since = bool(state["args"].get("redo")), fc_tasks.since_of(state["halted_at"])
         if redo:  # the tasks that had not started still read passed from before the redo; only a result newer than the stop is new
             os.environ["COMPOSE_REDO"] = "1"
         tasks = [m for m in fc_tasks.load_tasks(proj, required=True) if m["id"] in set(state["remaining"]) and not fc_tasks.task_finished(proj, m, redo, since)]

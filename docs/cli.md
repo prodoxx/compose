@@ -157,6 +157,8 @@ A Claude Code task runs on the subscription, so its `cost` is `0.0` and its `ref
 Every place that prints a task's cost (`status`, the run's own lines, `show run`, `retro --history`, the Linear comments) shows the list price with a `~` when nothing was paid.
 Verify writes `results/verify.json`.
 A run that dies shows as `interrupted` in `status`.
+A run stopped by Ctrl-C shows `run INTERRUPTED -> compose resume` in `status` and in `watch` only while a task of it is left for `resume`.
+Once every one is finished (`passed` or `hand_done`, or Done on Linear), both say nothing about it, though `results/run.json` stays until `resume` deletes it.
 A check-only task whose check already passes shows as `already_green`, whether or not it has a branch, and counts as done.
 `resume` re-runs what did not pass and keeps passed layers.
 `run`, `verify`, and `resume` work in their own session and write `results/<command>.log`.

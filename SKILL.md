@@ -128,6 +128,7 @@ When the product owner asks what is going on or for an update, run `compose stat
 At session start on an existing project, first run `compose status --repo <wt> --project <slug>` and `compose watch ... --now` (prints current state as event lines and marks it seen; each watcher remembers what it last reported, so the next `watch` reports only changes after this and loses nothing from while no watch ran), then reconcile the Linear tree against them (0s).
 Then:
 - `run INTERRUPTED` or a task `interrupted`: the previous run was killed (Ctrl-C, reboot); a closed tab or crashed session no longer ends one.
+  Once every task of that run is finished (passed, hand_done, or Done on Linear), neither `status` nor `watch` shows it.
   Output is in `results/run.log`.
   `compose resume` re-runs what did not pass, in fresh agents, keeping passed layers.
   The CLI moves Linear for re-run tasks; only a task that died mid-run needs its state checked against the disk.

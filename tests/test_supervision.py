@@ -1043,6 +1043,7 @@ class RunStop(unittest.TestCase):
 
     def test_watch_calls_a_ctrl_c_run_interrupted_and_a_run_that_just_died_crashed(self):
         proj = self.ctrl_c()
+        (proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [{"id": "001", "title": "t"}]}))  # its task is not finished: resume has it left
         with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=False):  # the run process is gone
             self.assertEqual(fc.fc_tasks.run_ended(proj), "interrupted")
             ev = fc.fc_watch.watch_events(wsnap("running", run=True), wsnap("running", ended=fc.fc_tasks.run_ended(proj)))

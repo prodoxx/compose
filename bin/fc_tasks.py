@@ -454,9 +454,31 @@ def mark_interrupted(proj):
         except OSError:
             pass  # the stop goes on; watch then reads the run as crashed
 
+def since_of(stamp):
+    """Epoch seconds of a `%Y-%m-%d %H:%M:%S` local time stamp as the run and halt files write it, None when it is not one."""
+    try:
+        return time.mktime(time.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, TypeError):
+        return None
+
+def run_left(proj, m):
+    """The tasks of the stopped run `m` that `compose resume` would still run: its own rule, task_finished, over the tasks it was started with.
+    A result that cannot be read leaves its task in. The marker stays on disk, since only `resume` deletes it: a read (watch, status) that
+    deleted it could remove the marker of a run another process just started."""
+    redo, since = bool((m.get("args") or {}).get("redo")), since_of(m.get("started_at"))
+    left = []
+    for t in load_tasks(proj):
+        try:
+            if t["id"] in m.get("tasks", ()) and not task_finished(proj, t, redo, since):
+                left.append(t["id"])
+        except (OSError, ValueError, AttributeError):
+            left.append(t["id"])
+    return left
+
 def run_ended(proj):
-    """How a run whose process is gone ended: "interrupted" when Ctrl-C stopped it, "crashed" when it just died, None without a marker or while it lives."""
+    """How a run whose process is gone ended: "interrupted" when Ctrl-C stopped it and a task of it is left to resume, "crashed" when it just died,
+    None without a marker, while it lives, or once every task of an interrupted run is finished (nothing is left to resume)."""
     m = run_marker(proj)
     if not m or pid_alive(m.get("pid")):
         return None
-    return "interrupted" if m.get("interrupted") else "crashed"
+    return ("interrupted" if run_left(proj, m) else None) if m.get("interrupted") else "crashed"
