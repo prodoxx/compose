@@ -22,6 +22,8 @@ The first line of a verify says it: `verify start project=<name> fix_rounds=2 pa
 
 Nothing two of them share is written by both.
 A shard, a fixer and a layer check each stand in a side worktree of their own: a copy of the CLI's worktree with the same installs, env files and `.compose`, leased when the work starts and handed back to the treehouse pool when the verify ends.
+Whatever a fixer left uncommitted in a side worktree is discarded when it is handed back, so a fix that edits a file the feature changed cannot stop the hand-back.
+Every side worktree is tried even when one cannot be handed back; that one is named in the log and stays leased, and the verify still ends with its own verdict.
 When the pool has no slot left, verify says `verify worktrees  N of M` with the reason and works in what it has, down to the one worktree it always had.
 `--parallel 1` is the old verify: one of everything, in order.
 

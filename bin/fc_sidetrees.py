@@ -41,13 +41,18 @@ def apply(root, text):
 
 def release(repo, proj):
     """Hand `lease`'s slots back to the treehouse pool, installs kept, so a project holds them only while its verify runs. A plain
-    git worktree stays for the next verify (`compose clean` removes it)."""
+    git worktree stays for the next verify (`compose clean` removes it). Every slot is tried whatever happened to the one before it,
+    and this never raises: it runs in the finally of a command that is ending with its own verdict, which an error here must not
+    replace. A slot that cannot be handed back is said and stays recorded and leased, so the next `lease` finds it and `at` stands it clean."""
     if not fc_worktree.use_treehouse():
         return
     for role, path in list(fc_worktree.slots(proj).items()):
         if role.startswith("verify-"):
-            with fc_worktree.STACK_LOCK:
-                if (Path(path) / ".git").exists():
-                    fc_worktree.park_slot(Path(path), fc_worktree.default_branch(repo) or "HEAD")
-                    fc_worktree.release_slot(repo, path)
-                fc_worktree.slots(proj, {role: None})
+            try:
+                with fc_worktree.STACK_LOCK:
+                    if (Path(path) / ".git").exists():
+                        fc_worktree.park_slot(Path(path), fc_worktree.default_branch(repo) or "HEAD")
+                        fc_worktree.release_slot(repo, path)
+                    fc_worktree.slots(proj, {role: None})
+            except Exception as e:
+                fc_core.say(f"verify worktree {path} not handed back, it stays leased: {' '.join(str(e).split())[:300]}")

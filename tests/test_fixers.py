@@ -221,6 +221,62 @@ class Lease(unittest.TestCase):
         self.assertEqual((order, sorted(held)), ([("park", "v1", "main"), ("return", "v1")], ["stackroot", "tests-001"]))
 
 
+class Parking(unittest.TestCase):
+    """park_slot and release, git faked as everywhere (tests never run it): a fixer's staged edit to a file that differs between the stack top and
+    main makes a plain `git checkout --detach main` refuse, so what clears the slot must not come after a switch that can fail on it."""
+
+    def pool(self, paths):
+        """The slots record of `paths` as verify-N roles, and the list `release_slot` hands back into."""
+        held, returned = {f"verify-{i}": str(p) for i, p in enumerate(paths, 1)}, []
+        def slots(proj, update=None):
+            for k, v in (update or {}).items():
+                held.pop(k, None) if v is None else held.__setitem__(k, v)
+            return dict(held)
+        for p in (mock.patch.object(fc.fc_worktree, "use_treehouse", return_value=True), mock.patch.object(fc.fc_worktree, "slots", slots),
+                  mock.patch.object(fc.fc_worktree, "default_branch", return_value="main"), mock.patch.object(fc.fc_worktree, "release_slot", lambda r, p: returned.append(Path(p).name))):
+            p.start()
+            self.addCleanup(p.stop)
+        return held, returned
+
+    def test_park_slot_switches_with_force_so_a_staged_edit_to_a_file_that_differs_from_the_default_branch_cannot_stop_it(self):
+        calls = []
+        with mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd=None, *a, **k: calls.append((cmd, cwd))), mock.patch.object(fc.fc_worktree, "clear_leftovers"):
+            fc.fc_worktree.park_slot(Path("/s"), "main")
+        self.assertEqual(calls, [(["git", "checkout", "-q", "--force", "--detach", "main"], Path("/s")),  # a plain checkout refuses over a changed file that differs from main
+                                 (["git", "reset", "-q", "--hard"], Path("/s")), (["git", "clean", "-fdq"], Path("/s"))])  # -fd, never -x: the installs stay
+
+    def test_a_side_worktree_that_cannot_be_parked_is_said_and_kept_while_the_others_go_back_and_the_verdict_exit_stands(self):
+        held, returned = self.pool([Path("/s/side1"), Path("/s/side2"), Path("/s/side3")])
+        said, parked = [], []
+        def park(path, at):
+            parked.append(path.name)
+            if path.name == "side1":
+                raise RuntimeError("git went wrong")
+        with mock.patch.object(Path, "exists", return_value=True), mock.patch.object(fc.fc_worktree, "park_slot", park), mock.patch.object(fc.fc_core, "say", said.append), \
+                self.assertRaises(SystemExit) as raised:
+            try:
+                raise SystemExit(1)  # the verdict verify_rounds ends with
+            finally:
+                fc_sidetrees.release(Path("/r"), Path("/p"))
+        self.assertEqual(raised.exception.code, 1)  # not replaced by the cleanup's error
+        self.assertEqual((parked, returned, sorted(held)), (["side1", "side2", "side3"], ["side2", "side3"], ["verify-1"]))  # the failed one stays recorded and leased: `at` stands it up clean at the next use
+        self.assertEqual(len(said), 1)
+        self.assertIn("/s/side1", said[0])
+        self.assertIn("git went wrong", said[0])
+
+    def test_a_slot_that_parks_but_cannot_be_returned_is_said_and_the_rest_still_go_back(self):
+        held, returned = self.pool([Path("/s/side1"), Path("/s/side2")])
+        said = []
+        def back(repo, path):
+            if Path(path).name == "side1":
+                raise OSError("treehouse died")
+            returned.append(Path(path).name)
+        with mock.patch.object(Path, "exists", return_value=True), mock.patch.object(fc.fc_worktree, "park_slot"), mock.patch.object(fc.fc_worktree, "release_slot", back), \
+                mock.patch.object(fc.fc_core, "say", said.append):
+            fc_sidetrees.release(Path("/r"), Path("/p"))
+        self.assertEqual((returned, sorted(held), len(said)), (["side2"], ["verify-1"], 1))
+
+
 class Beside(unittest.TestCase):
     """fix_beside with git faked on plain folders: one fixer per group, each in a side worktree, the fixes carried to the top in order."""
 

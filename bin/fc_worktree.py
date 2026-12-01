@@ -231,9 +231,11 @@ def checkout_in_slot(path, branch, detach=False):
 def park_slot(path, at):
     """Empty a slot of its holder's work, keeping its lease and installs, so the next holder can take it without a gap in which
     another project's lease takes it: detached at `at`, the holder's branch free to delete, and compose's leftovers gone as in
-    release_slot. The lease keeps the first holder's label: treehouse does not relabel a leased slot."""
+    release_slot. The lease keeps the first holder's label: treehouse does not relabel a leased slot.
+    What the holder left uncommitted goes with it: the switch is forced, since a plain checkout refuses to leave a file that has local
+    changes and differs on `at`, and that file is the usual leftover (a fixer edits code the feature added)."""
     clear_leftovers(path)
-    fc_core.sh(["git", "checkout", "-q", "--detach", at], path)
+    fc_core.sh(["git", "checkout", "-q", "--force", "--detach", at], path)
     fc_core.sh(["git", "reset", "-q", "--hard"], path)
     fc_core.sh(["git", "clean", "-fdq"], path)  # ignored files stay, as `return` keeps them
 
