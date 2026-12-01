@@ -101,10 +101,27 @@ class PrTitle(FakeCommits):
     METAS = [{"id": "001", "title": "001: Add the toggle"}, {"id": "002", "title": "Add the panel"}, {"id": "003", "title": "Add the menu"}]
 
     def title(self, tasks, subjects, n=2, branch="compose/p-layer-01"):
+        """The title of the layer in a stack of `n`: it stands at the place its branch's number names (layer-03 is the third)."""
         commits = [self.commit(s) for s in subjects]
         l = {"branch": branch, "tasks": tasks, "keys": tasks, "lines": 40, "generated": {}, "commits": commits}
+        at = int(branch.rsplit("layer-", 1)[1]) - 1
+        stack = [{"branch": f"{branch.rsplit('layer-', 1)[0]}layer-{i + 1:02d}", "tasks": [f"zz{i}"]} for i in range(n)]
+        stack[at] = l
         with mock.patch.object(fc.fc_stack, "layer_body", return_value=""):  # the body is not this title's concern
-            return fc.fc_stack.layer_pr(self.repo, self.proj, l, n, self.METAS)[0]
+            return fc.fc_stack.layer_pr(self.repo, self.proj, l, self.METAS, stack)[0]
+
+    def test_a_layers_position_is_its_place_in_the_stack_now_not_its_branch_number(self):  # #510
+        """layer-01 merged: the survivors keep their branch names layer-02 and layer-03 and read (1/2) and (2/2), never (2/2) and (3/2)."""
+        def mk(n, task, subject):
+            return {"branch": f"compose/p-layer-{n:02d}", "tasks": [task], "keys": [task], "lines": 40, "generated": {}, "commits": [self.commit(subject)]}
+        second, third = mk(2, "002", "panel work"), mk(3, "003", "menu work")
+        stack = [second, third]
+        with mock.patch.object(fc.fc_stack, "layer_body", return_value=""):
+            titles = [fc.fc_stack.layer_pr(self.repo, self.proj, l, self.METAS, stack)[0] for l in stack]
+            self.assertEqual(titles, ["panel work (1/2)", "menu work (2/2)"])
+            self.assertEqual(fc.fc_stack.layer_pr(self.repo, self.proj, third, self.METAS, [third])[0], "menu work")  # one layer left: no count
+            self.pr_file("002", WRITTEN)  # a written title gets the same place
+            self.assertEqual(fc.fc_stack.layer_pr(self.repo, self.proj, second, self.METAS, stack)[0], "Keep the toggle's state across reloads (1/2)")
 
     def test_a_one_commit_layer_is_its_subject_and_a_groundwork_layer_its_first_subject_and_n_more(self):
         self.assertEqual(self.title(["groundwork"], ["Ignore build output"]), "Ignore build output (1/2)")
@@ -190,7 +207,7 @@ class PrBody(FakeCommits):
         l = {"branch": "compose/p-layer-01", "tasks": tasks, "keys": tasks, "lines": 40, "generated": {}, "commits": [c for cs in shas for c in cs], "units": shas}
         stack = [l, *({"branch": f"compose/p-layer-{i:02d}", "tasks": t} for i, t in enumerate(layers or [], 2))]
         with mock.patch.object(fc.fc_stack, "layer_title", return_value=""):  # the title is not this body's concern
-            body = fc.fc_stack.layer_pr(self.repo, self.proj, l, 2, self.METAS, stack if layers is not None else ())[1]
+            body = fc.fc_stack.layer_pr(self.repo, self.proj, l, self.METAS, stack if layers is not None else ())[1]
         sections, lines = {}, []
         for line in filter(str.strip, body.splitlines()):
             if line.startswith("## "): sections[line[3:]] = lines = []

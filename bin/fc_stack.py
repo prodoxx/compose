@@ -19,13 +19,14 @@ def title_prefix(proj):
     key = re.match(r"([A-Za-z]+-\d+)-", fc_core.project_config(proj).get("branch") or "")
     return key.group(1).upper() + ": " if key else ""
 
-def layer_title(repo, proj, l, n, metas, written=None):
+def layer_title(repo, proj, l, pos, n, metas, written=None):
     """A layer's PR title names its change: the team lead's `written` title when there is one, else the feature's title for a
     one-PR stack, the story's for a layer that holds every task of one story and no other story's, `Groundwork for <feature
     title>` for a layer of groundwork only, else its one commit's subject, its stories' titles (`<story>; <story>`) when its
     tasks span several and they fit, or its first task's title or first commit's subject plus ` and N more tasks` (`commits`).
-    With the Jira-key prefix, at most TITLE_CHARS characters (cut at a word boundary, ending in `...`), and the ` (i/n)` suffix
-    only when the stack has more than one PR."""
+    With the Jira-key prefix, at most TITLE_CHARS characters (cut at a word boundary, ending in `...`), and the ` (pos/n)` suffix
+    only when the stack has more than one PR: `pos` is the layer's place among the `n` layers now in the stack (layer_pr), never
+    its branch's number, which stays when a layer below it merges (a stack of layer-02 and layer-03 reads (1/2) and (2/2))."""
     cache = fc_tasks.linear_cache(proj)
     feature, issues = cache.get("feature") or {}, cache.get("issues") or {}
     held = {m["id"] for m in metas if m["id"] in l["tasks"]}
@@ -53,8 +54,7 @@ def layer_title(repo, proj, l, n, metas, written=None):
         first, more, unit = (names.get(tasks[0], tasks[0]), len(tasks) - 1, "task") if tasks else (subjects[0], len(subjects) - 1, "commit")
         tail = f" and {more} more {unit}{'s' if more > 1 else ''}" if more else ""
         text = clip(first, room - len(tail)) + tail
-    idx = int(l["branch"].rsplit("layer-", 1)[1])
-    return f"{prefix}{text}{f' ({idx}/{n})' if n > 1 else ''}"
+    return f"{prefix}{text}{f' ({pos}/{n})' if n > 1 else ''}"
 
 WHY_CHARS = 400
 GITHUB_ISSUE_RE = re.compile(r"https?://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)|(?<![\w/.-])([\w.-]+/[\w.-]+)#(\d+)")
@@ -273,14 +273,16 @@ def pr_text(path, room):
         raise ValueError("`## How it was tested` names compose verify; compose adds that line")
     return title, why, changed, [x for x in tested if x.strip()]
 
-def layer_pr(repo, proj, l, n, metas, layers=()):
+def layer_pr(repo, proj, l, metas, layers=()):
     """A layer's PR title and body, and where they came from: the team lead's file `pr/<name>.md` (pr_names, pr_text) gives the
     title, Why and What changed; without a valid one they are generated from the layer's commits and stories (layer_title,
-    layer_body); its How it was tested bullets, when it has them, lead that section. The Jira key, ` (i/n)`, the issue lines, the
+    layer_body); its How it was tested bullets, when it has them, lead that section. The Jira key, ` (i/n)` (`l`'s place among `layers`,
+    the stack as it stands now, bottom first), the issue lines, the
     test commands, the verify line, the Risk Assessment and Tickets are always compose's.
     Returns (title, body, `written: <file>` or `generated: <what to do about the file>`)."""
     stack = list(layers) or [l]
-    name = pr_names(stack)[next((i for i, x in enumerate(stack) if x["branch"] == l["branch"]), 0)]
+    at = next((i for i, x in enumerate(stack) if x["branch"] == l["branch"]), 0)
+    name = pr_names(stack)[at]
     path = Path(proj) / "pr" / f"{name}.md"
     shown = f".compose/{Path(proj).name}/pr/{name}.md"
     try:
@@ -289,7 +291,7 @@ def layer_pr(repo, proj, l, n, metas, layers=()):
             if written else f"generated: write {shown}"
     except ValueError as e:
         written, source = None, f"generated: {shown} refused: {e}"
-    title = layer_title(repo, proj, l, n, metas, written and written[0])
+    title = layer_title(repo, proj, l, at + 1, len(stack), metas, written and written[0])
     return title, layer_body(repo, proj, l, metas, layers, written and written[1:], fc_prrisk.risk_lines(repo, proj, name, l["branch"])), source
 
 def stale_pr_files(proj, layers):
@@ -512,7 +514,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     for l in layers or []:
         fc_core.say(f"layer  {l['branch'].removeprefix(fc_layers.layer_prefix(repo, proj))}  {fc_layers.layer_note(l, budget)}")
     for l in layers if preview and layers else []:
-        title, body, source = layer_pr(repo, proj, l, len(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
+        title, body, source = layer_pr(repo, proj, l, fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
         fc_core.say(f"pr     {l['branch']}  {title}  [{source}]\n" + "\n".join(f"    {x}" if x else "" for x in body.splitlines()))
     for line in stale_pr_files(proj, layers) if (preview or submit) and layers else []:
         fc_core.say(f"pr     {line}")
@@ -537,7 +539,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             if pr:
                 prs[b] = pr["number"]
             if pr and lay:
-                title, body, source = layer_pr(repo, proj, lay, len(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
+                title, body, source = layer_pr(repo, proj, lay, fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
                 fc_core.say(f"pr     {b}  {title}  [{source}]")
                 write_pr_text(proj, wt, b, before[b], title, body)
         if prs:
