@@ -886,6 +886,31 @@ class Timed(unittest.TestCase):
                       "`compose timed` does: run compose's own commands directly", r.stderr)
         self.assertNotIn("compose workspace key", r.stderr)  # a key stored there would land in the scratch config
 
+    WORKSPACE_LINE = ("needs the active workspace, but runs on a scratch config with no workspace and no keys, as every command under "
+                      "`compose timed` does: run compose's own commands directly")
+
+    def under_timed(self, *args):
+        compose = str(Path(__file__).resolve().parents[1] / "bin" / "compose")
+        repo = tempfile.mkdtemp()
+        r = subprocess.run([compose, "timed", "20", "--", compose, *args, "--repo", repo, "--project", "x"], capture_output=True, text=True)
+        return r, Path(repo)
+
+    def test_the_commands_that_need_the_real_workspace_refuse_under_timed_before_anything_starts(self):
+        for args in (("run",), ("resume",), ("verify", "--skip-e2e"), ("review", "--only", "001"), ("bench",), ("triage",), ("stack",), ("land",),
+                     ("clean",), ("testcrews",), ("designcrews",), ("crew", "start", "--role", "toolsmith")):
+            with self.subTest(args=args):
+                r, repo = self.under_timed(*args)
+                name = " ".join(args[:2] if args[0] == "crew" else args[:1])
+                self.assertEqual(r.returncode, 1, r.stderr)
+                self.assertEqual(r.stderr.strip(), f"compose {name} {self.WORKSPACE_LINE}")
+                self.assertEqual(r.stdout, "")  # no `workspace default` line, no detach, no log
+                self.assertEqual(list(repo.iterdir()), [])
+
+    def test_workspace_still_runs_under_timed(self):
+        r, _ = self.under_timed("workspace")  # a command that reads no project: the fake git of a test allows none
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("run compose's own commands directly", r.stdout + r.stderr)
+
 
 class JevLeash(unittest.TestCase):
     def setUp(self):

@@ -474,6 +474,7 @@ def main():
         sub.choices[a.cmd].error(f"unrecognized arguments: {' '.join(extra)}")
     if a.cmd == "tool-bug" and not a.body:
         sub.choices[a.cmd].error("tool-bug file needs --body")
+    fc_config.refuse_scratch(a.cmd, getattr(a, "action", None))  # before run, verify, or resume detaches and logs
     if a.cmd in DETACHED:
         fc_proc.restore_sigint()  # the long commands are stopped with a SIGINT, even when whoever started them ignored it
     detached = os.environ.pop("COMPOSE_DETACHED", None)  # the marker is for this process alone: a compose run by anything it starts must detach on its own

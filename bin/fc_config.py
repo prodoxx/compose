@@ -355,6 +355,23 @@ def needs_linear_key(what):
                 f"`compose timed` does: run compose's own commands directly")
     return f"{what} needs a Linear key for workspace {WORKSPACE!r}: pbpaste | compose workspace key {WORKSPACE} --linear"
 
+# The commands that need the real workspace: they spend its keys, start implementers or teammates, or write its Linear and its
+# PRs, so on a scratch config (a compose under `compose timed`) they would start and fail late with a key error that never names
+# `timed`, or skip Linear and push on. None is every action; a tuple is the actions of a command that has harmless ones too.
+# Left out on purpose: status, projects, cost, show, tasks, watch, workspace, doctor and the like, which read local files and are
+# useful under `timed` in tests of compose itself; sync, linear, delivery, prd and factory, which already stop on a missing
+# Linear key with needs_linear_key; the Jev commands, which stop in typesafe_key.
+NEEDS_WORKSPACE = {"run": None, "resume": None, "verify": None, "review": None, "bench": None, "triage": None,
+                   "stack": None, "land": None, "clean": None, "testcrews": None, "designcrews": None,
+                   "crew": ("start", "restart")}
+
+def refuse_scratch(cmd, action=None):
+    """Exit with one line naming `compose timed` and the scratch config when `cmd` needs the real workspace (NEEDS_WORKSPACE) and
+    runs on a scratch config. Called before anything starts, so nothing is detached, cloned, or sent first."""
+    if cmd in NEEDS_WORKSPACE and (NEEDS_WORKSPACE[cmd] is None or action in NEEDS_WORKSPACE[cmd]) and fc_core.is_scratch(CONFIG_PATH):
+        sys.exit(f"compose {cmd}{f' {action}' if NEEDS_WORKSPACE[cmd] else ''} needs the active workspace, but runs on a scratch config with no "
+                 f"workspace and no keys, as every command under `compose timed` does: run compose's own commands directly")
+
 def typesafe_key(env, what):
     """The TypeSafe key in `env` (apply_config puts auth.json's there), for every Jev call. Missing, it raises the line saying
     why: on a scratch config (a compose under `compose timed`) there are no keys by design, so the fix is to run the command

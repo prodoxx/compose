@@ -71,5 +71,34 @@ class FactoryConfig(unittest.TestCase):
             self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: {msg}")
 
 
+class ScratchRefusal(unittest.TestCase):
+    """The commands that need the real workspace stop on a scratch config (a compose under `compose timed`) with one line."""
+    def refuse(self, config, cmd, action=None):
+        with mock.patch.object(fc_config, "CONFIG_PATH", Path(config)):
+            try:
+                fc_config.refuse_scratch(cmd, action)
+            except SystemExit as e:
+                return e.code
+
+    def test_a_scratch_config_refuses_every_command_that_needs_the_workspace_naming_timed(self):
+        scratch = fc_config.fc_core.scratch_config()
+        for cmd in ("run", "resume", "verify", "review", "bench", "triage", "stack", "land", "clean", "testcrews", "designcrews"):
+            self.assertEqual(self.refuse(scratch, cmd), f"compose {cmd} needs the active workspace, but runs on a scratch config with no "
+                             "workspace and no keys, as every command under `compose timed` does: run compose's own commands directly")
+        self.assertIn("compose crew start needs the active workspace", self.refuse(scratch, "crew", "start"))
+        self.assertIn("compose crew restart needs the active workspace", self.refuse(scratch, "crew", "restart"))
+
+    def test_a_scratch_config_keeps_the_harmless_commands_and_actions_working(self):
+        scratch = fc_config.fc_core.scratch_config()
+        for cmd, action in (("workspace", None), ("status", None), ("projects", None), ("cost", None), ("show", None), ("tasks", None),
+                            ("crew", "list"), ("crew", "read"), ("crew", "stop"), ("sync", None), ("linear", "get")):
+            self.assertIsNone(self.refuse(scratch, cmd, action), (cmd, action))
+
+    def test_the_real_config_refuses_nothing(self):
+        real = Path(hermetic.mkdtemp(prefix="compose-home-")) / "config.json"
+        for cmd in fc_config.NEEDS_WORKSPACE:
+            self.assertIsNone(self.refuse(real, cmd, "start"), cmd)
+
+
 if __name__ == "__main__":
     unittest.main()
