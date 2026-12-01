@@ -123,6 +123,30 @@ class PrTitle(FakeCommits):
             self.pr_file("002", WRITTEN)  # a written title gets the same place
             self.assertEqual(fc.fc_stack.layer_pr(self.repo, self.proj, second, self.METAS, stack)[0], "Keep the toggle's state across reloads (1/2)")
 
+    def keyed_title(self, verify, written=False):
+        (self.proj / "verify.json").write_text(json.dumps(verify))
+        l = {"branch": "compose/p-layer-01", "tasks": ["001"], "keys": ["001"], "lines": 40, "generated": {}, "commits": [self.commit("panel work")]}
+        stack = [l, {"branch": "compose/p-layer-02", "tasks": ["002"], "keys": ["002"]}]
+        written and self.pr_file("001", WRITTEN)
+        with mock.patch.object(fc.fc_stack, "layer_body", return_value=""):
+            return fc.fc_stack.layer_pr(self.repo, self.proj, l, self.METAS, stack)[0]
+
+    def test_the_ticket_key_in_verify_json_prefixes_every_title_whatever_the_branch_is_called(self):  # #526
+        self.assertEqual(self.keyed_title({"branch": "compose/p", "ticket_key": "JOB-2107"}), "JOB-2107: panel work (1/2)")
+        self.assertEqual(self.keyed_title({"branch": "compose/p", "ticket_key": "job-2107"}, written=True), "JOB-2107: Keep the toggle's state across reloads (1/2)")
+
+    def test_the_ticket_key_wins_over_a_key_in_the_branch_and_without_one_the_branch_rule_stays(self):
+        self.assertEqual(self.keyed_title({"branch": "JOB-1-p", "ticket_key": "JOB-2107"}), "JOB-2107: panel work (1/2)")
+        self.assertEqual(self.keyed_title({"branch": "JOB-2107-p"}), "JOB-2107: panel work (1/2)")
+        self.assertEqual(self.keyed_title({"branch": "compose/p"}), "panel work (1/2)")
+        self.assertEqual(self.keyed_title({"branch": "feat/JOB-2107-p"}), "panel work (1/2)")  # a folder before the key is no key: `compose/step-2-x` would read as STEP-2
+
+    def test_a_key_in_the_written_title_is_still_refused_because_compose_adds_it(self):
+        self.pr_file("001", WRITTEN.replace("# Keep", "# JOB-2107: Keep", 1))
+        (self.proj / "verify.json").write_text(json.dumps({"ticket_key": "JOB-2107"}))
+        with self.assertRaisesRegex(ValueError, "ticket key"):
+            fc.fc_stack.pr_text(self.proj / "pr" / "001.md", 72)
+
     def test_a_one_commit_layer_is_its_subject_and_a_groundwork_layer_its_first_subject_and_n_more(self):
         self.assertEqual(self.title(["groundwork"], ["Ignore build output"]), "Ignore build output (1/2)")
         self.assertEqual(self.title(["groundwork"] * 3, ["Ignore build output", "Pin the toolchain", "Add a lint step"]), "Ignore build output and 2 more commits (1/2)")

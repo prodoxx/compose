@@ -89,7 +89,7 @@ class InitBranchNames(unittest.TestCase):
         self.assertEqual(fc.fc_init.unknown_after("compose/nope", "nope"), "no branch compose/nope: `compose init --project nope` that project first")
 
     def test_init_exits_with_that_message_when_the_branch_check_says_no(self):
-        a = mock.Mock(repo=tempfile.mkdtemp(), project="b", branch=None, here=False, after="nope")
+        a = mock.Mock(repo=tempfile.mkdtemp(), project="b", branch=None, here=False, after="nope", key=None)
         with mock.patch.object(fc.fc_init, "check_deps", return_value=[]), mock.patch.object(fc.fc_config, "read_config", return_value={}), \
                 mock.patch.object(fc.fc_core, "all_projects", return_value={}), mock.patch.object(fc.fc_init, "branch_exists", return_value=False) as exists, \
                 self.assertRaises(SystemExit) as cm:
@@ -135,6 +135,32 @@ class RenameBranch(unittest.TestCase):
 
     def test_a_project_without_any_such_branch_follows_its_new_name(self):
         self.assertEqual(self.rename(), {"branch": "JOB-12-panel-tabs", "checks": []})
+
+
+class TicketKey(unittest.TestCase):
+    """`init --key JOB-2107` stores `ticket_key` in verify.json, on a new project and on an existing one, so PR titles carry it whatever the branch is called (#526)."""
+    def test_a_key_is_letters_a_dash_and_a_number_and_is_kept_in_upper_case(self):
+        self.assertEqual([fc.fc_init.ticket_key(k) for k in ("JOB-2107", " job-2107 ", "R2D2-5")], ["JOB-2107", "JOB-2107", "R2D2-5"])
+        for bad in ("JOB", "2107", "JOB-", "JOB-12-panel", "feat/JOB-12", "-12"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as cm:
+                fc.fc_init.ticket_key(bad)
+            self.assertIn("is not a ticket key", str(cm.exception))
+
+    def test_record_key_writes_it_beside_the_rest_of_verify_json_and_says_so_once(self):
+        proj = Path(tempfile.mkdtemp()); (proj / "verify.json").write_text(json.dumps({"branch": "compose/p", "checks": []}))
+        with mock.patch("builtins.print") as out:
+            fc.fc_init.record_key(proj, "JOB-2107")
+            fc.fc_init.record_key(proj, "JOB-2107")
+        self.assertEqual(json.loads((proj / "verify.json").read_text()), {"branch": "compose/p", "checks": [], "ticket_key": "JOB-2107"})
+        self.assertEqual(out.call_count, 1)
+        self.assertEqual(fc.fc_stack.title_prefix(proj), "JOB-2107: ")
+
+    def test_init_refuses_a_bad_key_before_it_creates_anything(self):
+        a = mock.Mock(repo=tempfile.mkdtemp(), project="b", branch=None, here=False, after=None, key="not a key")
+        with mock.patch.object(fc.fc_init, "check_deps", return_value=[]), mock.patch.object(fc.fc_config, "read_config", return_value={}), \
+                mock.patch.object(fc.fc_core, "all_projects", side_effect=AssertionError("went on")), self.assertRaises(SystemExit) as cm:
+            fc.fc_init.cmd_init(a)
+        self.assertIn("is not a ticket key", str(cm.exception))
 
 
 if __name__ == "__main__":

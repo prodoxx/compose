@@ -5,7 +5,7 @@ from pathlib import Path
 import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_prrisk
 
 
-TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the Jira-key prefix included
+TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
 
 def clip(text, room):
     """text in at most `room` characters: whole when it fits, else cut at a word boundary and ending in `...`."""
@@ -15,16 +15,18 @@ def clip(text, room):
     return (head.rsplit(" ", 1)[0] if " " in head else head[:-1]).rstrip(" ,;:-") + "..."
 
 def title_prefix(proj):
-    """`JS-2888: ` when the project branch starts with a Jira key, else ""."""
-    key = re.match(r"([A-Za-z]+-\d+)-", fc_core.project_config(proj).get("branch") or "")
-    return key.group(1).upper() + ": " if key else ""
+    """`JS-2888: ` when verify.json has that `ticket_key` (`init --key`), else when the project branch starts with one (`JS-2888-panel`),
+    else "". A key after a folder (`feat/JS-2888-panel`) is not read from the branch: `compose/step-2-x` would give `STEP-2: `."""
+    cfg = fc_core.project_config(proj)
+    key = str(cfg.get("ticket_key") or "").strip() or (m.group(1) if (m := re.match(r"([A-Za-z]+-\d+)-", cfg.get("branch") or "")) else "")
+    return key.upper() + ": " if key else ""
 
 def layer_title(repo, proj, l, pos, n, metas, written=None):
     """A layer's PR title names its change: the team lead's `written` title when there is one, else the feature's title for a
     one-PR stack, the story's for a layer that holds every task of one story and no other story's, `Groundwork for <feature
     title>` for a layer of groundwork only, else its one commit's subject, its stories' titles (`<story>; <story>`) when its
     tasks span several and they fit, or its first task's title or first commit's subject plus ` and N more tasks` (`commits`).
-    With the Jira-key prefix, at most TITLE_CHARS characters (cut at a word boundary, ending in `...`), and the ` (pos/n)` suffix
+    With the ticket key, at most TITLE_CHARS characters (cut at a word boundary, ending in `...`), and the ` (pos/n)` suffix
     only when the stack has more than one PR: `pos` is the layer's place among the `n` layers now in the stack (layer_pr), never
     its branch's number, which stays when a layer below it merges (a stack of layer-02 and layer-03 reads (1/2) and (2/2))."""
     cache = fc_tasks.linear_cache(proj)
@@ -248,7 +250,7 @@ def pr_text(path, room):
     title = lines[0][2:].strip() if lines and lines[0].startswith("# ") else ""
     if not title:
         raise ValueError("line 1 must be `# <title>`")
-    if re.match(r"[A-Za-z]+-\d+:", title) or re.search(r"\(\d+/\d+\)$", title):
+    if re.match(r"[A-Za-z][A-Za-z0-9]*-\d+:", title) or re.search(r"\(\d+/\d+\)$", title):
         raise ValueError("the title carries a ticket key or (i/n); compose adds those")
     if len(title) > room:
         raise ValueError(f"the title is {len(title)} characters, at most {room}")
@@ -276,7 +278,7 @@ def pr_text(path, room):
 def layer_pr(repo, proj, l, metas, layers=()):
     """A layer's PR title and body, and where they came from: the team lead's file `pr/<name>.md` (pr_names, pr_text) gives the
     title, Why and What changed; without a valid one they are generated from the layer's commits and stories (layer_title,
-    layer_body); its How it was tested bullets, when it has them, lead that section. The Jira key, ` (i/n)` (`l`'s place among `layers`,
+    layer_body); its How it was tested bullets, when it has them, lead that section. The ticket key, ` (i/n)` (`l`'s place among `layers`,
     the stack as it stands now, bottom first), the issue lines, the
     test commands, the verify line, the Risk Assessment and Tickets are always compose's.
     Returns (title, body, `written: <file>` or `generated: <what to do about the file>`)."""

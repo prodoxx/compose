@@ -328,7 +328,7 @@ class DoctorWarnings(unittest.TestCase):
     def test_init_stop_line_names_the_tool_rows_that_stop_it(self):
         skill = ("herdr skill", ".claude/skills/none/SKILL.md", "herdr --skill", "required", False, "run")
         (self.home / "repo").mkdir()  # not a git repository: init must stop before it touches it
-        a = mock.Mock(repo=str(self.home / "repo"), project="p", branch=None, here=False, after=None)
+        a = mock.Mock(repo=str(self.home / "repo"), project="p", branch=None, here=False, after=None, key=None)
         with mock.patch.object(fc_steps, "STEPS", self.OK + self.MISS + (skill,)), mock.patch("sys.stdout", io.StringIO()), \
              self.assertRaises(SystemExit) as e:
             fc.fc_init.cmd_init(a)
@@ -413,7 +413,7 @@ class InitGate(unittest.TestCase):
     def run_cmd(self, cmd, rows):
         """(exit code or "past the gate" once init asks git for the first time, its output)."""
         out, code = io.StringIO(), 0
-        a = mock.Mock(repo=str(self.repo), project="p", branch=None, here=False, after=None)
+        a = mock.Mock(repo=str(self.repo), project="p", branch=None, here=False, after=None, key=None)
         with mock.patch.object(fc_steps, "STEPS", rows), mock.patch("sys.stdout", out):
             try:
                 cmd(a)

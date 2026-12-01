@@ -354,6 +354,19 @@ def rename_branch(here, wt, proj, old, new):
     if kept:
         print(f"task branches keep their names ({kept['task_prefix']}NNN): they are not renamed")
 
+def ticket_key(text):
+    """The ticket key `text` names, upper case (`job-2107` is `JOB-2107`); exits with the reason when it is not one."""
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-\d+", text.strip()):
+        sys.exit(f"{text!r} is not a ticket key: it is letters, a dash and a number, like JOB-2107")
+    return text.strip().upper()
+
+def record_key(proj, key):
+    """Store `key` as the project's `ticket_key` in verify.json (PR titles start with it, whatever the branch is called); says so when it changed."""
+    cfg = fc_core.project_config(proj)
+    if cfg.get("ticket_key") != key:
+        fc_core.atomic_write(proj / "verify.json", json.dumps({**cfg, "ticket_key": key}, indent=2))
+        print(f"ticket key {key}: PR titles start with `{key}: `")
+
 def cmd_init(a):
     """Create the project's worktree `../compose-<name>` on its branch (`compose/<name>`, or --branch; from the branch the user is on,
     or with --after from another project's branch, for a feature that needs that feature's code), with the
@@ -368,6 +381,7 @@ def cmd_init(a):
     branch = project_branch_name(prefix, name, a.branch)
     if a.branch and fc_core.sh(["git", "check-ref-format", "--branch", a.branch], here, check=False).returncode != 0:
         sys.exit(f"{a.branch!r} is not a valid branch name")
+    key = ticket_key(a.key) if a.key else None
     if a.branch and a.here:
         sys.exit("--branch names the project's own worktree branch; it does not combine with --here")
     other = fc_core.all_projects(here).get(a.after) if a.after else None
@@ -428,6 +442,8 @@ def cmd_init(a):
                 **({"after": a.after} if a.after else {}), "branch": branch, "database": databases}, indent=2))
             for key, target in databases.items():
                 print(f"database {key} -> {target}  (recorded in verify.json: a run or verify stops when it changes, until the user confirms the new target)")
+        if key:
+            record_key(proj, key)
     except BaseException:  # nothing half-made stays behind
         if made:
             undo_worktree(here, *made)

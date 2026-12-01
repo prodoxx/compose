@@ -159,6 +159,7 @@ def main():
         if name == "init":
             s.add_argument("--here", action="store_true", help="create the project in this checkout instead of its own worktree")
             s.add_argument("--branch", help="name the project's branch (default compose/<project>); on an existing project, renames its branch to this")
+            s.add_argument("--key", metavar="KEY", help="the ticket key (JOB-2107) every PR title of the project starts with, whatever its branch is called; also sets it on an existing project")
             s.add_argument("--after", metavar="PROJECT", help="branch from another project's branch (compose/<PROJECT> unless it chose one): a feature that needs that feature's code")
         if name == "setup":
             s.add_argument("--yes", action="store_true", help="take every default, skip every key, never prompt")
