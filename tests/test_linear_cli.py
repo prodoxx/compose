@@ -576,5 +576,83 @@ class LinearPace(unittest.TestCase):
         self.assertEqual(str(e.exception), "Linear lets calls through again in about 4m; run it again then")
 
 
+class AnyProjectNotFound(unittest.TestCase):
+    """#522: `comment` and `update` with --any-project reported `Entity not found: Issue` while the same call without it worked. Both
+    forms send the same calls to Linear (the flag only skips the project lookup), so the answer is Linear's: the error says so, and which call."""
+    URL = "https://linear.app/acme/project/shop-abc123"
+    UUID = "0a1b2c3d-1111-2222-3333-444455556666"
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp()).resolve()
+        (self.repo / ".compose").mkdir()
+        (self.repo / ".compose" / "linear.json").write_text(json.dumps({"project": self.URL, "team": "Engineering"}))
+        (self.repo / "body.md").write_text("hello")
+        self.sent, self.known, self.write_error = [], {"JOB-857"}, None
+        fc.fc_linear.fc_linearapi.CALLS.clear()
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_config, "WORKSPACE", "jobscan"), (fc.fc_linear.fc_linearapi, "_linear_post", self.post),
+                                 (fc.fc_linear.fc_linearapi.fc_pace, "wait", lambda *a, **k: None), (fc.fc_linear_cmd, "await_write", mock.Mock())):
+            p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
+
+    def post(self, query, variables, attempt):
+        self.sent.append((" ".join(query.split())[:70], variables))
+        if "projects(filter" in query:
+            return {"projects": {"nodes": [{"id": "p1", "name": "Shop", "url": self.URL, "teams": {"nodes": [{"id": "t1", "name": "Engineering", "key": "JOB"}]}}]}}
+        if query.lstrip().startswith("mutation"):
+            if self.write_error:
+                raise RuntimeError(self.write_error)
+            return {"commentCreate": {"success": True}, "issueUpdate": {"success": True}}
+        if variables["id"] not in self.known:
+            raise RuntimeError("Entity not found: Issue")
+        return {"issue": {"id": self.UUID, "identifier": variables["id"], "description": "", "project": {"id": "p1", "name": "Shop"}, "labels": {"nodes": []},
+                          "team": {"name": "Engineering", "states": {"nodes": []}, "labels": {"nodes": []}}}}
+
+    def run_verb(self, action, ident, **kw):
+        a = SimpleNamespace(repo=str(self.repo), project=None, action=action, target=[ident], body=False, comments=False, json=False, append=False, description=False,
+                            any_project=False, fresh=False, label=None, parent=None, search=None, state=None, title="T" if action == "update" else None, priority=None,
+                            blocked_by=None, file=str(self.repo / "body.md") if action == "comment" else None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False,
+                            drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None)
+        for k, v in kw.items():
+            setattr(a, k, v)
+        del self.sent[:]
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                fc.fc_linear_cmd.cmd_linear(a)
+            except SystemExit as e:
+                return str(e.code)
+        return out.getvalue().strip()
+
+    def test_the_flag_changes_only_the_project_lookup_never_the_issue_read_or_the_write(self):
+        for action in ("comment", "update"):
+            with self.subTest(action):
+                self.assertEqual(self.run_verb(action, "JOB-857").split()[0], "commented" if action == "comment" else "updated")
+                plain = list(self.sent)
+                self.assertEqual(self.run_verb(action, "JOB-857", any_project=True).split()[0], "commented" if action == "comment" else "updated")
+                self.assertEqual([c for c in plain if "projects(filter" not in c[0]], self.sent)
+                self.assertEqual(len(plain), len(self.sent) + 1)
+                self.assertEqual(self.sent[0][1], {"id": "JOB-857"})  # the identifier as typed; the write takes the UUID the read answered
+                self.assertEqual(self.sent[1][1]["id"], self.UUID)
+
+    def test_an_unknown_id_says_it_is_linears_answer_to_the_read_and_names_the_id_form_and_workspace(self):
+        for action in ("comment", "update"):
+            for flag in (False, True):
+                with self.subTest(action=action, flag=flag):
+                    msg = self.run_verb(action, "JOB-9", any_project=flag)
+                    self.assertTrue(msg.startswith(f"linear {action}: Entity not found: Issue (Linear's own answer to the read of issue 'JOB-9', sent as an identifier "
+                                                   "with the key of workspace 'jobscan'; that key cannot see an issue by that id"), msg)
+                    self.assertEqual("--any-project only skips" in msg, flag)
+
+    def test_a_write_refused_after_a_good_read_says_the_issue_was_lost_between_the_two_calls(self):
+        self.write_error = "Entity not found: Issue"
+        msg = self.run_verb("comment", "JOB-857", any_project=True)
+        self.assertIn(f"Linear's own answer to the commentCreate write for '{self.UUID}', sent as a UUID with the key of workspace 'jobscan'; "
+                      "the issue was read as JOB-857 a moment before, so Linear lost it between the two calls", msg)
+        self.assertIn("--any-project only skips", msg)
+
+    def test_other_errors_are_left_as_they_were(self):
+        self.write_error = "Argument Validation Error"
+        self.assertEqual(self.run_verb("comment", "JOB-857"), "linear comment: Argument Validation Error")
+
+
 if __name__ == "__main__":
     unittest.main()

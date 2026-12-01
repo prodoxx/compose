@@ -1,7 +1,7 @@
 """The one way the CLI calls Linear's GraphQL API: every call is paced with every other compose process on the machine (fc_pace),
 learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
 The key is the active workspace's `linear_api_key`; it goes in a header, never argv or a results file."""
-import http.client, json, os, socket, sys, threading, time, urllib.error, urllib.request
+import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.request
 import fc_config, fc_pace, fc_states
 
 LINEAR_URL = "https://api.linear.app/graphql"
@@ -133,6 +133,36 @@ def _within(seconds, fn):
         raise box["err"]
     return box["out"]
 
+CALLS = collections.deque(maxlen=8)  # (kind, field, id as sent) of this process's latest Linear calls, the newest last: explain names the one that failed
+
+def note_call(query, variables):
+    m = re.match(r"\s*(query|mutation)\b[^{]*\{\s*(\w+)", query)
+    CALLS.append((m.group(1), m.group(2), (variables or {}).get("id")) if m else ("query", "?", None))
+
+def id_form(ident):
+    """How an id reads to Linear: the identifier a person types (JOB-857), a UUID, or something else."""
+    return "an identifier" if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-\d+", str(ident)) else "a UUID" if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}", str(ident)) else "an id"
+
+def explain(e, any_project=False):
+    """`str(e)`, and for Linear's `Entity not found` also where it came from: which call (a read or a write), the id and its form,
+    and the workspace whose key asked. Linear answers it for an id its key cannot see, so the id may be wrong or the workspace
+    another one; compose sends the same calls with and without --any-project, which only skips its own project check."""
+    msg = str(e)
+    if not msg.startswith("Entity not found") or not CALLS:
+        return msg
+    kind, field, ident = CALLS[-1]
+    read = next((c for c in reversed(list(CALLS)[:-1]) if c[0] == "query" and c[1] == "issue" and c[2] != ident), None)
+    ws = f"workspace '{fc_config.WORKSPACE}'"
+    if kind == "mutation":
+        what = f"the {field} write for {ident!r}"
+        why = (f"the issue was read as {read[2]} a moment before, so Linear lost it between the two calls: read it again "
+               "(compose linear get <id> --any-project --fresh) before repeating the write") if read else "read the issue again before repeating the write"
+    else:
+        what = f"the read of issue {ident!r}"
+        why = "that key cannot see an issue by that id: check the id, and that `compose workspace` names the workspace that has it"
+    out = f"{msg} (Linear's own answer to {what}, sent as {id_form(ident)} with the key of {ws}; {why})"
+    return out + ("; --any-project only skips compose's project check and changes nothing sent to Linear" if any_project else "")
+
 def linear_gql(query, variables):
     """One GraphQL call, bounded by LINEAR_CALL_SECONDS: it takes its turn in the fleet's pace first. A rate-limited call did not
     run, so it holds every process off Linear, waits as long as Linear says (while that fits in the time left) and runs again,
@@ -140,6 +170,7 @@ def linear_gql(query, variables):
     LINEAR_TRANSIENT_WAITS while that fits in the time left, and raises LinearNoAnswer when none of its tries is answered: one
     blip of the network must not end a long job. A write is never run again, since it may have landed. Every state in the answer
     carries compose's name for it (fc_states.read), whatever the workspace's team calls it."""
+    note_call(query, variables)
     deadline = time.monotonic() + LINEAR_CALL_SECONDS
     write = query.lstrip().startswith("mutation")
     limited = transient = 0

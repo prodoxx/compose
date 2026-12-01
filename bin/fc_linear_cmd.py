@@ -2,7 +2,7 @@
 import hashlib, json, os, re, select, sys, time, urllib.parse
 from pathlib import Path
 
-import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_plan, fc_states, fc_tasks
+import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_plan, fc_states, fc_tasks
 
 
 def issue_line(issue):
@@ -594,7 +594,7 @@ def cmd_linear(a):
     try:
         globals()[f"verb_{a.action.replace('-', '_')}"](a)
     except (RuntimeError, OSError) as e:
-        sys.exit(f"linear {a.action}: {e}")
+        sys.exit(f"linear {a.action}: {fc_linearapi.explain(e, getattr(a, 'any_project', False))}")
     finally:
         if a.action in ("create", "update", "comment", "cancel"):  # the verbs that can change an issue
             drop_get_cache(a)
