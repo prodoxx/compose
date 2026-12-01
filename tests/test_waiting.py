@@ -11,6 +11,10 @@ _spec.loader.exec_module(fc)
 import fc_waiting
 
 
+QUESTION = ("F1+F2 fixed (bsc-fixindeed 92daff24b). Open: a job with no Apply control at all. The doc has no fallback; the pill saves, then nothing shows. "
+            "Recommend a note on the pill in the existing tooltip style: 'Job saved. This job has no Apply button on Indeed.' OK, or leave as is?")  # a real needs-user (#506)
+
+
 class Store(unittest.TestCase):
     """The waiting list is one file per project: ids that are never reused, one open item per key, one line each."""
     def setUp(self):
@@ -18,15 +22,29 @@ class Store(unittest.TestCase):
         self.file = self.proj / "results" / "waiting.json"  # the results directory does not exist yet: the first item makes it
 
     def test_an_item_gets_the_next_id_and_one_line(self):
-        a = fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", "which\n database?  " + "x" * 200, "SQLite", ids=["Q1"])
+        a = fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", "which\n database?  " + "x" * 2000, "SQLite", ids=["Q1"])
         b = fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D7", "D7: dark theme")
         self.assertEqual((a["id"], b["id"]), ("WAIT1", "WAIT2"))
-        self.assertEqual(len(a["line"]), 120)
+        self.assertEqual(len(a["line"]), fc_waiting.LINE_MAX)  # only a runaway text is cut
         self.assertTrue(a["line"].startswith("which database? x"))
         self.assertTrue(a["line"].endswith("..."))
         self.assertEqual((a["stops"], b["stops"]), (True, False))
         self.assertEqual((a["recommendation"], a["ids"], a["seen"], a["closed"], a["closed_by"]), ("SQLite", ["Q1"], None, None, None))
         self.assertEqual(len(json.loads(self.file.read_text())["items"]), 2)
+
+    def test_a_question_as_long_as_a_needs_user_may_be_is_kept_whole(self):
+        question = QUESTION
+        self.assertEqual(len(question), 274)
+        a = fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", question, "Recommend a note on the pill")
+        self.assertEqual((a["line"], a["recommendation"]), (question, "Recommend a note on the pill"))
+        self.assertEqual(json.loads(self.file.read_text())["items"][0]["line"], question)
+
+    def test_an_item_an_older_version_cut_still_loads(self):
+        cut = QUESTION[:117] + "..."
+        self.file.parent.mkdir(parents=True)
+        self.file.write_text(json.dumps({"next": 2, "items": [{"id": "WAIT1", "key": "k", "kind": "answer", "line": cut, "recommendation": "", "ids": [],
+                                                              "stops": True, "opened": "2026-11-17 10:00:00", "seen": None, "closed": None, "closed_by": None}]}))
+        self.assertEqual([i["line"] for i in fc_waiting.open_items(self.proj)], [cut])
 
     def test_the_same_key_is_one_item(self):
         a = fc_waiting.open_item(self.proj, "go", "k", "wait for the go")
@@ -218,6 +236,30 @@ class Conditions(unittest.TestCase):
         self.assertEqual((item["kind"], item["line"], item["recommendation"], item["ids"], item["stops"]),
                          ("answer", "NEB-1: 2 questions Q1, Q2", "SQLite and Clerk", ["Q1", "Q2"], True))
         self.assertEqual(item["key"], f"report:{self.lead}:2026-11-17 10:00:00")
+
+    def test_a_needs_user_keeps_the_question_it_ends_with(self):
+        self.report(self.lead, "needs-user", QUESTION)
+        [item] = fc_waiting.sync(self.proj)
+        self.assertEqual(item["line"], QUESTION)
+        self.assertTrue(item["line"].endswith("OK, or leave as is?"))
+
+    def test_an_open_item_an_older_version_cut_gets_its_words_back_from_the_report(self):
+        self.report(self.lead, "needs-user", QUESTION)
+        fc_waiting.sync(self.proj)
+        stored = json.loads((self.proj / "results" / "waiting.json").read_text())
+        stored["items"][0]["line"] = QUESTION[:117] + "..."  # as the old version wrote it
+        (self.proj / "results" / "waiting.json").write_text(json.dumps(stored))
+        [item] = fc_waiting.sync(self.proj)
+        self.assertEqual((item["id"], item["line"]), ("WAIT1", QUESTION))
+        self.assertEqual(len(self.stored()), 1)
+
+    def test_a_line_that_only_looks_cut_is_left_as_it_is(self):
+        self.report(self.lead, "needs-user", QUESTION)
+        fc_waiting.sync(self.proj)
+        stored = json.loads((self.proj / "results" / "waiting.json").read_text())
+        stored["items"][0]["line"] = "x" * 117 + "..."  # not a cut of this report
+        (self.proj / "results" / "waiting.json").write_text(json.dumps(stored))
+        self.assertEqual(fc_waiting.sync(self.proj)[0]["line"], "x" * 117 + "...")
 
     def test_a_teammates_ask_to_its_team_lead_is_no_item(self):
         self.record("hw-tests-001", "orchestrator")
@@ -551,6 +593,23 @@ class Commands(unittest.TestCase):
         self.assertEqual([i["project"] for i in seen], ["hw", "shop"])  # the stopper first
         self.assertTrue(fc_waiting.listing(seen)[1].endswith("D1: a thing [seen]"))
         self.assertNotIn("recommendation", fc_waiting.listing(seen)[1])
+
+    def test_the_footer_and_the_list_show_the_whole_question_next_to_each_id(self):
+        other = "NEB-9: the pill saves, then nothing shows: " + "x" * 200 + " leave as is?"
+        self.open(self.hw, "answer", "k1", QUESTION)
+        self.open(self.shop, "answer", "k2", other)
+        items = fc_waiting.gather(".")
+        self.assertEqual(fc_waiting.footer(items), ["Waiting on you:", f"- WAIT1 hw: {QUESTION}", f"- WAIT1 shop: {other}"])
+        self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), fc_waiting.footer(items))
+        everything = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)
+        self.assertTrue(everything[0].endswith(f"  {QUESTION}"))
+        self.assertTrue(everything[1].endswith(f"  {other}"))
+        self.assertTrue(self.run_cmd(fc.fc_waiting.cmd_waiting)[0].endswith(f"  {QUESTION}"))
+
+    def test_ack_says_which_question_it_marked_seen(self):
+        self.open(self.hw, "answer", "k1", QUESTION)
+        [line] = self.run_cmd(fc.fc_waiting.cmd_ack, id="WAIT1")
+        self.assertIn(f"(hw): {QUESTION};", line)
 
     def test_the_footer_keeps_a_go_or_attend_recommendation_short_and_leaves_an_asks_out(self):
         self.open(self.hw, "answer", "k1", "which database?", "SQLite, since hosting hangs on it")

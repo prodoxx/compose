@@ -10,7 +10,8 @@ import fc_core, fc_tasks, fc_herdr, fc_fleet, fc_ask
 
 KINDS = ("answer", "go", "attend", "confirm", "review")
 STOPS = ("answer", "go", "attend")  # the kinds that hold work until the owner acts
-LINE_MAX = 120
+LINE_MAX = 1000  # a safety bound on what an item stores, not a display width: a needs-user is at most 300 characters (links not counted), so a question is never cut
+OLD_LINE_MAX = 120  # what an item stored before the bound was raised: a field of exactly this length ending in `...` is a cut copy (see _heal)
 PREFIX = "WAIT"  # an item is WAIT<n>: four letters, so it is never read as a question id (at most three, fc_ask.CARD_ID), and maps do number questions W1, W2
 ITEM_KEYS = ("id", "key", "kind", "line", "stops")  # what every reader of an item relies on
 
@@ -55,7 +56,7 @@ def _cut(text, most):
     return text if len(text) <= most else text[:most - 3] + "..."
 
 def _one_line(text):
-    """The text with its whitespace collapsed and cut to LINE_MAX characters (117 and `...`)."""
+    """The text with its whitespace collapsed and cut to LINE_MAX characters (LINE_MAX - 3 and `...`) when it is longer than that."""
     return _cut(" ".join(str(text).split()), LINE_MAX)
 
 def _is_open(item):
@@ -328,10 +329,31 @@ def _go(proj):
         return None
     return f"go:{ver.get('head') or int(verify.stat().st_mtime)}", layers.exists() and layers.stat().st_mtime >= verify.stat().st_mtime
 
+def _is_cut(stored, full):
+    """True when `stored` is the copy an old version cut to OLD_LINE_MAX characters of the whitespace-collapsed `full` (it ends in `...`
+    and `full` goes on past it)."""
+    return len(stored) == OLD_LINE_MAX and stored.endswith("...") and len(full) > OLD_LINE_MAX - 3 and full.startswith(stored[:-3])
+
+def _heal(proj, c):
+    """Give the open item of the condition's key back the words an old version cut at OLD_LINE_MAX characters, when the report still holds them
+    (the teammate's status file does). Anything else about the item stays as it is."""
+    fields = ("line", "recommendation")
+    if not any(i["key"] == c["key"] and _is_open(i) and any(_is_cut(i.get(f) or "", _one_line(c[f])) for f in fields) for i in load(proj)["items"]):
+        return  # nothing cut: no lock taken on a prompt hook's read
+    with _locked(proj):
+        data = load(proj)
+        for item in data["items"]:
+            if item["key"] == c["key"] and _is_open(item):
+                for f in fields:
+                    if _is_cut(item.get(f) or "", full := _one_line(c[f])):
+                        item[f] = full
+        _save(proj, data)
+
 def _open_wanted(proj, c):
     """Open the condition unless an item with its key is open, or was closed by anything other than `settled` (a no, a decision, a push).
     An ask whose question ids an open ask of the same issue already holds every one of is a reminder (the same ask, left as it is), or
     else a question asked anew (the gate lets one through only when its text changed): it closes that ask as `replaced` and stands in its place."""
+    _heal(proj, c)
     items = load(proj)["items"]
     if any(i["key"] == c["key"] and (_is_open(i) or i.get("closed_by") != "settled") for i in items):
         return
