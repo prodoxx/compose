@@ -55,7 +55,8 @@ A full `verify` runs the same gate once its stages pass (a smoke run, `--review-
 When every layer passes and the project's review is on, the same run judges how risky each layer is to merge: one call to the review model per layer (side by side), on that layer's own diff (from the ref the layer was cut on, never from a review base that sits behind it, so the commits its upstream gained are not read as the layer's), told the tasks it holds and the review findings still open on its files.
 Each answer prints as a `risk` line (`risk   medium  layer 2 of 3 (...)  <one sentence>`) and is kept in `results/risk.json`, where `compose stack` reads it for the PR's `## Risk Assessment`.
 The levels are no-mistakes' own: low is well-bounded or straightforward, medium is safe to merge first with follow-ups, high should not be merged without a person's explicit approval.
-A layer whose tree and the tree below it are unchanged is not judged again (`--fresh` judges all), and a call that fails prints `risk   not assessed` and never fails the verify.
+A layer whose own diff is unchanged is not judged again (`--fresh` judges all), and a call that fails prints `risk   not assessed` and never fails the verify.
+`compose stack --submit` judges the layers the same way before it writes the PRs' text, so a layer changed since the last verify still has a current `## Risk Assessment`, even on a PR whose body a person edited (only that section is rewritten).
 It pushes and registers nothing, moves the `layer-NN` branches the way `compose stack` does, and a command green on a layer's tree is not run again by the submit that follows.
 `"layer_checks": false` in verify.json turns it off.
 If the layers cannot stand (a conflict, a base ahead of its remote), verify prints `layers not checked` and the verdict stays the stages'.

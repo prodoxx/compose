@@ -412,6 +412,29 @@ class FakedRegister(unittest.TestCase):
         self.assertEqual(held({"064": "pending"}, {"334": {"064"}, "335": {"334"}}), ["064", "334", "335"])  # through a held task
         self.assertEqual(held({"064": "pending"}, {"334": {"064"}}, ["064"]), [])  # 064 is done on Linear, so it holds nothing
 
+    def submit_with_a_layer(self, before, wrote):
+        """A submit of one passed layer whose PR text is `before` (None: no PR yet) and which write_pr_text says it did (`wrote`) or did not write; returns the calls."""
+        self.result("001", "passed")
+        self.chain, self.layers = self.ORDER[:1], [{"branch": "compose/p-layer-01", "base": "main", "tasks": ["001"], "keys": ["001"], "units": [[]], "lines": 5, "generated": {}}]
+        calls = []
+        run = lambda cmd, **kw: SimpleNamespace(stdout=json.dumps({"number": 7, "baseRefName": "main", "url": "u"}), stderr="", returncode=0)
+        for target, name, fake in ((subprocess, "run", run), (fc.fc_stack, "gh_pr_text", lambda wt, b: before), (fc.fc_layers, "record_layers", lambda *a: None),
+                                   (fc.fc_stack, "layer_pr", lambda *a: ("title", "body", "generated")), (fc.fc_stack.fc_prrisk, "risk_lines", lambda *a: ["✅ Low: Now."]),
+                                   (fc.fc_stack.fc_prrisk, "refresh", lambda *a: calls.append(("refresh", a[3]))), (fc.fc_stack, "write_pr_text", lambda *a: calls.append(("text",)) or wrote),
+                                   (fc.fc_stack, "write_risk", lambda wt, b, was, risk: calls.append(("risk", was["body"], risk)) or True)):
+            patch = mock.patch.object(target, name, fake)
+            patch.start(); self.addCleanup(patch.stop)
+        self.register(submit=True)
+        return calls
+
+    def test_a_submit_judges_the_layers_again_and_sets_the_risk_of_a_pr_whose_text_a_person_owns(self):
+        calls = self.submit_with_a_layer({"title": "t", "body": "edited by a person"}, wrote=False)
+        self.assertEqual(calls, [("refresh", ["001"]), ("text",), ("risk", "edited by a person", ["✅ Low: Now."])])
+
+    def test_a_pr_whose_text_compose_wrote_or_that_is_new_gets_its_risk_in_the_whole_text_only(self):
+        self.assertEqual(self.submit_with_a_layer({"title": "t", "body": "mine"}, wrote=True), [("refresh", ["001"]), ("text",)])
+        self.assertEqual(self.submit_with_a_layer(None, wrote=True), [("refresh", ["001"]), ("text",)])
+
 
 if __name__ == "__main__":
     unittest.main()

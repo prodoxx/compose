@@ -166,8 +166,8 @@ def reviewer_command(cmd, repo):
 def layer_body(repo, proj, l, metas, layers=(), written=None, risk=()):
     """A layer's PR body: `## Why` (layer_why), `## What changed` (one line per task, the subject of its first commit that is
     not one of its test commits, else its title; one per groundwork commit), `## How it was tested` (how_tested) and
-    `## Tickets` (its tasks' Linear links), each left out when empty; `## Risk Assessment` (`risk`, fc_prrisk.risk_lines: the level a
-    passing verify judged the layer's diff at, and why) sits after What changed. `written` (pr_text's Why, What changed and How it was tested
+    `## Tickets` (its tasks' Linear links), each left out when empty; `## Risk Assessment` (`risk`, fc_prrisk.risk_lines: the level
+    the layer's diff was judged at, by a passing verify or by the submit, and why) sits after What changed. `written` (pr_text's Why, What changed and How it was tested
     lines) replaces the first two, its Why followed by the issue_lines, and its How it was tested bullets lead how_tested's.
     `layers` is the whole stack, bottom first, so an issue's `Fixes` lands on the layer that completes it; without
     it, every task not in this layer is still to come. The layer's size stays on its `layer` line, out of the body."""
@@ -294,7 +294,7 @@ def layer_pr(repo, proj, l, metas, layers=()):
     except ValueError as e:
         written, source = None, f"generated: {shown} refused: {e}"
     title = layer_title(repo, proj, l, at + 1, len(stack), metas, written and written[0])
-    return title, layer_body(repo, proj, l, metas, layers, written and written[1:], fc_prrisk.risk_lines(repo, proj, name, l["branch"])), source
+    return title, layer_body(repo, proj, l, metas, layers, written and written[1:], fc_prrisk.risk_lines(repo, proj, name, l)), source
 
 def stale_pr_files(proj, layers):
     """A line for each PR text file that matches no layer: its tasks moved, so it is never applied to different ones."""
@@ -320,6 +320,14 @@ def write_pr_text(proj, wt, b, before, title, body):
     if r.returncode == 0:
         fc_core.atomic_write(rec_file, json.dumps({**rec, b: {"title": title, "body": body}}, indent=2))
     return r.returncode == 0
+
+def write_risk(wt, b, before, risk):
+    """Set the Risk Assessment of the PR on branch b, whose text a person or a reviewer owns now (write_pr_text left it), to `risk` and
+    nothing else of its body: the level is compose's, and the layer changed since the one that stands there. True when the PR was edited."""
+    body = fc_prrisk.with_risk(before["body"], risk)
+    if body == before["body"]:
+        return False
+    return subprocess.run(["gh", "pr", "edit", b, "--body", body], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL).returncode == 0
 
 def layer_base(repo, proj, trunk):
     """The branch the layers sit on: the review base (fc_worktree.review_base), else the trunk; the trunk itself when it is not
@@ -528,6 +536,8 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     if submit:
         fc_core.sh(["git", "checkout", "-q", stack[-1]], wt, check=False)
         before = {b: gh_pr_text(wt, b) for b in stack}  # which PRs exist, and their text, before this submit touches anything
+        if layers:  # every layer whose own diff changed since it was judged is judged again, so no PR keeps the level of what it no longer holds
+            fc_prrisk.refresh(repo, proj, layers, pr_names(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)))
         q = gh("submit", "--auto")
         fc_core.say(f"submit {'ok  ' if q.returncode == 0 else 'FAIL'}  {(q.stdout + q.stderr).strip()[-400:]}")
         if q.returncode == 0 and layers:
@@ -543,7 +553,9 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             if pr and lay:
                 title, body, source = layer_pr(repo, proj, lay, fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
                 fc_core.say(f"pr     {b}  {title}  [{source}]")
-                write_pr_text(proj, wt, b, before[b], title, body)
+                if not write_pr_text(proj, wt, b, before[b], title, body) and before[b] is not None:  # text a person edited keeps the edit; its Risk Assessment is still compose's
+                    if write_risk(wt, b, before[b], fc_prrisk.risk_lines(repo, proj, pr_names(layers)[layers.index(lay)], lay)):
+                        fc_core.say(f"pr     {b}  Risk Assessment updated, the rest of the text is yours")
         if prs:
             f = proj / "results" / "prs.json"
             fc_core.atomic_write(f, json.dumps({**(json.loads(f.read_text()) if f.exists() else {}), **prs}, indent=2))

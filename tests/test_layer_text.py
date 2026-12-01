@@ -50,7 +50,7 @@ a, f = sys.argv[1:], "pr.json"
 try: pr = json.load(open(f))
 except FileNotFoundError: pr = None
 if a[:2] == ["pr", "view"]: sys.exit(1) if pr is None else print(json.dumps(pr))
-if a[:2] == ["pr", "edit"]: json.dump({"title": a[a.index("--title") + 1], "body": a[a.index("--body") + 1]}, open(f, "w"))
+if a[:2] == ["pr", "edit"]: json.dump({"title": a[a.index("--title") + 1] if "--title" in a else pr["title"], "body": a[a.index("--body") + 1]}, open(f, "w"))
 ''')
         (self.dir / "gh").chmod(0o755)
         self.env = mock.patch.dict(os.environ, {"PATH": f"{self.dir}:{os.environ['PATH']}"}); self.env.start(); self.addCleanup(self.env.stop)
@@ -74,6 +74,17 @@ if a[:2] == ["pr", "edit"]: json.dump({"title": a[a.index("--title") + 1], "body
         (self.dir / "pr.json").write_text(json.dumps({"title": "hand", "body": "written"}))
         self.assertFalse(self.sync("t", "b"))
         self.assertEqual(self.pr(), {"title": "hand", "body": "written"})
+
+
+    def test_a_pr_whose_text_a_person_edited_keeps_the_edit_and_still_gets_the_layers_current_risk(self):
+        body = "## What changed\n- Add it\n\n## Risk Assessment\n\u2705 Low: Old.\n\n## Tickets\n- x\n\nQA note: do not merge on Friday."
+        (self.dir / "pr.json").write_text(json.dumps({"title": "hand", "body": body}))
+        before = fc.fc_stack.gh_pr_text(self.dir, "b")
+        self.assertFalse(self.sync("t", "b"))
+        self.assertTrue(fc.fc_stack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))
+        self.assertEqual(self.pr(), {"title": "hand", "body": body.replace("\u2705 Low: Old.", "\U0001f6a8 High: It drops the table.")})
+        before = fc.fc_stack.gh_pr_text(self.dir, "b")
+        self.assertFalse(fc.fc_stack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))  # already so: no edit
 
 
 class FakeCommits(unittest.TestCase):
@@ -300,17 +311,18 @@ class PrBody(FakeCommits):
                          "<details><summary>Commands to rerun</summary>", f"- Size the icons: `{self.LONG}`",
                          f"- Project check: `make e2e TARGET={'x' * 80}`", "</details>"])
 
-    def test_the_risk_a_passing_verify_judged_sits_after_what_changed_while_the_layer_is_the_one_judged(self):
-        kept = {"001": {"level": "medium", "rationale": "It changes how the toggle is stored.", "below": "t0", "tree": "t1"}}
-        with mock.patch.object(fc.fc_stack.fc_prrisk, "tree", return_value="t1") as tree:
+    def test_the_risk_judged_sits_after_what_changed_while_the_layer_is_the_one_judged(self):
+        key = fc.fc_stack.fc_prrisk.diff_key
+        kept = {"001": {"level": "medium", "rationale": "It changes how the toggle is stored.", "diff": key("+a\n")}}
+        diff = ["+a\n"]
+        with mock.patch.object(fc.fc_stack.fc_prrisk, "layer_diff", lambda repo, l: diff[0]):
             s = self.body(["001"], self.TASK_COMMITS[:1], risk=kept)
-            self.assertEqual(tree.call_args.args[1], "compose/p-layer-01")
-        self.assertEqual(list(s), ["Why", "What changed", "Risk Assessment", "How it was tested", "Tickets"])
-        self.assertEqual(s["Risk Assessment"], ["⚠️ Medium: It changes how the toggle is stored."])
-        with mock.patch.object(fc.fc_stack.fc_prrisk, "tree", return_value="t2"):  # the layer changed since: a stale level is left out
+            self.assertEqual(list(s), ["Why", "What changed", "Risk Assessment", "How it was tested", "Tickets"])
+            self.assertEqual(s["Risk Assessment"], ["⚠️ Medium: It changes how the toggle is stored."])
+            diff[0] = "+b\n"  # the layer changed since: a stale level is left out
             self.assertNotIn("Risk Assessment", self.body(["001"], self.TASK_COMMITS[:1], risk=kept))
         (self.proj / "results" / "risk.json").unlink()
-        self.assertNotIn("Risk Assessment", self.body(["001"], self.TASK_COMMITS[:1]))  # never judged: no section, and git is not asked
+        self.assertNotIn("Risk Assessment", self.body(["001"], self.TASK_COMMITS[:1]))  # never judged: no section
 
     def test_a_pr_file_cannot_state_the_risk(self):
         self.pr_file("001", "# Keep it\n\n## Why\nIt broke.\n\n## What changed\n- Keep it\n\n## Risk Assessment\n✅ Low: fine\n")

@@ -225,7 +225,7 @@ class RiskWide(unittest.TestCase):
         self.assertEqual(self.meet.most, 3)
         self.assertEqual(self.said, self.lines())
         self.assertEqual(list(out), ["001", "002", "003", "006"])
-        self.assertEqual(out["003"]["below"], "tree-of-compose/p-layer-02^{tree}")
+        self.assertEqual(out["003"]["diff"], fc_prrisk.diff_key("diff --git a/f b/f\n+++ b/f\n+compose/p-layer-02...compose/p-layer-03\n"))  # its own diff, from the layer below
         self.assertEqual(json.loads((self.proj / "results" / "risk.json").read_text()), out)
 
     def test_a_width_of_1_judges_one_layer_at_a_time_and_says_each_as_it_is_judged(self):
