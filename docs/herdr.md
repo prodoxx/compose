@@ -166,6 +166,9 @@ Any other run that died after a wake raises `event sleep=run-lost` with the reas
 A pane that keeps showing a retry loop or a limit banner for 60 s ("Retrying ... 401", "usage limit", "try again at", "rate limited", "402") raises `event stall=limit agent=<name> line='<the matched line>'`, once per spell, instead of waiting for the quiet alarm.
 The watch reads each working teammate's pane at most every 30 s, and a spell ends when the pane stops matching.
 A teammate herdr shows as working for 30 minutes with no report and no commit raises `event stall=silent agent=<name>`; set `agent_stall_seconds` in `verify.json` to change that.
+A team lead whose turn ended with its last report `working`, with no task pending or on hold, no run or verify alive and no teammate working, raises `event stall=idle agent=<lead>` once the stall window passes, quoting that report.
+It fires once per report, so a nudge that gets a new `working` report is watched again.
+The team lead's own watch does not hear it.
 The 4-minute quiet alarm for the team lead is unchanged, and time asleep does not count toward either.
 
 The team lead never starts `watch` itself.

@@ -1601,6 +1601,65 @@ class ClosableIdle(unittest.TestCase):
             self.assertEqual(self.closable(snap, NOW + 500, writer), [], snap)
 
 
+class LeadIdleOnWorking(unittest.TestCase):
+    """A team lead whose turn ended on a `working` report with no work in flight wakes the engineering manager once per report, after the stall window (#505)."""
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()) / "hw"
+        (self.proj / "results").mkdir(parents=True)
+        patch = mock.patch.object(fc.fc_update, "live_work", return_value=[]); self.live = patch.start(); self.addCleanup(patch.stop)
+
+    def snap(self, status="idle", tasks=("passed",), report=("working", "#186 force-pushed; parallel: none because it is the last step", 0), **kw):
+        state, message, ago = report
+        return {"tasks": {f"00{i}": {"state": s} for i, s in enumerate(tasks)}, "agents": {ORCH: status}, "closed": [], "run": False, "verify": None, "run_end": 0, "last": (NOW, "x"),
+                "crew": {ORCH: [{"at": at(ago), "state": state, "message": message}]}} | kw
+
+    def stalls(self, snap, now):
+        return [e for e in fc.fc_watch.watch_stalls(self.proj, snap, 240, now_s=now) if "stall=idle" in e]
+
+    def test_it_fires_once_after_the_stall_window_naming_the_report_and_that_the_lead_is_idle_with_it_working(self):
+        self.assertEqual(self.stalls(self.snap(), NOW), [])
+        self.assertEqual(self.stalls(self.snap(), NOW + 239), [])
+        ev = self.stalls(self.snap(), NOW + 241)
+        self.assertEqual(len(ev), 1, ev)
+        self.assertIn(f"agent={ORCH} the team lead's turn ended", ev[0])
+        self.assertIn("last report working", ev[0])
+        self.assertIn("#186 force-pushed; parallel: none because it is the last step", ev[0])
+        self.assertIn(f"compose crew read --project hw --role orchestrator", ev[0])
+        self.assertTrue(fc.fc_watch.URGENT.search(ev[0]) and not fc.fc_watch.is_info(ev[0]))  # a quiet watch wakes on it
+        self.assertEqual(self.stalls(self.snap(), NOW + 900), [])  # once per report
+        self.assertEqual(self.stalls(self.snap(status="working"), NOW + 1000), [])
+        self.assertEqual(self.stalls(self.snap(), NOW + 1100), [])  # idle again on the same report: still once
+
+    def test_herdr_done_is_the_same_turn_ended_and_a_newer_working_report_fires_again(self):
+        self.stalls(self.snap(status="done"), NOW)
+        self.assertEqual(len(self.stalls(self.snap(status="done"), NOW + 241)), 1)
+        newer = self.snap(status="idle", report=("working", "#186 pushed again", -500))
+        self.stalls(newer, NOW + 500)
+        ev = self.stalls(newer, NOW + 800)
+        self.assertEqual(len(ev), 1, ev)
+        self.assertIn("#186 pushed again", ev[0])
+
+    def test_no_wake_while_work_is_in_flight_or_the_lead_is_not_idle_on_working(self):
+        cases = [self.snap(tasks=("pending",)), self.snap(tasks=("held",)), self.snap(run=True), self.snap(status="working"), self.snap(status="blocked"),
+                 self.snap(report=("done", "all done", 0)), self.snap(report=("needs-user", "which?", 0)), self.snap(closed=[ORCH]),
+                 self.snap(agents={ORCH: "idle", "hw-001": "working"}, crew={ORCH: [{"at": at(0), "state": "working", "message": "m"}], "hw-001": [{"at": at(0), "state": "working", "message": "m"}]})]
+        for snap in cases:
+            self.setUp()
+            self.stalls(snap, NOW)
+            self.assertEqual([e for e in self.stalls(snap, NOW + 500) if "its last report working" in e], [], snap)
+        self.setUp()
+        self.live.return_value = [{"project": "hw", "kind": "verify", "pid": 1}]  # a background verify the lead waits on
+        self.stalls(self.snap(), NOW)
+        self.assertEqual(self.stalls(self.snap(), NOW + 500), [])
+
+    def test_the_team_leads_own_watch_does_not_hear_it_and_the_managers_does(self):
+        self.stalls(self.snap(), NOW)
+        line = self.stalls(self.snap(), NOW + 500)
+        self.assertEqual(len(line), 1)
+        self.assertEqual(fc.fc_watch.watch_filter(line, "hw", []), [])
+        self.assertEqual(fc.fc_watch.watch_filter(line, "hw", [ORCH]), line)
+
+
 class OneManager(unittest.TestCase):
     """One engineering manager session per project: another one's `crew start` or `watch` refuses unless it says --takeover."""
     A, B = "w1:p1", "w1:p2"

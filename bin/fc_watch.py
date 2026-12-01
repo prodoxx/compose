@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_proc, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting
+import fc_core, fc_proc, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update
 
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
@@ -266,6 +266,10 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
         since = seen[orch][1]
         if lead and status in ("idle", "done") and (pending or on_hold) and now_s - since >= limit:
             fire(f"idle:{since}", f"idle agent={orch} the team lead has been {status} since {hm(since)} with {len(pending + on_hold)} task(s) pending")
+        if lead and status in ("idle", "done") and rep and rep["state"] == "working" and orch not in closed and not (pending or on_hold or snap["run"] or at_work(snap, working)) \
+                and now_s - since >= limit and not [w for w in fc_update.live_work() if w.get("project") == proj.name]:  # its turn ended on `working` and nothing it waits for is in flight
+            fire(f"idle-working:{rep['at']}", f"idle agent={orch} the team lead's turn ended at {hm(since)} (herdr shows {status}, which is no compose `done`) and it is idle with its last report working "
+                 f"({rep['at']}) and no work in flight: {rep['message'][:300]!r}; read it, then act on it or nudge the team lead")  # once per report: the key is the report, not the idle spell
     if json.dumps([sorted(fired), seen, spells]) != was:
         try:
             watch_save(proj, key, fired=sorted(fired), seen=seen, spells=spells)
