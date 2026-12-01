@@ -146,6 +146,8 @@ def prove_root(repo, proj, cfg, only):
         chain = fc_layers.linearize(repo, proj, trunk, wt, through)
         if fc_layers.STACK_STOP:
             sys.exit(f"prove FAIL  nothing proved or recorded: {fc_layers.STACK_STOP}")
+        if held := fc_layers.held_stop(repo, wt, chain[-1]):
+            sys.exit(f"prove FAIL  nothing proved or recorded: {held} and run prove again")
         fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
         fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
         fc_core.say(f"prove  at    {chain[-1]}, the stack below {ids[0]} ({len(chain)} layer(s) on {trunk})")

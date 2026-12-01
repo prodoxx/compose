@@ -162,6 +162,18 @@ class Chain(unittest.TestCase):
         self.assertEqual(linear, ["b1"])
         self.assertIn("b4 conflicts when rebased onto b1 in x.py", L.STACK_STOP)
 
+    def test_a_layer_that_needs_a_rebase_while_another_worktree_holds_it_stops_the_chain_and_names_that_worktree(self):
+        """#524: git refuses to check the layer out in the stack worktree, which was a traceback."""
+        dag = Dag({"T": [], "A1": ["T"], "X": ["T"]}, {"main": "T", "b1": "A1", "b2": "X"})
+        with mock.patch.object(L.fc_worktree, "branch_holder", side_effect=lambda repo, b, wt: "/scratch" if b == "b2" else ""):
+            linear, said = self.linearize(dag, ["b1", "b2"])
+        self.assertEqual(linear, ["b1"])
+        self.assertEqual(L.STACK_STOP, "b2 needs a rebase onto b1, and branch b2 is checked out at /scratch; free it "
+                                       "(git -C /scratch checkout --detach, or git worktree remove /scratch); then re-run")
+        self.assertEqual(said, ["stack  STOP  " + L.STACK_STOP])
+        self.assertEqual(dag.rebases, [])
+        self.assertNotIn(["git", "checkout", "-q", "b2"], dag.calls)
+
 
 class AlreadyApplied(unittest.TestCase):
     """A commit whose change the layer holds already is left out of it; git stops on such a pick with nothing in conflict (#472)."""

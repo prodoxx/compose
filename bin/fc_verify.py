@@ -247,6 +247,9 @@ def verify_root(repo, proj, cfg):
             sys.exit(1)
         if not chain:
             return repo, fc_worktree.review_base(repo, cfg) or trunk, None
+        if held := fc_layers.held_stop(repo, wt, chain[-1]):  # a branch stands in one worktree only: name the holder, never move it
+            fc_core.say(f"verify FAIL  nothing verified or recorded: {held} and run verify again")
+            sys.exit(1)
         fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
         fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
         fc_core.say(f"verify at    stack top {chain[-1]} ({len(chain)} layer(s) on {trunk}); fixes commit on that layer")

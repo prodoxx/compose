@@ -407,6 +407,16 @@ def stack_worktree(repo, proj, trunk, role="stackroot"):
             exclude_paths(wt, ["/.compose"])  # the `/.compose/` rule does not cover a link
     return wt
 
+def branch_holder(repo, branch, besides):
+    """The path of a worktree other than `besides` that has `branch` checked out, else "". git checks a branch out in one worktree
+    only, so a checkout of it elsewhere fails there; the caller names the holder instead and never moves it, it may hold edits."""
+    here = Path(besides).resolve()
+    for block in fc_core.sh(["git", "worktree", "list", "--porcelain"], repo, check=False).stdout.split("\n\n"):
+        f = dict(l.partition(" ")[::2] for l in block.splitlines())
+        if f.get("branch") == f"refs/heads/{branch}" and Path(f["worktree"]).resolve() != here:
+            return f["worktree"]
+    return ""
+
 def exclude_paths(wt, rules):
     """Add git ignore rules to the checkout's info/exclude, which no commit carries. A linked worktree shares the main
     checkout's file, so one call covers every checkout of the repository."""

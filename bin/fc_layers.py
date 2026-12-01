@@ -114,6 +114,13 @@ def trunk_copy(repo, proj, trunk):
     held = fc_core.sh(["git", "log", fmt, *layers, "--not", trunk], repo).stdout.splitlines()
     return next((l.partition("\t")[0] for l in held if tip and l.partition("\t")[2] == tip), "")
 
+def held_stop(repo, wt, branch):
+    """Why `branch` cannot be checked out in the stack worktree `wt`, as the start of a STOP line, or "" when it can: another
+    worktree has it checked out (a scratch one an agent left, say). That worktree is named, never moved."""
+    path = fc_worktree.branch_holder(repo, branch, wt)
+    q = shlex.quote(path)
+    return f"branch {branch} is checked out at {path}; free it (git -C {q} checkout --detach, or git worktree remove {q})" if path else ""
+
 STACK_STOP = ""  # why the last linearize stopped short, with the commands that resolve it; empty when the chain is whole
 
 def chain_conflict(b, prev, files, upstream, source, commit="", drop=()):
@@ -206,6 +213,10 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
             before[b] = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
             tips.append((b, before[b]))
             drop = already_in_base(repo, prev, b, upstream)
+            if held := held_stop(repo, wt, b):  # git would refuse the checkout below with a traceback
+                STACK_STOP = f"{b} needs a rebase onto {prev}, and {held}; then re-run"
+                fc_core.say(f"stack  STOP  {STACK_STOP}")
+                break
             fc_core.sh(["git", "checkout", "-q", b], wt)
             r = rebase_layer(wt, prev, upstream, b, drop)
             if r.returncode:

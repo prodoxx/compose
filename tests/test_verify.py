@@ -266,3 +266,35 @@ class VerifyLoadWait(unittest.TestCase):
     def test_e2e_waits_before_it_is_submitted_and_after_the_checks_stage(self):
         self.assertEqual([e[0] for e in self.stages({"checks": [SCOPED], "e2e": E2E})[0]], ["wait", "slot", "run", "free", "wait", "e2e"])
         self.assertEqual([e[0] for e in self.stages({"e2e": E2E})[0]], ["wait", "e2e"])
+
+
+class TopBranchHeldElsewhere(unittest.TestCase):
+    """#524: the stack top checked out in another worktree made verify and prove end in git's `already used by worktree` traceback."""
+    HELD = "branch compose/p-002 is checked out at /scratch/a b; free it (git -C '/scratch/a b' checkout --detach, or git worktree remove '/scratch/a b')"
+
+    def stand(self, root, *a):
+        said, calls = [], []
+        def sh(cmd, *x, **k):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        with mock.patch.object(fc.fc_worktree, "stack_order", return_value=["compose/p-001", "compose/p-002"]), mock.patch.object(fc.fc_worktree, "stack_worktree", return_value=Path("/stackroot")), \
+             mock.patch.object(fc.fc_worktree, "task_prefix", return_value="compose/p-"), mock.patch.object(fc.fc_worktree, "branch_holder", return_value="/scratch/a b") as holder, \
+             mock.patch.object(fc.fc_layers, "linearize", return_value=["compose/p-001", "compose/p-002"]), mock.patch.object(fc.fc_layers, "STACK_STOP", ""), \
+             mock.patch.object(fc.fc_verify.fc_stackhold, "stack_hold"), mock.patch.object(fc.fc_core, "current_branch", return_value="main"), mock.patch.object(fc.fc_core, "sh", sh), \
+             mock.patch.object(fc.fc_core, "say", said.append), mock.patch.object(fc.fc_worktree, "ready_checkout") as ready, self.assertRaises(SystemExit) as cm:
+            root(*a)
+        self.assertEqual(holder.call_args.args, (Path("/repo"), "compose/p-002", Path("/stackroot")))
+        self.assertNotIn(["git", "checkout", "-q", "compose/p-002"], calls)  # never tried, so never a traceback
+        self.assertFalse(any("--detach" in c or "remove" in c for c in calls))  # the other worktree is left as it is
+        ready.assert_not_called()
+        return cm.exception.code, said
+
+    def test_verify_stops_before_any_stage_naming_the_branch_and_the_worktree_that_holds_it(self):
+        code, said = self.stand(fc.fc_verify.verify_root, Path("/repo"), Path("/repo/.compose/p"), {})
+        self.assertEqual((code, said), (1, [f"verify FAIL  nothing verified or recorded: {self.HELD} and run verify again"]))
+
+    def test_prove_below_a_task_stops_the_same_way(self):
+        with mock.patch.object(fc.fc_prove.fc_tasks, "load_tasks", return_value=[{"id": "001"}, {"id": "002"}, {"id": "003"}]), \
+             mock.patch.object(fc.fc_prove.fc_tasks, "code_tasks", side_effect=lambda t: t), mock.patch.object(fc.fc_worktree, "layer_order", return_value=["001", "002", "003"]):
+            code, _ = self.stand(fc.fc_prove.prove_root, Path("/repo"), Path("/repo/.compose/p"), {}, "003")
+        self.assertEqual(code, f"prove FAIL  nothing proved or recorded: {self.HELD} and run prove again")

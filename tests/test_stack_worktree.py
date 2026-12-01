@@ -37,6 +37,31 @@ class StackWorktree(unittest.TestCase):
             self.assertIn(f"{role} {theirs}", out.getvalue())
 
 
+class BranchHolder(unittest.TestCase):
+    PORCELAIN = ("worktree /repo\nHEAD aaa\nbranch refs/heads/main\n\nworktree /stackroot\nHEAD bbb\ndetached\n\n"
+                 "worktree /scratch/a b\nHEAD ccc\nbranch refs/heads/compose/p-002\n\nworktree /repo/.compose/p/worktrees/.stackroot\nHEAD ddd\nbranch refs/heads/compose/p-001\n")
+
+    def holder(self, branch, besides="/repo/.compose/p/worktrees/.stackroot"):
+        calls = []
+        def sh(cmd, cwd=None, **k):
+            calls.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, self.PORCELAIN, "")
+        with mock.patch.object(fc.fc_core, "sh", sh):
+            got = fc.fc_worktree.branch_holder(Path("/repo"), branch, Path(besides))
+        self.assertEqual(calls, [["git", "worktree", "list", "--porcelain"]])
+        return got
+
+    def test_the_worktree_that_has_the_branch_checked_out_is_named_whole(self):
+        self.assertEqual(self.holder("compose/p-002"), "/scratch/a b")
+        self.assertEqual(self.holder("main"), "/repo")
+
+    def test_the_stack_worktree_itself_and_a_branch_nobody_holds_are_no_holder(self):
+        self.assertEqual(self.holder("compose/p-001"), "")
+        self.assertEqual(self.holder("compose/p-003"), "")
+        self.assertEqual(self.holder("compose/p-001", "/elsewhere"), "/repo/.compose/p/worktrees/.stackroot")  # a branch matches whole: p-00 is not p-001
+        self.assertEqual(self.holder("compose/p-00"), "")
+
+
 class ToolsMirror(unittest.TestCase):
     def test_an_e2e_spec_in_the_verify_checkout_imports_that_checkouts_code_not_the_project_worktrees(self):  # #428
         root = Path(tempfile.mkdtemp()).resolve()
