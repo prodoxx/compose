@@ -27,6 +27,13 @@ class Kind(unittest.TestCase):
         self.assertEqual(self.ask(HC), ("hc", "t7", "t7"))
         self.assertEqual(self.ask(REX), ("rex", "block:02b", "block:02b"))
 
+    def test_a_rex_block_alone_is_a_rex_pane(self):
+        # #519: some Rex panes carry REX_BLOCK without REX_SESSION; kind() and session_id() must agree that it is a Rex pane
+        only_block = {"REX_BLOCK": REX["REX_BLOCK"]}
+        self.assertEqual(self.ask(only_block), ("rex", "block:02b", "block:02b"))
+        self.assertEqual(self.ask(only_block, rex=False)[0], None)
+        self.assertEqual(self.ask({"REX_SESSION": REX["REX_SESSION"]})[0], None)  # a session without a block is no pane
+
     def test_the_herdr_app_and_rex_need_their_cli(self):
         self.assertEqual(self.ask(HC, which=())[0], None)
         self.assertEqual(self.ask(REX, rex=False)[0], None)

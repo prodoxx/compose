@@ -8,7 +8,7 @@ Three hosts are supported, and compose tells them apart by the variables each se
 |---|---|---|---|
 | [herdr](https://herdr.dev/tui/), the TUI | `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | `HERDR_PANE_ID` | `herdr` ([herdr.md](herdr.md)) |
 | the [Herdr app](https://herdr.dev) | `HC_TERMINAL_ID` with `HC_TERMINAL_SOCKET` | `HC_TERMINAL_ID` | `hc` (herdr-core runs the terminals) and `herdr-app` (the window) |
-| [Rex](https://www.superlogical.com/rex) | `REX_SESSION` with `REX_BLOCK` | `REX_BLOCK` | `rex` (in `REX_BIN_DIR`, which Rex sets, else on PATH) |
+| [Rex](https://www.superlogical.com/rex) | `REX_BLOCK` (`REX_SESSION` is not needed) | `REX_BLOCK` | `rex` (in `REX_BIN_DIR`, which Rex sets, else on PATH) |
 
 herdr is checked first: a herdr pane that runs inside the Herdr app or Rex is still steered through herdr.
 `COMPOSE_HOST=<herdr|hc|rex>` names the host for a session whose variables were lost, and `COMPOSE_NO_HERDR=1` makes every host headless.
@@ -75,6 +75,8 @@ When none is installed it prints herdr's install line and `or run compose setup`
 
 - The Herdr app's agents list shows the terminal's title, not compose's state label; `hc get <name>` shows the labels.
 - Rex's `rex wait` waits only for a program to exit, so compose polls a block's reported status while it waits for a turn, every 2 seconds.
+- A pane that has `REX_BLOCK` but no `REX_SESSION` is still a Rex pane.
+  compose finds the session it runs in from the block (`rex block inspect`) to place the project's session under it, and names the project's session plainly when that fails.
 - compose runs every `rex` call without the terminal's `REX_SESSION` and `REX_BLOCK`: Rex scopes a block id to `REX_SESSION` when it is set, so from the manager's session a block in the project's session would be `not found`.
 - Rex.app shows another session only with Remote Control on (its Settings, under Rex Server); without it `compose crew focus` focuses the tab and pane and says the app did not switch.
 - pi 1.3 in `--tui-mode regular` (how compose runs implementers) writes OSC 133 prompt marks to the primary screen, and Rex ends a `working` record at the next prompt, so an implementer shows no `working` spinner in Rex; compose follows the turn in pi's session file instead.

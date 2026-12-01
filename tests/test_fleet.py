@@ -194,7 +194,7 @@ class InHerdr(unittest.TestCase):
     def test_the_space_cache_is_herdrs_and_attach_takes_the_first_host_installed(self):
         self.assertIs(fc_fleet.SPACES, fc_herdr.HERDR_SPACES)
         tty = mock.patch.multiple(fc_fleet.sys, stdin=SimpleNamespace(isatty=lambda: True), stdout=SimpleNamespace(isatty=lambda: True))
-        env = mock.patch.dict(os.environ, {"HERDR_ENV": "", "HC_TERMINAL_ID": "", "REX_SESSION": "", "CI": "", "COMPOSE_NO_HERDR": ""})
+        env = mock.patch.dict(os.environ, {"HERDR_ENV": "", "HC_TERMINAL_ID": "", "REX_SESSION": "", "REX_BLOCK": "", "CI": "", "COMPOSE_NO_HERDR": ""})
         for have, target in ((["hc", "herdr", "rex"], (fc_hc, "attach")), (["herdr", "rex"], (fc_herdr, "herdr_attach")), (["rex"], (fc_rex, "attach"))):
             with tty, env, mock.patch.object(fc_host, "installed", return_value=have), mock.patch.object(*target) as at:
                 fc_fleet.attach()
@@ -206,6 +206,9 @@ class InHerdr(unittest.TestCase):
         self.assertIn("or run compose setup", str(e.exception))
         with tty, mock.patch.dict(os.environ, {"HC_TERMINAL_ID": "t1"}), mock.patch.object(fc_host, "installed") as inst:
             fc_fleet.attach()  # inside a host already: nothing to open
+        inst.assert_not_called()
+        with tty, mock.patch.dict(os.environ, {"REX_BLOCK": "block:me", "REX_SESSION": ""}), mock.patch.object(fc_host, "installed") as inst:
+            fc_fleet.attach()  # #519: a Rex pane with only its block is inside Rex too
         inst.assert_not_called()
 
 

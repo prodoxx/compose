@@ -34,7 +34,7 @@ def kind():
         return HERDR
     if os.environ.get("HC_TERMINAL_ID") and os.environ.get("HC_TERMINAL_SOCKET") and which("hc"):
         return HC
-    if os.environ.get("REX_SESSION") and os.environ.get("REX_BLOCK") and rex_bin():
+    if os.environ.get("REX_BLOCK") and rex_bin():  # the block is the pane's identity (session_id); some Rex panes carry no REX_SESSION
         return REX
     return None
 

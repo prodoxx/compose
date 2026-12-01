@@ -550,7 +550,7 @@ def attach():
     """Bare `compose` on a terminal outside any host: open the host this machine has (the Herdr app, else herdr's session `compose`,
     else Rex) and say what to do there. Returns when a condition fails (no terminal, a host's variables, CI, or COMPOSE_NO_HERDR set);
     exits 1 when none is installed."""
-    if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in ("HERDR_ENV", "HC_TERMINAL_ID", "REX_SESSION", "CI", "COMPOSE_NO_HERDR")):
+    if not (sys.stdin.isatty() and sys.stdout.isatty()) or any(os.environ.get(k) for k in ("HERDR_ENV", "HC_TERMINAL_ID", "REX_SESSION", "REX_BLOCK", "CI", "COMPOSE_NO_HERDR")):
         return
     have = fc_host.installed()
     if fc_host.HC in have:

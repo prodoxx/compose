@@ -187,6 +187,24 @@ class Sessions(unittest.TestCase):
         self.assertEqual(self.rex.argv("new"), [["new", "cart", "-c", "/w/cart", "--window", "shell", "--json", "--", *fc_rex.shell_tab()]])
         self.assertIsNone(fc_rex.find_space("nobody", "/w"))
 
+    def test_a_pane_without_rex_session_finds_its_session_from_its_block(self):
+        # #519: REX_BLOCK alone marks a Rex pane; the session it runs in is the one its block belongs to
+        self.rex.answers[("ls",)] = json.dumps({"sessions": [{"session_id": "session:A", "label": "dtt"}, {"session_id": "session:B", "label": "dtt › recommender"}]})
+        self.rex.answers[("block", "inspect")] = json.dumps({"session_id": "session:A", "block": {"block_id": "block:me"}})
+        with mock.patch.dict(os.environ, {"REX_BLOCK": "block:me", "REX_SESSION": ""}):
+            self.assertEqual(fc_rex.my_session(), "session:A")
+            self.assertEqual(fc_rex.space("cart", "/w/cart"), "session:NEW")
+        self.assertEqual(self.rex.argv("block", "inspect"), [["block", "inspect", "block:me", "--json"]] * 2)
+        self.assertEqual(self.rex.argv("new")[0][1], "dtt › cart")
+        self.assertEqual(self.rex.argv("session", "move"), [["session", "move", "session:NEW", "--after", "session:B"]])
+
+    def test_a_pane_whose_session_is_unknown_still_gets_a_plain_project_session(self):
+        self.rex.answers[("block", "inspect")] = ("", 3, "not found")
+        with mock.patch.dict(os.environ, {"REX_BLOCK": "block:me", "REX_SESSION": ""}):
+            self.assertIsNone(fc_rex.my_session())
+            self.assertEqual(fc_rex.space("cart", "/w/cart"), "session:NEW")
+        self.assertEqual(self.rex.argv("new")[0][1], "cart")
+
     def test_the_shell_tab_opens_at_a_prompt_not_at_the_update_question(self):
         with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
             self.assertEqual(fc_rex.shell_tab(), ["env", "DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true", "/bin/zsh", "-l"])

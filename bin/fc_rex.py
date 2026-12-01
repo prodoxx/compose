@@ -199,13 +199,22 @@ def find_space(slug, wt):
         return s["session_id"]
     return None
 
+def my_session():
+    """The Rex session this terminal runs in: REX_SESSION when the pane has it, else the session its REX_BLOCK belongs to (some panes
+    carry only the block). None when neither says; the project's session then gets its plain name, not one under this session's."""
+    if here := os.environ.get("REX_SESSION"):
+        return here
+    if block := os.environ.get("REX_BLOCK"):
+        return (rex("block", "inspect", block) or {}).get("session_id")
+    return None
+
 def space(slug, wt):
     """The project's session, made when none is the project's: its terminals in the project worktree, its first window `shell`. Rex lists
-    sessions flat, so it is labelled `<parent> › <slug>` after the session this one runs in (REX_SESSION) and moved right after that
+    sessions flat, so it is labelled `<parent> › <slug>` after the session this one runs in (my_session) and moved right after that
     session's tree (fc_host.space_name), as herdr groups a worktree space under its repo's."""
     if found := find_space(slug, wt):
         return found
-    listed, me = sessions(), os.environ.get("REX_SESSION")
+    listed, me = sessions(), my_session()
     parent = next((s for s in listed if me and me in (s.get("session_id"), s.get("label"))), None)
     label = fc_host.space_name((parent or {}).get("label"), slug)
     made = rex("new", label, "-c", str(wt), "--window", "shell", "--", *shell_tab())

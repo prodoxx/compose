@@ -134,11 +134,11 @@ These need no install.
 | `COMPOSE_HARNESS` | the harness a session uses ([harnesses.md](harnesses.md)) |
 | `COMPOSE_INSTALL_DIR` | where `install.sh` puts the checkout (default `~/.compose/src`) |
 | `COMPOSE_FAKE_402=<provider>` | simulate a billing halt (tests) |
-| `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | marks a session inside herdr; `HC_TERMINAL_ID` with `HC_TERMINAL_SOCKET` one inside the Herdr app; `REX_SESSION` with `REX_BLOCK` one inside Rex ([hosts.md](hosts.md)) |
+| `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | marks a session inside herdr; `HC_TERMINAL_ID` with `HC_TERMINAL_SOCKET` one inside the Herdr app; `REX_BLOCK` one inside Rex ([hosts.md](hosts.md)) |
 | `COMPOSE_HOST=<herdr\|hc\|rex>` | names the terminal host for a session whose variables were lost (a test, a restored pane) |
 
 Bare `compose` outside every host, on a terminal, opens the host this machine has: the Herdr app, else the herdr session `compose` (created when it is missing), else Rex ([hosts.md](hosts.md)).
-It does so only when stdin and stdout are terminals and none of `HERDR_ENV`, `HC_TERMINAL_ID`, `REX_SESSION`, `CI`, and `COMPOSE_NO_HERDR` is set.
+It does so only when stdin and stdout are terminals and none of `HERDR_ENV`, `HC_TERMINAL_ID`, `REX_SESSION`, `REX_BLOCK`, `CI`, and `COMPOSE_NO_HERDR` is set.
 Otherwise it prints the usage and exits 2.
 When no host is installed it prints herdr's install line, where the Herdr app and Rex come from, "or run compose setup", and exits 1.
 Every subcommand runs headless as before, so scripts, hooks, and teammates are unaffected.
