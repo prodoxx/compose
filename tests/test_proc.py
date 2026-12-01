@@ -502,5 +502,78 @@ class Detached(unittest.TestCase):
         self.assertEqual(out({}, 10, {12: "c"}), {})  # no ps: nothing found, nothing killed
 
 
+class SlowLauncher(unittest.TestCase):
+    """A driver that starts a browser in a group of its own the way `bp launch` does (detached), stays its parent while the browser
+    comes up, and exits: the browser must live until the case's assert has run, however long that start took, and end after it."""
+
+    LAUNCH = ("import subprocess, sys, time\n"
+              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
+              "                         stderr=subprocess.DEVNULL, start_new_session=True)\n"
+              "open(sys.argv[1], 'w').write(str(child.pid))\n"
+              "time.sleep(float(sys.argv[2]))\n")  # the browser is the bp's child until it answered
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.dir, True)
+        self.pidfile = self.dir / "browser.pid"
+        (self.dir / "launch.py").write_text(self.LAUNCH)
+        self.addCleanup(self.reap)
+        patch = mock.patch.object(fc.fc_proc, "WATCH_EVERY", 0.1); patch.start(); self.addCleanup(patch.stop)
+
+    def reap(self):
+        if self.pidfile.exists():
+            try: os.kill(int(self.pidfile.read_text()), 9)
+            except ProcessLookupError: pass
+
+    def alive(self, pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def gone(self, pid):
+        deadline = time.time() + 8
+        while time.time() < deadline and self.alive(pid):
+            time.sleep(0.1)
+        return not self.alive(pid)
+
+    def launch(self, seconds):
+        return f"{sys.executable} -B {shlex.quote(str(self.dir / 'launch.py'))} {shlex.quote(str(self.pidfile))} {seconds}"
+
+    def test_a_driver_that_stayed_the_browsers_parent_for_a_while_leaves_it_up_for_the_assert_and_the_browser_ends_after_it(self):
+        for seconds in (0.0, 1.5):  # a quick launch, and one that outlasts several looks of the watch
+            self.pidfile.unlink(missing_ok=True)
+            case = {"name": "slow", "driver": self.launch(seconds), "assert": f"kill -0 $(cat {shlex.quote(str(self.pidfile))}) && echo browser-up"}
+            r = fc.fc_jev.driver_e2e(case, self.dir)
+            self.assertEqual((r["exit"], r["stdout"].strip()), (0, "browser-up"), f"launch took {seconds}s: {r['stderr']}")
+            if seconds:  # a launch quicker than the first look is never seen as a child: nothing leads to its browser afterwards
+                self.assertTrue(self.gone(int(self.pidfile.read_text())), f"launch took {seconds}s: the browser outlived the case")
+            self.reap()
+
+    def test_a_driver_that_fails_still_has_what_it_started_ended_and_no_assert_runs(self):
+        case = {"name": "bad", "driver": self.launch(1.0) + "; exit 3", "assert": "echo never"}
+        r = fc.fc_jev.driver_e2e(case, self.dir)
+        self.assertEqual((r["exit"], r["stdout"]), (3, ""))
+        self.assertTrue(self.gone(int(self.pidfile.read_text())))
+
+    def test_run_with_a_keep_leaves_what_the_command_started_up_until_the_keep_ends(self):
+        with fc.fc_proc.keep() as left:
+            fc.fc_proc.run(self.launch(1.0).split(), timeout=30, keep=left)
+            browser = int(self.pidfile.read_text())
+            self.assertTrue(self.alive(browser))
+            self.assertEqual(fc.fc_proc.WATCHED, {})
+        self.assertTrue(self.gone(browser))
+
+    def test_a_keep_ended_by_the_stop_hook_ends_what_it_holds_and_is_safe_to_end_again(self):
+        with fc.fc_proc.keep() as left:
+            fc.fc_proc.run(self.launch(1.0).split(), timeout=30, keep=left)
+            browser = int(self.pidfile.read_text())
+            hooks = [h for name, h in fc.fc_proc.HOOKS.items() if name.startswith("keep ")]
+            self.assertEqual(len(hooks), 1)
+            hooks[0]()  # what stop() does on a SIGTERM
+            self.assertTrue(self.gone(browser))
+        self.assertEqual([name for name in fc.fc_proc.HOOKS if name.startswith("keep ")], [])
+
+
 if __name__ == "__main__":
     unittest.main()

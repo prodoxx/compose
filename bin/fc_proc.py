@@ -23,9 +23,10 @@ class Paused(Exception):
     """Raised by `run` in the thread of a paused task, instead of starting a command or after its group was killed."""
 
 
-def run(cmd, cwd=None, env=None, timeout=None, input=None):
+def run(cmd, cwd=None, env=None, timeout=None, input=None, keep=None):
     """Like subprocess.run(cmd, capture_output=True, text=True, stdin=DEVNULL), but in a session of its own and tracked in
-    RUNNING while it runs. `input` goes in on stdin instead. Returns a subprocess.CompletedProcess; raises Stopped after the stop, Paused when the calling thread's task (TASK.id) is paused, TimeoutExpired past `timeout`."""
+    RUNNING while it runs. `input` goes in on stdin instead. What the command leaves behind ends with it (settle), unless `keep`
+    (a `keep()` context) is given: then it lives until that context ends. Returns a subprocess.CompletedProcess; raises Stopped after the stop, Paused when the calling thread's task (TASK.id) is paused, TimeoutExpired past `timeout`."""
     tid = getattr(TASK, "id", None)
     if STOP.is_set():
         raise Stopped
@@ -65,18 +66,21 @@ def run(cmd, cwd=None, env=None, timeout=None, input=None):
         return subprocess.CompletedProcess(cmd, p.returncode, out, err)
     finally:
         RUNNING.discard(p.pid)
-        settle(p.pid)
+        if keep is None:
+            settle(p.pid)
+        else:
+            keep.take(p.pid)
         if tid is not None:
             with _LOCK:
                 KILLED.discard(p.pid)
                 TASK_GROUPS.get(tid, set()).discard(p.pid)
 
 
-def run_limited(cmd, cwd=None, env=None, timeout=None):
+def run_limited(cmd, cwd=None, env=None, timeout=None, keep=None):
     """`run` for a check or a case, where passing the limit is a failure to report, not a crash: the CompletedProcess has exit 124 (as
     `timeout(1)`), the output printed before the kill, and a last stderr line naming the limit. Raises Stopped after the stop."""
     try:
-        return run(cmd, cwd=cwd, env=env, timeout=timeout)
+        return run(cmd, cwd=cwd, env=env, timeout=timeout, keep=keep)
     except subprocess.TimeoutExpired as e:
         err = (e.stderr or "") + ("\n" if e.stderr and not e.stderr.endswith("\n") else "") + f"TIMEOUT: did not finish within {timeout}s\n"
         return subprocess.CompletedProcess(cmd, 124, e.stdout or "", err)
@@ -95,12 +99,13 @@ def _table():
 def outside(table, pid, known=None, leader=True):
     """The processes in `table` ({pid: (ppid, pgid, start)}) that descend from `pid` (only while it still leads its group,
     `leader`) or are, or descend from, one in `known` ({pid: start}) still there with the same start, and sit in a group other
-    than `pid`: {pid: start}. A server that left the group and whose parent died since hangs under pid 1, so only `known` finds it."""
+    than `pid`: {pid: start}. A process in `known` that sits in the group of `pid` is no result, but what it started is searched. A server that left the group and whose parent died since hangs under pid 1, so only `known` finds it."""
     kids = {}
     for child, (parent, _, _) in table.items():
         kids.setdefault(parent, []).append(child)
-    found = {k: s for k, s in (known or {}).items() if k in table and table[k][2] == s and table[k][1] != pid}
-    todo, seen = ([pid] if leader else []) + list(found), set()
+    there = {k: s for k, s in (known or {}).items() if k in table and table[k][2] == s}  # what is in `known` and still the same process
+    found = {k: s for k, s in there.items() if table[k][1] != pid}
+    todo, seen = ([pid] if leader else []) + list(there), set()
     while todo:
         for child in kids.get(todo.pop(), []):
             if child not in seen and child not in (0, 1):
@@ -174,9 +179,55 @@ def settle(pid):
         _end(pid, list(outside(_table(), pid, known, leader=group)) if known else [])
 
 
-def _end(pid, others, proc=None):
-    """SIGTERM to group `pid` and to the processes `others`, SIGKILL after 5 s to whatever is still alive."""
-    term = _signal(pid, signal.SIGTERM, group=True)
+class Keep:
+    """What commands left behind, held until `end()` instead of ended with each command: see `keep`. Nothing here signals a group by
+    its leader's pid, which may be someone else's once the group is gone: every process is held by pid and start time."""
+
+    def __init__(self):
+        self._held = []  # [(pid of the command's group, {pid: start} in the group, {pid: start} outside it)]
+        self._lock = threading.Lock()
+
+    def take(self, pid):
+        """Take over what the command that led group `pid` ended and was reaped, however it ended, left behind, from the watch (which
+        stops), and look once more now: the rest of its group, and what it started in groups of their own, at any depth."""
+        with _WATCH["lock"]:
+            known = WATCHED.pop(pid, {})
+        table = _table()
+        members = {k: v[2] for k, v in table.items() if v[1] == pid}
+        outside_group = outside(table, pid, {**known, **members}, leader=False)
+        if members or outside_group:
+            with self._lock:
+                self._held.append((pid, members, outside_group))
+
+    def end(self):
+        """End what was taken, as settle does for one command, SIGKILL after 5 s: what is still the process seen, in the group and
+        out of it, and what it started since. Once it was called, calling it again is a no-op."""
+        with self._lock:
+            held, self._held = self._held, []
+        table = _table()
+        for pid, members, others in held:
+            here = {k: s for k, s in members.items() if k in table and table[k][2] == s}
+            _end(pid, list(here) + list(outside(table, pid, {**others, **members}, leader=False)), group=False)
+
+
+@contextlib.contextmanager
+def keep():
+    """A `Keep` for `run(..., keep=)`: what the commands run with it started and left running (a browser a driver launched, which a
+    check after the driver still needs) lives until the context ends, whatever way, and is ended then; a SIGTERM or SIGHUP, which
+    skips that, ends it through HOOKS. One end for several commands."""
+    held = Keep()
+    name = f"keep {id(held)}"
+    HOOKS[name] = held.end
+    try:
+        yield held
+    finally:
+        HOOKS.pop(name, None)
+        held.end()
+
+
+def _end(pid, others, proc=None, group=True):
+    """SIGTERM to group `pid` (unless `group` is False) and to the processes `others`, SIGKILL after 5 s to whatever is still alive."""
+    term = group and _signal(pid, signal.SIGTERM, group=True)
     term = any([_signal(child, signal.SIGTERM) for child in others]) or term
     if not term:
         return
@@ -184,12 +235,13 @@ def _end(pid, others, proc=None):
     while time.monotonic() < deadline:
         if proc:
             proc.poll()
-        if not any([_signal(pid, 0, group=True)] + [_signal(child, 0) for child in others]):  # gone, or only zombies
+        if not any([group and _signal(pid, 0, group=True)] + [_signal(child, 0) for child in others]):  # gone, or only zombies
             return
         time.sleep(0.1)
     for child in others:
         _signal(child, signal.SIGKILL)
-    _signal(pid, signal.SIGKILL, group=True)
+    if group:
+        _signal(pid, signal.SIGKILL, group=True)
 
 
 def stop():

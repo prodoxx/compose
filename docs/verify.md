@@ -409,6 +409,7 @@ A review whose confirmation call fails, with no confirmed high, is the same: the
 
 A case with a `driver` command runs the project's own browser driver instead of jev.
 That driver still gets the stage's browser in `BU_CDP_URL`.
+What the driver starts and leaves running, such as a browser its own `bp launch` started, stays up until the case's `assert` has run, however long the start took, and is ended after it (or at once when the driver fails).
 When no case needs a browser, for example drivers of a terminal app, set `"e2e_browser": false`: the stage then launches none and sets no `BU_CDP_URL`.
 
 ## Measuring a build against its Figma node
