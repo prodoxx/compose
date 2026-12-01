@@ -433,6 +433,9 @@ It is made to be an e2e case's `assert`, and needs no script:
 The goal brings the page to the state the node shows (the node is one state: Empty, not Uploading).
 The assert reads the browser on `BP_PORT`, which the e2e stage sets, and measures every shown element: what the browser computed, in px and sRGB, whatever the code wrote (a `rem`, an `oklch()` colour, a Tailwind class).
 A text of the node is the built element that shows its words.
+Those words are the plain text of the node: Framelink writes a run with its own style, such as a bold link in a sentence, as `{ts1}**Create an account**{/ts1}` (and `*italic*`, `~~strike~~`, and a link as its words in square brackets followed by its address in round ones), and the markup is removed before the words are looked up, so the sentence matches the page's `New to Jobscan? <a>Create an account</a>`.
+Framelink writes a backslash before an asterisk, bracket, brace or similar character the designer typed, and that character stays as typed.
+The style of the run itself, such as its bold weight, is not compared with the built inner element.
 A frame is, of the built elements that hold every text under it and no other text of the node, the one that carries most of its properties, so one `div` may stand for a frame and the wrapper frame around it.
 It compares only what the design gives an element: a frame's fill, stroke, radius, padding and gap, and a text's font, size, weight, line height and colour.
 A stroke may be a border, an outline or a zero-offset `box-shadow` ring, and a gap is the space between the children however the build makes it.

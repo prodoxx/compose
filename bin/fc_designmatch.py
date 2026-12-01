@@ -48,6 +48,46 @@ def show_sides(t):
     a, b, c, d = t
     return show_px(a) if a == b == c == d else f"{show_px(a)} {show_px(b)}" if a == c and b == d else " ".join(show_px(x) for x in t)
 
+STYLE_TOKEN = re.compile(r"\\(.)|\{(/?)(ts\d+)\}|\*\*|\*|~~|\[|\]\([^()\s]*\)|[^\\{*~\[\]]+|.", re.S)
+ESCAPED = "\\*_~[](){}"
+
+def plain_text(raw):
+    """The words of a TEXT node as a page shows them, from the text Framelink writes (#521). Framelink marks a run that has its own
+    style as `{tsN}...{/tsN}` and, inside it, `**bold**`, `*italic*`, `~~strike~~` and `[link](url)`; it writes a backslash before each
+    typed \\ * _ ~ [ ] ( ) { } and a backslash-n for a line break. Markup is dropped only where it opens and closes a run, an open
+    marker touching the word after it and a close marker the word before it, so what the designer typed (an escaped asterisk, a
+    bare `2 * 3`, a brace that closes nothing) stays."""
+    toks = []  # [kind, text]: lit (kept), or a marker: ts+N, ts-N, **, *, ~~, [, ](
+    for m in STYLE_TOKEN.finditer(str(raw or "")):
+        t = m.group(0)
+        if m.group(1) is not None:
+            toks.append(["lit", t[1:] if t[1] in ESCAPED else "\n" if t[1] == "n" else t])
+        elif m.group(3):
+            toks.append([("ts+" if not m.group(2) else "ts-") + m.group(3), t])
+        else:
+            toks.append(["](" if t.startswith("](") else t if t in ("**", "*", "~~", "[") else "lit", t])
+    ends = lambda i, step: (toks[i + step][1][-1 if step < 0 else 0] if 0 <= i + step < len(toks) else " ")  # the character next to a marker
+    gone, open_at = set(), {}
+    for i, (kind, text) in enumerate(toks):
+        if kind == "lit":
+            continue
+        if kind.startswith("ts"):
+            if kind[2] == "+":
+                open_at[kind[3:]] = i
+            elif kind[3:] in open_at:
+                gone |= {open_at.pop(kind[3:]), i}
+        elif kind == "[":
+            open_at["["] = i
+        elif kind == "](":
+            if "[" in open_at:
+                gone |= {open_at.pop("["), i}
+        elif kind in open_at:
+            if not ends(i, -1).isspace():
+                gone |= {open_at.pop(kind), i}
+        elif not ends(i, 1).isspace():
+            open_at[kind] = i
+    return "".join(t for i, (_, t) in enumerate(toks) if i not in gone)
+
 def elements(doc):
     """Every visible node of a self-contained Framelink document, parents first: {id, name, type, parent (index or None), depth,
     text (a TEXT node's, else None), direction, variant, props}. `props` holds only what the design gives the node: fill, stroke
@@ -93,7 +133,7 @@ def elements(doc):
                 props["gap"] = gap[0]
         variant = node.get("componentProperties") if isinstance(node.get("componentProperties"), dict) else None
         out.append({"id": str(node.get("id", "")), "name": str(node.get("name") or node.get("type") or "node"), "type": str(node.get("type") or ""),
-                    "parent": parent, "depth": depth, "text": str(node.get("text") or "") if is_text else None,
+                    "parent": parent, "depth": depth, "text": plain_text(node.get("text")) if is_text else None,
                     "direction": layout.get("mode"), "variant": variant, "props": props})
         me = len(out) - 1
         for k in kids:

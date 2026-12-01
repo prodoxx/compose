@@ -161,6 +161,49 @@ class Compare(unittest.TestCase):
         self.assertEqual((rows, stats["unmeasured"]), ([], ["Icon box [FRAME 1:2]"]))
 
 
+class StyledText(unittest.TestCase):
+    """Framelink writes a text with a styled run as markup (#521): {tsN}..{/tsN} around a run with its own style, **bold**, *italic*, ~~strike~~,
+    [link](url), a backslash before each literal \\ * _ ~ [ ] ( ) { } and a literal backslash-n for a line break."""
+    SIGNUP = {"nodes": [{"id": "1:1", "name": "Signup", "type": "FRAME", "children": [
+        {"id": "1:2", "name": "Line", "type": "TEXT", "text": "New to Jobscan? {ts1}**Create an account**{/ts1}", "boldWeight": 600}]}]}
+
+    def test_the_markup_goes_and_the_words_stay(self):
+        for raw, plain in [
+            ("New to Jobscan? {ts1}**Create an account**{/ts1}", "New to Jobscan? Create an account"),
+            ("Say **hi** to *you* and ~~them~~", "Say hi to you and them"),
+            ("See [the docs](https://x.co/a%20b%28c%29) now", "See the docs now"),
+            ("{ts2}[**Sign up**](https://x.co){/ts2} today", "Sign up today"),
+            ("***both***", "both"),
+            ("one\\ntwo", "one\ntwo"),
+            ("Plain words", "Plain words"),
+            ("", "")]:
+            self.assertEqual(dm.plain_text(raw), plain, raw)
+
+    def test_what_the_designer_typed_stays_as_typed(self):
+        """Framelink escapes a typed marker, so a backslash-asterisk is an asterisk; and a marker that opens nothing is not markup either."""
+        for raw, plain in [
+            ("Pay 2 \\* 3 \\(USD\\) \\[a\\]\\(b\\) \\{ts1\\} \\~\\~x\\~\\~ snake\\_case", "Pay 2 * 3 (USD) [a](b) {ts1} ~~x~~ snake_case"),
+            ("C:\\\\new", "C:\\new"),  # a typed backslash, then the letter n: not a line break
+            ("**Sale** \\*\\*not bold\\*\\*", "Sale **not bold**"),
+            ("2 * 3 * 4", "2 * 3 * 4"),  # a bare asterisk with a space inside it opens nothing
+            ("a * b", "a * b"), ("{ts1}never closed", "{ts1}never closed"), ("[no link", "[no link"), ("a ~~ b", "a ~~ b")]:
+            self.assertEqual(dm.plain_text(raw), plain, raw)
+
+    def test_a_text_with_a_styled_run_is_found_on_the_page_as_the_sentence_it_reads(self):
+        els = dm.elements(self.SIGNUP)
+        self.assertEqual(els[1]["text"], "New to Jobscan? Create an account")  # every reader of the node's words gets them plain
+        self.assertIn('"New to Jobscan? Create an account"', dm.facts_text(els))
+        dom = {"url": "u", "els": [built(-1, "body", text="New to Jobscan? Create an account"), built(0, "p", "New to Jobscan?", "New to Jobscan? Create an account"),
+                                   built(1, "a", "Create an account")]}
+        rows, stats = dm.compare(els, dom)
+        self.assertEqual((rows, stats["texts"]), ([], [1, 1]))
+
+    def test_a_typed_asterisk_and_bracket_text_is_found_on_the_page(self):
+        node = {"nodes": [{"id": "1:2", "name": "T", "type": "TEXT", "text": "Pay 2 \\* 3 \\(USD\\)\\nper seat"}]}
+        dom = {"url": "u", "els": [built(-1, "body", text="Pay 2 * 3 (USD) per seat"), built(0, "p", "Pay 2 * 3 (USD) per seat")]}
+        self.assertEqual(dm.compare(dm.elements(node), dom)[0], [])
+
+
 class TaskDocs(unittest.TestCase):
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()) / ".compose" / "p"
