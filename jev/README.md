@@ -22,6 +22,14 @@ The last line printed is always `JEV_RESULT {json}`: the status (`done`, `blocke
 A budget or a crash still ends with that line, so the caller always learns why a run stopped.
 The exit code is 0 only when the goal is done.
 
+## Pages that draw late
+
+An app often draws its content after `document.readyState` is `complete`, so jev does not decide anything on a page that shows nothing yet.
+Its first look waits up to 10 seconds for some text or a control, and a page that already has content is read once, with no wait.
+The model's BLOCKED does not end the run on an empty page: jev looks at the page again for up to 5 seconds, and goes back to choosing if it drew something.
+A BLOCKED on a page the last action changed gets the same second look, 250 ms later, and goes back to choosing if the page is different.
+When BLOCKED does end the run, the stop reason says how many controls and how much text the page had (`the page had 0 controls and 0 characters of text`), so an empty page reads differently from a model that gave up.
+
 ## What it can see
 
 The page snapshot walks open shadow roots and same-origin iframes, and a `HOVER` action opens controls marked `aria-haspopup` or `aria-expanded`.

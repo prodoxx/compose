@@ -14,8 +14,19 @@ from browser_harness.helpers import cdp
 READ_STATE = Path(__file__).with_name("snapshot.js").read_text()
 MARKER = f"(() => {{ const state={READ_STATE}; return state?.marker ?? null; }})()"
 
+CONTENT_WAIT = 10.0  # seconds the first look waits for a page that was loaded but has drawn nothing yet
+POLL = 0.1  # seconds between two looks at a page that has drawn nothing yet
+
+
 class StalePage(ValueError):
     """A decision no longer refers to the observed page."""
+
+
+def content(page):
+    """What the page shows: its controls (an element with a click, fill, select or hover action, counted once) and its
+    characters of visible text. Wait and scroll are on every page, so they say nothing."""
+    controls = {a["node"] for a in page["actions"] if a["kind"] in {"click", "fill", "select", "hover"}}
+    return {"controls": len(controls), "chars": len(page["text"].strip())}
 
 
 class Browser:
@@ -52,7 +63,10 @@ class Browser:
             raise StalePage("Document changed during evaluation")
         return response.get("result", {}).get("value")
 
-    def observe(self, screenshot=True):
+    def observe(self, screenshot=True, wait=0.0):
+        """The page now. With `wait`, a page that shows nothing yet (an app that draws after `document.readyState` is
+        complete) is looked at again every POLL seconds, up to `wait` seconds, until it shows some text or a control.
+        A page that already shows something is read once, as before."""
         if getattr(self, "after_input", None):
             action, self.after_input = self.after_input, None
             # This is read-only and happens after execution was logged, even if navigation interrupts it.
@@ -85,16 +99,21 @@ class Browser:
                 )
             except RuntimeError:
                 pass
-        for attempt in range(10):
+        deadline, torn = time.monotonic() + wait, 0
+        while True:
             try:
-                return browser_operation(
-                    {"operation": "observe", "session": self.session, "screenshot": screenshot}
-                )
+                page = browser_operation({"operation": "observe", "session": self.session, "screenshot": False})
             except StalePage:
-                if attempt == 9:
+                torn += 1
+                if torn == 10:
                     raise
                 time.sleep(0.02)
-        raise StalePage("Page did not settle")
+                continue
+            if any(content(page).values()) or time.monotonic() >= deadline:
+                if screenshot:
+                    page["screenshot"] = self.call("Page.captureScreenshot", format="jpeg", quality=72)["data"]
+                return page
+            time.sleep(POLL)
 
     def fresh(self, page, action=None):
         if action is not None and action["kind"] in {"click", "select"}:

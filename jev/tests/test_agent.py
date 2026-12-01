@@ -10,6 +10,7 @@ import pytest
 from jev_ultrafast import agent as loop
 from jev_ultrafast import model
 from jev_ultrafast.browser import StalePage, browser_operation, fingerprint
+from jev_ultrafast.browser import content as browser_content
 
 
 def page():
@@ -553,6 +554,7 @@ def test_a_password_field_no_secret_names_is_left_out_and_named_when_the_run_sto
     runner.command("act", {"fingerprint": runner.state["page"]["fingerprint"]})
     assert runner.state["status"] == "blocked"
     assert runner.state["stop_reason"] == ("The model chose BLOCKED: no listed action could make progress; "
+                                           "the page had 3 controls and 6 characters of text; "
                                            "skipped the password field 'Password': no secret names it")
 
 
@@ -573,3 +575,133 @@ def test_the_model_call_budget_ends_the_run_blocked_before_another_call(runner, 
     assert (snap["status"], snap["stop_reason"]) == ("blocked", "Stopped at the 120-call model budget")
     choose.assert_not_called()
     runner.state["browser"].act.assert_not_called()
+
+
+def empty_page(url="https://example.test/app"):
+    """What snapshot.js reports before an app has drawn: no text, no control, only the Wait every page has."""
+    state = {"url": url, "title": "", "text": "", "scroll": {"y": 0}, "actions": [{"id": "wait", "kind": "wait", "label": "Wait"}]}
+    state["fingerprint"] = fingerprint(state)
+    return state
+
+
+def blocked(runner, page):
+    runner.state["page"] = page
+    runner.state["decision"] = {**decision("BLOCKED"), "choice": "BLOCKED"}
+    return runner.command("act", {"fingerprint": page["fingerprint"]})
+
+
+@pytest.fixture
+def quick(monkeypatch):
+    """Waits that end in milliseconds, so a page that stays empty ends the run within a test."""
+    monkeypatch.setattr(loop, "EMPTY_WAIT", 0.3)
+    monkeypatch.setattr(loop, "SETTLE_WAIT", 0.3)
+    monkeypatch.setattr(loop, "LOOK", 0.02)
+
+
+def test_content_is_controls_and_text_not_the_wait_and_scroll_every_page_has():
+    assert browser_content(empty_page()) == {"controls": 0, "chars": 0}
+    scrolled = empty_page()
+    scrolled["actions"].append({"id": "scroll_down", "kind": "scroll", "label": "Scroll down", "delta": 500})
+    scrolled["text"] = "  \n "
+    assert browser_content(scrolled) == {"controls": 0, "chars": 0}
+    assert browser_content(login_page()) == {"controls": 3, "chars": 6}  # a field and its Open action are one control
+
+
+def browser_with(monkeypatch, pages, shot="jpeg"):
+    """A Browser whose page reads are `pages` in turn (the last one repeats), and the sleeps it did."""
+    import jev_ultrafast.browser as browser
+
+    reads, sleeps = [], []
+
+    def operation(request):
+        assert request["screenshot"] is False  # the screenshot is taken once, of the page that is returned
+        reads.append(request)
+        return deepcopy(pages[min(len(reads), len(pages)) - 1])
+
+    monkeypatch.setattr(browser, "browser_operation", operation)
+    monkeypatch.setattr(browser.time, "sleep", sleeps.append)
+    b = browser.Browser.__new__(browser.Browser)
+    b.session = "s"
+    b.call = Mock(return_value={"data": shot})
+    return b, reads, sleeps
+
+
+def test_a_page_that_has_content_is_read_once_without_waiting(monkeypatch):
+    b, reads, sleeps = browser_with(monkeypatch, [login_page()])
+    page = b.observe(screenshot=True, wait=10.0)
+    assert len(reads) == 1 and sleeps == []
+    assert page["screenshot"] == "jpeg" and b.call.call_count == 1
+
+
+def test_an_app_that_draws_after_load_is_waited_for(monkeypatch):
+    b, reads, sleeps = browser_with(monkeypatch, [empty_page(), empty_page(), login_page()])
+    page = b.observe(screenshot=False, wait=10.0)
+    assert page["title"] == "Log in" and len(reads) == 3 and len(sleeps) == 2
+    b.call.assert_not_called()
+
+
+def test_a_page_that_stays_empty_is_returned_once_the_wait_is_spent(monkeypatch):
+    import jev_ultrafast.browser as browser
+
+    b, reads, _ = browser_with(monkeypatch, [empty_page()])
+    now = iter([0.0, 1.0, 5.0, 11.0])
+    monkeypatch.setattr(browser.time, "monotonic", lambda: next(now))
+    page = b.observe(screenshot=False, wait=10.0)
+    assert page["text"] == "" and len(reads) == 3
+
+
+def test_no_wait_asked_reads_an_empty_page_once(monkeypatch):
+    b, reads, sleeps = browser_with(monkeypatch, [empty_page()])
+    b.observe(screenshot=False)
+    assert len(reads) == 1 and sleeps == []
+
+
+def test_the_first_look_waits_for_content(monkeypatch):
+    browser = Mock()
+    browser.observe.return_value = login_page()
+    monkeypatch.setattr(loop, "Browser", Mock(return_value=browser))
+    loop.Agent("https://example.test/", "Log in")
+    assert browser.observe.call_args.kwargs["wait"] == loop.CONTENT_WAIT
+
+
+def test_blocked_on_an_empty_page_waits_and_chooses_again_once_the_page_has_content(runner, quick):
+    # The model could only pick Wait, DONE or BLOCKED on a page that had not drawn yet, and BLOCKED ended the run.
+    runner.state["browser"].observe.side_effect = [empty_page(), login_page()]
+    with pytest.raises(StalePage):
+        blocked(runner, runner.observe())
+    assert runner.state["status"] != "blocked" and runner.state["stop_reason"] is None
+    assert runner.state["browser"].observe.call_count == 2
+
+
+def test_blocked_on_a_page_that_stays_empty_ends_the_run_saying_the_page_was_empty(runner, quick):
+    runner.state["browser"].observe.return_value = empty_page()
+    snap = blocked(runner, runner.observe())
+    assert snap["status"] == "blocked"
+    assert snap["stop_reason"] == ("The model chose BLOCKED: no listed action could make progress; "
+                                   "the page had 0 controls and 0 characters of text, and it stayed empty for 0.3 s")
+    assert runner.state["browser"].observe.call_count > 2
+
+
+def test_blocked_on_a_page_the_last_action_changed_looks_again_and_chooses_on_what_changed(runner, quick):
+    runner.state["history"] = [{"kind": "click", "page_changed": True}]
+    runner.state["browser"].observe.return_value = login_page()
+    with pytest.raises(StalePage):
+        blocked(runner, deepcopy(page()))
+    assert runner.state["status"] != "blocked"
+
+
+def test_blocked_on_a_page_the_last_action_changed_stands_once_the_page_is_still(runner, quick):
+    runner.state["history"] = [{"kind": "click", "page_changed": True}]
+    p = page()
+    runner.state["browser"].observe.return_value = deepcopy(p)
+    snap = blocked(runner, p)
+    assert snap["status"] == "blocked"
+    assert snap["stop_reason"].endswith("the page had 2 controls and 6 characters of text")
+    assert runner.state["browser"].observe.call_count == 1
+
+
+def test_blocked_on_a_page_with_content_no_action_changed_stands_at_once(runner, quick):
+    runner.state["history"] = [{"kind": "click", "page_changed": False}]
+    snap = blocked(runner, page())
+    assert snap["status"] == "blocked"
+    runner.state["browser"].observe.assert_not_called()

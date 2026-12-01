@@ -5,9 +5,26 @@ import re
 import time
 from pathlib import Path
 
-from .browser import Browser, StalePage
+from .browser import CONTENT_WAIT, Browser, StalePage, content
 from .model import CYCLE_STOP, action_space, choose, cycling, field_context, field_text
 from .questions import MAX_STEPS
+
+
+EMPTY_WAIT = 5.0  # seconds an empty page may stay empty before the model's BLOCKED stands
+SETTLE_WAIT = 1.5  # seconds a page the last action changed gets to stop changing before the model's BLOCKED stands
+LOOK = 0.25  # seconds between two looks at the page while a BLOCKED waits
+
+
+def seen(page):
+    """What the page showed: its control and text counts, as observe() took them before any password field was left out."""
+    return page.get("content") or content(page)
+
+
+def shows(page):
+    """Those counts as a stop reason says them, so an empty page reads differently from a model that gave up."""
+    n = seen(page)
+    plural = lambda count, noun: f"{count} {noun}" + ("" if count == 1 else "s")
+    return f"the page had {plural(n['controls'], 'control')} and {plural(n['chars'], 'character')} of text"
 
 
 def field_key(label):
@@ -31,7 +48,8 @@ class Agent:
         self.screenshots = screenshots or bool(record_dir)
         self.state = {"browser": self.browser, "skipped": []}
         try:
-            page = self.observe()
+            # An app that draws after the document says it is complete shows nothing at first: wait for it.
+            page = self.observe(wait=CONTENT_WAIT)
         except Exception:
             self.browser.close()
             raise
@@ -60,10 +78,13 @@ class Agent:
             "elements": action_space(self.state["page"]["actions"])[0],
         }
 
-    def observe(self):
+    def observe(self, wait=0.0, screenshot=None):
         """The page with its secret fields settled: a field a secret names is marked secret and shows only whether it is
-        filled; a password field none names loses its actions, and its label is kept for the stop reason."""
-        page = self.state["browser"].observe(screenshot=self.screenshots)
+        filled; a password field none names loses its actions, and its label is kept for the stop reason. With `wait`,
+        a page that shows nothing yet is looked at again for up to that many seconds. `content` is what the page showed
+        before any password field was left out."""
+        page = self.state["browser"].observe(screenshot=self.screenshots if screenshot is None else screenshot, wait=wait)
+        page["content"] = content(page)
         secret = {a["node"] for a in page["actions"] if a["kind"] == "fill" and field_key(a["label"]) in self.secrets}
         dropped = {a["node"]: a["label"] for a in page["actions"]
                    if a["kind"] == "fill" and a.get("secret") and a["node"] not in secret}
@@ -83,6 +104,24 @@ class Agent:
             reason += (f"; skipped the password field{'s' if len(skipped) > 1 else ''} "
                        f"{', '.join(repr(s) for s in skipped)}: no secret names {'them' if len(skipped) > 1 else 'it'}")
         self.state["status"], self.state["stop_reason"] = "blocked", reason
+
+    def wait_out_blocked(self, page):
+        """Before the model's BLOCKED on `page` ends the run: an empty page is not an answer, since the app may still be
+        drawing, so it is looked at again until EMPTY_WAIT seconds pass, and a page the last action changed gets a moment
+        to stop changing. A page that shows something by then, or that the last action changed and is different when looked
+        at again, raises StalePage, which sends the model back to choose on what is there now. A page that showed something and was not just changed returns at once."""
+        history = self.state["history"]
+        empty = not any(seen(page).values())
+        if not empty and not (history and history[-1].get("page_changed")):
+            return
+        deadline = time.monotonic() + (EMPTY_WAIT if empty else SETTLE_WAIT)
+        while time.monotonic() < deadline:
+            time.sleep(LOOK)
+            now = self.observe(screenshot=False)
+            if any(seen(now).values()) if empty else now["fingerprint"] != page["fingerprint"]:
+                raise StalePage("Page changed while waiting. Choose again.")
+            if not empty:
+                return
 
     def command(self, name, body=None):
         body = body or {}
@@ -135,7 +174,9 @@ class Agent:
                 if selected == "DONE":
                     state["status"] = "done"
                 else:
-                    self.stop("The model chose BLOCKED: no listed action could make progress")
+                    self.wait_out_blocked(page)
+                    empty = ", and it stayed empty for %g s" % EMPTY_WAIT if not any(seen(page).values()) else ""
+                    self.stop(f"The model chose BLOCKED: no listed action could make progress; {shows(page)}{empty}")
                 state["plan_index"] = int(selected == "DONE")
                 state["elapsed_ms"] = round((time.perf_counter() - state["started_at"]) * 1000)
                 return self.snapshot()

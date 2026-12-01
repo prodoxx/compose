@@ -395,6 +395,8 @@ A literal value is refused; name an environment variable.
 Without a matching secret, jev skips the password field, and its stop reason names the field it skipped.
 
 A jev run that does not reach its goal ends `blocked` (or `error`, for a crash) and reports `TOOL ERROR`.
+A `blocked` stop reason says how many controls and how much text the page had, so a page that never drew (`0 controls and 0 characters of text`) is told apart from a model that gave up.
+jev waits for a page that draws after load before its first choice, and does not end on BLOCKED while the page is empty or still changing.
 The `e2e` line then names jev's stop reason, and the next lines show the page it stopped on and its last steps.
 `results/verify.json` keeps every step of the run, and `results/e2e/<n>-<case>/` keeps a screenshot of each step of a case that did not pass.
 
