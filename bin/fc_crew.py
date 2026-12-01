@@ -170,6 +170,7 @@ def cmd_crew(a):
     each with its last report; `crew stop` closes a finished one's tab."""
     proj = fc_core.project_dir(a)
     slug, wt = proj.name, fc_herdr.project_worktree(proj)
+    fc_fleet.keep_space(proj)  # every crew call asks the host about the project's teammates: a rename of its session is undone with them
     if a.action == "list":
         agents = fc_fleet.agents()
         release_ended_slots(proj, agents)

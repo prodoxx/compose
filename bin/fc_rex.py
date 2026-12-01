@@ -13,6 +13,9 @@ NAME = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 STATUS = {"idle": "idle", "working": "working", "done": "done", "blocked": "blocked", "error": "blocked"}
 TEAMMATE_RULE = (" You run in a tab of the project's Rex session, which compose names after the project and finds by that name: "
                  "never rename the Rex session, even when a hook or a guide asks you to name it after your task.")
+GUARD_EVERY = 5  # seconds between two looks at whether a teammate renamed a project's session (see restore_names)
+WATCHED = {}  # slug -> project worktree: the projects this process works in, whose session compose keeps named
+_guard = {"at": None, "busy": False}
 PROMPT_START_WAIT = 5  # seconds a prompt gets to show as a turn (working or blocked) before it counts as stalled, as herdr's own gate
 
 def _json(p):
@@ -38,6 +41,7 @@ def rex_err(*args, timeout=60, text=False):
     exe = fc_host.rex_bin()
     if not exe:
         return None, "rex is not installed"
+    restore_names()
     args = list(map(str, args))
     plain = text or args[0] in PLAIN or (args[0] in ("block", "window") and len(args) > 1 and args[1] in ("rename", "close", "focus")) \
         or args[:2] in (["session", "move"], ["session", "rename"])
@@ -181,15 +185,43 @@ def remember(slug, wt, session, label):
     except OSError:
         pass
 
+def kept_session(slug, wt):
+    """What compose keeps of the project's session in results/rex.json: {"session": id, "label": name}, {} when nothing."""
+    try:
+        return json.loads(space_file(slug, wt).read_text())
+    except (OSError, ValueError):
+        return {}
+
+def watch_space(slug, wt):
+    """Count the project as one this process works in: from now on restore_names keeps its session named."""
+    WATCHED[slug] = wt
+
+def restore_names():
+    """Name each watched project's session back when a teammate renamed it. Every `rex` call makes it, so any compose call that starts,
+    polls or watches work in a project undoes a rename within GUARD_EVERY seconds, with no process of its own. A session that Rex does
+    not answer for, or that has no label, is left alone."""
+    if _guard["busy"] or not WATCHED or (_guard["at"] is not None and time.monotonic() - _guard["at"] < GUARD_EVERY):
+        return
+    _guard["busy"], _guard["at"] = True, time.monotonic()  # busy: the calls made here do not start another look
+    try:
+        for slug, wt in list(WATCHED.items()):
+            kept = kept_session(slug, wt)
+            if not kept.get("session") or not kept.get("label"):
+                continue
+            label = (rex("session", "inspect", kept["session"]) or {}).get("label")
+            if label and not fc_host.is_space_of(label, slug):
+                rex("session", "rename", kept["session"], kept["label"])
+    finally:
+        _guard["busy"] = False
+
 def find_space(slug, wt):
     """The project's session: the one compose made for it (its id kept in results/rex.json), else one labelled for the project.
     A Claude Code session started in a Rex terminal is told by Rex's SessionStart hook to name its session after its task, so a
-    teammate renames the project's session (`shop-architect`); compose finds it by its id and names it back."""
+    teammate renames the project's session (`shop-architect`); compose finds it by its id and names it back, here and on every
+    later `rex` call of the process (restore_names)."""
+    watch_space(slug, wt)
     listed = sessions()
-    try:
-        kept = json.loads(space_file(slug, wt).read_text())
-    except (OSError, ValueError):
-        kept = {}
+    kept = kept_session(slug, wt)
     if s := next((s for s in listed if kept.get("session") and s["session_id"] == kept["session"]), None):
         if not fc_host.is_space_of(s.get("label"), slug) and kept.get("label"):
             rex("session", "rename", s["session_id"], kept["label"])

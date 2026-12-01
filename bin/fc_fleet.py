@@ -59,8 +59,11 @@ def agents():
     listed = fc_herdr.herdr("agent", "list")
     return None if listed is None else listed.get("agents", [])
 
-def agent_list():
-    """agents() in the shape herdr answers `agent list` with, {"agents": [...]}, or None when the host did not answer."""
+def agent_list(proj=None):
+    """agents() in the shape herdr answers `agent list` with, {"agents": [...]}, or None when the host did not answer. Given the
+    project it is for (a watch), the host's rename of that project's session is undone with it (keep_space)."""
+    if proj:
+        keep_space(proj)
     listed = agents()
     return None if listed is None else {"agents": listed}
 
@@ -137,6 +140,12 @@ def space(proj):
         return SPACES.get(slug)
     return fc_herdr.herdr_space(proj)
 
+def keep_space(proj):
+    """Count the project as one this process works in, for a host that names its space back when a teammate renames it (Rex): a
+    process that polls or watches its work (`watch`, `crew list`) calls it before it asks the host anything. No call to the host."""
+    if (b := backend()) and hasattr(b, "watch_space"):
+        b.watch_space(Path(proj).name, project_worktree(proj))
+
 def project_space(proj):
     """The project's space when the host shows one; never makes one."""
     if (b := backend()):
@@ -181,8 +190,9 @@ def start_implementer(proj, space, cwd, env, name, title, argv, model):
     if old := agent(name):
         close_pane(old.get("pane_id"))
     if (b := backend()):
+        rule = teammate_rule().strip()  # an implementer is a teammate of the project's session too: told, as a crew teammate is
         with PLACING:
-            made = b.start(space, IMPLEMENTERS_TAB, cwd, env, name, ["pi", *argv], join=True, title=title)
+            made = b.start(space, IMPLEMENTERS_TAB, cwd, env, name, ["pi", *argv, *(["--append-system-prompt", rule] if rule else [])], join=True, title=title)
         b.wait(name, timeout=60)
         b.pane_label(made["pane"], tokens={"model": model.split("/")[-1].split("@")[0]})
         return {**made, "sfile": None}

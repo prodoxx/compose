@@ -54,7 +54,10 @@ The Herdr app and Rex list spaces flat, so the `<parent> › <project>` name and
 In the Herdr app the window is a view: agents started while it is closed keep running under hc and are reachable by name, and they have no space or tab until the window opens.
 In Rex a block's label is the agent's identity, so a label you change by hand loses compose its agent; rename the window instead.
 compose keeps the id of the project's Rex session in `.compose/<project>/results/rex.json` and names the session back when something renamed it.
-Rex's SessionStart hook tells every Claude Code session to name its session after its task, so a teammate would rename the shared project session; compose's teammates are told not to, and a rename that happens anyway is undone on compose's next call.
+Rex's SessionStart hook tells every Claude Code session to name its session after its task, so a teammate would rename the shared project session.
+Every teammate compose starts in Rex is told not to: crew teammates (Claude Code, pi and Codex) and the pi implementers of a run.
+A rename that happens anyway is undone by the next `rex` call of any compose process that works in the project (`run`, `verify`, `crew` and `watch`), at most 5 seconds after the one before it.
+A teammate that compose did not start, such as a subagent a team lead's own session spawns, is not told, but its rename is undone the same way.
 
 herdr types a teammate's command into its tab's new shell, and until that shell has started its line editor the tty keeps only 1024 bytes of a line (herdr 0.9.5 answers `agent_start_input_failed`, which compose retries; 0.9.3 dropped the rest without a word).
 A Claude teammate's `--settings` and its MCP deny list grow with the machine, so they go in `.compose/<project>/results/crew/<name>.settings` (the deny list as `permissions.deny`, which Claude Code applies as it does `--disallowedTools`) and the typed command carries only the path.

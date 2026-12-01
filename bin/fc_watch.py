@@ -49,7 +49,7 @@ def watch_snapshot(repo, proj, agents=None):
     for r in rows:
         snap["tasks"][r["id"]] = {"state": r["state"], "attempts": r["attempts"], "cost": r["cost"], "note": r["note"], "linear": r["linear"], "title": r["title"]}
     records = [json.loads(f.read_text()) for f in sorted((proj / "results" / "crew").glob("*.json"))]  # before the list: it must be as new as they are
-    listed = agents(records) if agents else fc_fleet.agent_list()
+    listed = agents(records) if agents else fc_fleet.agent_list(proj)
     agents = None if listed is None else listed.get("agents", [])
     for ag in agents or []:
         n = ag.get("name") or ""
