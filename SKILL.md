@@ -252,6 +252,7 @@ route: check-only
 - Nothing waits for an approval.
   Intent, stories, plan, and task issues are written and reported, never proposed and held; `compose run` starts as soon as `spec-check` and `tasks` pass (3b), and the product owner steers from the report.
   What still waits is the never-set (0h): a push, money, scope they settled and the work would drop, a deletion.
+  It waits alone: the action it gates holds, and everything that does not need it keeps going.
 - A protected test is the contract where there is one (a verification policy matched the task's files, or the product owner asked), and the implementer never edits it.
   Every other task is check-only: its `test:` is the check that shows the work exists, and verify's checks and e2e are the gate.
 - A failure of compose itself is a `tool-bug` report, never a silent workaround and never an edit to the compose repo from a project (0h): the project works around it, the engineering manager's toolsmith only files it as an issue on prodoxx/compose, and never fixes it.
@@ -299,6 +300,8 @@ route: check-only
 - Parallelize by default: before every step ask what else can start now.
   Whatever has no real dependency (tasks with no `after:`, test writers, groundwork, reviews, merges of independent branches, toolsmith fixes, file checks) runs at once, on as many agents as the machine and configured parallel limits allow.
   Wait only on a real dependency.
+  A wait on the product owner is a dependency of the one action it gates, never of the rest: while a question, a push, or a force push waits, the team lead keeps every other task moving and the engineering manager keeps every other project moving, and starts what became ready (an approved design's other features, the other repo's work).
+  The team lead's `needs-user` ends with the same `parallel:` clause as its `working` reports, and `parallel: none because <reason>` only when nothing at all can move without the answer.
 - Fresh session per task.
   Never chain tasks in one session.
 - Keep the target repo's fixed context small: short AGENTS.md, no unneeded MCP servers, no duplicate skills.

@@ -74,6 +74,12 @@ def parallel_gap(message):
         return "says `parallel: none` without a reason"
     return None
 
+def waits_on_all(message):
+    """A team lead's needs-user that holds all of its work: its parallel clause says `none because <reason>`. Any other needs-user
+    waits on one answer while the rest keeps moving, so its silence is still a stall (a force push waiting is no reason to sit idle)."""
+    m = PARALLEL_CLAUSE.search(message or "")
+    return bool(m) and parallel_gap(message) is None and bool(PARALLEL_NONE.match(m.group(1).strip()))
+
 def crew_preamble(proj, name, title, reports_to=None, workdir=None):
     """`reports_to` is the starter's watch key (`manager`, or a role such as `orchestrator`): a planner the engineering manager started
     reports to it, not to a team lead that may not exist. `workdir`: the worktree of its own (a test writer's leased one, a --cwd or
@@ -81,8 +87,10 @@ def crew_preamble(proj, name, title, reports_to=None, workdir=None):
     direct = name == fc_herdr.agent_name(proj.name, "orchestrator") or reports_to == "manager"
     up = "the engineering manager, who relays to the product owner" if direct else f"{fc_herdr.agent_name(proj.name, 'orchestrator')}, your team lead"
     report = f"compose report --repo {fc_herdr.project_worktree(proj)} --project {proj.name} --as {name}"
-    parallel_rule = (f"Every `working` report you send ends with {PARALLEL_FORM}: what else can start now, and what you started; "
-                     "`compose watch` raises a stall for one without it.\n") if name == fc_herdr.agent_name(proj.name, "orchestrator") else ""
+    parallel_rule = (f"Every `working` and `needs-user` report you send ends with {PARALLEL_FORM}: what else can start now, and what you started; "
+                     "`compose watch` raises a stall for one without it.\n"
+                     "A wait on the product owner (a question, a push, a force push, any never-set stop) holds only what needs that answer: "
+                     "start everything else before you send it, and keep working while it waits.\n") if name == fc_herdr.agent_name(proj.name, "orchestrator") else ""
     handoff = handoff_rule(proj, name) if name == fc_herdr.agent_name(proj.name, "orchestrator") else ""
     lead_checkout = f"The project worktree {fc_herdr.project_worktree(proj)} is the team lead's: never edit, switch branches in, or commit there; it is only the `--repo` of the `compose report` commands above. " if workdir else ""
     return (f"You are {name}, teammate on compose project {proj.name} ({title}), in your own herdr tab. You report to {up}.\n"
@@ -461,8 +469,8 @@ def cmd_report(a):
     write_report(proj, a.as_, a.state, message)
     if a.state == "working" and "test ready" in message.lower() and (tid := fc_reports.test_writer_id(proj, a.as_)):
         fc_reports.collect_after_turn(proj, a.as_, tid)
-    if a.state == "working" and a.as_ == fc_herdr.agent_name(proj.name, "orchestrator") and (gap := parallel_gap(message)):
-        fc_core.say(f"this working report {gap}; send it as {PARALLEL_FORM}, and start what can start now")
+    if a.state in ("working", "needs-user") and a.as_ == fc_herdr.agent_name(proj.name, "orchestrator") and (gap := parallel_gap(message)):
+        fc_core.say(f"this {a.state} report {gap}; send it as {PARALLEL_FORM}, and start what can start now")
     if a.state == "done" and a.as_ == fc_herdr.agent_name(proj.name, "orchestrator") and (gap := handoff_gap(proj, a.as_)):
         fc_core.say(f"{a.as_} {gap}; write it before `done`, or the next story is handed to this session, not a fresh team lead")
     if a.state == "tool-bug":

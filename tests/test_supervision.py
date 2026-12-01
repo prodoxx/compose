@@ -75,9 +75,35 @@ class Stalls(unittest.TestCase):
         self.assertNotIn("orchestrator", ev[0])
         self.assertIn("no team lead", ev[0])
 
-    def test_done_or_waiting_on_the_product_owner_is_not_a_stall(self):
+    def test_done_or_all_of_it_waiting_on_the_product_owner_is_not_a_stall(self):
         self.assertEqual(self.stalls(self.snap(crew={ORCH: ("done", 900)}, last_ago=900)), [])
-        self.assertEqual(self.stalls(self.snap(crew={ORCH: ("needs-user", 900)}, last_ago=900)), [])
+        s = self.snap(crew={ORCH: ("needs-user", 900)}, last_ago=900)
+        s["crew"][ORCH][0]["message"] = "NEB-4: force-push the rebased stack? recommendation yes; parallel: none because every task left is in that stack"
+        self.assertEqual(self.stalls(s), [])
+
+    def test_a_team_lead_waiting_on_one_answer_while_nothing_else_moves_is_a_stall(self):
+        """A force push waiting holds the push, not the other work: a needs-user that names parallel work and then sits silent is quiet."""
+        s = self.snap(crew={ORCH: ("needs-user", 900)}, last_ago=900)
+        s["crew"][ORCH][0]["message"] = "NEB-4: force-push the rebased stack? recommendation yes; parallel: started 005; can start now the web app project"
+        ev = self.stalls(s)
+        self.assertEqual(len(ev), 1, ev)
+        self.assertIn("stall=quiet agent=hw-orchestrator", ev[0])
+
+    def test_a_team_lead_needs_user_with_no_parallel_clause_is_a_serial_stall(self):
+        for message in ("NEB-4: force-push the rebased stack? recommendation yes", "NEB-4: force-push? parallel: none"):
+            with self.subTest(message=message):
+                self.setUp()
+                s = self.snap(crew={ORCH: ("needs-user", 30)}, last_ago=30)
+                s["crew"][ORCH][0]["message"] = message
+                ev = self.stalls(s)
+                self.assertEqual(len(ev), 1, ev)
+                self.assertIn("stall=serial agent=hw-orchestrator its needs-user report", ev[0])
+
+    def test_a_teammate_waiting_on_the_product_owner_does_not_silence_a_team_lead_with_work_pending(self):
+        s = self.snap(crew={ORCH: ("working", 900), "hw-planner": ("needs-user", 900)}, last_ago=900)
+        self.assertTrue(any("stall=quiet" in e for e in self.stalls(s)))
+        s = self.snap(crew={"hw-designer": ("needs-user", 900)}, last_ago=900); s["agents"] = {}
+        self.assertEqual(self.stalls(s), [])  # with no team lead, a teammate's question still holds the project
 
     def test_test_crews_done_and_nothing_dispatched(self):
         crew = {ORCH: ("working", 100), "hw-tests-001": ("done", 500), "hw-tests-002": ("done", 400)}
@@ -109,7 +135,8 @@ class Stalls(unittest.TestCase):
         s["crew"]["hw-tests-003"].insert(0, {"at": at(20), "state": "done", "message": "m"})  # the last report counts
         s["closed"] = ["hw-tests-001", "hw-tests-002", "hw-tests-003"]
         ev = self.stalls(s)
-        self.assertEqual(len(ev), 3, ev)  # no quiet stall: the needs-user silence still holds for the others
+        self.assertEqual(len(ev), 4, ev)  # the three ended, and quiet: a teammate's question does not hold the team lead's work
+        self.assertTrue(any("stall=quiet" in e for e in ev), ev)
         got = self.ended(ev)
         self.assertEqual(sorted(got), ["hw-tests-001", "hw-tests-002", "hw-tests-003"])
         for n, st in (("hw-tests-001", "needs-user"), ("hw-tests-002", "working"), ("hw-tests-003", "blocked")):
@@ -294,7 +321,7 @@ class WatchMemory(unittest.TestCase):
 
     def test_a_wake_passes_its_events_to_the_product_owners_attention(self):
         snap = wsnap(); later = wsnap()
-        later["crew"] = {ORCH: [{"at": at(0), "state": "needs-user", "message": "which db?"}]}
+        later["crew"] = {ORCH: [{"at": at(0), "state": "needs-user", "message": "which db?; parallel: none because every task reads it"}]}
         seen = []
         env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}  # the engineering manager's watch: no role
         with mock.patch.object(fc.fc_crew, "manager_attention", lambda proj, ev: seen.append(ev)), mock.patch.dict(os.environ, env, clear=True), \
@@ -303,7 +330,7 @@ class WatchMemory(unittest.TestCase):
             with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("builtins.print"):
                 with contextlib.suppress(SystemExit):
                     fc.fc_watch.cmd_watch(a)
-        self.assertEqual(seen, [[f"event crew={ORCH} state=needs-user message='which db?'"]])
+        self.assertEqual(seen, [[f"event crew={ORCH} state=needs-user message='which db?; parallel: none because every task reads it'"]])
 
     def test_the_engineering_managers_watch_passes_teammates_it_started_whatever_from_says(self):
         """The one watch (key `manager`, `--from orchestrator` while a team lead is live) also wakes on a planner or designer the
@@ -1155,7 +1182,7 @@ class ParkedBoard(unittest.TestCase):
 
 class ReadyEvent(unittest.TestCase):
     """Issues that became ready wake the watch with one line naming only the new ones, for the product owner to hear."""
-    LINE = "event ready=NEB-2,NEB-3  (can start now: NEB-2 B, NEB-3 C; tell the product owner)"
+    LINE = "event ready=NEB-2,NEB-3  (can start now: NEB-2 B, NEB-3 C; under away or yolo start them now and say what started, else tell the product owner)"
 
     def events(self, before, after):
         b, a = wsnap(), wsnap()

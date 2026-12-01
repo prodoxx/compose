@@ -2,7 +2,6 @@ import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
 import fc_core, fc_proc, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update
 
-
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
 
@@ -247,13 +246,14 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
         if r and r[-1]["state"] != "done" and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"ended:{n}:{r[-1]['at']}", f"ended agent={n} its tab closed with its last report {r[-1]['state']}")
     just_woke = bool(woke) and now_s - woke[1] < limit
-    if not (just_woke or last.get(orch, ("",))[0] == "done" or any(st == "needs-user" for st, _ in last.values())):  # finished, or waiting on the product owner: silence is expected
+    rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because`
+    waiting = (rep and rep["state"] == "needs-user" and fc_crew.waits_on_all(rep["message"])) if lead else any(st == "needs-user" for st, _ in last.values())
+    if not (just_woke or last.get(orch, ("",))[0] == "done" or waiting):  # finished, or all of it waits on the product owner: silence is expected
         lt, what = snap.get("last") or (0, "")
         if (pending or on_hold or working or snap["run"]) and lt and now_s - lt >= limit:
             fire(f"quiet:{lt}", f"quiet{who} nothing moved for {fc_core.fmt(now_s - lt)}, last: {what} at {hm(lt)}")
-        rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report: working with nothing parallel is a lead under-applying SKILL.md's parallel rule
-        if lead and rep and rep["state"] == "working" and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
-            fire(f"serial:{rep['at']}", f"serial agent={orch} its working report of {rep['at']} {gap}; nudge it to start what can start now")
+        if lead and rep and rep["state"] in ("working", "needs-user") and orch not in closed and (gap := fc_crew.parallel_gap(rep["message"])):
+            fire(f"serial:{rep['at']}", f"serial agent={orch} its {rep['state']} report of {rep['at']} {gap}; nudge it to start what can start now")  # under-applying SKILL.md's parallel rule
         tests = {n: v for n, v in last.items() if re.search(r"-tests-\d+$", n)}
         if tests and all(st == "done" or n in closed for n, (st, _) in tests.items()) and not snap["run"] and pending \
                 and all(snap["tasks"][t]["state"] == "pending" for t in pending):
@@ -307,7 +307,7 @@ def watch_events(before, after, started=False):
     if new:
         import fc_linear
         items = [{"id": i, "title": t} for i, t in new.items()]
-        ev.append(f"event ready={','.join(new)}  ({fc_linear.ready_line(items)}; tell the product owner)")
+        ev.append(f"event ready={','.join(new)}  ({fc_linear.ready_line(items)}; under away or yolo start them now and say what started, else tell the product owner)")
     if after["verify"] and after["verify"] != before["verify"]:
         ev.append(f"event verify={'PASS' if after['verify'][1] else 'FAIL'}")
     for n, reports in after.get("crew", {}).items():

@@ -7,7 +7,8 @@ import fc_cost, fc_core, fc_tasks, fc_worktree, fc_decide, fc_watch, fc_waiting
 YOLO_NEVER = ("destructive, irreversible, and security-sensitive actions are never pre-authorizable whatever the words say: "
               "anything that costs money beyond the configured models (a model or provider switch, keys), the payment halt, "
               "merging a toolsmith fix into compose itself, force-push, `clean --delete-unmerged`, `clean --delete-remote`, `clean --abandon`, `crew stop --force`, "
-              "attended prompts (Frame0 Allow, sign-ins), and anything the product owner's CLAUDE.md forbids. These still stop and wait.")
+              "attended prompts (Frame0 Allow, sign-ins), and anything the product owner's CLAUDE.md forbids. These still stop and wait, "
+              "each holding only its own action: every other task and project keeps going.")
 YOLO_TAG = fc_decide.UNCONFIRMED  # what the map's Decisions so far shows after a decision taken for the product owner
 
 def waiting_lines(items, decisions):

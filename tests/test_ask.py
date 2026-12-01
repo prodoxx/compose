@@ -309,12 +309,14 @@ class Ask(unittest.TestCase):
         long = "x" * 301
         with self.assertRaises(SystemExit) as refused:
             fc.fc_ask.ask_gate(self.proj, long, hop="manager")
-        self.assertEqual(refused.exception.code, "not reported: a needs-user line to the engineering manager is at most 300 characters (this one is 301, links not counted): "
+        self.assertEqual(refused.exception.code, "not reported: a needs-user line to the engineering manager is at most 300 characters (this one is 301, links and the `parallel:` clause not counted): "
                          "say the question and your recommendation in one line, and put the detail on the issue or the page.")
         self.assertEqual(fc.fc_ask.ask_gate(self.proj, long, hop="orchestrator"), long)
         linked = f"{'x' * 290} {self.good}"
         with mock.patch.object(fc.fc_ask, "url_problem", return_value=""):
             self.assertIn(self.good, fc.fc_ask.ask_gate(self.proj, linked, hop="manager"))
+        waiting = f"{'x' * 290}; parallel: started 004, 005 and the web app's planner; can start now the e2e cases"  # what runs meanwhile is not the question
+        self.assertEqual(fc.fc_ask.ask_gate(self.proj, waiting, hop="manager"), waiting)
 
     def test_a_long_ask_is_not_recorded_as_a_refused_report(self):
         (self.proj / "results" / "crew" / "shop-architect.json").write_text(json.dumps({"name": "shop-architect", "reports_to": "manager"}))
