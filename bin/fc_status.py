@@ -411,16 +411,17 @@ def cmd_top(a):
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
-    wt = fc_worktree.stack_worktree(repo, proj, trunk)
-    if a.detach:
-        fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
-        print(f"{wt} detached at {trunk}")
-        return
-    chain = fc_layers.linearize(repo, proj, trunk, wt)
-    if fc_layers.STACK_STOP:
-        sys.exit(1)  # the STOP line already said why and what to do
-    if not chain:
-        sys.exit("no unmerged layers; the trunk already is the top")
-    fc_core.sh(["git", "checkout", "-q", "--detach", chain[-1]], wt)
-    fc_worktree.ready_checkout(repo, wt, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
-    print(f"stack top {chain[-1]} ({len(chain)} layers on {trunk}) checked out at:\n{wt}")
+    with fc_worktree.stack_hold(proj, "checking out the stack top"):  # no other compose process moves the checkout until the top stands
+        wt = fc_worktree.stack_worktree(repo, proj, trunk)
+        if a.detach:
+            fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+            print(f"{wt} detached at {trunk}")
+            return
+        chain = fc_layers.linearize(repo, proj, trunk, wt)
+        if fc_layers.STACK_STOP:
+            sys.exit(1)  # the STOP line already said why and what to do
+        if not chain:
+            sys.exit("no unmerged layers; the trunk already is the top")
+        fc_core.sh(["git", "checkout", "-q", "--detach", chain[-1]], wt)
+        fc_worktree.ready_checkout(repo, wt, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
+        print(f"stack top {chain[-1]} ({len(chain)} layers on {trunk}) checked out at:\n{wt}")

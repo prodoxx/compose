@@ -367,14 +367,15 @@ def cmd_land(a):
         print(f"land   nothing was merged or pushed. Re-run with --yes once the user has said to land this stack")
         return
     fc_update.refuse_while_verifying(proj, repo)
-    wt = fc_worktree.stack_worktree(repo, proj, trunk)
-    fc_core.atomic_write(kept, json.dumps(rec, indent=2))
-    try:
-        for i, b in enumerate(names):
-            if why := land_layer(repo, wt, i, b, rec["orig"][names[i - 1]] if i else None, rec, base, method, a.timeout):
-                stop(f"{why}. Layers below it are merged; re-run `compose land` to resume")
-    finally:
-        fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+    with fc_worktree.stack_hold(proj, "landing the layers"):  # each layer is rebased in the CLI worktree: no other compose process works there until the last one is merged
+        wt = fc_worktree.stack_worktree(repo, proj, trunk)
+        fc_core.atomic_write(kept, json.dumps(rec, indent=2))
+        try:
+            for i, b in enumerate(names):
+                if why := land_layer(repo, wt, i, b, rec["orig"][names[i - 1]] if i else None, rec, base, method, a.timeout):
+                    stop(f"{why}. Layers below it are merged; re-run `compose land` to resume")
+        finally:
+            fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
     kept.unlink(missing_ok=True)
     print(f"land   done  {len(names)} layer(s) merged into {base}")
     if len(names) < m:

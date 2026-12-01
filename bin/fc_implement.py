@@ -107,7 +107,7 @@ def task_base(repo, proj, meta):
         return "HEAD", head
     # The project is one stack: linearize through the last dependency only; a layer above may sit on one being rebuilt now
     trunk = fc_core.current_branch(repo)
-    with fc_worktree.STACK_LOCK:  # read the base before another task's linearize rewrites it
+    with fc_worktree.stack_hold(proj, "chaining a task onto the layers it follows"):  # read the base before another task's linearize rewrites it
         chain = fc_layers.linearize(repo, proj, trunk, fc_worktree.stack_worktree(repo, proj, trunk), through=unmerged)
         missing = [b for b in unmerged if b not in chain]
         if missing:

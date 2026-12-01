@@ -154,7 +154,7 @@ def restore_branch(repo, proj, branch, tip):
     return True
 
 def linearize(repo, proj, trunk, wt, through=(), rebuild=()):
-    with fc_worktree.STACK_LOCK:
+    with fc_worktree.stack_hold(proj, "rebasing the layers"):
         return _linearize(repo, proj, trunk, wt, through, rebuild)
 
 def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):

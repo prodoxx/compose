@@ -239,17 +239,18 @@ def verify_root(repo, proj, cfg):
     trunk = fc_core.current_branch(repo)
     if not fc_worktree.stack_order(repo, proj):
         return repo, fc_worktree.review_base(repo, cfg) or trunk, None
-    wt = fc_worktree.stack_worktree(repo, proj, trunk)
-    chain = fc_layers.linearize(repo, proj, trunk, wt)
-    if fc_layers.STACK_STOP:  # the top of a partial chain lacks every layer above the stop: a pass there would claim the feature
-        fc_core.say(f"verify FAIL  nothing verified or recorded: {fc_layers.STACK_STOP}")
-        sys.exit(1)
-    if not chain:
-        return repo, fc_worktree.review_base(repo, cfg) or trunk, None
-    fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
-    fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
-    fc_core.say(f"verify at    stack top {chain[-1]} ({len(chain)} layer(s) on {trunk}); fixes commit on that layer")
-    return wt, trunk, wt
+    with fc_worktree.stack_hold(proj, "standing the stack top for a verify"):  # no other compose process moves the checkout until the stack top stands
+        wt = fc_worktree.stack_worktree(repo, proj, trunk)
+        chain = fc_layers.linearize(repo, proj, trunk, wt)
+        if fc_layers.STACK_STOP:  # the top of a partial chain lacks every layer above the stop: a pass there would claim the feature
+            fc_core.say(f"verify FAIL  nothing verified or recorded: {fc_layers.STACK_STOP}")
+            sys.exit(1)
+        if not chain:
+            return repo, fc_worktree.review_base(repo, cfg) or trunk, None
+        fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
+        fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
+        fc_core.say(f"verify at    stack top {chain[-1]} ({len(chain)} layer(s) on {trunk}); fixes commit on that layer")
+        return wt, trunk, wt
 
 def cmd_verify(a):
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()

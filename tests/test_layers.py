@@ -95,7 +95,7 @@ class BaseAhead(unittest.TestCase):
              mock.patch.object(fc.fc_worktree, "rename_legacy_branches"), mock.patch.object(fc.fc_worktree, "stack_order", return_value=["fast/p/001"]), \
              mock.patch.object(fc.fc_core, "project_config", return_value={}), mock.patch.object(fc.fc_stack, "layer_base", return_value="main"), \
              mock.patch.object(fc.fc_stack, "fc_layers", mock.Mock(STACK_STOP="")) as layers:
-            self.assertEqual(fc.fc_stack.register_stack(Path("."), Path("p"), "compose/p", submit=True), [])
+            self.assertEqual(fc.fc_stack.register_stack(Path("."), Path(tempfile.mkdtemp()) / "p", "compose/p", submit=True), [])
         self.assertEqual(out, ["stack  STOP  main is 2 commits ahead of origin/main, so the PRs would carry them; nothing was built or pushed. "
                                "Push main, or wait until origin/main has them, then re-run"])
         self.assertEqual(layers.STACK_STOP, out[0][len("stack  STOP  "):])

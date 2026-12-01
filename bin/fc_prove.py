@@ -141,15 +141,16 @@ def prove_root(repo, proj, cfg, only):
     if not through:
         return repo, cfg, None  # nothing is built under the first task to redo: the cases run on the project checkout
     trunk = fc_core.current_branch(repo)
-    wt = fc_worktree.stack_worktree(repo, proj, trunk)
-    chain = fc_layers.linearize(repo, proj, trunk, wt, through)
-    if fc_layers.STACK_STOP:
-        sys.exit(f"prove FAIL  nothing proved or recorded: {fc_layers.STACK_STOP}")
-    fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
-    fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
-    fc_core.say(f"prove  at    {chain[-1]}, the stack below {ids[0]} ({len(chain)} layer(s) on {trunk})")
-    olds = (repo, fc_core.main_checkout(repo))
-    return wt, {**cfg, **{k: fc_layergate.at_root(cfg[k], olds, wt) for k in ("checks", "e2e", "e2e_setup", "e2e_env") if k in cfg}, "main_repo": repo}, wt
+    with fc_worktree.stack_hold(proj, "standing the stack below a task for a prove"):  # no other compose process moves the checkout until the stack top stands
+        wt = fc_worktree.stack_worktree(repo, proj, trunk)
+        chain = fc_layers.linearize(repo, proj, trunk, wt, through)
+        if fc_layers.STACK_STOP:
+            sys.exit(f"prove FAIL  nothing proved or recorded: {fc_layers.STACK_STOP}")
+        fc_core.sh(["git", "checkout", "-q", chain[-1]], wt)
+        fc_worktree.ready_checkout(repo, wt, install=cfg.get("install"), generate=cfg.get("generate"))
+        fc_core.say(f"prove  at    {chain[-1]}, the stack below {ids[0]} ({len(chain)} layer(s) on {trunk})")
+        olds = (repo, fc_core.main_checkout(repo))
+        return wt, {**cfg, **{k: fc_layergate.at_root(cfg[k], olds, wt) for k in ("checks", "e2e", "e2e_setup", "e2e_env") if k in cfg}, "main_repo": repo}, wt
 
 def cmd_prove(a):
     repo, proj, cfg = verify_config(a)
