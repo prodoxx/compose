@@ -91,3 +91,8 @@ def read(data):
 def shown(node, name=None):
     """The name the team's board shows for a state compose read: what a line a person reads says."""
     return (node or {}).get("team_name") or name or (node or {}).get("name") or ""
+
+def starting(nodes):
+    """The team's state an issue made with no --state starts in: its Todo (the team's own name for it, once read), else its Backlog,
+    else {}, so the team's default stands. Without it a new issue lands in the team's default state, Triage on some teams."""
+    return next((n for want in ("todo", "backlog") for n in nodes if (n.get("name") or "").lower() == want), {})

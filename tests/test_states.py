@@ -161,6 +161,13 @@ class Table(unittest.TestCase):
     def test_the_names_a_piped_payload_reads_as_canceled_stay_out_of_what_a_cancel_may_move_to(self):
         self.assertNotIn("duplicate", fc.fc_tasks.CANCELED)  # linear_cancel picks its target by CANCELED, and a cancel never lands in Duplicate
 
+    def test_an_issue_made_with_no_state_starts_in_the_teams_name_for_todo(self):
+        # #513: Jobscan's Todo is Ready for Dev, and its new issues otherwise land in Triage
+        nodes = self.read(NAMES, ("Triage", "triage"), ("Backlog", "backlog"), ("Ready for Dev", "unstarted"), ("Done", "completed"))
+        self.assertEqual(fc_states.starting(nodes)["id"], "Ready for Dev")
+        self.assertEqual(fc_states.starting(self.read({}, ("Triage", "triage"), ("Backlog", "backlog")))["id"], "Backlog")
+        self.assertEqual(fc_states.starting(self.read({}, ("Triage", "triage"))), {})
+
     def test_a_wrong_table_stops_the_command_with_the_line_to_fix(self):
         for names, said in (({"Shipped": "Staged"}, "linear_states.Shipped: compose has no such state"), ({"Todo": 3}, "linear_states.Todo must be the team's name"),
                             ({"Todo": []}, "linear_states.Todo must be"), ({"Todo": "X", "Done": "x"}, "'x' already stands for Todo"),

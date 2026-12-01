@@ -361,6 +361,8 @@ def verb_create(a):
                                 {"id": p["team"]["id"]})["team"]
     inp = {"teamId": p["team"]["id"], "projectId": p["id"], "title": a.title, "description": fc_layout.laid_out(one_block("", read_body(a)), ids(a.label))}
     inp.update(state_and_labels(team, a, fc_labels.types_map(a.repo), a.skip_qa))
+    if "stateId" not in inp and (todo := fc_states.starting(team["states"]["nodes"])):  # no --state: Todo (else Backlog), never the team's default, Triage on some
+        inp["stateId"] = todo["id"]
     inp.update(priority(a))
     if a.parent:
         inp["parentId"] = fc_linear.linear_issue(a.parent)["id"]

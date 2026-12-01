@@ -391,6 +391,17 @@ class LinearCreate(unittest.TestCase):
         self.assertEqual(sent, [{"teamId": "t1", "projectId": "p1", "title": "Fix it", "description": "Steps.", "parentId": "parent-id", "stateId": "s1", "labelIds": ["l1"]}])
         issue.assert_any_call("ENG-1"); blocked.assert_called_once_with({"id": "new-id"}, ["ENG-2", "ENG-3"], linked=[])
 
+    def test_create_with_no_state_starts_the_issue_in_todo_not_the_teams_default(self):
+        # #513: a task made with no --state landed in the team's Triage, which sync-and-build planning does not expect
+        def sent(states, **kw):
+            self.calls.clear()
+            self.team["states"]["nodes"] = [{"id": f"s{n}", "name": name} for n, name in enumerate(states)]
+            return self.create(**kw)[0][0].get("stateId")
+        self.assertEqual(sent(["Triage", "Backlog", "Todo", "In Progress"]), "s2")
+        self.assertEqual(sent(["Triage", "Backlog", "Todo"], state="Backlog"), "s1")  # a state asked for is still the one used
+        self.assertEqual(sent(["Triage", "Backlog"]), "s1")  # a team with no Todo starts it in Backlog
+        self.assertIsNone(sent(["Triage"]))  # neither: the team's own default stands
+
     def test_a_repeated_blocked_by_keeps_every_blocker(self):
         # a planner passed --blocked-by twice to create and only the last blocker was linked
         import compose
