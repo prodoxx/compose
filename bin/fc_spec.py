@@ -1,6 +1,6 @@
 import ast, json, re, sys
 from pathlib import Path
-import fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch
+import fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
 
 
 def ordered(tasks, a, b):
@@ -239,6 +239,9 @@ def cmd_tasks(a):
                 print(f"    {k}: {n} criteria (max 5)")
     # Waves are what `run` still dispatches: an unmerged passed layer can still clash above, but it never runs again.
     to_run = [m for m in open_tasks if not fc_tasks.task_finished(proj, m)]
+    stuck = [m["id"] for m in to_run if fc_framelink.no_file(proj, m)]
+    if stuck:  # `run` stops each at its start (#523); spec-check fails it
+        print(f"\n  WARNING {', '.join(stuck)}: {fc_framelink.NO_FILE}: {fc_framelink.NO_FILE_FIX} (run stops the task at its start)")
     waves = run_waves(to_run)
     if waves:
         print(f"\n  run waves (each wave in parallel): {'  then  '.join(', '.join(w) for w in waves)}")
@@ -304,7 +307,7 @@ def task_repo(meta, repos, made=None):
         return p in mine or (key == "delete" and any(f.startswith(p + "/") for f in mine)) or kind_at(at, p) in kinds
     return listed, [f"`{key}:` {path} is not in {listed}" for key, path, kinds in wanted if not there(key, path, kinds)]
 
-def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=None, unnamed=True):
+def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=None, unnamed=True, proj=None):
     """(ok, issue id, level, gaps) for the feature, then every non-canceled issue: a story or a task. `checks` are
     verify.json's: a task whose `test:` is one of them runs the whole suite after every implementer turn. `defined` says what
     the base already has (base_definitions), so a task naming only that code needs no `after:`. `scripts` (base_scripts) says
@@ -314,7 +317,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
     its own: a blocked-by on another repo's task holds the task and never stacks, so it is no `after:`. `bases` is {name: defined}
     for the other repos; verify.json's checks, and so `scripts`, are this repo's, so only this repo's tasks are held to them. With
     `unnamed` False a task with no `repo:` is a gap only when a task of the set names a repo: the list was not read, so nothing else says
-    the project has more than one."""
+    the project has more than one. `proj` is the project's directory, whose stored Figma file a task with `figma_nodes:` and no `figma:`
+    line reads (fc_framelink.node_file); `--stdin` names no project, so nothing says whether that file exists and the check is skipped."""
     suite = {" ".join(c.split()) for c in checks}
     issues = [i for i in data["issues"] if (i.get("status") or "").lower() not in fc_tasks.CANCELED]
     tasks = [t for t in (fc_tasks.task_from_issue(i) for i in issues) if t]
@@ -398,6 +402,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                 if meta["figma_nodes"] and not built and not any(fc_designmatch.MEASURED.search(b) for b in bullets):  # criteria of words alone let a build with none of the node's styling pass (#496)
                     gaps.append(f"`figma_nodes:` and no acceptance criterion states a value measured on node {', '.join(meta['figma_nodes'])}: add one with the wrapper's fill "
                                 "as a hex and its border, radius or padding in px (and the variant of each component it places), so the look is in the brief")
+                if proj and not built and fc_framelink.no_file(proj, meta):  # `run` stops the task at its start (#523)
+                    gaps.append(f"{fc_framelink.NO_FILE}: {fc_framelink.NO_FILE_FIX} (run stops the task at its start)")
             gaps += [f"`reads:` {e} must be {fc_reads.invalid(e)}" for e in meta.get("reads") or [] if fc_reads.invalid(e)]
             gaps += missing_after_text({meta["id"]: loose[meta["id"]]} if meta["id"] in loose else {})
             after = next((t["after"] for t in tasks if t["id"] == meta["id"]), "")
@@ -471,7 +477,7 @@ def cmd_spec_check(a):
     defined = base_definitions(repo, base)
     bases = {n: base_definitions(p, "HEAD") for n, p in other_repos(repos).items()} if repos else {}
     bad = False
-    for ok, ident, level, gaps in spec_check(d, checks, defined, base_scripts(repo, base), repos, bases, unnamed):
+    for ok, ident, level, gaps in spec_check(d, checks, defined, base_scripts(repo, base), repos, bases, unnamed, None if a.stdin else proj):
         print(f"{'PASS' if ok else 'FAIL'} {ident} {level}" + (f": {'; '.join(gaps)}" if gaps else ""))
         bad = bad or not ok
     if bad:

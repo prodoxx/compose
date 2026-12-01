@@ -196,7 +196,7 @@ def task_docs(proj, meta, fresh=False):
         return []
     key, where = fc_framelink.node_file(proj, meta)
     if not key:
-        raise RuntimeError("figma_nodes needs a Figma file: a figma: line on the task, or compose figma check --figma <url or key>")
+        raise RuntimeError(f"{fc_framelink.NO_FILE}: {fc_framelink.NO_FILE_FIX}")
     paths = [node_path(proj, key, n) for n in nodes]
     if not fresh and all(p.exists() for p in paths):
         try:

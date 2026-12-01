@@ -967,3 +967,59 @@ class FigmaNodeCriteria(unittest.TestCase):
         for state in ("In Review", "Done"):
             with self.subTest(state):
                 self.assertEqual(self.gaps({**task("ENG-3", "001", crit=self.WORDS, figma_nodes="7-21"), "status": state}), [])
+
+
+class FigmaNodeFile(unittest.TestCase):
+    """#523: a task with `figma_nodes:` and no Figma file passed spec-check and tasks, then `run` stopped it at its start."""
+    MEASURED = "- The card has a #FFFFFF fill, a 1px #E5E7EB border and 24px padding"
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.proj = self.repo / ".compose" / "p"
+        self.proj.mkdir(parents=True)
+
+    def store(self, stored=None, **kv):
+        """The project's linear.json (with a stored Figma file or without) and a synced task with `figma_nodes:` (and `kv`) beside one without."""
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1", **({"figma": stored} if stored else {})}))
+        fc.fc_tasks.sync_tasks(self.proj, data([task("ENG-3", "001", crit=self.MEASURED, figma_nodes="7-21", **kv), task("ENG-4", "002", crit=self.MEASURED)]))
+
+    def spec_check(self):
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_linear, "refresh_tasks"), \
+                mock.patch.object(fc.fc_spec, "base_definitions", return_value=lambda p, n: False), mock.patch.object(fc.fc_spec, "base_scripts", return_value=lambda p, n: True):
+            return SpecCheck.run_cli(self, repo=str(self.repo), project="p")
+
+    def tasks_out(self):
+        out = io.StringIO()
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), branches():
+            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(self.repo), project="p"))
+        return out.getvalue()
+
+    def test_spec_check_fails_a_task_with_figma_nodes_and_no_file_with_the_fix_run_gives(self):
+        self.store()
+        lines, e = self.spec_check()
+        fix = f"{fc.fc_framelink.NO_FILE}: {fc.fc_framelink.NO_FILE_FIX}"
+        self.assertEqual(e.code, 1)
+        self.assertEqual([l for l in lines if l.startswith("FAIL")], [f"FAIL ENG-3 task: {fix} (run stops the task at its start)"])
+        self.assertIn("PASS ENG-4 task", lines)
+        with self.assertRaisesRegex(RuntimeError, "^" + fix.replace("<", "\\<").replace(">", "\\>") + "$"):  # run's stop reads the same
+            fc.fc_spec.fc_designmatch.task_docs(self.proj, {"id": "001", "figma_nodes": ["7-21"]})
+
+    def test_a_task_figma_line_or_a_stored_file_passes(self):
+        for stored, kv in (("StoredKey123456", {}), (None, {"figma": "TaskKey123456"})):
+            with self.subTest(stored=stored, kv=kv):
+                self.store(stored, **kv)
+                lines, e = self.spec_check()
+                self.assertEqual((e.code, "PASS ENG-3 task" in lines), (0, True), lines)
+                self.assertNotIn("WARNING", self.tasks_out())
+
+    def test_a_built_task_and_a_stdin_payload_are_not_held_to_it(self):
+        issue = {**task("ENG-3", "001", crit=self.MEASURED, figma_nodes="7-21"), "status": "Done"}
+        self.assertEqual({i: g for _, i, _, g in fc.fc_spec.spec_check(data([issue]), proj=self.proj)}["ENG-3"], [])
+        lines, e = SpecCheck.run_cli(self, json.dumps(data([task("ENG-3", "001", crit=self.MEASURED, figma_nodes="7-21")])))  # --stdin names no project
+        self.assertEqual((e.code, "PASS ENG-3 task" in lines), (0, True))
+
+    def test_tasks_warns_of_a_task_that_cannot_start_and_says_nothing_of_the_others(self):
+        self.store()
+        out = self.tasks_out()
+        self.assertEqual([l.strip() for l in out.splitlines() if "WARNING" in l],
+                         [f"WARNING 001: {fc.fc_framelink.NO_FILE}: {fc.fc_framelink.NO_FILE_FIX} (run stops the task at its start)"])

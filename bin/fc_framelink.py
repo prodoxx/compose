@@ -35,6 +35,14 @@ def node_file(proj, meta):
         stored = None
     return (stored, "the project's stored Figma file (the task has no figma: line)") if stored else (None, None)
 
+NO_FILE = "figma_nodes needs a Figma file"
+NO_FILE_FIX = "a figma: line on the task, or compose figma check --figma <url or key>"
+
+def no_file(proj, meta):
+    """Whether a code task has `figma_nodes:` and no Figma file to read them from: the rule `run` stops the task at its start on
+    (fc_designmatch.task_docs), and the one spec-check and tasks hold it to beforehand."""
+    return bool(meta.get("figma_nodes")) and meta.get("kind") != "design" and node_file(proj, meta)[0] is None
+
 def stored_file_notes(proj, tasks):
     """One line for each task with `figma_nodes:` and no `figma:` line, saying which stored file `run` reads its nodes from: the
     project's file is a quiet default, and a node that lives in another file reads as a bad token when it is not found there."""
@@ -43,7 +51,7 @@ def stored_file_notes(proj, tasks):
         if m.get("figma_nodes") and not m.get("figma"):
             key, where = node_file(proj, m)
             out.append(f"{m['id']} figma  reads node {', '.join(m['figma_nodes'])} from file {key}, {where}" if key
-                       else f"{m['id']} figma  has figma_nodes: and no Figma file: it stops at its start (a figma: line on the task, or compose figma check --figma <url or key>)")
+                       else f"{m['id']} figma  has figma_nodes: and no Figma file: it stops at its start ({NO_FILE_FIX})")
     return out
 
 def framelink_fetch(key, node=None, depth=None, env_file=None):

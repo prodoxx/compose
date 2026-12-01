@@ -141,6 +141,9 @@ A task's file is its own `figma:` line or the project's stored file, and nothing
 A `figma:` line on a story or a feature is not inherited by its tasks: a task is its own brief and compose block, so what it reads never depends on an issue above it that the task does not show.
 A story whose code tasks build from a second file puts `figma:` on each of those tasks.
 A task with `figma_nodes:` and no `figma:` line reads the project's stored file, and `run` says so in its first lines, one line a task, naming the file key.
+`compose spec-check` fails a task with `figma_nodes:` that has neither a `figma:` line nor a stored file, and `compose tasks` warns of it, with the fix `run` would give: a `figma:` line on the task, or `compose figma check --figma <url or key>`.
+Otherwise `run` stops that task at its start.
+`spec-check --stdin` names no project, so it cannot see a stored file and skips this check.
 A fetch that fails stops the task before its first turn.
 The stop names the node, the file key it asked, and whether the key came from the task's `figma:` line or from the project's stored file, then gives Framelink's whole error from its start with its `[INFO]` log lines left out.
 It says `Figma refused the token (authentication)` only for a 401 or 403 or an invalid token; Framelink's own `Node ... was not found` means Figma answered 404 for that node in that file, so check the file key first.
