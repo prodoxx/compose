@@ -23,24 +23,34 @@ const candidates = ({ headless, ext }) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Every CDP call gives up after BP_CDP_TIMEOUT ms (default 30000) with an error that names the call, so a page that stops answering
+// (a tab hidden behind another, a page stuck in a dialog) fails the command instead of holding the caller for ever.
+const CDP_MS = () => Number(process.env.BP_CDP_TIMEOUT) || 30000;
+// A mouse event is answered at once by a page that is alive, so waiting long for one only delays the report.
+const INPUT_MS = () => Math.min(6000, CDP_MS());
 async function connect() {
   needPort();
-  const v = await (await fetch(`http://127.0.0.1:${PORT}/json/version`)).json();
+  const v = await (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(v.webSocketDebuggerUrl); let id = 0; const pending = new Map();
-    // `timeout` (ms) rejects with `timedOut` set when the browser never answers; a call without one waits as long as the browser does.
-    ws.onopen = () => resolve({ send: (method, params = {}, sessionId, timeout) => new Promise((res, rej) => { const msg = { id: ++id, method, params }; if (sessionId) msg.sessionId = sessionId;
-      const timer = timeout && setTimeout(() => { pending.delete(msg.id); rej(Object.assign(new Error(`${method} got no answer in ${timeout / 1000}s`), { timedOut: true })); }, timeout);
-      pending.set(msg.id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } }); ws.send(JSON.stringify(msg)); }), close: () => ws.close() });
-    ws.onerror = reject;
+    const opening = setTimeout(() => reject(new Error(`the browser on :${PORT} did not open its debugging websocket in 5s`)), 5000);
+    // `timeout` (ms) rejects with `timedOut` set when the browser never answers; BP_CDP_TIMEOUT is the limit when a call names none.
+    ws.onopen = () => { clearTimeout(opening); resolve({ send: (method, params = {}, sessionId, timeout = CDP_MS()) => new Promise((res, rej) => { const msg = { id: ++id, method, params }; if (sessionId) msg.sessionId = sessionId;
+      const call = params.type && /^Input\./.test(method) ? `${method} (${params.type})` : method;
+      const timer = setTimeout(() => { pending.delete(msg.id); rej(Object.assign(new Error(`${call} got no answer in ${timeout / 1000}s`), { timedOut: true, method })); }, timeout);
+      pending.set(msg.id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } }); ws.send(JSON.stringify(msg)); }), close: () => ws.close() }); };
+    ws.onerror = (e) => { clearTimeout(opening); reject(e); };
     ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(JSON.stringify(d.error))) : p.res(d.result); } };
   });
 }
-async function target(b, sel) {
+// A tab behind another is hidden: its frames stop (requestAnimationFrame never fires, so an eval that waits for one hangs) and a capture may
+// never answer. So every command that works in a tab brings it to the front first, unless it says `front: false`.
+async function target(b, sel, { front = true } = {}) {
   const { targetInfos } = await b.send('Target.getTargets');
   const pages = targetInfos.filter((t) => t.type === 'page');
   const t = sel ? pages.find((x) => x.targetId.startsWith(sel) || x.url.includes(sel)) : pages[0];
   if (!t) throw new Error(`no page target matching "${sel}"`);
+  if (front) await b.send('Target.activateTarget', { targetId: t.targetId });
   const { sessionId } = await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true });
   return { t, s: sessionId };
 }
@@ -125,6 +135,26 @@ async function firstShot(first, bin, gone) {
   throw new Error(`${last} (still failing after ${Math.round((Date.now() - start) / 1000)}s)`);
 }
 
+// A click: the pointer moves with no button down (a move with `left` is a drag move), presses and releases. The release is always sent, even
+// when the press got no answer, so a page is never left holding a pressed button. Every event has its own short time limit.
+async function clickAt(b, s, x, y) {
+  await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 }, s, INPUT_MS());
+  let failure;
+  try { await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }, s, INPUT_MS()); } catch (e) { failure = e; }
+  try { await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }, s, INPUT_MS()); } catch (e) { failure ??= e; }
+  if (failure) throw failure;
+}
+const pageIds = async (b) => (await b.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.targetId);
+// What a click did to the set of tabs. A click that opens a tab puts the new one in front and hides the clicked one, so the clicked tab is
+// brought back and the new one is named, ready to be used as <sel>.
+async function afterClick(b, clicked, before, wait = 300) {
+  await sleep(wait);
+  const opened = (await b.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page' && !before.has(t.targetId));
+  if (!opened.length) return '';
+  await b.send('Target.activateTarget', { targetId: clicked.targetId });
+  return `\nopened ${opened.length > 1 ? opened.length + ' tabs' : 'a tab'}: ${opened.map((t) => `${t.targetId.slice(0, 8)} ${t.url.slice(0, 100)}`).join(', ')}\nthe clicked tab ${clicked.targetId.slice(0, 8)} is back in front; use the new id as <sel> to work in the new tab`;
+}
+
 const cmds = {
   async launch([url], flags) {
     const ext = flags.ext || process.env.BP_EXT; const profile = flags.profile || process.env.BP_PROFILE || `/tmp/bp-profile-${PORT}`;
@@ -163,7 +193,7 @@ const cmds = {
   async snap([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const v = await evalIn(b, s, SNAP_JS(flags.host)); console.log(v.url.slice(0, 100), '|', v.title.slice(0, 50), '| viewport', v.vw + 'x' + v.vh, '|', v.n, 'interactive'); printEls(v.els); if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
   async hosts([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const hs = await evalIn(b, s, HOSTS_JS(Number(flags.min || 20))); console.log(t.url.slice(0, 100), '|', hs.length, 'shadow hosts'); for (const h of hs) { console.log(`\n=== host ${h.i} ${h.host} @${h.box}\n--- text ---\n${h.text}\n--- controls ---`); printEls(h.els.map((e, i) => ({ i, ...e }))); } if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
   async text([sel], flags) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `document.body.innerText.split('\\n').map(s=>s.trim()).filter(s=>s.length>1&&s.length<${flags.max || 200}).slice(0,${flags.lines || 80}).join('\\n')`)); b.close(); },
-  async click([sel, x, y]) { const b = await connect(); const { t, s } = await target(b, sel); await b.send('Target.activateTarget', { targetId: t.targetId }); for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) await b.send('Input.dispatchMouseEvent', { type, x: +x, y: +y, button: 'left', clickCount: 1 }, s); await sleep(300); console.log('clicked', x, y); b.close(); },
+  async click([sel, x, y]) { const b = await connect(); const { t, s } = await target(b, sel); const before = new Set(await pageIds(b)); await clickAt(b, s, +x, +y); console.log('clicked', x, y + await afterClick(b, t, before)); b.close(); },
   async clicktext([sel, text], flags) { const b = await connect(); const { s } = await target(b, sel); const r = await evalIn(b, s, `(() => { const re = new RegExp(${JSON.stringify(text)}, 'i'); const roots = [document, ...[...document.querySelectorAll('*')].filter(e=>e.shadowRoot).map(e=>e.shadowRoot)]; for (const root of roots) { const els = [...root.querySelectorAll('button,a,[role=button],[role=tab],label,span,div')].filter(e => e.children.length <= 2 && re.test((e.textContent||'').trim()) && e.getBoundingClientRect().width > 4); const e = els[0]; if (e) { (e.closest('button,a,[role=button],[role=tab],label') || e).click(); return 'clicked ' + e.tagName + ' ' + JSON.stringify(e.textContent.trim().slice(0,60)); } } return 'not found'; })()`); console.log(r); await sleep(Number(flags.wait || 500)); b.close(); },
   async type([sel, text], flags) {
     const b = await connect(); const { s } = await target(b, sel);
@@ -188,9 +218,9 @@ const cmds = {
   async shot([sel, out]) { const b = await connect(); const { s } = await target(b, sel); console.log('shot', await shot(b, s, out)); b.close(); },
   async reload([sel], flags) { const b = await connect(); const { s } = await target(b, sel); await b.send('Page.reload', {}, s); await sleep(Number(flags.wait || 5000)); console.log('reloaded'); b.close(); },
   async form([sel]) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `(() => { const f=[...document.querySelectorAll('input,textarea,select')].filter(e=>e.type!=='hidden'&&e.getBoundingClientRect().height>0); const filled=f.filter(e=>e.type==='checkbox'||e.type==='radio'?e.checked:(e.value||'').length>0); return 'fields '+f.length+' filled '+filled.length+'\\n'+f.map(e=>(e.type||e.tagName)+' '+JSON.stringify((e.labels&&e.labels[0]&&e.labels[0].innerText||e.placeholder||e.name||e.id||'').slice(0,50))+' => '+((e.type==='checkbox'||e.type==='radio')?e.checked:((e.value||'').length?'[filled '+(e.value||'').length+']':'[empty]'))).join('\\n'); })()`)); b.close(); },
-  async cookies([sel, action], flags) { const b = await connect(); const { s } = await target(b, sel); const urls = (flags.urls || '').split(',').filter(Boolean); const { cookies } = await b.send('Network.getCookies', urls.length ? { urls } : {}, s); if (action === 'clear') { for (const c of cookies) await b.send('Network.deleteCookies', { name: c.name, domain: c.domain }, s); console.log('cleared', cookies.length); } else console.log(cookies.map((c) => c.name + '@' + c.domain + (c.httpOnly ? '(httpOnly)' : '')).join('\n')); b.close(); },
+  async cookies([sel, action], flags) { const b = await connect(); const { s } = await target(b, sel, { front: false }); const urls = (flags.urls || '').split(',').filter(Boolean); const { cookies } = await b.send('Network.getCookies', urls.length ? { urls } : {}, s); if (action === 'clear') { for (const c of cookies) await b.send('Network.deleteCookies', { name: c.name, domain: c.domain }, s); console.log('cleared', cookies.length); } else console.log(cookies.map((c) => c.name + '@' + c.domain + (c.httpOnly ? '(httpOnly)' : '')).join('\n')); b.close(); },
   async record([sel, dir], flags) { mkdirSync(dir, { recursive: true }); const b = await connect(); let last = ''; let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null; console.log('recording', sel, '→', dir, '(Ctrl-C to stop)'); for (;;) { try { const { targetInfos } = await b.send('Target.getTargets'); const cands = targetInfos.filter((x) => x.type === 'page' && x.url.includes(sel) && !(skip && skip.test(x.url))).sort((a, c) => c.url.length - a.url.length); const t = cands[0]; if (t) { const { sessionId } = await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true }); const data = await capture(b, sessionId); const h =createHash('md5').update(data).digest('hex').slice(0, 10); if (h !== last) { last = h; n++; const f = path.join(dir, String(n).padStart(3, '0') + '.png'); writeFileSync(f, Buffer.from(data, 'base64')); const line = `${new Date().toISOString().slice(11, 19)} ${path.basename(f)} ${t.url.slice(0, 100)} | ${(t.title || '').slice(0, 60)}`; console.log(line); appendFileSync(path.join(dir, 'index.md'), line + '\n'); } await b.send('Target.detachFromTarget', { sessionId }); } } catch {} await sleep(Number(flags.interval || 2000)); } },
-  async close([sel]) { const b = await connect(); const { t } = await target(b, sel); await b.send('Target.closeTarget', { targetId: t.targetId }); console.log('closed', t.url.slice(0, 80)); b.close(); },
+  async close([sel]) { const b = await connect(); const { t } = await target(b, sel, { front: false }); await b.send('Target.closeTarget', { targetId: t.targetId }); console.log('closed', t.url.slice(0, 80)); b.close(); },
   async goal([url, ...goals], flags) {
     needPort();
     // Run compose's jev (../../jev) against THIS bp Chromium: browser-harness attaches via BU_CDP_URL, jev picks actions with TypeSafe.
@@ -222,7 +252,7 @@ const cmds = {
     });
   },
   async kill() { needPort(); spawn('pkill', ['-f', `remote-debugging-port=${PORT}`]); console.log('killed Chromium on', PORT); },
-  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, default 15000).
+  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
   launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
@@ -240,6 +270,7 @@ const cmds = {
                                                say where to stop in the goal. jev types each secret field from that env var itself.
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
   kill                                         stop the Chromium on this port
+A command that works in a tab brings it to the front first, and a click that opens a tab names it and brings the clicked tab back.
 <sel> is a target id prefix or a URL substring.`); },
 };
 const [cmd = 'help', ...rest] = process.argv.slice(2);

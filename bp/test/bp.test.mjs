@@ -258,3 +258,36 @@ test('launch retries a capture that fails while the tab is loading, and says wha
   assert.match(r.stderr, /-32603.*still failing after/);
   assert.equal(await portAnswers(port), false, 'the browser was left running');
 });
+
+// A fake browser that stays up for a test of its own: its port, a log of every CDP message it got, and a way to read that log.
+const fakeUp = async (t, { shot = 'ok', env = {}, url } = {}) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bp-fake-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const port = await freePort(); const browser = path.join(dir, 'chrome'); fakeBrowser(browser, shot, 'FakeChrome/157');
+  const log = path.join(dir, 'cdp.log'); writeFileSync(log, '');
+  const child = spawn(browser, [`--remote-debugging-port=${port}`, ...(url ? [url] : [])], { stdio: 'ignore', env: { ...process.env, FAKE_LOG: log, ...env } }); t.after(() => child.kill('SIGKILL'));
+  for (let i = 0; i < 40 && !await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50));
+  return { dir, port, log, sent: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l)) };
+};
+
+test('click moves with no button, always releases, and a call that gets no answer fails naming it', async (t) => {
+  const f = await fakeUp(t, { env: { FAKE_HANG: 'Input.dispatchMouseEvent:mousePressed' } });
+  const started = Date.now();
+  const r = await bpAsync(['click', 'about:blank', '10', '20'], { BP_PORT: f.port, BP_CDP_TIMEOUT: '1000' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Input\.dispatchMouseEvent \(mousePressed\) got no answer in 1s/);
+  assert.ok(Date.now() - started < 10000);
+  const mouse = f.sent().filter((m) => m.method === 'Input.dispatchMouseEvent').map((m) => [m.params.type, m.params.button]);
+  assert.deepEqual(mouse, [['mouseMoved', 'none'], ['mousePressed', 'left'], ['mouseReleased', 'left']]);
+});
+
+test('every command gives up on a call that gets no answer and names it, and eval, shot and snap bring their tab to the front', async (t) => {
+  const f = await fakeUp(t, { env: { FAKE_HANG: 'Runtime.evaluate' } });
+  const r = await bpAsync(['eval', 'about:blank', '1'], { BP_PORT: f.port, BP_CDP_TIMEOUT: '800' });
+  assert.equal(r.status, 1);
+  assert.match(r.stderr, /Runtime\.evaluate got no answer in 0\.8s/);
+  const g = await fakeUp(t);
+  for (const argv of [['eval', 'about:blank', '1'], ['shot', 'about:blank', path.join(g.dir, 's.png')], ['snap', 'about:blank']]) await bpAsync(argv, { BP_PORT: g.port, BP_CDP_TIMEOUT: '800' });
+  const methods = g.sent().map((m) => m.method);
+  assert.equal(methods.filter((m) => m === 'Target.activateTarget').length, 3);
+  assert.ok(methods.indexOf('Target.activateTarget') < methods.indexOf('Page.captureScreenshot'));
+});

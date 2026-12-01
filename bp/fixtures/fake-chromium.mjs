@@ -3,10 +3,13 @@
 // which it answers with a one-pixel png, or never answers when FAKE_SHOT=hang (what Chrome for Testing 149 did on macOS).
 // Env: FAKE_SHOT=ok|hang, FAKE_PRODUCT, and for a reused profile:
 //   FAKE_RESTORED=<n>  n restored tabs are listed before the launch URL's tab, and a capture on one always fails with -32603;
-//   FAKE_WARMUP=<ms>   every capture fails with -32603 until that long after the browser started (tabs that are still loading).
+//   FAKE_WARMUP=<ms>   every capture fails with -32603 until that long after the browser started (tabs that are still loading);
+//   FAKE_HANG=<list>   comma separated `Method` or `Method:type` that are never answered (an Input.dispatchMouseEvent:mousePressed);
+//   FAKE_LOG=<file>    every message it receives is appended there as a json line.
 // Flags: --remote-debugging-port=<n>; the last argument that is not a flag is the launch URL.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 
 const port = Number(process.argv.find((a) => a.startsWith('--remote-debugging-port='))?.split('=')[1]);
 const hang = process.env.FAKE_SHOT === 'hang';
@@ -14,6 +17,7 @@ const product = process.env.FAKE_PRODUCT || 'FakeChrome/1.0';
 const launchUrl = process.argv.slice(2).filter((a) => !a.startsWith('--')).pop() || 'about:blank';
 const restored = Number(process.env.FAKE_RESTORED || 0);
 const warmup = Number(process.env.FAKE_WARMUP || 0);
+const hung = (process.env.FAKE_HANG || '').split(',').filter(Boolean);
 const started = Date.now();
 const pages = [...Array.from({ length: restored }, (_, i) => ({ type: 'page', targetId: `T0RESTORE${i}`, url: `http://restored.example/${i}`, title: '' })), { type: 'page', targetId: 'T0FAKE0000', url: launchUrl, title: '' }];
 const targetOf = new Map();
@@ -32,6 +36,8 @@ const answer = (sock, m) => {
     'Browser.getVersion': { product },
     'Page.captureScreenshot': { data: PNG },
   }[m.method] ?? {};
+  if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ method: m.method, params: m.params }) + '\n');
+  if (hung.includes(m.method) || hung.includes(`${m.method}:${m.params?.type}`)) return;
   if (m.method === 'Page.captureScreenshot') {
     if (hang) return;
     if (targetOf.get(m.sessionId)?.startsWith('T0RESTORE') || Date.now() - started < warmup) return reply(sock, { id: m.id, error: { code: -32603, message: 'Internal error' }, ...(m.sessionId && { sessionId: m.sessionId }) });

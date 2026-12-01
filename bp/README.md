@@ -39,6 +39,16 @@ bp kill                                           # stop the Chromium on this po
 `bp help` lists every command.
 Everything except `bp goal` is plain CDP with no model: it does only what you type.
 
+## Time limits and the front tab
+
+Every call to the browser gives up after `BP_CDP_TIMEOUT` ms (default 30000) and the command fails with the name of the call that did not answer, for example `Input.dispatchMouseEvent (mousePressed) got no answer in 6s`.
+A mouse event is given 6 seconds at most.
+A tab behind another is hidden: its `requestAnimationFrame` stops, so an `eval` that waits for a frame hangs and a screenshot may never come.
+So every command that works in a tab (`snap`, `hosts`, `text`, `form`, `clicktext`, `click`, `type`, `key`, `scroll`, `eval`, `upload`, `shot`, `reload`) brings that tab to the front first.
+There is no separate `activate` command, because a command that has to be remembered is the one that gets forgotten; `close` and `cookies` do not touch the front tab.
+`click` moves the pointer with no button down, presses, and always sends the release, even when the press got no answer, so a page is never left holding a pressed button.
+A click that opens a tab prints the new tab's id and url and brings the clicked tab back to the front; use that id as `<sel>` to work in the new tab.
+
 ## bp goal
 
 `bp goal <url> "<goal>"` runs compose's [jev](../jev/README.md) against the same Chromium, the same agent verify's e2e cases use.
