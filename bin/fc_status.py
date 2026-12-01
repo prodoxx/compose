@@ -131,7 +131,7 @@ def verify_why(vd):
     why, failed, tool = [], 0, 0
     for stage in ("checks", "e2e"):
         rows = last.get(stage) or []
-        bad = [r for r in rows if r.get("exit")]
+        bad = [r for r in rows if r.get("exit") and not r.get("dismissed")]
         if bad:
             why.append(f"{stage} {len(bad)}/{len(rows)} failed")
             failed += len(bad)

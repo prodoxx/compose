@@ -151,6 +151,12 @@ A start stops while a target differs from the record or an env file sets one the
    An e2e case measures the rendered build when its `assert` is `compose figma match` ([Measuring a build against its Figma node](#measuring-a-build-against-its-figma-node)).
 5. **e2e** has jev drive a real browser to each case's goal.
    Then the case's `assert` checks the real DOM or log.
+   A failed case is printed with an `id` (a hash of its name, and its driver, assert, goal and url as `verify.json` holds them, so a case that changes gets a new id).
+   A failure that is not the build's fault is dismissed with `compose review --project <name> --dismiss <id> --reason "<why it is false>"`, like a review finding.
+   The dismissal is kept in `dismissed.json` and written on the feature issue's ledger as an `e2e` row with source `dismiss`.
+   The next verify still runs the case and shows it as `dismissed`, with the reason, in the output and in `results/verify.json`.
+   A dismissed case fails nothing and no fixer is sent to it, and a tool error is never dismissed.
+   Once the case changes the dismissal no longer applies, so a real regression is not hidden for ever.
 6. **fix** sends confirmed findings to fixers ([Fixers side by side](#fixers-side-by-side)).
    Protected files are reverted, and the stages rerun for up to `--fix` rounds before they escalate.
    A confirmed finding in a file a lower layer's task lists and the top task does not is held for the team lead: it is printed as `held` and still fails the review, but no fix round starts for it, because a fix commits on the top layer and the round would be reverted for the lower layer's file.

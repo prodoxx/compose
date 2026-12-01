@@ -3,7 +3,7 @@ stand, the cases are dealt to shards, each a whole stage of its own in a worktre
 did not pass beside the others is run again alone before it counts. Imports only lower modules."""
 import os, re, shutil, subprocess, tempfile, threading, time
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_fixround, fc_layergate
+import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_fixround, fc_layergate, fc_review
 
 E2E_SHARDS = 4  # the most shards unless verify.json `e2e_parallel` says: each is a dev server and a Chromium
 PORTS = set()  # the fresh ports this process handed out: two shards never get the same one
@@ -35,10 +35,22 @@ def deal(cases, n):
     return [[(i, c) for i, c in enumerate(cases) if i % n == k] for k in range(n)]
 
 
-def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, keep=False, final=True, note=""):
+def judged(proj, cases):
+    """What a stage knows of its cases for `review --dismiss`: {"marks": {index: {id, case}}, "dismissed": {id: reason}, "project": name}. The id
+    is of the case as verify.json holds it (fc_review.e2e_id), so it is the same in every shard, whatever root a path in the case names.
+    Dismissals are read only for a project (a verify); prove and prototype have none."""
+    marks = {i: {"id": fc_review.e2e_id(c), "case": fc_review.e2e_case_text(c)} for i, c in cases}
+    return {"marks": marks, "project": proj.name if proj else None,
+            "dismissed": {d["id"]: d["reason"] for d in fc_review.read_dismissed(proj)} if proj else {}}
+
+
+def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, keep=False, final=True, note="", known=None):
     """One stage: `cases` [(index, case)] against one shared setup in `repo`; `done(index, record)` gets each case's record as it ends.
     With `final` False (a shard beside others) a case that does not pass, and is no tool error, is not a verdict yet: it is said
-    once, gets no finding, and its record carries `again`, for the run alone that decides it. `note` follows a case's name on its line."""
+    once, gets no finding, and its record carries `again`, for the run alone that decides it. `note` follows a case's name on its line.
+    With `known` (judged), every record carries its case's `id`, and a failed case whose id the team lead dismissed (a tool error never is) is
+    run all the same but gets `dismissed`, its reason, instead of a finding: it fails nothing and no fixer is sent to it."""
+    known = known or {"marks": {}, "dismissed": {}, "project": None}
     stage_setup = None
     # The stage owns its lifecycle: fresh ports each run (the config uses $E2E_PORT / $E2E_CLIENT_PORT), and whatever
     # it started (setup's process group, plus anything left listening on its ports that was not before) ends with it,
@@ -101,16 +113,23 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
                 r = run_case()
             r["tool_error"] = bool(r["exit"]) and fc_jev.tool_error(r["stdout"] + r["stderr"])
             r["seconds"] = round(time.time() - t1, 1)
+            r.update(known["marks"].get(i, {}))
             if r["exit"] and not r["tool_error"] and not final:  # another shard may have changed what this case reads: alone decides
                 r["again"] = True
                 fc_fleet.stage(panes, stage, "working", "again alone")
                 fc_core.say(f"e2e    again {fc_core.fmt(r['seconds']):>8}  {case.get('name')}  did not pass beside the other shards; it runs again alone, and only that run counts")
                 done(i, r)
                 continue
-            verdict = "ok  " if r["exit"] == 0 else "TOOL ERROR" if r["tool_error"] and retry else "FAIL"  # prove expects its cases to fail: a blocked jev is not a tool error there
-            fc_fleet.stage(panes, stage, "idle" if r["exit"] == 0 else "blocked", verdict.strip())
+            if r["exit"] and not r["tool_error"] and (why := known["dismissed"].get(r.get("id"))):
+                r["dismissed"] = why
+            verdict = "ok  " if r["exit"] == 0 else "dismissed" if r.get("dismissed") else "TOOL ERROR" if r["tool_error"] and retry else "FAIL"  # prove expects its cases to fail: a blocked jev is not a tool error there
+            fc_fleet.stage(panes, stage, "idle" if r["exit"] == 0 or r.get("dismissed") else "blocked", verdict.strip())
             fc_jev.say_case(f"{case.get('name')}{note}", r, verdict)
-            if r["exit"] and not r["tool_error"]:  # a tool crash is not the app's failure: no fixer gets it
+            if r["exit"] and not r["tool_error"] and r.get("id"):  # the id `review --dismiss` takes
+                print(f"           id {r['id']}  " + (f"dismissed by the team lead: {r['dismissed']}" if r.get("dismissed") else
+                      f"a false failure is dismissed with its id and a reason, and the case still runs: compose review --project {known['project']} --dismiss {r['id']} --reason \"<why it is false>\""
+                      if known["project"] else ""))
+            if r["exit"] and not r["tool_error"] and not r.get("dismissed"):  # a tool crash is not the app's failure: no fixer gets it
                 findings.append(fc_fixround.Finding(f"E2E failed: {case.get('name')}\n{r['stdout']}\n{r['stderr']}", "e2e", ref=r))
             done(i, r)
     finally:
@@ -133,6 +152,11 @@ def places(repo, cfg, proj, n):
     return [repo, *(fc_sidetrees.at(wt, head) for wt in fc_sidetrees.lease(main, proj, head, n - 1))]
 
 
+def passed(r):
+    """Whether a case's record is no failure: it passed, or the team lead dismissed its failure."""
+    return r["exit"] == 0 or bool(r.get("dismissed"))
+
+
 def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep=False, proj=None):
     """Every e2e case. Returns whether all passed. Runs beside review and jev, which only call models.
     With `results` (the project's results/), a jev case that does not pass keeps its step screenshots in results/e2e/, and with
@@ -140,7 +164,8 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
     With `proj` (a verify), the cases are dealt to shards (shard_count, deal) that run side by side: the first in `repo`, each
     other in a side worktree on the same commit, made ready like the root, with its own setup, ports and browser. A case that did not
     pass in a shard runs again alone in `repo` once every shard has ended, and only that run counts; a tool error is not run again.
-    report["e2e"] gets one record per case, in the cases' order, whatever shard ran it. Without `proj`, or with one place to
+    A failed case prints an `id` that `review --dismiss` takes; a dismissed one (fc_review.e2e_id, of the case as verify.json holds it) still
+    runs, is shown with its reason, and fails nothing. report["e2e"] gets one record per case, in the cases' order, whatever shard ran it. Without `proj`, or with one place to
     stand, it is one stage: every case against one shared setup, in order."""
     # A verify killed outright ends nothing; the next stage ends that one's browser (reap_orphans), once, before any shard starts.
     for gone in fc_jev.reap_orphans():
@@ -149,13 +174,14 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
     if shots:
         shutil.rmtree(shots, ignore_errors=True)  # only the last run's cases
     cases = list(enumerate(cfg.get("e2e", [])))
+    known = judged(proj, cases)
     roots = places(repo, cfg, proj, shard_count(cfg, len(cases))) if proj else [repo]
     if len(roots) <= 1:
         ok = []
         def done(i, r):
             report["e2e"].append(r)
-            ok.append(r["exit"] == 0)
-        run_cases(repo, cfg, panes, cases, done, findings, shots, retry, keep)
+            ok.append(passed(r))
+        run_cases(repo, cfg, panes, cases, done, findings, shots, retry, keep, known=known)
         return all(ok)
     records, lock = {}, threading.Lock()
     def done(i, r):
@@ -172,7 +198,7 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
                 fc_worktree.ready_checkout(cfg["main_repo"], root, install=cfg.get("install"), generate=cfg.get("generate"))
                 own = {**cfg, **{key: fc_layergate.at_root(cfg[key], (repo,), root) for key in ("e2e", "e2e_setup", "e2e_env") if key in cfg}}
             own_cases = [(i, own["e2e"][i]) for i, _ in hands[k]]
-            run_cases(root, own, panes, own_cases, done, findings, shots, retry, keep, final=False)
+            run_cases(root, own, panes, own_cases, done, findings, shots, retry, keep, final=False, known=known)
         except fc_proc.Stopped:
             raise
         except Exception as e:  # noqa: BLE001  a shard that could not stand or run to its end: its cases run alone in the root
@@ -180,8 +206,8 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
     fc_fanout.each(shard, range(len(hands)), len(hands))
     alone = [(i, c) for i, c in cases if i not in records or records[i].get("again")]
     if alone:
-        run_cases(repo, cfg, panes, alone, done, findings, shots, retry, keep, note=" (run again alone)")
+        run_cases(repo, cfg, panes, alone, done, findings, shots, retry, keep, note=" (run again alone)", known=known)
     for i, _ in cases:
         records[i].pop("again", None)
         report["e2e"].append(records[i])
-    return all(records[i]["exit"] == 0 for i, _ in cases)
+    return all(passed(records[i]) for i, _ in cases)

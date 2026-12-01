@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_e2e, fc_fanout, fc_sidetrees  # noqa: E402
+import fc_e2e, fc_fanout, fc_review, fc_sidetrees  # noqa: E402
 
 PASS = {"exit": 0, "stdout": "", "stderr": ""}
 FAIL = {"exit": 3, "stdout": "the list is empty", "stderr": ""}
@@ -50,8 +50,11 @@ class Shards(unittest.TestCase):
         self.outcome = {}  # (case name, "beside" | "alone") -> record, PASS when absent; "alone" is the run after a FAIL beside
         self.leased, self.dirty = self.sides, []
 
+    def case(self, n):
+        return {"name": n, "url": f"http://localhost:$E2E_PORT/{n}", "goal": "g", "assert": f"python {self.root}/.compose/p/e2e/{n}.py"}
+
     def stage(self, names, cfg=None, proj=True, width=6, gate=None):
-        cases = [{"name": n, "url": f"http://localhost:$E2E_PORT/{n}", "goal": "g", "assert": f"python {self.root}/.compose/p/e2e/{n}.py"} for n in names]
+        cases = [self.case(n) for n in names]
         cfg = {"e2e": cases, "e2e_setup": f"cd {self.root} && serve $E2E_PORT", "e2e_browser": False, "main_repo": self.main, "install": "bun i", **(cfg or {})}
         self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready = [], [], [], [], [], []
 
@@ -134,6 +137,59 @@ class Shards(unittest.TestCase):
         self.assertEqual(findings, ["E2E failed: b\nthe list is empty\n"])
         self.assertEqual([r["exit"] for r in report["e2e"]], [0, 3, 0])
         self.assertEqual(sum("FAIL" in l for l in out.splitlines()), 1)
+
+    def dismiss(self, n, reason="the Figma text node is misread"):
+        return fc_review.keep_dismissal(self.proj, fc_review.e2e_finding(n, fc_review.e2e_case_text(self.case(n))), reason)
+
+    def test_a_failed_case_prints_a_stable_id_that_review_dismiss_takes_and_a_changed_case_gets_another(self):
+        self.outcome = {("b", "beside"): FAIL, ("b", "alone"): FAIL}
+        for kw in ({"cfg": {"e2e_parallel": 3}}, {"cfg": {"e2e_parallel": 1}}):  # shards and one stage: the same id, whatever root the assert names
+            with self.subTest(kw):
+                ok, report, findings, out = self.stage(list("abc"), **kw)
+                fid = fc_review.e2e_id(self.case("b"))
+                self.assertRegex(fid, r"^[0-9a-f]{8}$")
+                self.assertEqual([r["id"] for r in report["e2e"]], [fc_review.e2e_id(self.case(n)) for n in "abc"])
+                self.assertIn(f"id {fid}", out)
+                self.assertIn(f"compose review --project {self.proj.name} --dismiss {fid} --reason", out)
+                self.assertEqual((ok, len(findings)), (False, 1))
+        self.assertNotEqual(fid, fc_review.e2e_id({**self.case("b"), "assert": "false"}))
+        self.assertNotEqual(fid, fc_review.e2e_id({**self.case("b"), "name": "b2"}))
+        self.assertNotEqual(fid, fc_review.e2e_id({**self.case("b"), "driver": "python drive.py"}))
+        self.assertEqual(fid, fc_review.e2e_id({**self.case("b"), "env": {"X": "1"}, "setup": "s"}))
+
+    def test_a_dismissed_case_still_runs_is_shown_with_its_reason_and_fails_nothing_and_goes_to_no_fixer(self):
+        self.outcome = {("b", "beside"): FAIL, ("b", "alone"): FAIL}
+        self.dismiss("b")
+        for kw in ({"cfg": {"e2e_parallel": 3}}, {"cfg": {"e2e_parallel": 1}}):
+            with self.subTest(kw):
+                ok, report, findings, out = self.stage(list("abc"), **kw)
+                self.assertEqual((ok, findings), (True, []))
+                self.assertIn("b", [c[0] for c in self.calls])  # it ran
+                self.assertEqual((report["e2e"][1]["exit"], report["e2e"][1]["dismissed"]), (3, "the Figma text node is misread"))
+                self.assertRegex(out, r"e2e    dismissed .* b")
+                self.assertIn("dismissed by the team lead: the Figma text node is misread", out)
+                self.assertNotIn("FAIL", out)
+                self.assertNotIn("--dismiss", out)
+
+    def test_a_dismissal_of_a_case_that_changed_does_not_apply_and_one_case_does_not_clear_another(self):
+        self.outcome = {(n, k): FAIL for n in "bc" for k in ("beside", "alone")}
+        self.dismiss("b")
+        fc_review.keep_dismissal(self.proj, fc_review.e2e_finding("c", "assert: python an/older/check.py"), "an older assert")
+        ok, report, findings, out = self.stage(list("abc"))
+        self.assertFalse(ok)
+        self.assertEqual([f.splitlines()[0] for f in findings], ["E2E failed: c"])
+        self.assertEqual([bool(r.get("dismissed")) for r in report["e2e"]], [False, True, False])
+
+    def test_a_tool_error_is_never_dismissed(self):
+        self.outcome = {("b", "beside"): TOOL}
+        self.dismiss("b")
+        ok, report, _, out = self.stage(list("abc"))
+        self.assertFalse(ok); self.assertNotIn("dismissed", report["e2e"][1]); self.assertIn("TOOL ERROR", out)
+
+    def test_a_case_that_passes_has_an_id_and_prints_no_dismiss_hint(self):
+        ok, report, _, out = self.stage(list("ab"))
+        self.assertTrue(ok); self.assertEqual([r["id"] for r in report["e2e"]], [fc_review.e2e_id(self.case(n)) for n in "ab"])
+        self.assertNotIn("--dismiss", out)
 
     def test_a_tool_error_is_retried_in_its_shard_and_never_run_again_alone(self):
         self.outcome = {("b", "beside"): TOOL}

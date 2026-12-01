@@ -302,7 +302,7 @@ def fix_answers(repo, fixed, report, install=None):
     removed = " ".join(" ".join(l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")).split())
     quotes = [" ".join(str(i.get("evidence") or "").split()) for i in (report.get("review") or {}).get("confirmed", [])]
     quotes += [" ".join(r["code"].split()) for r in (report.get("design") or {}).get("failed", [])]  # the line a design mismatch quotes: a restyle rewrites it
-    failed = lambda rs: [r for r in rs if r["exit"] and not r.get("tool_error")]
+    failed = lambda rs: [r for r in rs if r["exit"] and not r.get("tool_error") and not r.get("dismissed")]  # a dismissed e2e case is no failure to answer
     ran = [r["cmd"] for r in report.get("checks", []) + report.get("scoped", [])]
     named = [str(i.get("file") or "").lstrip("./") for i in (report.get("review") or {}).get("confirmed", [])]
     return any(q and q in removed for q in quotes) or bool(failed(report.get("e2e", []))) or \

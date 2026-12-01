@@ -178,7 +178,7 @@ def verify_record(proj, repo, report):
     def result(e):
         if e.get("tool_error") or "JEV_GAVE_UP" in e.get("output", "") + e.get("stdout", "") + e.get("stderr", ""):
             return "error"
-        return "pass" if e["exit"] == 0 else "fail"
+        return "pass" if e["exit"] == 0 else "dismissed" if e.get("dismissed") else "fail"
 
     ev = lambda phase, r, detail: event("", sha, [], [], phase, "verify", r, None, detail)
     checks = [ev("checks", result(c), f"{c['cmd']}: exit {c['exit']}") for c in report.get("checks", [])]

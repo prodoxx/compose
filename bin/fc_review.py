@@ -45,6 +45,19 @@ def design_id(row):
     """The id of a design mismatch, what `review --dismiss` takes."""
     return finding_id(design_finding(row))
 
+def e2e_case_text(case):
+    """What makes an e2e case this case, in words: its driver, assert, goal and url (not its env, setup or secrets), whitespace aside."""
+    return "; ".join(f"{k}: {' '.join(str(case[k]).split())}" for k in ("driver", "assert", "goal", "url") if case.get(k)) or "(no driver, assert, goal or url)"
+
+def e2e_finding(name, case_text):
+    """The dismissable finding of a failed e2e case: its file names the case and its note is what e2e_case_text says, so its id (finding_id)
+    holds while the case does, and a case whose name, driver or assert changed is a new one."""
+    return {"file": f"e2e case {name}", "line": None, "severity": "high", "note": case_text, "phase": "e2e"}
+
+def e2e_id(case):
+    """The id of an e2e case, what `review --dismiss` takes: of the case as verify.json writes it, before its ports are expanded."""
+    return finding_id(e2e_finding(case.get("name"), e2e_case_text(case)))
+
 def dismissed_file(proj):
     """Where the findings the team lead dismissed are kept: the project's dismissed.json, a list of {id, file, note, severity, reason, at}."""
     return Path(proj) / "dismissed.json"
@@ -65,7 +78,7 @@ def keep_dismissal(proj, finding, reason):
     return record
 
 def last_confirmed(proj):
-    """{id: finding} for every confirmed or held finding, every confirmed design mismatch, and every acceptance criterion left neither MET nor proven by a test nor dismissed, of the
+    """{id: finding} for every confirmed or held finding, every confirmed design mismatch, every failed e2e case that is no tool error and not dismissed, and every acceptance criterion left neither MET nor proven by a test nor dismissed, of the
     project's last verify and reviews (results/verify.json, smoke.json, review.json, review-*.json), the ones a dismissal may name."""
     found = {}
     results = Path(proj) / "results"
@@ -80,6 +93,9 @@ def last_confirmed(proj):
                 found[acceptance_id(r)] = acceptance_finding(r)
         for r in ((last[0].get("design") or {}).get("failed") or []) if last else []:
             found[design_id(r)] = design_finding(r)
+        for r in (last[0].get("e2e") or []) if last else []:
+            if r.get("exit") and not r.get("tool_error") and not r.get("dismissed") and r.get("case") and r.get("name") is not None:
+                found[finding_id(e2e_finding(r["name"], r["case"]))] = e2e_finding(r["name"], r["case"])
         reviews = [r.get("review") for r in last] if "rounds" in data else [data.get("review")]
         for rv in reviews:
             for i in (rv or {}).get("confirmed", []) + (rv or {}).get("held", []):

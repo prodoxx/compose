@@ -215,6 +215,76 @@ class HeldFindings(unittest.TestCase):
         self.assertNotIn("round 1", " ".join(said))
 
 
+class DismissE2eCase(unittest.TestCase):
+    """#520: a failed e2e case had no id, so a known false failure kept verify FAIL and every fix round chasing it."""
+    CASE = {"name": "install page: looks like the Figma install frame", "driver": "python drive.py", "assert": "false"}
+
+    def setUp(self):
+        self.repo = Path(tempfile.mkdtemp())
+        self.proj = self.repo / ".compose" / "feat"
+        (self.proj / "results").mkdir(parents=True)
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1"}))
+        self.addCleanup(shutil.rmtree, self.repo, True)
+        self.failed = {"name": self.CASE["name"], "exit": 1, "stdout": "", "stderr": "", "tool_error": False, "seconds": 1,
+                       "id": fc_review.e2e_id(self.CASE), "case": fc_review.e2e_case_text(self.CASE)}
+        self.record([self.failed, {**self.failed, "name": "tool", "id": "00000001", "tool_error": True},
+                     {**self.failed, "name": "ok", "id": "00000002", "exit": 0}, {**self.failed, "name": "old", "id": "00000003", "dismissed": "r"}])
+        self.said = []
+
+    def record(self, rows, name="verify.json"):
+        (self.proj / "results" / name).write_text(json.dumps({"rounds": [{"e2e": rows}]}))
+
+    def test_the_id_follows_the_case_name_and_its_driver_assert_goal_or_url_and_nothing_else(self):
+        a = fc_review.e2e_id(self.CASE)
+        self.assertEqual(fc_review.e2e_id({**self.CASE, "env": {"A": "1"}, "setup": "x", "secrets": {}}), a)
+        self.assertEqual(fc_review.e2e_id({**self.CASE, "assert": "  false "}), a)
+        for change in ({"name": "other"}, {"assert": "true"}, {"driver": "python other.py"}, {"goal": "g"}, {"url": "http://x"}):
+            self.assertNotEqual(fc_review.e2e_id({**self.CASE, **change}), a, change)
+
+    def test_only_a_failed_case_that_is_no_tool_error_and_not_dismissed_is_dismissable(self):
+        known = fc_review.last_confirmed(self.proj)
+        self.assertEqual(list(known), [self.failed["id"]])
+        self.assertEqual(known[self.failed["id"]]["file"], f"e2e case {self.CASE['name']}")
+        self.assertEqual(fc_review.finding_id(known[self.failed["id"]]), self.failed["id"])
+
+    def dismiss(self, ids):
+        a = SimpleNamespace(repo=str(self.repo), project="feat", only=None, range=None, dismiss=ids, reason="the tool misreads the node")
+        sha = SimpleNamespace(stdout="f" * 40 + "\n", returncode=0)
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_core, "say", self.said.append), mock.patch.object(fc.fc_core, "sh", return_value=sha), \
+                mock.patch.object(fc_ledger, "record", return_value=True) as record, contextlib.redirect_stdout(io.StringIO()):
+            fc_taskreview.cmd_review(a)
+        return record
+
+    def test_review_dismiss_takes_the_id_keeps_it_with_its_reason_and_puts_it_on_the_ledger_as_an_e2e_dismissal(self):
+        fid = self.failed["id"]
+        record = self.dismiss(fid)
+        [d] = fc_review.read_dismissed(self.proj)
+        self.assertEqual((d["id"], d["reason"], d["file"]), (fid, "the tool misreads the node", f"e2e case {self.CASE['name']}"))
+        [(feature, events)] = [c.args for c in record.call_args_list]
+        self.assertEqual((feature, [(e["phase"], e["source"], e["result"]) for e in events]), ("ENG-1", [("e2e", "dismiss", "dismissed")]))
+        self.assertIn(fid, events[0]["detail"])
+
+    def test_a_dismissal_stops_applying_once_the_case_changes(self):
+        self.dismiss(self.failed["id"])
+        changed = {**self.CASE, "assert": "python check.py"}
+        self.assertNotIn(fc_review.e2e_id(changed), {d["id"] for d in fc_review.read_dismissed(self.proj)})
+
+    def test_the_ledger_row_of_a_dismissed_case_says_dismissed_not_fail(self):
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1"}))
+        report = {"checks": [], "e2e": [{**self.failed, "dismissed": "the tool misreads the node"}, {**self.failed, "name": "b"}], "review": None}
+        with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="f" * 40)), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[]), \
+                mock.patch.object(fc_ledger, "record", return_value=True) as record:
+            fc_ledger.verify_record(self.proj, self.proj, report)
+        rows = next(c.args[1] for c in record.call_args_list if any(e["phase"] == "e2e" for e in c.args[1]))
+        self.assertEqual([e["result"] for e in rows], ["dismissed", "fail"])
+
+    def test_a_fix_round_is_not_answering_a_dismissed_e2e_failure(self):
+        import fc_verify
+        with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="")):
+            self.assertTrue(fc_verify.fix_answers(Path("."), ["a.py"], {"e2e": [self.failed]}))
+            self.assertFalse(fc_verify.fix_answers(Path("."), ["a.py"], {"e2e": [{**self.failed, "dismissed": "r"}]}))
+
+
 class DismissedOnTheLedger(unittest.TestCase):
     def test_the_verify_review_row_counts_the_dismissed_and_each_gets_a_row_with_its_reason(self):
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
