@@ -170,6 +170,46 @@ class Rows(unittest.TestCase):
         [(feature, [event])] = [c.args for c in record.call_args_list]
         self.assertEqual((feature, event["phase"], event["source"], event["result"], event["task_ids"]), ("ENG-1", "acceptance", "dismiss", "dismissed", ["264"]))
 
+    def verify_and_dismiss_every_printed_id(self, row_dismissed=False):
+        """What the team lead does: read the ids verify prints, then run `review --dismiss` on each; returns {id: refusal or None}."""
+        import re
+        acc = self.judge()
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"rounds": [{"acceptance": acc}]}))
+        printed = re.findall(r"  id ([0-9a-f]{8})", "\n".join(fc_accept.report_lines(acc, "feat")))
+        out = {}
+        for i in printed:
+            a = SimpleNamespace(repo=str(self.repo), project="feat", only=None, range=None, dismiss=i, reason="met")
+            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc_ledger, "record", return_value=True), contextlib.redirect_stdout(io.StringIO()):
+                try:
+                    fc_taskreview.cmd_review(a)
+                    out[i] = None
+                except SystemExit as e:
+                    out[i] = str(e)
+        return acc, printed, out
+
+    def test_an_id_verify_prints_is_one_review_dismiss_takes_and_a_proven_row_prints_none(self):
+        """#528: verify printed an id under a row a passing test proves, and `review --dismiss` refused it."""
+        self.choice = {"alpha": "NOT_MET", "beta": "UNCLEAR"}
+        self.proof = {"beta": "abc123abc123"}
+        acc, printed, out = self.verify_and_dismiss_every_printed_id()
+        proven = next(r for r in acc["criteria"] if r["criterion"] == "beta")
+        self.assertEqual((proven["proven_by"], proven.get("id")), ("abc123abc123", None))
+        self.assertEqual(len(printed), 1)
+        self.assertEqual(out, {printed[0]: None})
+        text = "\n".join(fc_accept.report_lines(acc, "feat"))
+        self.assertIn("proven   p_met=", text)
+        self.assertIn("the task's test passed, ledger event abc123abc123", text)
+
+    def test_a_row_dismissed_already_prints_no_id_since_dismiss_takes_no_second_one(self):
+        self.choice = {"alpha": "NOT_MET", "beta": "UNCLEAR"}
+        acc = self.judge()
+        for r in acc["criteria"]:
+            fc_review.keep_dismissal(self.proj, fc_review.acceptance_finding(r), "met")
+        done = self.judge(fresh=True)
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"rounds": [{"acceptance": done}]}))
+        self.assertEqual([r.get("id") for r in done["criteria"]], [None, None])
+        self.assertEqual(fc_review.last_confirmed(self.proj), {})
+
     def test_the_report_says_how_to_clear_each_blocking_row(self):
         self.choice = {"alpha": "NOT_MET", "beta": "UNCLEAR"}
         acc = self.judge()

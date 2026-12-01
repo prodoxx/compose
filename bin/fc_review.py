@@ -77,6 +77,11 @@ def keep_dismissal(proj, finding, reason):
     fc_core.atomic_write(dismissed_file(proj), json.dumps([d for d in read_dismissed(proj) if d["id"] != record["id"]] + [record], indent=2))
     return record
 
+def dismissable(r):
+    """Whether `review --dismiss` takes the id of acceptance row `r`: it is not MET, no passing test of its task proves it and the team lead has not dismissed it.
+    The one rule behind both the id verify prints for a row and the ids the dismiss command knows, so they cannot disagree."""
+    return r.get("choice") != "MET" and not r.get("proven_by") and not r.get("dismissed")
+
 def last_confirmed(proj):
     """{id: finding} for every confirmed or held finding, every confirmed design mismatch, every failed e2e case that is no tool error and not dismissed, and every acceptance criterion left neither MET nor proven by a test nor dismissed, of the
     project's last verify and reviews (results/verify.json, smoke.json, review.json, review-*.json), the ones a dismissal may name."""
@@ -89,7 +94,7 @@ def last_confirmed(proj):
             continue
         last = data.get("rounds", [])[-1:] if "rounds" in data else []
         for r in ((last[0].get("acceptance") or {}).get("criteria") or []) if last else []:
-            if r.get("choice") != "MET" and not r.get("proven_by") and not r.get("dismissed"):
+            if dismissable(r):
                 found[acceptance_id(r)] = acceptance_finding(r)
         for r in ((last[0].get("design") or {}).get("failed") or []) if last else []:
             found[design_id(r)] = design_finding(r)

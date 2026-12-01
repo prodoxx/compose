@@ -128,7 +128,8 @@ A start stops while a target differs from the record or an env file sets one the
    Only a settled verdict is reused: every row is MET, proven by a passing test of the task, or dismissed.
    A kept row that is none of these is first matched to its task's ledger again (a test may cover it since), and when it still is not settled the task is asked again, with `jev    acceptance N task(s) unchanged but rejudged` naming it; a kept UNCLEAR is never repeated for ever.
    A row no passing test event covers says so in its `note` when the task has a passing event that names other criteria: a criterion reworded after the test ran voids the old events, so the task's test has to run again (`compose run`) for the new words to be covered.
-   Every criterion that is not MET, a NOT_MET included, is printed with an `id` (a hash of its task and its words).
+   Every criterion that blocks, a NOT_MET included, is printed with an `id` (a hash of its task and its words); one a passing test of the task proves is printed as `proven` with the test's ledger event and no `id`, and one already dismissed prints none, since neither needs a dismissal.
+   The id printed and the ids `review --dismiss` takes come from one rule (`fc_review.dismissable`), so verify never prints an id the command refuses.
    `compose review --project <name> --dismiss <id>[,<id>] --reason "<why the criterion is met>"` dismisses it like a review finding: the reason is kept in `dismissed.json` and written on the feature issue's ledger as an `acceptance` row with source `dismiss`, and every later verify shows the row as `dismissed`, with the reason, and passes it.
    A criterion reworded on Linear is a new row with a new id.
    When a fix round changes nothing for criteria that block (`acceptance_gate`), verify says so and names the dismissal, before it ends with "Unresolved after the fix budget".

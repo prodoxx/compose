@@ -125,14 +125,14 @@ def dismiss(rows, dismissed):
 
 def unsettled(r):
     """A kept row verify cannot rest on: not MET, no passing test of the task proves it, and the team lead has not dismissed it."""
-    return r["choice"] != "MET" and not r.get("proven_by") and not r.get("dismissed")
+    return fc_review.dismissable(r)
 
 def report_lines(acc, name):
     """What verify prints for the criteria that are not MET: each with its verdict, probabilities, task, id and note, then, when one blocks, how to clear it."""
     lines = []
     for r in acc.get("criteria", []):
         if r["choice"] != "MET":
-            flag = "dismissed" if r.get("dismissed") else "NOT MET " if r in acc.get("failed", []) else ("unproven" if r in acc.get("suspects", []) else "unclear ")
+            flag = "dismissed" if r.get("dismissed") else "proven  " if r.get("proven_by") else "NOT MET " if r in acc.get("failed", []) else ("unproven" if r in acc.get("suspects", []) else "unclear ")
             lines.append(f"           {flag} p_met={r['p_met']:.2f} p_not={r['p_not_met']:.2f} [{r['task']}] {r['criterion'][:110]}" + (f"  id {r['id']}" if r.get("id") else "")
                          + (f"  (note: the task's test passed, ledger event {r['proven_by']})" if r.get("proven_by") else f"  (dismissed by the team lead: {r['dismissed']})" if r.get("dismissed")
                             else f"  (note: {r['note']})" if r.get("note") else ""))
@@ -253,9 +253,9 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
     unclear = [r for r in rows if r["choice"] != "MET" and not r.get("confirmed") and not r.get("dismissed")]
     proven_by_test(repo, proj, [r for r in unclear if not r.get("judge_error") and not r.get("reused")])
     unclear = [r for r in unclear if not r.get("proven_by")]
-    for r in rows:  # every row that is not MET names itself, so `review --dismiss <id>` can reach a NOT_MET too
+    for r in rows:  # every row `review --dismiss` takes names itself, a NOT_MET too; one a test proves or the team lead dismissed needs no dismissal and prints none
         r.pop("id", None)
-        if r["choice"] != "MET":
+        if fc_review.dismissable(r):
             r["id"] = fc_review.acceptance_id(r)
     errors = [r for r in suspects if r.get("judge_error")]
     for tid, key in keys.items() if repo else ():

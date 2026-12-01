@@ -223,7 +223,7 @@ class VerifyDepth(unittest.TestCase):
             ok, _, findings = fc.fc_verify.run_stages(proj, proj, {"depth": "DEEP", "acceptance_gate": True, "jev_acceptance": True}, type("A", (), {"skip_e2e": True, "skip_review": False}))
         self.assertEqual((ok, findings), (True, ""))
         self.assertIn("0 unproven, 1 proven by their task's test", say.call_args.args[0])
-        self.assertIn("unclear  p_met=0.20 p_not=0.30 [061] c  (note: the task's test passed, ledger event f1)", out.getvalue())
+        self.assertIn("proven   p_met=0.20 p_not=0.30 [061] c  (note: the task's test passed, ledger event f1)", out.getvalue())
 
     def test_the_jev_acceptance_reads_the_whole_diff_not_the_reviewers_cut_pack(self):
         """#455: the reviewers' pack is cut at 150,000 characters, so a task whose files sort late lost its hunks."""
