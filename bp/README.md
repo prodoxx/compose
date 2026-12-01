@@ -64,6 +64,11 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 - Get a page id from `bp list` and reuse it. URL substrings also work but can match several tabs.
 - Run `bp snap <id>` (or `bp hosts <id>` for content inside shadow roots) before clicking, and again after any navigation: coordinates change with the viewport and scroll.
 - Prefer `clicktext` over coordinates when the control has a stable label. Never hard-code coordinates in anything reusable.
+- `snap`, `hosts` and `clicktext` read the page with `DOM.getDocument` piercing, so they see open and closed shadow roots, same-process iframes, and cross-site or extension iframes (each one is read through its own session).
+  `clicktext` presses the match with a real mouse click at the centre of its box, so a control that needs a user gesture (`chrome.permissions.request`) or sits under an iframe works.
+  It fails, and says so, when the match is outside the viewport after scrolling it into view.
+- What they still cannot reach: iframes more than 4 cross-site levels deep, an iframe with `display: none`, and user-agent shadow roots (the inside of a `<video>` or `<input>`).
+  `text`, `form` and `type --selector` still read the main document (and, for `type --selector`, its open shadow roots) only.
 - Never let a flow submit a real form with side effects (a payment, a sign-up, a message). Check `bp form <id>` and a screenshot instead.
 - Screenshots and notes go next to the work (`shots/`, `notes/`), with an `index.md` line per screenshot. `bp record` writes that index for you.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.

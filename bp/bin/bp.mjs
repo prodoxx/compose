@@ -73,29 +73,123 @@ const shot = async (b, s, file) => {
   return file;
 };
 
-// Snapshot of interactive elements, walking open shadow roots and same-origin iframes.
-const SNAP_JS = (hostSel) => `(() => {
+// Reading a page goes root by root. A root is a document or a shadow root, and `pageRoots` lists every one of them: the open and the closed
+// shadow roots and the same-process iframes come from one DOM.getDocument({depth: -1, pierce: true}), and an out-of-process iframe (a
+// cross-site or extension page) is read through its own session, which Chrome only gives to a session attached to that iframe's target.
+// The functions below run inside one root (`this`) and do not look past its boundary, since the next root in the list is the one that does.
+const OOP_DEPTH = 4;  // how many out-of-process iframes deep a page is followed
+const attr = (n, name) => { const a = n.attributes || []; for (let i = 0; i < a.length; i += 2) if (a[i] === name) return a[i + 1]; return ''; };
+async function pageRoots(b, s) {
+  const { targetInfos } = await b.send('Target.getTargets');
+  const oop = new Set(targetInfos.filter((t) => t.type === 'iframe').map((t) => t.targetId));
+  const roots = [];
+  // `far` is the chain of out-of-process iframe elements (each in the session that holds it) between this session and the tab;
+  // `near` is the iframe element of a same-process iframe document, in this session; `parent` is the root this one sits in.
+  const read = async (sess, far, depth, path, parent) => {
+    const { root } = await b.send('DOM.getDocument', { depth: -1, pierce: true }, sess);
+    const add = (n, kind, p, near, host, up) => { const r = { s: sess, nodeId: n.nodeId, kind, path: p, far, near, host, parent: up }; roots.push(r); return r; };
+    const walk = async (n, p, near, cur) => {
+      for (const sr of n.shadowRoots || []) {
+        if (sr.shadowRootType === 'user-agent') continue;
+        const q = p + '>' + (attr(n, 'id') ? '#' + attr(n, 'id') : n.localName);
+        await walk(sr, q, near, add(sr, 'shadow', q, near, n, cur));
+      }
+      for (const c of n.children || []) await walk(c, p, near, cur);
+      if (n.contentDocument) { const q = p + '>iframe'; await walk(n.contentDocument, q, n.nodeId, add(n.contentDocument, 'document', q, n.nodeId, n, cur)); }
+      else if (n.nodeName === 'IFRAME' && n.frameId && oop.has(n.frameId) && depth < OOP_DEPTH) {
+        try { const { sessionId } = await b.send('Target.attachToTarget', { targetId: n.frameId, flatten: true }); await read(sessionId, [...far, { s: sess, nodeId: n.nodeId }], depth + 1, p + '>iframe', cur); } catch {}
+      }
+    };
+    await walk(root, path, 0, add(root, 'document', path, 0, null, parent));
+  };
+  await read(s, [], 0, '', null);
+  return roots;
+}
+// The top-left corner of a box: its content quad, in the viewport of the session that holds the node.
+const corner = async (b, sess, nodeId) => { const { model } = await b.send('DOM.getBoxModel', { nodeId }, sess); return [model.content[0], model.content[1]]; };
+// The offset that turns a coordinate in this root's own viewport into one in the tab's viewport, which is where Input events go. A box
+// model is already in the viewport of its session's top frame, so a same-process iframe adds nothing for it (`local: false`) and does for
+// a getBoundingClientRect read inside the iframe (`local: true`). Null when an iframe on the way has no box (display: none).
+async function rootOffset(b, r, local) {
+  let x = 0; let y = 0;
+  try {
+    for (const o of r.far) { const [cx, cy] = await corner(b, o.s, o.nodeId); x += cx; y += cy; }
+    if (local && r.near) { const [cx, cy] = await corner(b, r.s, r.near); x += cx; y += cy; }
+  } catch { return null; }
+  return { x, y };
+}
+// Runs `fn` with `this` = the root (a Document or ShadowRoot). `by: false` returns a remote object (with an objectId) instead of a value.
+async function inRoot(b, r, fn, args = [], by = true) {
+  const { object } = await b.send('DOM.resolveNode', { nodeId: r.nodeId }, r.s);
+  const x = await b.send('Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: fn.toString(), arguments: args.map((value) => ({ value })), returnByValue: by }, r.s);
+  if (x.exceptionDetails) throw new Error(x.exceptionDetails.exception?.description || 'eval error');
+  return x.result;
+}
+// Interactive elements of one root, with their centres shifted by (ox, oy).
+function snapRoot(ox, oy, p) {
   const out = []; const seen = new Set();
   const vis = (e) => { const r = e.getBoundingClientRect(); const s = getComputedStyle(e); return r.width > 1 && r.height > 1 && s.visibility !== 'hidden' && s.display !== 'none'; };
-  const txt = (e) => (e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.innerText || e.value || e.getAttribute('title') || '').trim().replace(/\\s+/g, ' ').slice(0, 90);
-  const walk = (root, p) => { for (const e of root.querySelectorAll('*')) {
-    if (e.shadowRoot) walk(e.shadowRoot, p + '>' + (e.id ? '#' + e.id : e.tagName.toLowerCase()));
-    if (e.tagName === 'IFRAME') { try { if (e.contentDocument) walk(e.contentDocument, p + '>iframe'); } catch {} }
+  const txt = (e) => (e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.innerText || e.value || e.getAttribute('title') || '').trim().replace(/\s+/g, ' ').slice(0, 90);
+  for (const e of this.querySelectorAll('*')) {
     const role = e.getAttribute('role');
     if (!/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(e.tagName) && !/button|link|tab|menuitem|option|checkbox|radio|switch|textbox|combobox/.test(role || '') && !e.hasAttribute('contenteditable')) continue;
     if (!vis(e)) continue; const r = e.getBoundingClientRect();
-    const k = p + '|' + e.tagName + '|' + txt(e) + '|' + Math.round(r.x) + ',' + Math.round(r.y); if (seen.has(k)) continue; seen.add(k);
-    out.push({ i: out.length, tag: e.tagName.toLowerCase(), type: e.type || role || '', text: txt(e), id: e.id || '', x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), checked: e.checked ?? e.getAttribute('aria-checked') ?? null, path: p });
-  } };
-  const root = ${hostSel ? `(() => { const h = document.querySelector(${JSON.stringify(hostSel)}); return h && h.shadowRoot ? h.shadowRoot : document; })()` : 'document'};
-  walk(root, '');
-  return { url: location.href, title: document.title, vw: innerWidth, vh: innerHeight, n: out.length, els: out.slice(0, 300) };
-})()`;
-// Text + controls of every open shadow root whose text is long enough.
-const HOSTS_JS = (min) => `(() => { const hs = [...document.querySelectorAll('*')].filter(e => e.shadowRoot); const txt = (e) => (e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.innerText || e.value || '').trim().replace(/\\s+/g, ' ').slice(0, 90);
-  return hs.map((h, i) => { const r = h.shadowRoot; const rc = h.getBoundingClientRect(); const text = (r.textContent || '').replace(/\\s+/g, ' ').trim(); if (text.length < ${min}) return null;
-    const els = []; for (const e of r.querySelectorAll('button,a,input,select,textarea,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=combobox]')) { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (b.width < 2 || b.height < 2 || cs.visibility === 'hidden') continue; els.push({ tag: e.tagName.toLowerCase(), type: e.type || e.getAttribute('role') || '', text: txt(e), id: e.id || '', x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }); }
-    return { i, host: h.tagName.toLowerCase() + (h.id ? '#' + h.id : '') + (typeof h.className === 'string' && h.className ? '.' + h.className.split(' ')[0] : ''), box: Math.round(rc.x) + ',' + Math.round(rc.y) + ' ' + Math.round(rc.width) + 'x' + Math.round(rc.height), text: text.slice(0, 2500), els }; }).filter(Boolean); })()`;
+    const k = e.tagName + '|' + txt(e) + '|' + Math.round(r.x) + ',' + Math.round(r.y); if (seen.has(k)) continue; seen.add(k);
+    out.push({ tag: e.tagName.toLowerCase(), type: e.type || role || '', text: txt(e), id: e.id || '', x: Math.round(ox + r.x + r.width / 2), y: Math.round(oy + r.y + r.height / 2), checked: e.checked ?? e.getAttribute('aria-checked') ?? null, path: p });
+  }
+  return out;
+}
+const PAGE_JS = '({ url: location.href, title: document.title, vw: innerWidth, vh: innerHeight })';
+// With --host <css>, only the shadow root of that element and whatever sits inside it; the whole page when the element has none.
+function limitToHost(roots, hostNodeId, sess) {
+  const first = roots.find((r) => r.kind === 'shadow' && r.s === sess && r.host.nodeId === hostNodeId);
+  if (!first) return roots;
+  const inside = (r) => { for (let q = r; q; q = q.parent) if (q === first) return true; return false; };
+  return roots.filter(inside);
+}
+const snapPage = async (b, s, hostSel) => {
+  const info = await evalIn(b, s, PAGE_JS); let roots = await pageRoots(b, s);
+  if (hostSel) { const { nodeId } = await b.send('DOM.querySelector', { nodeId: roots[0].nodeId, selector: hostSel }, s).catch(() => ({})); if (nodeId) roots = limitToHost(roots, nodeId, s); }
+  const els = [];
+  for (const r of roots) { const o = await rootOffset(b, r, true); if (o) els.push(...(await inRoot(b, r, snapRoot, [o.x, o.y, r.path])).value); }
+  return { ...info, n: els.length, els: els.slice(0, 300).map((e, i) => ({ i, ...e })) };
+};
+// Text + controls of one shadow root (this) whose text is long enough; null for a short one.
+function hostRoot(ox, oy, min) {
+  const txt = (e) => (e.getAttribute('aria-label') || e.getAttribute('placeholder') || e.innerText || e.value || '').trim().replace(/\s+/g, ' ').slice(0, 90);
+  const h = this.host; const rc = h.getBoundingClientRect(); const text = (this.textContent || '').replace(/\s+/g, ' ').trim(); if (text.length < min) return null;
+  const els = []; for (const e of this.querySelectorAll('button,a,input,select,textarea,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=combobox]')) { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (b.width < 2 || b.height < 2 || cs.visibility === 'hidden') continue; els.push({ tag: e.tagName.toLowerCase(), type: e.type || e.getAttribute('role') || '', text: txt(e), id: e.id || '', x: Math.round(ox + b.x + b.width / 2), y: Math.round(oy + b.y + b.height / 2) }); }
+  return { host: h.tagName.toLowerCase() + (h.id ? '#' + h.id : '') + (typeof h.className === 'string' && h.className ? '.' + h.className.split(' ')[0] : ''), box: Math.round(ox + rc.x) + ',' + Math.round(oy + rc.y) + ' ' + Math.round(rc.width) + 'x' + Math.round(rc.height), text: text.slice(0, 2500), els };
+}
+const hostsPage = async (b, s, min) => {
+  const hs = [];
+  for (const r of (await pageRoots(b, s)).filter((x) => x.kind === 'shadow')) { const o = await rootOffset(b, r, true); if (!o) continue; const h = (await inRoot(b, r, hostRoot, [o.x, o.y, min])).value; if (h) hs.push({ i: hs.length, ...h }); }
+  return hs;
+};
+// The first element in this root whose text matches `re` (the candidates clicktext always had), as its closest button-like ancestor.
+function findText(re) {
+  const rx = new RegExp(re, 'i');
+  const e = [...this.querySelectorAll('button,a,[role=button],[role=tab],label,span,div')].find((x) => x.children.length <= 2 && rx.test((x.textContent || '').trim()) && x.getBoundingClientRect().width > 4);
+  return e ? (e.closest('button,a,[role=button],[role=tab],label') || e) : null;
+}
+function describeEl() { return this.tagName + ' ' + JSON.stringify((this.textContent || '').trim().slice(0, 60)); }
+// Where the first match of `re` is, as a point in the tab's viewport to press with a trusted mouse click: the centre of its box. Null when
+// no root has a match.
+async function findTextAt(b, s, re) {
+  for (const r of await pageRoots(b, s)) {
+    const el = await inRoot(b, r, findText, [re], false);
+    if (!el.objectId) continue;
+    const text = await b.send('Runtime.callFunctionOn', { objectId: el.objectId, functionDeclaration: describeEl.toString(), returnByValue: true }, r.s).then((x) => x.result.value);
+    await b.send('DOM.scrollIntoViewIfNeeded', { objectId: el.objectId }, r.s).catch(() => {});
+    const { model } = await b.send('DOM.getBoxModel', { objectId: el.objectId }, r.s);
+    const o = await rootOffset(b, r, false); if (!o) throw new Error(`found ${text}, but an iframe it is in has no box to click through`);
+    const q = model.content; const x = Math.round(o.x + (q[0] + q[2] + q[4] + q[6]) / 4); const y = Math.round(o.y + (q[1] + q[3] + q[5] + q[7]) / 4);
+    const { vw, vh } = await evalIn(b, s, PAGE_JS);
+    if (x < 0 || y < 0 || x >= vw || y >= vh) throw new Error(`found ${text} at ${x},${y}, outside the ${vw}x${vh} viewport, so a click cannot reach it`);
+    return { text, x, y };
+  }
+  return null;
+}
 const printEls = (els) => els.forEach((e) => console.log(String(e.i ?? '').padStart(3), e.tag.padEnd(8), String(e.type).padEnd(9), `(${e.x},${e.y})`, JSON.stringify(e.text), e.id ? '#' + e.id : '', e.checked != null ? '[' + e.checked + ']' : ''));
 
 // Stops a browser `launch` started, helpers and all (it leads its own process group), and returns once it has exited: SIGKILL after 3s.
@@ -190,11 +284,16 @@ const cmds = {
   },
   async list() { const b = await connect(); const { targetInfos } = await b.send('Target.getTargets'); for (const t of targetInfos) console.log(t.type.padEnd(14), t.targetId.slice(0, 8), t.url.slice(0, 100), t.title ? '| ' + t.title.slice(0, 50) : ''); b.close(); },
   async open([url], flags) { const b = await connect(); const { targetId } = await b.send('Target.createTarget', { url }); await sleep(Number(flags.wait || 5000)); if (flags.out) { const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true }); console.log('shot', await shot(b, sessionId, flags.out)); } console.log('target', targetId.slice(0, 8)); b.close(); },
-  async snap([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const v = await evalIn(b, s, SNAP_JS(flags.host)); console.log(v.url.slice(0, 100), '|', v.title.slice(0, 50), '| viewport', v.vw + 'x' + v.vh, '|', v.n, 'interactive'); printEls(v.els); if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
-  async hosts([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const hs = await evalIn(b, s, HOSTS_JS(Number(flags.min || 20))); console.log(t.url.slice(0, 100), '|', hs.length, 'shadow hosts'); for (const h of hs) { console.log(`\n=== host ${h.i} ${h.host} @${h.box}\n--- text ---\n${h.text}\n--- controls ---`); printEls(h.els.map((e, i) => ({ i, ...e }))); } if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
+  async snap([sel], flags) { const b = await connect(); const { s } = await target(b, sel); const v = await snapPage(b, s, flags.host); console.log(v.url.slice(0, 100), '|', v.title.slice(0, 50), '| viewport', v.vw + 'x' + v.vh, '|', v.n, 'interactive'); printEls(v.els); if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
+  async hosts([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const hs = await hostsPage(b, s, Number(flags.min || 20)); console.log(t.url.slice(0, 100), '|', hs.length, 'shadow hosts'); for (const h of hs) { console.log(`\n=== host ${h.i} ${h.host} @${h.box}\n--- text ---\n${h.text}\n--- controls ---`); printEls(h.els.map((e, i) => ({ i, ...e }))); } if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
   async text([sel], flags) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `document.body.innerText.split('\\n').map(s=>s.trim()).filter(s=>s.length>1&&s.length<${flags.max || 200}).slice(0,${flags.lines || 80}).join('\\n')`)); b.close(); },
   async click([sel, x, y]) { const b = await connect(); const { t, s } = await target(b, sel); const before = new Set(await pageIds(b)); await clickAt(b, s, +x, +y); console.log('clicked', x, y + await afterClick(b, t, before)); b.close(); },
-  async clicktext([sel, text], flags) { const b = await connect(); const { s } = await target(b, sel); const r = await evalIn(b, s, `(() => { const re = new RegExp(${JSON.stringify(text)}, 'i'); const roots = [document, ...[...document.querySelectorAll('*')].filter(e=>e.shadowRoot).map(e=>e.shadowRoot)]; for (const root of roots) { const els = [...root.querySelectorAll('button,a,[role=button],[role=tab],label,span,div')].filter(e => e.children.length <= 2 && re.test((e.textContent||'').trim()) && e.getBoundingClientRect().width > 4); const e = els[0]; if (e) { (e.closest('button,a,[role=button],[role=tab],label') || e).click(); return 'clicked ' + e.tagName + ' ' + JSON.stringify(e.textContent.trim().slice(0,60)); } } return 'not found'; })()`); console.log(r); await sleep(Number(flags.wait || 500)); b.close(); },
+  async clicktext([sel, text], flags) {
+    const b = await connect(); const { t, s } = await target(b, sel);
+    const before = new Set(await pageIds(b)); const m = await findTextAt(b, s, text);
+    if (!m) { console.log('not found'); await sleep(Number(flags.wait || 500)); b.close(); return; }
+    await clickAt(b, s, m.x, m.y); console.log('clicked', m.text, 'at', m.x + ',' + m.y + await afterClick(b, t, before, Number(flags.wait || 500))); b.close();
+  },
   async type([sel, text], flags) {
     const b = await connect(); const { s } = await target(b, sel);
     // insertText goes to whatever has focus, so focus the target first. Searches open shadow roots too.
@@ -256,11 +355,11 @@ const cmds = {
   launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
-  snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks shadow roots/iframes); --host limits to one shadow root
-  hosts <sel> [--min n] [--out png]            text + controls of every open shadow root
+  snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks open and closed shadow roots and iframes, cross-site ones too); --host limits to one shadow root
+  hosts <sel> [--min n] [--out png]            text + controls of every shadow root, closed ones too
   text <sel> [--lines n]                       page text
   form <sel>                                   every form field and whether it is filled (no values)
-  click <sel> <x> <y> | clicktext <sel> <regex> | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
+  click <sel> <x> <y> | clicktext <sel> <regex> (finds the label in any shadow root or iframe; both click with a real mouse press) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
   eval <sel> <js>                              run JS in the page, prints the value
   upload <sel> <file> [--selector css]         set a file input
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>

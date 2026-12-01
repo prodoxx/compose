@@ -291,3 +291,53 @@ test('every command gives up on a call that gets no answer and names it, and eva
   assert.equal(methods.filter((m) => m === 'Target.activateTarget').length, 3);
   assert.ok(methods.indexOf('Target.activateTarget') < methods.indexOf('Page.captureScreenshot'));
 });
+
+test('clicktext, snap and hosts reach closed shadow roots and cross-site iframes, clicktext presses with a trusted click, and a click that opens a tab says so', { skip: !existsSync(CHROME) && 'Playwright Chromium not installed' }, async (t) => {
+  const pages = {
+    '/page.html': `<title>closedtest</title><body style="margin:0"><script>
+      window.hits = []; window.addEventListener('message', (m) => window.hits.push(String(m.data)));
+      const closed = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'closed' });
+      closed.innerHTML = '<button id=c style="position:absolute;left:20px;top:40px;width:160px;height:40px">Allow closed</button><iframe style="position:absolute;left:20px;top:100px;width:220px;height:60px" src="http://localhost:' + location.port + '/frame.html"></iframe>';
+      closed.getElementById('c').addEventListener('click', (e) => window.hits.push('closed:' + e.isTrusted));
+      const open = document.body.appendChild(document.createElement('div')).attachShadow({ mode: 'open' });
+      open.innerHTML = '<button id=o style="position:absolute;left:300px;top:40px;width:160px;height:40px">Allow open</button>';
+      open.getElementById('o').addEventListener('click', (e) => window.hits.push('open:' + e.isTrusted));
+      document.body.insertAdjacentHTML('beforeend', '<button id=w style="position:absolute;left:300px;top:200px;width:120px;height:40px" onclick="window.open(\\'/other.html\\')">Open tab</button>');
+      window.frames_ = 0; (function f() { frames_++; requestAnimationFrame(f); })();
+    </script>`,
+    '/frame.html': `<button style="width:200px;height:40px" onclick="parent.postMessage('iframe:' + event.isTrusted, '*')">Press frame</button>`,
+    '/other.html': '<title>othertab</title>other',
+  };
+  const server = createServer((req, res) => { const body = pages[req.url.split('?')[0]]; res.statusCode = body ? 200 : 404; res.setHeader('content-type', 'text/html'); res.end(body || ''); });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
+  const profile = mkdtempSync(path.join(tmpdir(), 'bp-closed-'));
+  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  t.after(() => stopChrome(chrome, profile));
+  const portFile = path.join(profile, 'DevToolsActivePort'); let port;
+  for (let i = 0; i < 40 && !port; i++) { await new Promise((r) => setTimeout(r, 250)); port = existsSync(portFile) && readFileSync(portFile, 'utf8').match(/^\d+/)?.[0]; }
+  assert.ok(port, 'Chrome wrote no DevToolsActivePort');
+  const env = { BP_PORT: port };
+  // Not spawnSync: the test's own server has to keep answering the browser while bp runs.
+  const bp = (argv) => bpAsync(argv, env);
+  assert.equal((await bp(['open', `http://127.0.0.1:${server.address().port}/page.html`, '--wait', '1500'])).status, 0);
+  const hits = async () => JSON.parse((await bp(['eval', 'page.html', 'JSON.stringify(window.hits)'])).stdout);
+  // The trusted click lands on controls the old walk never saw: a closed root, an open one, an iframe of another site inside the closed root.
+  for (const label of ['Allow closed', 'Allow open', 'Press frame']) {
+    const r = await bp(['clicktext', 'page.html', label, '--wait', '200']);
+    assert.equal(r.status, 0, r.stderr); assert.match(r.stdout, /^clicked BUTTON .* at \d+,\d+/, `${label}: ${r.stdout}`);
+  }
+  assert.deepEqual(await hits(), ['closed:true', 'open:true', 'iframe:true']);
+  assert.match((await bp(['clicktext', 'page.html', 'no such label', '--wait', '50'])).stdout, /^not found/);
+  const snap = (await bp(['snap', 'page.html'])).stdout;
+  assert.match(snap, /\(100,60\) "Allow closed" #c/); assert.match(snap, /\(380,60\) "Allow open" #o/); assert.match(snap, /"Press frame"/);
+  const hosts = (await bp(['hosts', 'page.html', '--min', '1'])).stdout;
+  assert.match(hosts, /2 shadow hosts/); assert.match(hosts, /\(100,60\) "Allow closed"/);
+  // --host limits snap to one shadow root.
+  assert.doesNotMatch((await bp(['snap', 'page.html', '--host', 'body > div:nth-of-type(2)'])).stdout, /Allow closed/);
+  // A click that opens a tab names it and leaves the clicked tab in front, so its frames keep running.
+  const c = await bp(['click', 'page.html', '360', '220']);
+  assert.match(c.stdout, /opened a tab: \w{8} http:\/\/127\.0\.0\.1:\d+\/other\.html\nthe clicked tab \w{8} is back in front/, c.stdout);
+  assert.equal((await bp(['eval', 'page.html', 'new Promise(r => requestAnimationFrame(() => r(document.visibilityState)))'])).stdout.trim(), 'visible');
+  // eval on the new tab brings that one to the front.
+  assert.equal((await bp(['eval', 'other.html', 'document.visibilityState'])).stdout.trim(), 'visible');
+});
