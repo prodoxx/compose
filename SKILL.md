@@ -155,7 +155,7 @@ Then:
 
 ### 3. Tests where a policy or the product owner asks (red): read sections/3.md
 
-### 3b. The task list is reported and dispatched; it waits only when the product owner asked to review it: read sections/3b.md
+### 3b. The task list is reported; it is dispatched once the product owner has given the go to build: read sections/3b.md
 
 ### 4. Dispatch: read sections/4.md
 
@@ -249,10 +249,16 @@ route: check-only
 - Evidence is not authorization: a diagnosis, report, or recommendation changes nothing by itself; the change still goes through its task or the product owner.
 - Diagnose a bug from an end-to-end reproduction of what the user sees, not an internal error string or a hunch: name trigger and symptom, test the leading explanation with the smallest change that should flip the outcome, look for the observation that would prove it wrong.
   When a faithful reproduction is impossible, say so; never present a stand-in as equivalent.
-- Nothing waits for an approval.
-  Intent, stories, plan, and task issues are written and reported, never proposed and held; `compose run` starts as soon as `spec-check` and `tasks` pass (3b), and the product owner steers from the report.
-  What still waits is the never-set (0h): a push, money, scope they settled and the work would drop, a deletion.
-  It waits alone: the action it gates holds, and everything that does not need it keeps going.
+- Planning waits for no approval; building waits for the product owner's go.
+  Intent, stories, plan, and task issues are written and reported, never proposed and held, and the product owner steers from the report.
+  Starting implementers (`compose run`, `compose resume`) waits for their explicit go to build that feature, in their own words, or a standing go that covers it.
+  A design approval, "looks good", "u can continue", or running a command an agent suggested is never that go.
+  When `spec-check` and `tasks` pass (3b) and everything else is ready, ask once, as one short question with your recommendation ("Start building NEB-x? I recommend yes: <why>"), as a `needs-user` that goes on the waiting list like the never-set; the answer is recorded with `compose decide --project <slug> --new "build go for <feature>: <what they said, in short>" --quote "<their words>"`.
+  The CLI enforces it: `compose run` and `compose resume` refuse, naming that command, until the go is recorded.
+  Away, yolo, night, and the factory building a delivery plan the product owner already started are their own choice not to be asked: no go is asked there, and the digest lists what started.
+  Asked "did I approve X" or "did I say go", answer from `compose decisions --project <slug>` (the recorded lines and their quotes), never from what the conversation seemed to imply; with no recorded line the answer is no.
+  What else waits is the never-set (0h): a push, money, scope they settled and the work would drop, a deletion.
+  A wait holds only the action it gates: everything that does not need it keeps going, planning, shaping, tasks, and spec-check included.
 - A protected test is the contract where there is one (a verification policy matched the task's files, or the product owner asked), and the implementer never edits it.
   Every other task is check-only: its `test:` is the check that shows the work exists, and verify's checks and e2e are the gate.
 - A failure of compose itself is a `tool-bug` report, never a silent workaround and never an edit to the compose repo from a project (0h): the project works around it, the engineering manager's toolsmith only files it as an issue on prodoxx/compose, and never fixes it.

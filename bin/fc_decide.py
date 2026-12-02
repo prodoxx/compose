@@ -42,6 +42,7 @@ def irreversible(*texts) -> list[str]:
 ANSWER = re.compile(rf"^\s*({fc_ask.CARD_ID}|D\d+)(?:\s*[:=.]\s*(.+?))?\s*$")  # a bare `D7` or `Q3` confirms a recorded line; the old `Q1: A` answers a card
 TAG = re.compile(r"\s*\([^()]*\)\s*$")  # the tag a decision line ends with
 APPROVAL = re.compile(r"^(?:the )?(?:design|stories|tech doc|PRD)\b[^.]{0,60}?\b(?:is |are )?approved\.?$", re.I)  # a go line the skill writes: refused while questions are open
+BUILD_GO = re.compile(r"^(?:the )?build go\b", re.I)  # `build go for <feature>: ...`: the product owner's go to start implementers; `compose run` refuses without one (fc_buildgo)
 KEEP = re.compile(r"^(?:keep\b|[A-Z]+\d+ stands\b)", re.I)  # a change-of-course answer that leaves the replaced line standing
 ASK_STYLE = ("ask the product owner one question at a time as superpowers:brainstorming's The Conversation says (invoke the skill and follow it, sections/0h.md): the feature's why is known, so each recommendation and why above is the proposal and reason you put to them")
 NEW_FORM = '`compose decide --project {slug} --new "<decision>" --quote "<their words>" --closes <id>`'
@@ -292,6 +293,10 @@ def cmd_decide(a):
                  "While away or yolo is on, `compose decide` without --quote records the recommendation as unconfirmed. "
                  "An easily reversible decision that is compose's own to make (SKILL.md: rule, do not stall) is recorded with --ruling.")
     news = [t for t in (getattr(a, "new", None) or []) if t.strip()]
+    gos = [t for t in news if BUILD_GO.search(t)]
+    if gos and (ruling or not quote):
+        sys.exit("not recorded: a build go is only ever the product owner's own words (a message that says to start building, not a design approval): "
+                 'add --quote "<their message, verbatim>", and never --ruling or an away or yolo recommendation')
     closes, drops = list(getattr(a, "closes", None) or []), list(getattr(a, "drop", None) or [])
     replaces, change = getattr(a, "replaces", None), getattr(a, "change", None)
     if replaces and (len(news) != 1 or not re.fullmatch(fc_ask.CARD_ID, replaces)):
@@ -343,6 +348,8 @@ def cmd_decide(a):
             new_body = replace_decision(new_body, rid, change or (cid.split("-")[0] if re.fullmatch(r"C\d+-\d+", cid) else f"replaced by {by}"))
     unplaced = any(APPROVAL.search(t) for t in news) and fc_stale.shaped_text(new_body) != new_body  # an approval ends the shaping: the placeholder goes with it
     write_map(lid, body, fc_stale.shaped_text(new_body) if unplaced else new_body)
+    if gos:
+        fc_tasks.record_build_go(proj, ident, gos[0], quote)
     closed_items, settled = [], sorted(answered | set(accepted))
     try:  # the waiting list follows the map; it never stops a decision
         closed_items += fc_waiting.answered(proj, settled, ident)
@@ -359,6 +366,8 @@ def cmd_decide(a):
         fc_core.atomic_write(proj / "results" / "yolo.json", json.dumps(posture, indent=2))
     for l in lines:
         print(f"recorded on {ident}: {l}")
+    if gos:
+        print(f"build go recorded for {proj.name}: `compose run --project {proj.name}` may start the implementers")
     if ruling and lines:
         ids = ", ".join(l.split(":")[0] for l in lines)
         print(f"ruled, not the product owner's: name it `ruled: {ids} <decision>` in the next report; they confirm or overturn it with their words, "
