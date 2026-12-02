@@ -251,10 +251,13 @@ route: check-only
   When a faithful reproduction is impossible, say so; never present a stand-in as equivalent.
 - Planning waits for no approval; building waits for the product owner's go.
   Intent, stories, plan, and task issues are written and reported, never proposed and held, and the product owner steers from the report.
-  Starting implementers (`compose run`, `compose resume`) waits for their explicit go to build that feature, in their own words, or a standing go that covers it.
+  Starting implementers (`compose run`, `compose resume`) waits for their explicit go to build, in their own words, or a standing go that covers it.
+  The go is for the Linear issue under discussion, a story or a feature (or epic): a go on a feature covers every story and task under it, a go on a story covers that story and its tasks only, and an answer about one story never covers another story or the whole feature.
   A design approval, "looks good", "u can continue", or running a command an agent suggested is never that go.
-  When `spec-check` and `tasks` pass (3b) and everything else is ready, ask once, as one short question with your recommendation ("Start building NEB-x? I recommend yes: <why>"), as a `needs-user` that goes on the waiting list like the never-set; the answer is recorded with `compose decide --project <slug> --new "build go for <feature>: <what they said, in short>" --quote "<their words>"`.
-  The CLI enforces it: `compose run` and `compose resume` refuse, naming that command, until the go is recorded.
+  When `spec-check` and `tasks` pass (3b) and everything else is ready, ask once, as one short question with your recommendation ("Start building NEB-12 Checkout (3 tasks)? Its tech doc is still waiting for your approval; I recommend approving both: <why>"), as a `needs-user` that goes on the waiting list like the never-set.
+  Name the issue id and title in the question, exactly what would be built, and any tech doc still waiting for their approval: ask for the tech doc approval and the go in one question, never the go alone while a tech doc waits.
+  The answer is recorded on that issue with `compose decide --project <slug> --issue <id> --new "build go for <id>: <what they said, in short>" --quote "<their words>"`, and the line names the issue id; when the same message approves the tech doc, add `--new "the tech doc on <id> is approved"` to the same command.
+  The CLI enforces it: `compose decide` refuses a go while a tech doc linked on the issue, above it, or under it is not approved, and `compose run` and `compose resume` refuse, naming each story or feature with no go and the command for it, until every task they would start sits under an issue with a go.
   Away, yolo, night, and the factory building a delivery plan the product owner already started are their own choice not to be asked: no go is asked there, and the digest lists what started.
   Asked "did I approve X" or "did I say go", answer from `compose decisions --project <slug>` (the recorded lines and their quotes), never from what the conversation seemed to imply; with no recorded line the answer is no.
   What else waits is the never-set (0h): a push, money, scope they settled and the work would drop, a deletion.

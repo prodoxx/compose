@@ -72,6 +72,7 @@ fc_prrisk
 fc_stack
 fc_change
 fc_stale
+fc_buildgos
 fc_readiness
 fc_frame0
 fc_f0pages

@@ -372,22 +372,6 @@ def yolo_state(proj):
         return None
     return {**y, "mode": y.get("mode") or "away"}
 
-BUILD_GO_FILE = "build-go.json"
-
-def build_go(proj):
-    """The product owner's recorded go to build this project's feature (`compose decide --new "build go for ..." --quote ...`): the dict
-    `compose decide` wrote into results/build-go.json, or None when there is none or it does not read. Only the product owner's words
-    make one: `record_build_go` is called by `compose decide` and refuses nothing it is given, so the caller checks the quote."""
-    try:
-        go = json.loads((proj / "results" / BUILD_GO_FILE).read_text())
-    except (OSError, json.JSONDecodeError):
-        return None
-    return go if isinstance(go, dict) and go.get("quote") else None
-
-def record_build_go(proj, issue, text, quote):
-    fc_core.atomic_write(proj / "results" / BUILD_GO_FILE, json.dumps({"issue": issue, "decision": text, "quote": quote,
-                                                                        "at": time.strftime("%Y-%m-%d %H:%M:%S")}, indent=2))
-
 def submit_after_verify(proj):
     """The product owner's standing go for a plain submit: verify.json `submit_after_verify` is exactly true. Off when it is missing,
     anything else, or the file does not read, so a typo never pushes."""

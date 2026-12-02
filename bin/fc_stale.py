@@ -10,6 +10,7 @@ NOT_SHAPED = re.compile(r"(?i)^([ \t]*)Not shaped yet\b[.:]?[ \t]*")  # how a ti
 DEEP_DIVE_OWED = re.compile(r"(?i)^([ \t]*)Needs a deep dive\b[.:]?[ \t]*")
 STAMP = re.compile(r"\((?:[^();]+; )?(?:product owner|[a-z ]+, unconfirmed), (\d{4}-\d{2}-\d{2})(?:; said: |\))")  # the tag `compose decide` ends a line with
 ABOUT_DOC = re.compile(r"(?i)\btech doc\b.*\b(?:stands|approved)\b")
+BUILD_GO = re.compile(r"(?i)^(?:D\d+: )?(?:the )?build go\b")  # the go to build says nothing the tech doc must hold: it never outdates it
 
 
 def _starts(description, pattern):
@@ -67,7 +68,7 @@ def tech_doc_behind(ident, description, docs):
         return None
     lines = _decisions(description)
     mark = max([doc["updatedAt"][:10]] + [date for _, date, text in lines if ABOUT_DOC.search(text)])
-    newer = [(i, date) for i, date, text in lines if date > mark and not ABOUT_DOC.search(text)]
+    newer = [(i, date) for i, date, text in lines if date > mark and not ABOUT_DOC.search(text) and not BUILD_GO.match(text)]
     if not newer:
         return None
     ids = ", ".join(i for i, _ in newer)
@@ -78,7 +79,7 @@ def tech_doc_behind(ident, description, docs):
 def reread_note(ident, description, recorded):
     """What `compose decide` says after it records `recorded` (its `D<n>: <decision>` lines) on an issue that links a tech doc: the
     moment the doc may stop being true. None when the issue has no tech doc, or every line is about the doc itself."""
-    ids = [l.split(":")[0] for l in recorded if not ABOUT_DOC.search(l)]
+    ids = [l.split(":")[0] for l in recorded if not ABOUT_DOC.search(l) and not BUILD_GO.match(l)]
     if not ids or not fc_change.map_section(description, "Tech doc"):
         return None
     return (f"{ident} has a tech doc, and {', '.join(ids)} may have outdated it: reread it now, then update it (`compose linear doc update`) or record "

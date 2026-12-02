@@ -102,8 +102,9 @@ Once the Intent is on the issue (or, after a shaping conversation, once you appr
 The planner reads the feature's Intent, My calls and Decisions so far, plus `DESIGN.md`, a PRD, or whatever the repo already had.
 It writes the plan as a `## Plan` section in the feature issue's description, never as a file, and does not reopen a settled decision.
 When the feature has no stories, it first proposes them as one list for you, one per user-visible slice with acceptance criteria, and creates them on your go.
-Planning never waits for you, and building does: no implementer starts until you say to build that feature, in your own words.
-A design approval or "looks good" is not that word; the team lead asks once when the plan is ready, and `compose run` refuses until your answer is recorded (away, yolo, and the factory are your choice not to be asked).
+Planning never waits for you, and building does: no implementer starts until you say to build that story or feature, in your own words, and an answer about one story never covers another.
+A design approval or "looks good" is not that word; the team lead asks once when the plan is ready, naming the story or feature and any tech doc still waiting for your approval, and asking for both at once.
+`compose run` refuses until your answer is recorded (away, yolo, and the factory are your choice not to be asked).
 Then it cuts the task issues under each story, and the team lead reviews that cut before anything is dispatched.
 
 Handed a story, the planner writes that story's tasks only.

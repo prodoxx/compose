@@ -2,7 +2,7 @@
 with the product owner's words attached, as an unconfirmed recommendation while away or yolo is on, or as compose's own ruling
 on an easily reversible decision (`--ruling`), posture or not."""
 import json, re, sys, time
-import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_ask, fc_waiting
+import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting
 
 
 # ---------- the map's two decision sections ----------
@@ -42,7 +42,7 @@ def irreversible(*texts) -> list[str]:
 ANSWER = re.compile(rf"^\s*({fc_ask.CARD_ID}|D\d+)(?:\s*[:=.]\s*(.+?))?\s*$")  # a bare `D7` or `Q3` confirms a recorded line; the old `Q1: A` answers a card
 TAG = re.compile(r"\s*\([^()]*\)\s*$")  # the tag a decision line ends with
 APPROVAL = re.compile(r"^(?:the )?(?:design|stories|tech doc|PRD)\b[^.]{0,60}?\b(?:is |are )?approved\.?$", re.I)  # a go line the skill writes: refused while questions are open
-BUILD_GO = re.compile(r"^(?:the )?build go\b", re.I)  # `build go for <feature>: ...`: the product owner's go to start implementers; `compose run` refuses without one (fc_buildgo)
+BUILD_GO = re.compile(r"^(?:the )?build go\b", re.I)  # `build go for <issue id>: ...`: the product owner's go to start implementers on that issue; `compose run` refuses without one (fc_buildgo)
 KEEP = re.compile(r"^(?:keep\b|[A-Z]+\d+ stands\b)", re.I)  # a change-of-course answer that leaves the replaced line standing
 ASK_STYLE = ("ask the product owner one question at a time as superpowers:brainstorming's The Conversation says (invoke the skill and follow it, sections/0h.md): the feature's why is known, so each recommendation and why above is the proposal and reason you put to them")
 NEW_FORM = '`compose decide --project {slug} --new "<decision>" --quote "<their words>" --closes <id>`'
@@ -326,6 +326,8 @@ def cmd_decide(a):
     if (left := [cid for cid in qs if cid not in answered and cid not in accepted]) and any(APPROVAL.search(t) for t in news):
         sys.exit(f"not recorded: {ident} still has open questions: {', '.join(left)}. Ask them first and record each answer with "
                  f"--new \"<decision>\" --quote \"<their words>\" --closes <id> (or --drop <id> for one the answers made moot), then the approval.")
+    if gos:
+        fc_buildgos.refuse_unless_ready(proj, ident, body, news, gos)
     if ruling and (hits := irreversible(*news, *(qs[cid]["recommendation"] for cid in accepted), *(a.answers or []))):
         sys.exit(f"not recorded: a ruling covers only an easily reversible decision, and this one names {', '.join(hits)}: "
                  "it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
@@ -349,7 +351,7 @@ def cmd_decide(a):
     unplaced = any(APPROVAL.search(t) for t in news) and fc_stale.shaped_text(new_body) != new_body  # an approval ends the shaping: the placeholder goes with it
     write_map(lid, body, fc_stale.shaped_text(new_body) if unplaced else new_body)
     if gos:
-        fc_tasks.record_build_go(proj, ident, gos[0], quote)
+        fc_buildgos.record(proj, ident, gos[0], quote)
     closed_items, settled = [], sorted(answered | set(accepted))
     try:  # the waiting list follows the map; it never stops a decision
         closed_items += fc_waiting.answered(proj, settled, ident)
@@ -367,7 +369,8 @@ def cmd_decide(a):
     for l in lines:
         print(f"recorded on {ident}: {l}")
     if gos:
-        print(f"build go recorded for {proj.name}: `compose run --project {proj.name}` may start the implementers")
+        print(f"build go recorded for {ident}: `compose run --project {proj.name}` may start {ident} and every story and task under it "
+              f"(a go on one issue covers no other)")
     if ruling and lines:
         ids = ", ".join(l.split(":")[0] for l in lines)
         print(f"ruled, not the product owner's: name it `ruled: {ids} <decision>` in the next report; they confirm or overturn it with their words, "
