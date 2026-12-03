@@ -126,7 +126,7 @@ class FakeGitHub:
 
 
 class Publish(unittest.TestCase):
-    """Each task's rows go on its layer's PR and the feature's on the top one; a row on a PR is never posted again; one table comment per PR."""
+    """Each PR gets one evidence table comment: its layer's tasks, and the whole feature on the top one; the rows themselves stay local."""
     TASKS = [{"id": "001", "linear": "ENG-4", "title": "Login form", "body": "## Acceptance criteria\n* works\n"},
              {"id": "002", "linear": "ENG-5", "title": "Logout", "body": "## Acceptance criteria\n* works\n"}]
 
@@ -146,41 +146,37 @@ class Publish(unittest.TestCase):
         fc_ledger.add_row(self.proj, "ENG-5", [self.t2])
         fc_ledger.add_row(self.proj, "ENG-1", [self.f])
 
-    def posted(self, n):
-        return [r["event_id"] for c in self.gh.comments.get(n, []) for r in fc_evidence.parse_comment(c["body"])]
-
     def tables(self, n):
         return [c["body"] for c in self.gh.comments.get(n, []) if c["body"].startswith(fc_ghevidence.MARK)]
 
-    def test_rows_land_on_the_pr_of_their_layer_and_the_feature_on_the_top_one(self):
+    def test_each_pr_gets_one_table_comment_and_no_row_is_posted(self):
         self.assertTrue(fc_ghevidence.publish(self.repo, self.proj))
-        self.assertEqual((self.posted(11), self.posted(12)), ([self.t1["event_id"]], [self.t2["event_id"], self.f["event_id"]]))
+        self.assertEqual([len(self.gh.comments[n]) for n in (11, 12)], [1, 1])
+        self.assertFalse([c for cs in self.gh.comments.values() for c in cs if fc_evidence.parse_comment(c["body"])])
         [t11], [t12] = self.tables(11), self.tables(12)
         self.assertIn("### Task 001 (ENG-4): Login form", t11)
+        self.assertIn("row 1", t11)
         self.assertNotIn("The whole feature", t11)
         self.assertIn("### Task 002 (ENG-5): Logout", t12)
         self.assertIn("### The whole feature", t12)
-        self.assertIn("<details><summary>Evidence: verify checks (1 row)</summary>", self.gh.comments[11][0]["body"])
+        self.assertIn("row 3", t12)
 
-    def test_a_second_publish_posts_only_new_rows_and_rewrites_the_table_in_place(self):
+    def test_a_second_publish_rewrites_the_table_in_place_and_leaves_an_unchanged_one(self):
         fc_ghevidence.publish(self.repo, self.proj)
-        new = row(4, tasks=["001"], run="")
-        fc_ledger.add_row(self.proj, "ENG-4", [new])
+        fc_ledger.add_row(self.proj, "ENG-4", [row(4, tasks=["001"], run="")])
         self.assertTrue(fc_ghevidence.publish(self.repo, self.proj))
-        self.assertEqual(self.posted(11), [self.t1["event_id"], new["event_id"]])
-        self.assertEqual(len(self.tables(11)), 1)
+        self.assertEqual(len(self.gh.comments[11]), 1)
         self.assertIn("row 4", self.tables(11)[0])
-        self.assertEqual(len(self.gh.comments[12]), 2)  # nothing new for it: no comment added, the table left as it was
-        self.assertIn("evidence github: PR #12 (p-layer-02) 0 new rows, table unchanged", self.said)
+        self.assertIn("evidence github: PR #12 (p-layer-02) table unchanged", self.said)
 
-    def test_a_pr_that_refuses_a_comment_fails_the_publish_and_the_others_still_get_theirs(self):
+    def test_a_pr_that_refuses_its_table_fails_the_publish_and_the_others_still_get_theirs(self):
         self.gh.fail_post.add(11)
         self.assertFalse(fc_ghevidence.publish(self.repo, self.proj))
-        self.assertEqual(self.posted(12), [self.t2["event_id"], self.f["event_id"]])
-        self.assertTrue(any("PR #11 (p-layer-01) not updated (HTTP 502)" in s for s in self.said))
+        self.assertEqual(len(self.tables(12)), 1)
+        self.assertTrue(any("PR #11 (p-layer-01) table not written (HTTP 502)" in s for s in self.said))
         self.gh.fail_post.clear()
         self.assertTrue(fc_ghevidence.publish(self.repo, self.proj))
-        self.assertEqual(self.posted(11), [self.t1["event_id"]])
+        self.assertEqual(len(self.tables(11)), 1)
 
     def test_no_submitted_layer_keeps_the_rows_local(self):
         (self.proj / "results" / "prs.json").unlink()

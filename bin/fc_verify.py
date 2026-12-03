@@ -520,7 +520,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     lost = fc_ledger.unsaved()
     if lost:
         ok = final["passed"] = False
-        fc_core.say("verify FAIL  evidence not saved on Linear: " + ", ".join(r["event_id"] for r in lost))
+        fc_core.say("verify FAIL  evidence not saved: " + ", ".join(r["event_id"] for r in lost))
         fc_core.atomic_write(results, json.dumps(final, indent=2))
     (proj / "results" / "resume.json").unlink(missing_ok=True)
     fc_core.say((f"review {'PASS' if ok else 'FAIL'} (review and acceptance only; the full verify runs the checks and e2e)" if review_only else

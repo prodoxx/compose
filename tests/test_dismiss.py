@@ -136,7 +136,7 @@ class DismissCommand(unittest.TestCase):
                 contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit) as e:
             fc_taskreview.cmd_review(a)
         self.assertEqual(e.exception.code, 1)
-        self.assertIn("kept in dismissed.json but not saved on Linear", say.call_args.args[0])
+        self.assertIn("kept in dismissed.json but not saved in the evidence ledger", say.call_args.args[0])
         self.assertEqual(len(fc_review.read_dismissed(self.proj)), 1)
 
 

@@ -1,16 +1,14 @@
-"""The evidence ledger on GitHub, for a project whose evidence target is `github` (fc_evidence.target: verify.json `evidence`,
-else the workspace's). fc_ledger keeps the rows in results/evidence.jsonl; this posts them on the stack's pull requests: a task's
-rows on the PR of the layer that holds the task, the feature's on the top layer's PR. Each batch is one comment, its rows in a
-fenced `evidence` block as on Linear, and each PR keeps one comment, marked with MARK, that compose rewrites with its
-`## Evidence` tables. The PRs stay drafts while verification is pending (a verify submits them as drafts, fc_ship) and are
-marked ready for review once a verify passes and every row is on its PR (`ready`)."""
+"""The `## Evidence` tables on GitHub, for a project whose evidence target is `github` (fc_evidence.target: verify.json `evidence`,
+else the workspace's). The rows stay in the project's results/evidence.jsonl (fc_ledger); each of the stack's pull requests keeps
+one comment, marked with MARK, that compose rewrites with the tables of its layer: each task's (what counts for it), and on the
+top layer's PR the whole feature's. The PRs stay drafts while verification is pending (a verify submits them as drafts, fc_ship)
+and are marked ready for review once a verify passes and every table is on its PR (`ready`)."""
 import json, os, subprocess
 from pathlib import Path
 
 import fc_core, fc_evidence, fc_ledger, fc_tasks
 
 MARK = "<!-- compose:evidence -->"
-CHUNK = 80  # rows per comment: GitHub takes at most 65536 characters, and a row is under 500
 
 def gh(args, cwd, payload=None):
     """A gh call that never stops to ask; `payload` goes to its stdin as JSON (`gh api --input -`)."""
@@ -36,37 +34,22 @@ def comments(repo, n):
         raise RuntimeError((p.stderr or p.stdout).strip()[-200:])
     return [json.loads(line) for line in p.stdout.splitlines() if line.strip()]
 
-def comment_text(rows):
-    """One batch of rows as a PR comment: the summary line Linear's comment starts with, the rows folded under it."""
-    head = fc_ledger.comment_text(rows)
-    first, _, rest = head.partition("\n\n")
-    return f"<details><summary>{first} ({len(rows)} row{'s' * (len(rows) != 1)})</summary>\n\n{rest}\n\n</details>"
-
-def pr_rows(proj, repo, tasks, top):
-    """(every row that belongs on the PR, its `## Evidence` table): each task's issue rows, and on the top layer the feature's.
-    The table shows what counts for each task (fc_ledger.counted) and the feature's newest rows."""
+def pr_table(proj, repo, tasks, top):
+    """The PR's evidence comment: a table per task of the layer, of what counts for it (fc_ledger.counted), and on the top layer
+    the feature's newest rows."""
     feature = _feature(proj)
     metas = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj))}
-    every, sections = [], []
+    sections = []
     for tid in tasks:
         meta = metas.get(tid)
         if not meta or not meta.get("linear"):
             continue
-        every += fc_evidence.rows(proj, meta["linear"])
         counted = fc_ledger.counted(repo, proj, meta, fc_evidence.task_rows(proj, meta["linear"], feature, tid))
         sections.append(fc_evidence.table(counted, f"### Task {tid} ({meta['linear']}): {meta.get('title') or ''}".rstrip(": ")))
     if top and feature:
-        own = fc_evidence.rows(proj, feature)
-        every += own
-        sections.append(fc_evidence.table(own, "### The whole feature"))
-    seen, out = set(), []
-    for r in every:
-        if r["event_id"] not in seen:
-            seen.add(r["event_id"])
-            out.append({k: v for k, v in r.items() if k in fc_ledger.KEYS})
-    text = f"{MARK}\n## Evidence\n\nWritten by compose from its evidence ledger after each verify; a hand edit is lost.\n\n" + \
+        sections.append(fc_evidence.table(fc_evidence.rows(proj, feature), "### The whole feature"))
+    return f"{MARK}\n## Evidence\n\nWritten by compose from its evidence ledger after each verify; a hand edit is lost.\n\n" + \
         ("\n".join(sections) if sections else "No evidence recorded for this layer yet.\n")
-    return out, text
 
 def _feature(proj):
     """The feature issue of the project's linear.json, or None."""
@@ -77,27 +60,19 @@ def _feature(proj):
         return None
 
 def publish(repo, proj):
-    """Post every row not on its PR yet and rewrite each PR's evidence table. True when every PR took all of its rows; each
-    failure is said in one line and leaves the rows in evidence.jsonl for the next publish. A row already in a PR's comments is
-    never posted again, so a publish that died half way repeats nothing."""
+    """Write each PR's evidence comment, adding it on a PR that has none and rewriting it in place when it changed. True when
+    every PR has its current tables; each failure is said in one line, and the next publish writes it."""
     if not fc_evidence.on_github(proj):
         return True
     places = placements(proj)
     if not places:
-        fc_core.say("evidence github: no submitted layer yet; rows stay in results/evidence.jsonl until the stack is submitted")
+        fc_core.say("evidence github: no submitted layer yet; the tables go on the PRs once the stack is submitted")
         return False
     ok = True
     for n, b, tasks, top in places:
         try:
-            rows, text = pr_rows(proj, repo, tasks, top)
-            have = comments(repo, n)
-            posted = {r["event_id"] for c in have for r in fc_evidence.parse_comment(c["body"] or "")}
-            new = [r for r in rows if r["event_id"] not in posted]
-            for i in range(0, len(new), CHUNK):
-                p = gh(["api", f"repos/{{owner}}/{{repo}}/issues/{n}/comments", "--input", "-"], repo, {"body": comment_text(new[i:i + CHUNK])})
-                if p.returncode:
-                    raise RuntimeError((p.stderr or p.stdout).strip()[-200:])
-            mine = next((c for c in have if (c["body"] or "").startswith(MARK)), None)
+            text = pr_table(proj, repo, tasks, top)
+            mine = next((c for c in comments(repo, n) if (c["body"] or "").startswith(MARK)), None)
             if mine is None:
                 p = gh(["api", f"repos/{{owner}}/{{repo}}/issues/{n}/comments", "--input", "-"], repo, {"body": text})
             elif mine["body"] != text:
@@ -106,10 +81,10 @@ def publish(repo, proj):
                 p = None
             if p is not None and p.returncode:
                 raise RuntimeError((p.stderr or p.stdout).strip()[-200:])
-            fc_core.say(f"evidence github: PR #{n} ({b}) {len(new)} new row{'s' * (len(new) != 1)}, table {'unchanged' if p is None else 'written'}")
+            fc_core.say(f"evidence github: PR #{n} ({b}) table {'unchanged' if p is None else 'written'}")
         except Exception as e:
             ok = False
-            fc_core.say(f"evidence github: PR #{n} ({b}) not updated ({str(e)[:200]}); its rows stay in results/evidence.jsonl")
+            fc_core.say(f"evidence github: PR #{n} ({b}) table not written ({str(e)[:200]})")
     return ok
 
 def ready(repo, proj):

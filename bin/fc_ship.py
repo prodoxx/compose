@@ -61,7 +61,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     return ""
 
 def cmd_stack(a):
-    """`compose stack`; a submit of a project whose evidence goes to GitHub then posts the evidence on its PRs (fc_ghevidence.publish)."""
+    """`compose stack`; a submit of a project whose evidence goes to GitHub then writes the evidence tables on its PRs (fc_ghevidence.publish)."""
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = a.trunk or fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
@@ -125,17 +125,17 @@ def report_stop(proj, who, what, why):
 
 def evidence_to_github(a, proj, passed):
     """After a full verify of a project whose evidence goes to GitHub: submit the stack as draft PRs (no layer checks, a changed
-    draft pushed with a lease; see layer_gate), post the evidence on them, and when the verify passed and every row is on its PR,
-    mark them ready for review. A stopped submit is reported to the team lead and its rows wait in results/evidence.jsonl."""
+    draft pushed with a lease; see layer_gate), write the evidence tables on them, and when the verify passed and every table is
+    on its PR, mark them ready for review. A stopped submit is reported to the team lead; the rows stay in results/evidence.jsonl."""
     fc_core.say(f"verify {'passed' if passed else 'did not pass'} and evidence goes to GitHub: submitting the stack as draft PRs")
     ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=False,
                          fresh=False, draft=True)
     if why := submit_quietly(ns):
-        report_stop(proj, "evidence github", "stack not pushed as drafts, so its evidence is not on GitHub", why)
+        report_stop(proj, "evidence github", "stack not pushed as drafts, so its evidence tables are not on GitHub", why)
         return
     repo = Path(ns.repo).resolve()
     if not fc_ghevidence.publish(repo, proj):
-        fc_core.say("evidence github: the PRs stay drafts while their evidence is not all on GitHub; the next verify or `compose stack --submit` posts it")
+        fc_core.say("evidence github: the PRs stay drafts while their evidence tables are not all on GitHub; the next verify or `compose stack --submit` writes them")
     elif not passed:
         fc_core.say("evidence github: the PRs stay drafts until a verify passes")
     else:
@@ -143,7 +143,7 @@ def evidence_to_github(a, proj, passed):
 
 def cmd_verify(a):
     """`compose verify`, then the project's standing go for the push: with verify.json submit_after_verify on, a full verify that passed submits the stack.
-    A project whose evidence goes to GitHub submits it as drafts after every full verify, posts the evidence on them, and marks them
+    A project whose evidence goes to GitHub submits it as drafts after every full verify, writes the evidence tables on them, and marks them
     ready for review once one passes (evidence_to_github)."""
     proj = fc_core.project_dir(a)
     started = time.time()

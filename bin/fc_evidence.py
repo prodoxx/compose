@@ -1,7 +1,7 @@
-"""The evidence ledger's read side: the rows of an issue's evidence comments, and the `## Evidence` section of its
-description derived from them. fc_ledger writes the rows. Where they live is the project's evidence target (`target`): on
-Linear the issue's comments are the record; on GitHub the project's results/evidence.jsonl is, and fc_ghevidence posts it on
-the stack's pull requests."""
+"""The evidence ledger's read side: the rows kept for an issue in the project's results/evidence.jsonl, and the `## Evidence`
+table derived from them. fc_ledger writes the rows; they are never posted as comments. The table goes where the project's
+evidence target (`target`) says: the Linear issue's description, or a comment on each of the stack's PRs (fc_ghevidence).
+Rows an older compose posted as evidence comments on Linear are read into the file once per issue (`adopt`)."""
 import contextlib
 import datetime
 import json
@@ -31,7 +31,7 @@ def parse_comment(body):
     return out
 
 def target(proj):
-    """Where the project's evidence ledger is posted, `linear` or `github` (fc_config.evidence_target)."""
+    """Where the project's `## Evidence` tables are written, `linear` or `github` (fc_config.evidence_target)."""
     return fc_config.evidence_target(proj)
 
 def on_github(proj):
@@ -40,8 +40,8 @@ def on_github(proj):
 _STORE_LOCK = threading.Lock()
 
 def store_path(proj):
-    """The ledger of a project whose evidence goes to GitHub: one JSON row per line, each with the `issue` it was recorded on and
-    the time it was (`at`). Append only, like the comments it stands in for."""
+    """The project's evidence ledger: one JSON row per line, each with the `issue` it was recorded on and the time it was (`at`).
+    Append only."""
     return Path(proj) / "results" / "evidence.jsonl"
 
 def stored(proj):
@@ -59,11 +59,12 @@ def stored(proj):
 
 def store(proj, issue, rows):
     """Append the rows not yet kept for `issue` to the project's evidence.jsonl. Each line is one write to a file opened for
-    append, so two processes recording at once never interleave a line; a row both of them add is read once (see rows)."""
+    append, so two processes recording at once never interleave a line; a row both of them add is read once (see rows). A row
+    that carries its own `at` (one adopted from a Linear comment) keeps it."""
     with _STORE_LOCK:
         have = {r["event_id"] for r in stored(proj) if r.get("issue") == issue}
         at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        lines = [json.dumps({**r, "issue": issue, "at": at}) + "\n" for r in rows if r["event_id"] not in have]
+        lines = [json.dumps({**r, "issue": issue, "at": r.get("at") or at}) + "\n" for r in rows if r["event_id"] not in have]
         if not lines:
             return
         store_path(proj).parent.mkdir(parents=True, exist_ok=True)
@@ -125,27 +126,35 @@ def read_comments(issue):
         cursor = data["comments"]["pageInfo"]["endCursor"]
     return nodes
 
+def adopted_path(proj):
+    return Path(proj) / "results" / "evidence-adopted.json"
+
+def adopt(proj, issue):
+    """Read the evidence comments an older compose posted on the Linear issue into the project's ledger, once per issue, each row
+    with its comment's time, so a project started before the ledger moved off Linear keeps the rows that count for it. Without a
+    Linear key nothing is read and the issue is tried again later; a read that fails raises, as reading Linear always did."""
+    with _STORE_LOCK:
+        f = adopted_path(proj)
+        done = set(json.loads(f.read_text())) if f.exists() else set()
+    if issue in done or not fc_linear.linear_ready():
+        return
+    old = [{**r, "at": c["createdAt"]} for c in comments(issue) for r in parse_comment(c["body"])]
+    if old:
+        store(proj, issue, old)
+    with _STORE_LOCK:
+        done = set(json.loads(f.read_text())) if f.exists() else set()
+        fc_core.atomic_write(f, json.dumps(sorted(done | {issue}), indent=2))
+
 def rows(proj, issue, task_id=None, run_id=None, criterion_id=None):
-    """Every evidence row of the issue, once each, oldest first, filtered by task, run, or criterion: from its comments on Linear,
-    or from the project's evidence.jsonl when its evidence goes to GitHub."""
-    if not issue:
+    """Every evidence row of the issue in the project's ledger, once each, oldest first, filtered by task, run, or criterion."""
+    if not issue or not proj:
         return []
+    adopt(proj, issue)
     out, seen = [], set()
-    if on_github(proj):
-        for r in stored(proj):
-            if r.get("issue") == issue and r["event_id"] not in seen:
-                seen.add(r["event_id"])
-                out.append({k: v for k, v in r.items() if k != "issue"})
-    elif not fc_linear.linear_ready():
-        return []
-    else:
-        for c in comments(issue):
-            for r in parse_comment(c["body"]):
-                if r["event_id"] in seen:
-                    continue
-                seen.add(r["event_id"])
-                r["at"] = c["createdAt"]
-                out.append(r)
+    for r in stored(proj):
+        if r.get("issue") == issue and r["event_id"] not in seen:
+            seen.add(r["event_id"])
+            out.append({k: v for k, v in r.items() if k != "issue"})
     out = [r for r in out if (not task_id or not r.get("task_ids") or task_id in r["task_ids"])
            and (not run_id or r.get("run_id") == run_id)
            and (not criterion_id or not r.get("criterion_id") or criterion_id in r["criterion_id"])]

@@ -285,18 +285,16 @@ class SharedState(unittest.TestCase):
         self.assertEqual(fc_tasks.linear_cache(self.proj)["issues"]["ENG-4"], {"description": held["description"], "status": "Todo"})
         self.assertIn("* depth: DEEP", held["description"])
 
-    def test_rows_linear_did_not_take_from_many_issues_at_once_all_stay_unsaved_and_all_land_on_the_next_try(self):
+    def test_rows_the_file_did_not_take_from_many_issues_at_once_all_stay_unsaved_and_all_land_on_the_next_try(self):
         row = lambda n, i: {"event_id": f"e{n}-{i}", "phase": "review", "source": "verify"}
-        down = mock.patch.object(fc.fc_linear, "linear_comment", side_effect=RuntimeError("down"))
-        with mock.patch.object(fc.fc_linear, "linear_ready", return_value=True), mock.patch.object(fc.fc_linear, "linear_issue", side_effect=lambda i: {"id": i}), \
-                mock.patch.object(fc_ledger, "landed", return_value=set()), mock.patch.object(fc_ledger.time, "sleep"), mock.patch.object(fc.fc_core, "say"), \
-                mock.patch.object(fc_ledger, "UNSAVED", []), mock.patch.object(fc_ledger, "SAVED", set()):
-            with down:
-                self.hammer(lambda n, i: fc_ledger.add_row(None, f"ENG-{n}", [row(n, i)]))
+        with mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc_ledger, "UNSAVED", []), mock.patch.object(fc.fc_evidence, "adopt"):
+            with mock.patch.object(fc.fc_evidence, "store", side_effect=OSError("disk full")):
+                self.hammer(lambda n, i: fc_ledger.add_row(self.proj, f"ENG-{n}", [row(n, i)]))
             self.assertEqual(sorted(r["event_id"] for r in fc_ledger.unsaved()), sorted(f"e{n}-{i}" for n in range(self.THREADS) for i in range(self.EACH)))
-            with mock.patch.object(fc.fc_linear, "linear_comment") as sent:
-                self.hammer(lambda n, i: fc_ledger.add_row(None, f"ENG-{n}", []))
-            self.assertEqual((fc_ledger.unsaved(), sent.call_count, len(fc_ledger.SAVED)), ([], self.THREADS, self.THREADS * self.EACH))
+            self.hammer(lambda n, i: fc_ledger.add_row(self.proj, f"ENG-{n}", []))
+            self.assertEqual(fc_ledger.unsaved(), [])
+            kept = sorted(r["event_id"] for n in range(self.THREADS) for r in fc.fc_evidence.rows(self.proj, f"ENG-{n}"))
+            self.assertEqual(kept, sorted(f"e{n}-{i}" for n in range(self.THREADS) for i in range(self.EACH)))
 
     def test_one_issue_asked_for_by_many_threads_of_a_sweep_is_read_once_and_a_failed_read_is_read_again(self):
         reads, fail = [], [True]

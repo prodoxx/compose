@@ -81,7 +81,7 @@ COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAU
 LINEAR_KEY = None  # the active workspace's Linear API key, set by apply_config; never printed or passed in argv
 LINEAR_SKIP_QA = {}  # `linear_skip_qa` from the config: the Skip QA label and the labels that always take it (fc_labels.skip_qa reads and checks it)
 EVIDENCE_TARGETS = ("linear", "github")
-EVIDENCE = "linear"  # `evidence` from the config: where the evidence ledger is posted, Linear issues or the stack's GitHub PRs; a project's verify.json `evidence` beats it (fc_evidence.target)
+EVIDENCE = "linear"  # `evidence` from the config: where the `## Evidence` tables are written, Linear issues or the stack's GitHub PRs (the rows always stay in results/evidence.jsonl); a project's verify.json `evidence` beats it (fc_evidence.target)
 LINEAR_STATES = {}  # `linear_states` from the config: the workspace's own names for the Linear states compose works by (fc_states reads and checks it)
 WORKSPACE = "default"
 CREW_EFFORT = {}  # the same keys -> Claude Code --effort, for entries written as {"model": ..., "effort": ...}
@@ -200,7 +200,7 @@ def project_evidence(proj):
     return v
 
 def evidence_target(proj):
-    """Where the project's evidence ledger is posted: verify.json `evidence`, else the workspace's (`evidence` in the config,
+    """Where the project's `## Evidence` tables are written: verify.json `evidence`, else the workspace's (`evidence` in the config,
     EVIDENCE), else Linear. No project, no file to keep rows in: Linear."""
     return (project_evidence(proj) or EVIDENCE) if proj else "linear"
 

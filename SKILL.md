@@ -303,7 +303,7 @@ route: check-only
   The CLI enforces both; plan tasks that fit.
 - Never push or submit a stack without the user's explicit permission for that push; `compose away --push` or `compose yolo --push` is that permission for the project's stack, given in advance; neither posture without --push ever pushes.
   A project whose `verify.json` has `"submit_after_verify": true` carries that go for good: a passed verify submits the stack with a plain push, never `--update` or `land`, and nobody asks.
-  Evidence on GitHub (`"evidence": "github"` in the config or `verify.json`) carries it too: every full verify pushes the stack as draft PRs with its evidence, and a passed one marks them ready; a moved layer whose PR is already ready still needs the product owner's go for `--update`.
+  Evidence on GitHub (`"evidence": "github"` in the config or `verify.json`) carries it too: every full verify pushes the stack as draft PRs with its evidence tables, and a passed one marks them ready; a moved layer whose PR is already ready still needs the product owner's go for `--update`.
   Without it, ask once per verified stack, in the `verify passed` line the watch gives you, and ask again only when something new would be pushed (a later verify PASS, tasks added); never repeat it in a later report.
   `compose land --yes` merges on GitHub only when the user said to land; neither posture covers it. `run` registers stacks locally only.
 - While the product owner is away (`results/yolo.json`, `event away=on` or `event yolo=on`), decisions follow 0h's Away or Yolo paragraph: the recommendation, logged; the never-set still waits.

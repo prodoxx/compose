@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, unittest
+import importlib.machinery, importlib.util, json, os, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 import sys
@@ -18,6 +18,11 @@ def row(eid, **kv): return {"event_id": eid, "run_id": "r1", "commit_sha": "", "
             "result": "fail", "fails_on_base": None, "detail": "d", **kv}
 def comment(at, *rows, junk=""):
     return {"body": "Evidence: run\n\n```evidence\n" + "\n".join(map(json.dumps, rows)) + junk + "\n```", "createdAt": at}
+def fresh():
+    """A project directory with no ledger yet."""
+    proj = Path(tempfile.mkdtemp()) / "feat"
+    (proj / "results").mkdir(parents=True)
+    return proj
 def page(nodes, cursor=None): return {"issue": {"comments": {"pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor}, "nodes": nodes}}}
 
 
@@ -25,7 +30,7 @@ class Rows(unittest.TestCase):
     def read(self, pages, **kw):
         gql = mock.Mock(side_effect=pages)
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), mock.patch.object(fc.fc_linear, "linear_gql", gql):
-            return fc_evidence.rows(None, "ENG-4", **kw), gql
+            return fc_evidence.rows(fresh(), "ENG-4", **kw), gql
 
     def test_parse_comment_reads_every_block_and_skips_other_lines(self):
         body = 'hi\n```evidence\n{"event_id": "a"}\n\nnot json\n[1]\n{"event_id": "b"}\n```\ntext\n```evidence\n{"event_id": "c"}\n```\n```python\n{"event_id": "d"}\n```'
@@ -53,9 +58,39 @@ class Rows(unittest.TestCase):
         gql = mock.Mock(side_effect=RuntimeError("boom"))
         with mock.patch.object(fc.fc_linear, "linear_gql", gql):
             for key, issue in (("lin_api_x", ""), (None, "ENG-4")):
-                with mock.patch.object(fc.fc_config, "LINEAR_KEY", key): self.assertEqual(fc_evidence.rows(None, issue), [])
+                with mock.patch.object(fc.fc_config, "LINEAR_KEY", key): self.assertEqual(fc_evidence.rows(fresh(), issue), [])
             gql.assert_not_called()
-            with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), self.assertRaises(RuntimeError): fc_evidence.rows(None, "ENG-4")
+            with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), self.assertRaises(RuntimeError): fc_evidence.rows(fresh(), "ENG-4")
+
+
+class Ledger(unittest.TestCase):
+    """The project's results/evidence.jsonl is the ledger; the evidence comments an older compose posted are read into it once per issue."""
+    def setUp(self):
+        self.proj, self.gql = fresh(), mock.Mock(side_effect=lambda q, v: page([comment("2026-10-21T09:00:00.000Z", row("old"))]))
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "lin_api_x"), (fc.fc_linear, "linear_gql", self.gql)):
+            p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
+
+    def test_old_comments_are_adopted_once_with_their_time_then_only_the_file_is_read(self):
+        fc_evidence.store(self.proj, "ENG-4", [row("new")])
+        got = fc_evidence.rows(self.proj, "ENG-4")
+        self.assertEqual([r["event_id"] for r in got], ["old", "new"])
+        self.assertEqual(got[0]["at"], "2026-10-21T09:00:00.000Z")
+        fc_evidence.rows(self.proj, "ENG-4")
+        self.assertEqual(self.gql.call_count, 1)
+        self.assertEqual(json.loads((self.proj / "results" / "evidence-adopted.json").read_text()), ["ENG-4"])
+        fc_evidence.rows(self.proj, "ENG-1")  # another issue is adopted on its own first read
+        self.assertEqual(self.gql.call_count, 2)
+
+    def test_without_a_key_nothing_is_adopted_and_the_issue_is_tried_again_later(self):
+        with mock.patch.object(fc.fc_config, "LINEAR_KEY", None):
+            self.assertEqual(fc_evidence.rows(self.proj, "ENG-4"), [])
+        self.assertFalse((self.proj / "results" / "evidence-adopted.json").exists())
+        self.assertEqual([r["event_id"] for r in fc_evidence.rows(self.proj, "ENG-4")], ["old"])
+
+    def test_a_failed_read_adopts_nothing_and_raises(self):
+        self.gql.side_effect = RuntimeError("boom")
+        with self.assertRaises(RuntimeError): fc_evidence.rows(self.proj, "ENG-4")
+        self.assertFalse((self.proj / "results" / "evidence-adopted.json").exists())
 
 
 class Refresh(unittest.TestCase):
@@ -119,7 +154,7 @@ class Refresh(unittest.TestCase):
 
 class TaskTable(unittest.TestCase):
     def setUp(self):
-        self.said, self.calls, self.desc, self.comments = [], [], "", {}
+        self.said, self.calls, self.desc, self.comments, self.proj = [], [], "", {}, fresh()
         for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "lin_api_x"), (fc.fc_linear, "linear_gql", self.gql), (fc.fc_core, "say", self.said.append)):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
 
@@ -136,16 +171,16 @@ class TaskTable(unittest.TestCase):
     def test_task_issue_rows_then_feature_rows_once_each_oldest_first_without_other_tasks(self):
         self.put("ENG-4", (10, row("t1")), (9, row("o", task_ids=["002"])), (12, row("t3", task_ids=[])))
         self.put("ENG-1", (8, row("f1")), (7, row("fo", task_ids=["002"])), (11, row("t1")), (13, row("f4", task_ids=[])))
-        got = fc_evidence.task_rows(None, "ENG-4", "ENG-1", "001")
+        got = fc_evidence.task_rows(self.proj, "ENG-4", "ENG-1", "001")
         self.assertEqual([(r["event_id"], r["shared"]) for r in got], [("f1", True), ("t1", False), ("t3", False), ("f4", True)])
         self.assertEqual(got[1]["at"], "2026-10-21T10:00:00.000Z")
 
     def test_an_empty_feature_adds_nothing_and_linear_errors_raise(self):
         self.put("ENG-4", (10, row("t1")))
         self.put("", (8, row("f1")))
-        for feature in ("", None): self.assertEqual([(r["event_id"], r["shared"]) for r in fc_evidence.task_rows(None, "ENG-4", feature, "001")], [("t1", False)])
+        for feature in ("", None): self.assertEqual([(r["event_id"], r["shared"]) for r in fc_evidence.task_rows(self.proj, "ENG-4", feature, "001")], [("t1", False)])
         self.assertEqual({v["id"] for q, v in self.calls}, {"ENG-4"})
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError): fc_evidence.task_rows(None, "ENG-4", "ENG-1", "001")
+        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError): fc_evidence.task_rows(self.proj, "ENG-4", "ENG-1", "001")
 
     def test_refresh_builds_the_section_from_select_else_from_rows(self):
         seen, a, b = [], [row("s1", at="2026-10-21T09:00:00.000Z")], [row("r1", at="2026-10-21T10:00:00.000Z")]
@@ -158,7 +193,7 @@ class TaskTable(unittest.TestCase):
             self.assertNotIn("| s1 |", self.desc)
         self.put("ENG-4", (10, row("t1")), (9, row("o", task_ids=["002"])))
         self.put("ENG-1", (8, row("f1")))
-        fc_evidence.refresh(None, "ENG-4", lambda i: fc_evidence.task_rows(None, i, "ENG-1", "001"))
+        fc_evidence.refresh(None, "ENG-4", lambda i: fc_evidence.task_rows(self.proj, i, "ENG-1", "001"))
         self.assertEqual([l.split(" | ")[0] for l in self.desc.splitlines() if l[:4] in ("| t1", "| f1", "| o ")], ["| t1", "| f1"])
 
     def test_a_select_that_raises_says_the_line_writes_nothing_and_raises_nothing(self):

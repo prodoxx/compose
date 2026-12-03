@@ -64,7 +64,7 @@ def cmd_dismiss(a, proj, repo):
         task = [finding["task"]] if finding.get("task") else []  # an acceptance criterion's dismissal names its task
         events.append(fc_ledger.event("", sha, task, [], finding.get("phase") or ("acceptance" if task else "review"), "dismiss", "dismissed", None, f"{record['id']} {finding.get('file')}: {reason}"))
     if feature and fc_ledger.record(proj, feature, events) is False:
-        fc_core.say("review FAIL  the dismissal is kept in dismissed.json but not saved on Linear: " + ", ".join(e["event_id"] for e in events))
+        fc_core.say("review FAIL  the dismissal is kept in dismissed.json but not saved in the evidence ledger: " + ", ".join(e["event_id"] for e in events))
         sys.exit(1)
     print("the next verify and review leave a finding with that id out and tell the confirm step it was judged false; remove its entry from "
           f"{fc_review.dismissed_file(proj)} to undo it")
@@ -129,6 +129,6 @@ def cmd_review(a):
     lost = fc_ledger.unsaved()
     if lost:
         ok = False
-        fc_core.say("review FAIL  evidence not saved on Linear: " + ", ".join(r["event_id"] for r in lost))
+        fc_core.say("review FAIL  evidence not saved: " + ", ".join(r["event_id"] for r in lost))
     fc_core.say(fc_core.LEDGER.line())
     sys.exit(0 if ok else 1)

@@ -1,11 +1,11 @@
-"""The evidence ledger's write side: evidence events, written as JSON lines in a fenced block of one Linear comment per
-batch on the task or feature issue, retried, and kept in memory while unsaved. Stages hand it events and never write
-Linear themselves; fc_evidence reads the rows back and derives the `## Evidence` section. A project whose evidence goes to
-GitHub (fc_evidence.target) keeps them in its results/evidence.jsonl instead, and fc_ghevidence posts them on its PRs."""
+"""The evidence ledger's write side: evidence events, kept as JSON rows in the project's results/evidence.jsonl under the task or
+feature issue they belong to (fc_evidence.store), and kept in memory while the file does not take them. Stages hand it events and
+never write the ledger themselves; fc_evidence reads the rows back and derives the `## Evidence` table, which `record` puts on the
+Linear issue (or fc_ghevidence on the stack's PRs). No row is ever posted as a comment."""
 
-import hashlib, json, secrets, threading, time
+import hashlib, json, secrets, threading
 
-import fc_core, fc_evidence, fc_linear, fc_tasks
+import fc_core, fc_evidence, fc_tasks
 
 KEYS = ("event_id", "run_id", "commit_sha", "task_ids", "criterion_id", "phase", "source", "result", "fails_on_base", "detail")
 
@@ -33,78 +33,38 @@ def run_id(proj, tid, fresh=False):
         return runs[tid]
 
 UNSAVED = []
-SAVED = set()
-_LOCK = threading.RLock()  # around every change of UNSAVED, SAVED and runs.json: a verify's sweeps record one task's rows beside another's
-
-def comment_text(rows):
-    """One comment holding a batch of rows in an `evidence` fenced block."""
-    phases = []
-    for r in rows:
-        if r["phase"] not in phases:
-            phases.append(r["phase"])
-    return f"Evidence: {rows[0]['source']} {', '.join(phases)}\n\n```evidence\n" + \
-        "\n".join(json.dumps(r) for r in rows) + "\n```"
-
-def landed(proj, issue, batch):
-    """The event ids of `batch` already in the issue's comments, none when they cannot be read: a write that timed out may have
-    landed after all, and writing it again would add a second identical row."""
-    try:
-        return {r["event_id"] for r in fc_evidence.rows(proj, issue)} & {r["event_id"] for r in batch}
-    except Exception:
-        return set()
+_LOCK = threading.RLock()  # around every change of UNSAVED and runs.json: a verify's sweeps record one task's rows beside another's
 
 def add_row(proj, issue, rows):
-    """Write the issue's unsaved rows and these as one comment, retried; False while anything stays unsaved. Before every try
-    but a first one on fresh rows, the rows already on the issue are left out (see landed), so a retry never repeats a write
-    that went through. A write still in flight when its timeout is given up on can land beside the retry: the reading side
-    keeps one row per event id. A project whose evidence goes to GitHub keeps them in its evidence.jsonl, which never waits."""
+    """Keep the issue's unsaved rows and these in the project's ledger; False while anything stays unsaved, which only a file that
+    cannot be written (a full or read-only disk) leaves: the rows wait in memory and the next call for the issue writes them first.
+    No issue, nothing kept."""
     if not issue:
-        return True
-    if fc_evidence.on_github(proj):
-        fc_evidence.store(proj, issue, rows)
-        return True
-    if not fc_linear.linear_ready():
         return True
     seen, batch = set(), []
     with _LOCK:
-        unsure = any(t[0] == issue for t in UNSAVED)  # an earlier call gave up on rows whose last write may have landed
         for r in [t[1] for t in UNSAVED if t[0] == issue] + list(rows):
-            if (issue, r["event_id"]) in SAVED or r["event_id"] in seen:
-                continue
-            seen.add(r["event_id"])
-            batch.append(r)
-    if not batch:
-        return True
-    err = ""
-    for n in range(3):
-        try:
-            if n or unsure:
-                there = landed(proj, issue, batch)
-                with _LOCK:
-                    SAVED.update((issue, e) for e in there)
-                batch = [r for r in batch if r["event_id"] not in there]
-            if batch:
-                fc_linear.linear_comment(fc_linear.linear_issue(issue), comment_text(batch))
-            with _LOCK:  # never held across the call to Linear above
-                SAVED.update((issue, r["event_id"]) for r in batch)
-                UNSAVED[:] = [t for t in UNSAVED if t[0] != issue]
-            return True
-        except Exception as e:
-            err = str(e)
-            if n < 2:
-                time.sleep(2)
+            if r["event_id"] not in seen:
+                seen.add(r["event_id"])
+                batch.append(r)
+    try:
+        if batch:
+            fc_evidence.store(proj, issue, batch)
+    except OSError as e:
+        with _LOCK:
+            UNSAVED[:] = [t for t in UNSAVED if t[0] != issue] + [(issue, r) for r in batch]
+        fc_core.say(f"ledger {issue}: evidence not saved, kept in memory: {', '.join(r['event_id'] for r in batch)} ({str(e)[:200]})")
+        return False
     with _LOCK:
-        UNSAVED[:] = [t for t in UNSAVED if t[0] != issue] + [(issue, r) for r in batch]
-    fc_core.say(f"ledger {issue}: evidence not saved after 3 tries, kept in memory: "
-                f"{', '.join(r['event_id'] for r in batch)} ({err[:200]})")
-    return False
+        UNSAVED[:] = [t for t in UNSAVED if t[0] != issue]
+    return True
 
 def unsaved():
     """The rows not saved yet, every issue, in order."""
     return [r for _, r in UNSAVED]
 
 def record(proj, issue, events):
-    """Write the events on the issue, then refresh its `## Evidence` section; the write's result."""
+    """Keep the events on the issue, then refresh its `## Evidence` section; the write's result."""
     ok = add_row(proj, issue, events)
     if ok:
         fc_evidence.refresh(proj, issue)

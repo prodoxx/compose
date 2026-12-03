@@ -387,7 +387,7 @@ def push_stance(proj):
     (the product owner is asked once)."""
     try:
         github = fc_config.evidence_target(proj) == "github"
-    except SystemExit:  # a typo in verify.json `evidence` is said by the commands that post evidence, never by a read like this one
+    except SystemExit:  # a typo in verify.json `evidence` is said by the commands that write evidence, never by a read like this one
         github = False
     if submit_after_verify(proj) or github:
         return "auto"

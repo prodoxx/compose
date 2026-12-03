@@ -96,7 +96,7 @@ class RunBatch(unittest.TestCase):
                    mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc.fc_core, "say"), mock.patch("sys.stdout", io.StringIO()), mock.patch.object(fc.fc_run, "move_behind_stack")]
         if saved: patches.append(mock.patch.object(fc_ledger, "record_task", return_value=True))
         else: patches += [mock.patch.object(fc.fc_linear, "linear_ready", return_value=True), mock.patch.object(fc.fc_linear, "linear_issue", return_value={}), mock.patch.object(fc.fc_linear, "linear_reconcile"),
-                          mock.patch.object(fc.fc_linear, "linear_comment", side_effect=RuntimeError("down")), mock.patch("time.sleep")]
+                          mock.patch.object(fc.fc_evidence, "store", side_effect=OSError("disk full")), mock.patch.object(fc.fc_evidence, "adopt")]
         with contextlib.ExitStack() as st:
             mocks = [st.enter_context(p) for p in patches]
             with self.assertRaises(SystemExit) as e:
@@ -169,7 +169,7 @@ class VerifyBatch(unittest.TestCase):
         code, said, calls = self.verify(lost=True)
         self.assertEqual([c[0] for c in calls], ["events", "record", "flush"])
         self.assertEqual((code, json.loads((self.proj / "results" / "verify.json").read_text())["passed"]), (1, False))
-        self.assertIn("verify FAIL  evidence not saved on Linear: c1", said)
+        self.assertIn("verify FAIL  evidence not saved: c1", said)
 
     def test_smoke_and_review_only_record_no_cost_events(self):
         for kw in ({"left_out": ("e2e",)}, {"review_only": True}):

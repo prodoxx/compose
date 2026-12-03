@@ -1,7 +1,7 @@
 # Verify
 
 Verify gives you confidence that a stack works before anyone reviews it or pushes it.
-It runs on your machine, pushes nothing, and makes no network calls except to model APIs and Linear.
+It runs on your machine, pushes nothing, and makes no network calls except to model APIs and Linear (the tickets' state and `## Evidence` tables).
 The exceptions are your own settings: `submit_after_verify` pushes a stack that passed, and evidence on GitHub pushes it as drafts after every full verify ([Evidence on GitHub](#evidence-on-github)).
 
 Run it with `compose verify --project <name>`.
@@ -85,7 +85,7 @@ With it on, a full `verify` that passes runs `compose stack --submit` itself: a 
 Verify's own exit code is unchanged.
 If the submit stops, it is tried no more: a layer that needs `--update` (a force push with `--force-with-lease`) or a base ahead of its remote is reported to the team lead as `needs-user`, any other stop as `blocked`, and the force push stays the product owner's go.
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.
-`evidence` (`"linear"` or `"github"`) is where this project's verification evidence is posted, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
+`evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
 With it on GitHub, every full `verify` pushes the stack as draft PRs and marks them ready once a verify passes, so `submit_after_verify` adds nothing.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.
 One that names no branch (a project made before init recorded it holds `main`, also in a repository whose trunk is `master`) reads as the repository's default branch.
@@ -216,27 +216,25 @@ It fails only when a screen cannot be reached; whether it matches is for the rea
 
 ## Evidence
 
-Every task issue on Linear has an `## Evidence` section that only the CLI writes (on GitHub the same tables are a comment on each PR, see [Evidence on GitHub](#evidence-on-github)).
+Every task issue on Linear has an `## Evidence` section that only the CLI writes (with evidence on GitHub the same tables are a comment on each PR instead, see [Evidence on GitHub](#evidence-on-github)).
 It is the table of the evidence that counts for the task: a `Verdict:` line with each criterion's latest jev answer (or `not judged`), then the 60 newest rows.
-The CLI rebuilds it from the issue's comments after each write, so a hand edit is lost.
+The CLI rebuilds it after each write, so a hand edit is lost.
 `compose sync` leaves it out of the task's brief.
-With no Linear key, or on a task with no issue, nothing is recorded.
+On a task with no issue nothing is recorded.
 
-Each proof is one comment on the issue.
-Its first line is `Evidence: <source> <phases>`, and a fenced `evidence` block holds one JSON row per line:
+The rows themselves stay on your machine, in `.compose/<project>/results/evidence.jsonl`: one JSON row per line, with the issue it was recorded on (`issue`) and when (`at`).
+That file is the record.
+Every reader (the table, what counts, jev sufficiency, route catch-up) reads it, a row saved twice is read once, and no row is ever posted as a comment, on Linear or on GitHub.
+A `resume` needs nothing else: it reads the same file, `results/runs.json` and the task results.
 
 ````
-Evidence: run red, attempt, final
-
-```evidence
-{"event_id": "3f9a1c0b7d42", "run_id": "a1b2c3d4e5f6", "commit_sha": "9c1e0f...", "task_ids": ["003"], "criterion_id": ["003.1:5d41402a"], "phase": "red", "source": "run", "result": "fail_expected", "fails_on_base": true, "detail": "test fails before the change"}
-```
+{"event_id": "3f9a1c0b7d42", "run_id": "a1b2c3d4e5f6", "commit_sha": "9c1e0f...", "task_ids": ["003"], "criterion_id": ["003.1:5d41402a"], "phase": "red", "source": "run", "result": "fail_expected", "fails_on_base": true, "detail": "test fails before the change", "issue": "ENG-4", "at": "2026-12-04T01:00:00.123456Z"}
 ````
 
-The comments are the record.
-A row saved twice is read once.
-A write that timed out may have landed anyway, so before every retry the CLI reads the issue's comments and writes only the rows that are not there yet.
-If that read fails too, it writes anyway, and the reader still keeps one row per `event_id`.
+An older compose posted the rows as `Evidence: <source> <phases>` comments on the issue.
+The first time a project reads an issue's rows, those comments are read into the file once, each row with its comment's time, so a project started before keeps the rows that count for it.
+`results/evidence-adopted.json` lists the issues already read; without a Linear key nothing is read and the issue is tried again later.
+`compose clean` removes the file with the rest of the project's results; the tables on Linear stay.
 
 | Key | Holds |
 |---|---|
@@ -267,7 +265,7 @@ An `error` is a tool error or a jev that gave up: it is never a `pass`, and neve
 | `verify` | `scoped`, `acceptance` (one per criterion) and `design` (one per task with `figma_nodes:`), then `sufficiency` | each task issue |
 | `compose done` | `done` | the task issue |
 
-`verify` writes a task's `scoped`, `acceptance` and `design` rows in one comment per task, and writes nothing for a task whose rows are all reused from an earlier verify: its rows are on the issue already.
+`verify` writes a task's `scoped`, `acceptance` and `design` rows in one batch per task, and writes nothing for a task whose rows are all reused from an earlier verify: its rows are in the file already.
 
 ### What counts for a task
 
@@ -282,18 +280,17 @@ A row counts for a task when all of these hold:
   Editing a criterion changes its id, so rows that named only the old text stop counting.
 
 `run --redo` mints a new run id for every task it dispatches, so earlier rows leave the table.
-No comment is deleted.
+No row is deleted.
 A `resume` keeps the run id.
 
-### When Linear does not take a row
+### When the file does not take a row
 
-A row Linear does not take is tried 3 times, 2 seconds apart, then kept in memory with one line naming it.
-The run goes on, and the next write for that issue sends the waiting rows first.
-Rows are never written to a file: if the process dies first, repeat the verification.
+Only a disk that cannot be written (full or read-only) leaves a row unsaved: it is kept in memory with one line naming it, the run goes on, and the next write for that issue writes the waiting rows first.
+A table on Linear that cannot be rewritten is said in one line and never fails anything; the next write rewrites it.
 
 `verify` tries the waiting rows once more before it decides.
-If any is still unsaved it never passes: it prints `verify FAIL  evidence not saved on Linear: <ids>` and exits 1.
-`compose done` marks nothing done while its `done` event is unsaved: it prints `<tid> not done: its done event is not saved on Linear; run compose done again`, tries every other id, and exits 1.
+If any is still unsaved it never passes: it prints `verify FAIL  evidence not saved: <ids>` and exits 1.
+`compose done` marks nothing done while its `done` event is unsaved: it prints `<tid> not done: its done event is not saved in the evidence ledger; run compose done again`, tries every other id, and exits 1.
 
 ### Jev sufficiency
 
@@ -310,35 +307,25 @@ Sufficiency never changes verify's pass or fail, whatever `acceptance_gate` says
 
 ### Evidence on GitHub
 
-`evidence` set to `"github"`, in the workspace's config or the project's `verify.json` (the project's wins), posts the same evidence on the stack's GitHub pull requests instead of Linear.
-Nothing of the ledger is written on Linear then: no evidence comment and no `## Evidence` section.
-The other Linear comments (a task's passed or failed note, its retrospective) stay where they are.
+`evidence` set to `"github"`, in the workspace's config or the project's `verify.json` (the project's wins), puts the `## Evidence` tables on the stack's GitHub pull requests instead of the Linear issues.
+The rows stay in the same local file; the other Linear comments (a task's passed or failed note, its retrospective) stay where they are.
 
-The rows are kept in `.compose/<project>/results/evidence.jsonl`, one JSON row per line with the issue it was recorded on and when.
-That file is the record: every reader above (what counts, sufficiency, route catch-up) reads it, and a write to it never waits on the network.
-Rows are posted from it onto the pull requests:
+Each PR has one comment that starts with `<!-- compose:evidence -->`: a table per task in its layer (what counts for the task, as on Linear), and on the top layer's PR the whole feature's (checks, e2e, review, prove cases, cost).
+Compose adds it on a PR that has none and rewrites it in place when it changed, so a hand edit is lost.
+A PR that refuses it is named in an `evidence github:` line, and the next verify or submit writes it.
 
-- A task's rows go on the PR of the layer that holds the task.
-- The feature's rows (checks, e2e, review, prove cases, cost) go on the top layer's PR.
-- Each batch is one comment, `Evidence: <source> <phases> (N rows)`, with the fenced `evidence` block folded under it.
-- Each PR has one comment that starts with `<!-- compose:evidence -->`: its `## Evidence` tables, one per task in the layer (what counts for it, as on Linear) and the whole feature's on the top PR.
-  Compose rewrites it in place on every publish, so a hand edit is lost.
-
-A row already in a PR's comments is never posted again, so a publish that stopped half way repeats nothing.
-A PR that refuses a comment is named in an `evidence github:` line and its rows wait in the file for the next publish.
-
-The PRs carry the evidence while it is gathered, so they go up before verification is done:
+The tables go on the PRs while the evidence is gathered, so the PRs go up before verification is done:
 
 1. Every full `verify`, passed or failed, then runs `compose stack --submit` as a draft submit: new layers open as draft PRs, and no layer checks run, since the verify that just ran decides.
    A layer whose PR is still a draft and whose tip moved (a fix round changed it) is pushed over it with `--force-with-lease`: a draft is compose's own work in progress.
    A moved layer whose PR is already ready for review stops the submit as a plain submit does, and the force push stays the product owner's go.
-   A stop is reported to the team lead as `submit_after_verify`'s is, and the rows wait in the file.
-2. Then the rows go on the PRs.
-3. When that verify passed and every row is on its PR, each open draft is marked ready for review (`gh pr ready`).
+   A stop is reported to the team lead as `submit_after_verify`'s is.
+2. Then each PR's table is written.
+3. When that verify passed and every table is on its PR, each open draft is marked ready for review (`gh pr ready`).
    A verify that failed leaves the PRs drafts, and a PR already marked ready stays ready.
 
-`compose stack --submit` also posts the rows once the PRs are up, and never marks a PR ready.
-A smoke run and `--review-only` touch nothing on GitHub; their rows are posted by the next full verify.
+`compose stack --submit` also writes the tables once the PRs are up, and never marks a PR ready.
+A smoke run and `--review-only` touch nothing on GitHub; the next full verify's tables include their rows.
 
 ### Linear endpoint
 

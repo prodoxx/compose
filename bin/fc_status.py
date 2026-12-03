@@ -393,7 +393,7 @@ def cmd_done(a):
                 print(f"{tid} note: its branch {prev['branch']} was not brought in from {clone}: {fetched.stderr.strip()[-200:]}")
         sha = fc_core.sh(["git", "rev-parse", "--verify", "-q", prev["branch"] + "^{commit}"], repo, check=False).stdout.strip()
         if not fc_ledger.record_task(repo, proj, meta, [fc_ledger.event(fc_ledger.run_id(proj, tid), sha, [tid], fc_ledger.criterion_ids(meta), "done", "done", "pass", None, f"hand done: {a.note}")]):
-            print(f"{tid} not done: its done event is not saved on Linear; run compose done again")
+            print(f"{tid} not done: its done event is not saved in the evidence ledger; run compose done again")
             unsaved = True
             continue
         fc_core.atomic_write(res, json.dumps(prev, indent=2))
