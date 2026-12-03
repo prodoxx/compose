@@ -80,7 +80,7 @@ class ReviewCommand(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("b001.py", llm.call_args.args[1])
         task.assert_not_called()
-        issue, events = feature.call_args.args
+        _, issue, events = feature.call_args.args
         self.assertEqual((issue, events[0]["task_ids"], events[0]["source"], events[0]["commit_sha"]), ("NEB-9", [], "review", SHAS["t/001"]))
         self.assertEqual(len(list((self.proj / "results").glob("review-range-*.json"))), 1)
 

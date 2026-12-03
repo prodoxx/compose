@@ -63,7 +63,7 @@ def cmd_dismiss(a, proj, repo):
         fc_core.say(f"review dismissed {record['id']} {finding.get('file')}{':' + str(finding['line']) if finding.get('line') else ''} [{finding.get('severity')}]: {reason}")
         task = [finding["task"]] if finding.get("task") else []  # an acceptance criterion's dismissal names its task
         events.append(fc_ledger.event("", sha, task, [], finding.get("phase") or ("acceptance" if task else "review"), "dismiss", "dismissed", None, f"{record['id']} {finding.get('file')}: {reason}"))
-    if feature and fc_ledger.record(feature, events) is False:
+    if feature and fc_ledger.record(proj, feature, events) is False:
         fc_core.say("review FAIL  the dismissal is kept in dismissed.json but not saved on Linear: " + ", ".join(e["event_id"] for e in events))
         sys.exit(1)
     print("the next verify and review leave a finding with that id out and tell the confirm step it was judged false; remove its entry from "
@@ -123,9 +123,9 @@ def cmd_review(a):
         for m in group:
             fc_ledger.record_task(repo, proj, m, [review_event(proj, m, sha, rv)])
         if not group:
-            fc_ledger.record(feature, [review_event(proj, None, sha, rv)])
+            fc_ledger.record(proj, feature, [review_event(proj, None, sha, rv)])
     for issue in list(dict.fromkeys(i for i, _ in fc_ledger.UNSAVED)):
-        fc_ledger.add_row(issue, [])
+        fc_ledger.add_row(proj, issue, [])
     lost = fc_ledger.unsaved()
     if lost:
         ok = False

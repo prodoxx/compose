@@ -94,48 +94,48 @@ class AddRow(unittest.TestCase):
 
     def test_one_comment_holds_every_row_in_the_exact_text(self):
         rows = [row(1, "red"), row(2), row(3), row(4, "final", "prove")]
-        self.assertTrue(fc_ledger.add_row("NEB-1", rows))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", rows))
         self.assertEqual([c.splitlines() for c in self.comments], [["Evidence: run red, attempt, final", "", "```evidence", *map(json.dumps, rows), "```"]])
 
     def test_three_failed_tries_say_the_line_and_keep_the_rows_for_the_next_call(self):
         self.fail, self.err = 3, "x" * 300
         a, b, c = row(1), row(2), row(3)
-        self.assertFalse(fc_ledger.add_row("NEB-1", [a, b]))
+        self.assertFalse(fc_ledger.add_row(None, "NEB-1", [a, b]))
         self.assertEqual((self.tries, [c.args for c in self.sleep.call_args_list], fc_ledger.unsaved()), (3, [(2,), (2,)], [a, b]))
         self.assertEqual(self.said[-1], f"ledger NEB-1: evidence not saved after 3 tries, kept in memory: {a['event_id']}, {b['event_id']} ({'x' * 200})")
-        self.assertTrue(fc_ledger.add_row("NEB-2", [c]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-2", [c]))
         self.assertEqual((fc_ledger.unsaved(), self.comments[-1]), ([a, b], fc_ledger.comment_text([c])))
-        self.assertTrue(fc_ledger.add_row("NEB-1", [c]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [c]))
         self.assertEqual((fc_ledger.unsaved(), self.comments[-1]), ([], fc_ledger.comment_text([a, b, c])))
 
     def test_a_late_success_saves_and_a_saved_row_is_never_written_again(self):
         self.fail = 2
         a, b = row(1), row(2)
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a, a]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a, a]))
         self.assertEqual((self.comments, fc_ledger.unsaved(), self.said), ([fc_ledger.comment_text([a])], [], []))
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a, b]))
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a, b]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a, b]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a, b]))
         self.assertEqual(self.comments[1:], [fc_ledger.comment_text([b])])
 
     def test_a_failing_issue_lookup_is_a_failed_try_and_never_raises(self):
         self.lookup, a = True, row(1)
-        self.assertFalse(fc_ledger.add_row("NEB-1", [a]))
+        self.assertFalse(fc_ledger.add_row(None, "NEB-1", [a]))
         self.assertEqual((fc_ledger.unsaved(), self.comments, self.said[-1]),
                          ([a], [], f"ledger NEB-1: evidence not saved after 3 tries, kept in memory: {a['event_id']} (no issue)"))
 
     def test_no_key_or_no_issue_writes_nothing_and_keeps_nothing(self):
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", None):
-            self.assertTrue(fc_ledger.add_row("NEB-1", [row(1)]))
-        self.assertTrue(fc_ledger.add_row("", [row(1)]))
+            self.assertTrue(fc_ledger.add_row(None, "NEB-1", [row(1)]))
+        self.assertTrue(fc_ledger.add_row(None, "", [row(1)]))
         self.assertEqual((self.calls, fc_ledger.unsaved()), ([], []))
 
     def test_record_refreshes_only_when_the_write_succeeded(self):
         with mock.patch.object(fc_evidence, "refresh") as refresh:
             self.fail = 3
-            self.assertFalse(fc_ledger.record("NEB-1", [row(1)]))
+            self.assertFalse(fc_ledger.record(None, "NEB-1", [row(1)]))
             refresh.assert_not_called()
-            self.assertTrue(fc_ledger.record("NEB-1", [row(2)]))
-            refresh.assert_called_once_with("NEB-1")
+            self.assertTrue(fc_ledger.record(None, "NEB-1", [row(2)]))
+            refresh.assert_called_once_with(None, "NEB-1")
 
 
 class FakeLinear:
@@ -176,23 +176,23 @@ class LateLanding(unittest.TestCase):
     def test_a_write_that_timed_out_and_landed_is_not_written_again_by_the_retry(self):
         self.linear.drops = ["Linear gave no answer within 120s"]
         a, b = row(1), row(2)
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a, b]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a, b]))
         self.assertEqual((self.linear.writes, self.linear.rows("NEB-1"), fc_ledger.unsaved(), self.said), (1, [a["event_id"], b["event_id"]], [], []))
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a, b]))  # and a saved row is still never written again
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a, b]))  # and a saved row is still never written again
         self.assertEqual(self.linear.writes, 1)
 
     def test_a_write_that_never_landed_is_written_by_the_retry(self):
         self.linear.drops, self.linear.lost = ["boom"], ["boom"]
         a = row(1)
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a]))
         self.assertEqual((self.linear.writes, self.linear.rows("NEB-1")), (2, [a["event_id"]]))
 
     def test_only_the_rows_that_did_not_land_are_retried(self):
         a, b, c = row(1), row(2), row(3)
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a]))
         self.linear.comments["NEB-1"].append(fc_ledger.comment_text([b]))  # b landed through a timed-out write of an earlier call
         fc_ledger.UNSAVED.append(("NEB-1", b))
-        self.assertTrue(fc_ledger.add_row("NEB-1", [c]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [c]))
         self.assertEqual(self.linear.rows("NEB-1"), [a["event_id"], b["event_id"], c["event_id"]])
         self.assertEqual(self.linear.comments["NEB-1"][-1], fc_ledger.comment_text([c]))
         self.assertEqual(fc_ledger.unsaved(), [])
@@ -201,23 +201,23 @@ class LateLanding(unittest.TestCase):
         self.linear.drops = ["t1", "t2", "t3"]
         a = row(1)
         with mock.patch.object(self.linear, "unreadable", True):
-            self.assertFalse(fc_ledger.add_row("NEB-1", [a]))
+            self.assertFalse(fc_ledger.add_row(None, "NEB-1", [a]))
         self.assertEqual((self.linear.writes, fc_ledger.unsaved()), (3, [a]))  # three blind writes: the read was down too
         self.assertEqual(len(self.linear.comments["NEB-1"]), 3)
-        self.assertTrue(fc_ledger.add_row("NEB-1", []))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", []))
         self.assertEqual((self.linear.writes, fc_ledger.unsaved()), (3, []))
-        self.assertEqual(fc_evidence.rows("NEB-1"), [{**a, "at": "2026-01-01T00:00:00Z"}])  # the reading side shows it once
+        self.assertEqual(fc_evidence.rows(None, "NEB-1"), [{**a, "at": "2026-01-01T00:00:00Z"}])  # the reading side shows it once
 
     def test_a_read_that_fails_does_not_stop_the_retry_from_writing(self):
         self.linear.unreadable, self.linear.drops = True, ["boom"]
-        self.assertTrue(fc_ledger.add_row("NEB-1", [row(1)]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [row(1)]))
         self.assertEqual(self.linear.writes, 2)
 
     def test_another_issues_rows_are_not_mistaken_for_this_ones(self):
         a = row(1)
-        self.assertTrue(fc_ledger.add_row("NEB-2", [a]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-2", [a]))
         self.linear.drops, self.linear.lost = ["boom"], ["boom"]
-        self.assertTrue(fc_ledger.add_row("NEB-1", [a]))
+        self.assertTrue(fc_ledger.add_row(None, "NEB-1", [a]))
         self.assertEqual((self.linear.rows("NEB-1"), self.linear.rows("NEB-2")), ([a["event_id"]], [a["event_id"]]))
 
 
@@ -270,7 +270,7 @@ class RunEvidence(unittest.TestCase):
                 mock.patch.object(fc_ledger, "record") as record, mock.patch.object(fc_ledger, "record_task") as record_task, \
                 mock.patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit):
             fc.fc_run.run_tasks(self.repo, self.proj, [task], SimpleNamespace(trunk="main", parallel=1, attempts=1, no_stack=True))
-        (issue, events), = [c.args for c in record.call_args_list] + [(c.args[2].get("linear"), c.args[3]) for c in record_task.call_args_list]
+        (issue, events), = [c.args[1:] for c in record.call_args_list] + [(c.args[2].get("linear"), c.args[3]) for c in record_task.call_args_list]
         self.assertEqual((issue, [(e["phase"], e["result"], e["task_ids"], e["criterion_id"]) for e in events]),
                          ("ENG-4", [("final", "pass", ["004"], fc_ledger.criterion_ids(task)), ("cost", "pass", ["004"], fc_ledger.criterion_ids(task))]))
 
@@ -290,7 +290,7 @@ class VerifyShared(unittest.TestCase):
     def record(self, report, saved=(True, True, True, True)):
         with mock.patch.object(fc_ledger, "record", side_effect=list(saved)) as record:
             ok = fc_ledger.verify_record(self.proj, self.repo, report)
-        return ok, [c.args for c in record.call_args_list]
+        return ok, [c.args[1:] for c in record.call_args_list]
 
     def test_each_stage_is_one_record_on_the_feature_issue_and_gave_up_is_an_error(self):
         e = lambda **kw: {"tool_error": False, "stdout": "", "stderr": "", "output": "", **kw}
@@ -341,11 +341,11 @@ class VerifyTasks(unittest.TestCase):
     def record(self, scoped=(), acceptance=None, saved=lambda issue, events: True):
         report = {"checks": [], "e2e": [], "review": None, "scoped": list(scoped), "acceptance": acceptance}
         writes = []  # (issue, events) in call order, whichever writer made it
-        def write(issue, events):
+        def write(proj, issue, events):
             writes.append((issue, events))
             return saved(issue, events)
         with mock.patch.object(fc_ledger, "record", side_effect=write), \
-                mock.patch.object(fc_ledger, "record_task", side_effect=lambda repo, proj, meta, events: write(meta.get("linear"), events)):
+                mock.patch.object(fc_ledger, "record_task", side_effect=lambda repo, proj, meta, events: write(proj, meta.get("linear"), events)):
             ok = fc_ledger.verify_record(self.proj, self.repo, report)
         return ok, writes
 
@@ -410,7 +410,7 @@ class VerifyUnsaved(unittest.TestCase):
 
     def batches(self, add):
         """each add_row call as (issue, its events' phases): verify's cost batch on the feature comes before the unsaved retries"""
-        return [(c.args[0], [e["phase"] for e in c.args[1]]) for c in add.call_args_list]
+        return [(c.args[1], [e["phase"] for e in c.args[2]]) for c in add.call_args_list]
 
     def test_rows_still_unsaved_fail_even_a_passing_verify_and_skip_the_failure_screen(self):
         for passed in (True, False):
@@ -440,7 +440,7 @@ class VerifyUnsaved(unittest.TestCase):
             fc_ledger.verify_record(self.proj, self.repo, report)
         self.assertEqual([c.args[:3] for c in record_task.call_args_list], [(self.repo, self.proj, task)])
         self.assertEqual([[e["phase"] for e in c.args[3]] for c in record_task.call_args_list], [["scoped", "acceptance"]])
-        self.assertEqual({c.args[0] for c in record.call_args_list}, {"ENG-1"})
+        self.assertEqual({c.args[1] for c in record.call_args_list}, {"ENG-1"})
 
 
 class Relevance(unittest.TestCase):
@@ -515,9 +515,9 @@ class RecordTask(unittest.TestCase):
     def record(self, saved=True, linear=True):
         if linear: (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
         with mock.patch.object(fc_ledger, "add_row", return_value=saved) as add_row, mock.patch.object(fc.fc_linear, "linear_gql", self.gql), \
-                mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), mock.patch.object(fc_evidence, "rows", lambda issue, **kw: list(self.issues[issue])):
+                mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), mock.patch.object(fc_evidence, "rows", lambda proj, issue, **kw: list(self.issues[issue])):
             result = fc_ledger.record_task(self.repo, self.proj, self.meta, self.events)
-        add_row.assert_called_once_with("ENG-4", self.events)
+        add_row.assert_called_once_with(self.proj, "ENG-4", self.events)
         return result
 
     def test_saved_events_refresh_the_table_from_the_counted_rows_of_both_issues(self):

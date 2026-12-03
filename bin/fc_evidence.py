@@ -1,10 +1,16 @@
 """The evidence ledger's read side: the rows of an issue's evidence comments, and the `## Evidence` section of its
-description derived from them. fc_ledger writes the rows."""
+description derived from them. fc_ledger writes the rows. Where they live is the project's evidence target (`target`): on
+Linear the issue's comments are the record; on GitHub the project's results/evidence.jsonl is, and fc_ghevidence posts it on
+the stack's pull requests."""
 import contextlib
+import datetime
 import json
+import os
 import re
 import threading
+from pathlib import Path
 
+import fc_config
 import fc_core
 import fc_linear
 
@@ -23,6 +29,50 @@ def parse_comment(body):
             if isinstance(r, dict):
                 out.append(r)
     return out
+
+def target(proj):
+    """Where the project's evidence ledger is posted, `linear` or `github` (fc_config.evidence_target)."""
+    return fc_config.evidence_target(proj)
+
+def on_github(proj):
+    return target(proj) == "github"
+
+_STORE_LOCK = threading.Lock()
+
+def store_path(proj):
+    """The ledger of a project whose evidence goes to GitHub: one JSON row per line, each with the `issue` it was recorded on and
+    the time it was (`at`). Append only, like the comments it stands in for."""
+    return Path(proj) / "results" / "evidence.jsonl"
+
+def stored(proj):
+    """Every row of the project's evidence.jsonl, in the order written; a line that does not read is skipped."""
+    f = store_path(proj)
+    out = []
+    for line in (f.read_text().splitlines() if f.exists() else []):
+        try:
+            r = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(r, dict) and r.get("event_id"):
+            out.append(r)
+    return out
+
+def store(proj, issue, rows):
+    """Append the rows not yet kept for `issue` to the project's evidence.jsonl. Each line is one write to a file opened for
+    append, so two processes recording at once never interleave a line; a row both of them add is read once (see rows)."""
+    with _STORE_LOCK:
+        have = {r["event_id"] for r in stored(proj) if r.get("issue") == issue}
+        at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+        lines = [json.dumps({**r, "issue": issue, "at": at}) + "\n" for r in rows if r["event_id"] not in have]
+        if not lines:
+            return
+        store_path(proj).parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(store_path(proj), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        try:
+            for line in lines:
+                os.write(fd, line.encode())
+        finally:
+            os.close(fd)
 
 _MEMO = {}  # issue -> its comments, while a `remembered()` block is open
 _REMEMBERING = [False]
@@ -75,47 +125,56 @@ def read_comments(issue):
         cursor = data["comments"]["pageInfo"]["endCursor"]
     return nodes
 
-def rows(issue, task_id=None, run_id=None, criterion_id=None):
-    """Every evidence row of the issue's comments, once each, oldest first, filtered by task, run, or criterion."""
-    if not issue or not fc_linear.linear_ready():
+def rows(proj, issue, task_id=None, run_id=None, criterion_id=None):
+    """Every evidence row of the issue, once each, oldest first, filtered by task, run, or criterion: from its comments on Linear,
+    or from the project's evidence.jsonl when its evidence goes to GitHub."""
+    if not issue:
         return []
     out, seen = [], set()
-    for c in comments(issue):
-        for r in parse_comment(c["body"]):
-            if r["event_id"] in seen:
-                continue
-            seen.add(r["event_id"])
-            r["at"] = c["createdAt"]
-            out.append(r)
+    if on_github(proj):
+        for r in stored(proj):
+            if r.get("issue") == issue and r["event_id"] not in seen:
+                seen.add(r["event_id"])
+                out.append({k: v for k, v in r.items() if k != "issue"})
+    elif not fc_linear.linear_ready():
+        return []
+    else:
+        for c in comments(issue):
+            for r in parse_comment(c["body"]):
+                if r["event_id"] in seen:
+                    continue
+                seen.add(r["event_id"])
+                r["at"] = c["createdAt"]
+                out.append(r)
     out = [r for r in out if (not task_id or not r.get("task_ids") or task_id in r["task_ids"])
            and (not run_id or r.get("run_id") == run_id)
            and (not criterion_id or not r.get("criterion_id") or criterion_id in r["criterion_id"])]
     out.sort(key=lambda r: r["at"])
     return out
 
-def task_rows(issue, feature, task_id):
+def task_rows(proj, issue, feature, task_id):
     """The task issue's rows and the feature issue's rows naming the task or no task, once each, oldest first."""
-    out = rows(issue, task_id=task_id)
+    out = rows(proj, issue, task_id=task_id)
     seen = {r["event_id"] for r in out}
     for r in out:
         r["shared"] = False
     if feature:
-        for r in rows(feature, task_id=task_id):
+        for r in rows(proj, feature, task_id=task_id):
             if r["event_id"] not in seen:
                 r["shared"] = True
                 out.append(r)
     out.sort(key=lambda r: r["at"])
     return out
 
-def table(rows):
-    """The `## Evidence` section text: the verdict line and the 60 newest rows."""
+def table(rows, heading="## Evidence"):
+    """The `## Evidence` section text (or one under `heading`): the verdict line and the 60 newest rows."""
     latest = {}
     for r in rows:
         if r["phase"] == "sufficiency":
             for c in r["criterion_id"]:
                 latest[c] = r
     verdict = ", ".join(f'{c.split(":")[0]} {latest[c]["result"]}' for c in latest) or "not judged"
-    lines = ["## Evidence", "", "Verdict: " + verdict, "",
+    lines = [heading, "", "Verdict: " + verdict, "",
              "| id | at (UTC) | source | phase | result | fails on base | criteria | detail |", "|---|---|---|---|---|---|---|---|"]
     for r in rows[::-1][:60]:
         fob = {True: "yes", False: "no", None: "-"}[r["fails_on_base"]]
@@ -124,14 +183,15 @@ def table(rows):
         lines.append(f"| {r['event_id']} | {r['at'][:16].replace('T', ' ')} | {r['source']} | {r['phase']} | {r['result']} | {fob} | {crits} | {detail} |")
     return "\n".join(lines) + "\n"
 
-def refresh(issue, select=None):
-    """Rewrite the issue description's `## Evidence` section from its rows, or from `select(issue)`, best effort."""
-    if not issue or not fc_linear.linear_ready():
+def refresh(proj, issue, select=None):
+    """Rewrite the issue description's `## Evidence` section from its rows, or from `select(issue)`, best effort. Nothing when
+    the project's evidence goes to GitHub: there the table is a comment on each PR (fc_ghevidence)."""
+    if not issue or on_github(proj) or not fc_linear.linear_ready():
         return None
     import fc_layout, fc_plan
     try:
         d = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description labels { nodes { name } } } }", {"id": issue})["issue"]
-        new = fc_plan.replace_section(d["description"] or "", "## Evidence", table(select(issue) if select else rows(issue)))
+        new = fc_plan.replace_section(d["description"] or "", "## Evidence", table(select(issue) if select else rows(proj, issue)))
         new = fc_layout.laid_out(new, [l["name"] for l in (d.get("labels") or {}).get("nodes") or []])
         if new != (d["description"] or ""):
             fc_linear.linear_gql("mutation($id: String!, $d: String!) { issueUpdate(id: $id, input: {description: $d}) { success } }",

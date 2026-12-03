@@ -115,7 +115,7 @@ class DismissCommand(unittest.TestCase):
         llm.assert_not_called()
         [d] = fc_review.read_dismissed(self.proj)
         self.assertEqual((d["id"], d["file"], d["reason"]), (fid, "src/Ring.tsx", "no caller passes pending"))
-        [(feature, events)] = [c.args for c in record.call_args_list]
+        [(feature, events)] = [c.args[1:] for c in record.call_args_list]
         self.assertEqual((feature, [(e["phase"], e["source"], e["result"], e["detail"]) for e in events]), ("ENG-1", [("review", "dismiss", "dismissed", f"{fid} src/Ring.tsx: no caller passes pending")]))
         self.assertEqual(self.said, [f"review dismissed {fid} src/Ring.tsx:46 [high]: no caller passes pending"])
         self.assertIn("dismissed.json", out)
@@ -260,7 +260,7 @@ class DismissE2eCase(unittest.TestCase):
         record = self.dismiss(fid)
         [d] = fc_review.read_dismissed(self.proj)
         self.assertEqual((d["id"], d["reason"], d["file"]), (fid, "the tool misreads the node", f"e2e case {self.CASE['name']}"))
-        [(feature, events)] = [c.args for c in record.call_args_list]
+        [(feature, events)] = [c.args[1:] for c in record.call_args_list]
         self.assertEqual((feature, [(e["phase"], e["source"], e["result"]) for e in events]), ("ENG-1", [("e2e", "dismiss", "dismissed")]))
         self.assertIn(fid, events[0]["detail"])
 
@@ -275,7 +275,7 @@ class DismissE2eCase(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="f" * 40)), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[]), \
                 mock.patch.object(fc_ledger, "record", return_value=True) as record:
             fc_ledger.verify_record(self.proj, self.proj, report)
-        rows = next(c.args[1] for c in record.call_args_list if any(e["phase"] == "e2e" for e in c.args[1]))
+        rows = next(c.args[2] for c in record.call_args_list if any(e["phase"] == "e2e" for e in c.args[2]))
         self.assertEqual([e["result"] for e in rows], ["dismissed", "fail"])
 
     def test_a_fix_round_is_not_answering_a_dismissed_e2e_failure(self):
@@ -295,7 +295,7 @@ class DismissedOnTheLedger(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="f" * 40)), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=[]), \
                 mock.patch.object(fc_ledger, "record", return_value=True) as record:
             fc_ledger.verify_record(proj, proj, report)
-        review = next(c.args[1] for c in record.call_args_list if any(e["phase"] == "review" for e in c.args[1]))
+        review = next(c.args[2] for c in record.call_args_list if any(e["phase"] == "review" for e in c.args[2]))
         self.assertEqual([(e["result"], e["detail"]) for e in review], [("pass", "0 confirmed of 2 raised, 1 dismissed by the team lead"), ("dismissed", "abc12345 src/Ring.tsx: no caller passes pending")])
 
 

@@ -514,9 +514,9 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     if results.name == "verify.json":
         path = proj / "linear.json"
         feature = json.loads(path.read_text()).get("feature") if path.exists() else None
-        fc_ledger.record(feature, fc_costevent.verify_events(proj, fc_tasks.load_tasks(proj), ok, final["cost"]["total"], "", sha))
+        fc_ledger.record(proj, feature, fc_costevent.verify_events(proj, fc_tasks.load_tasks(proj), ok, final["cost"]["total"], "", sha))
     for issue in list(dict.fromkeys(i for i, _ in fc_ledger.UNSAVED)):
-        fc_ledger.add_row(issue, [])
+        fc_ledger.add_row(proj, issue, [])
     lost = fc_ledger.unsaved()
     if lost:
         ok = final["passed"] = False

@@ -31,6 +31,7 @@ fc_linear
 fc_planstate
 fc_evidence
 fc_ledger
+fc_ghevidence
 fc_linear_cmd
 fc_repolist
 fc_policy

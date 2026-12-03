@@ -135,7 +135,7 @@ class SufficiencyAsk(unittest.TestCase):
         self.tasks(TASK); (self.proj / "linear.json").write_text('{"feature": "ENG-9"}')
         events = fc_accept.jev_sufficiency({}, self.proj, self.repo)
         shown = [r for r in self.rows if r["phase"] not in ("sufficiency", "cost")][-30:]
-        self.task_rows.assert_called_once_with("ENG-4", "ENG-9", "031")
+        self.task_rows.assert_called_once_with(self.proj, "ENG-4", "ENG-9", "031")
         self.assertEqual([len(qs) for _, qs, _ in self.asks], [40, 24])
         self.assertTrue(all(label == "Jev sufficiency" and state is self.asks[0][0] for state, _, label in self.asks))
         self.assertEqual(self.asks[0][0], {"task": "t", "criteria": ["alpha", "beta"], "events": shown})

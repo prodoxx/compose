@@ -167,7 +167,7 @@ class Rows(unittest.TestCase):
             fc_taskreview.cmd_review(a)
         [d] = fc_review.read_dismissed(self.proj)
         self.assertEqual((d["id"], d["reason"], d["note"]), (target["id"], "built output, a test covers it", "beta"))
-        [(feature, [event])] = [c.args for c in record.call_args_list]
+        [(feature, [event])] = [c.args[1:] for c in record.call_args_list]
         self.assertEqual((feature, event["phase"], event["source"], event["result"], event["task_ids"]), ("ENG-1", "acceptance", "dismiss", "dismissed", ["264"]))
 
     def verify_and_dismiss_every_printed_id(self, row_dismissed=False):

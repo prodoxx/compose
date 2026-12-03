@@ -25,7 +25,7 @@ class Rows(unittest.TestCase):
     def read(self, pages, **kw):
         gql = mock.Mock(side_effect=pages)
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), mock.patch.object(fc.fc_linear, "linear_gql", gql):
-            return fc_evidence.rows("ENG-4", **kw), gql
+            return fc_evidence.rows(None, "ENG-4", **kw), gql
 
     def test_parse_comment_reads_every_block_and_skips_other_lines(self):
         body = 'hi\n```evidence\n{"event_id": "a"}\n\nnot json\n[1]\n{"event_id": "b"}\n```\ntext\n```evidence\n{"event_id": "c"}\n```\n```python\n{"event_id": "d"}\n```'
@@ -53,9 +53,9 @@ class Rows(unittest.TestCase):
         gql = mock.Mock(side_effect=RuntimeError("boom"))
         with mock.patch.object(fc.fc_linear, "linear_gql", gql):
             for key, issue in (("lin_api_x", ""), (None, "ENG-4")):
-                with mock.patch.object(fc.fc_config, "LINEAR_KEY", key): self.assertEqual(fc_evidence.rows(issue), [])
+                with mock.patch.object(fc.fc_config, "LINEAR_KEY", key): self.assertEqual(fc_evidence.rows(None, issue), [])
             gql.assert_not_called()
-            with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), self.assertRaises(RuntimeError): fc_evidence.rows("ENG-4")
+            with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_api_x"), self.assertRaises(RuntimeError): fc_evidence.rows(None, "ENG-4")
 
 
 class Refresh(unittest.TestCase):
@@ -72,7 +72,7 @@ class Refresh(unittest.TestCase):
         return {"issue": {"id": "uuid-" + variables["id"], "description": self.desc}}
 
     def refresh(self, rows, issue="ENG-4"):
-        with mock.patch.object(fc_evidence, "rows", return_value=rows): return fc_evidence.refresh(issue)
+        with mock.patch.object(fc_evidence, "rows", return_value=rows): return fc_evidence.refresh(None, issue)
 
     def test_table_is_newest_first_with_the_verdict_of_each_criterions_newest_sufficiency_row(self):
         rs = [row("a", at="2026-10-21T09:05:59.000Z", fails_on_base=True, criterion_id=["001.1:aa", "001.2:bb"], detail="x | y"),
@@ -113,7 +113,7 @@ class Refresh(unittest.TestCase):
             with self.subTest(what), mock.patch.object(fc.fc_linear, "linear_gql", side_effect=lambda q, v: (_ for _ in ()).throw(err) if what == "read" or "issueUpdate" in q else self.gql(q, v)), \
                     mock.patch.object(fc_evidence, "rows", side_effect=err if what == "rows" else None, return_value=[]):
                 self.said.clear()
-                self.assertIsNone(fc_evidence.refresh("ENG-4"))
+                self.assertIsNone(fc_evidence.refresh(None, "ENG-4"))
                 self.assertEqual(self.said, [line])
 
 
@@ -136,34 +136,34 @@ class TaskTable(unittest.TestCase):
     def test_task_issue_rows_then_feature_rows_once_each_oldest_first_without_other_tasks(self):
         self.put("ENG-4", (10, row("t1")), (9, row("o", task_ids=["002"])), (12, row("t3", task_ids=[])))
         self.put("ENG-1", (8, row("f1")), (7, row("fo", task_ids=["002"])), (11, row("t1")), (13, row("f4", task_ids=[])))
-        got = fc_evidence.task_rows("ENG-4", "ENG-1", "001")
+        got = fc_evidence.task_rows(None, "ENG-4", "ENG-1", "001")
         self.assertEqual([(r["event_id"], r["shared"]) for r in got], [("f1", True), ("t1", False), ("t3", False), ("f4", True)])
         self.assertEqual(got[1]["at"], "2026-10-21T10:00:00.000Z")
 
     def test_an_empty_feature_adds_nothing_and_linear_errors_raise(self):
         self.put("ENG-4", (10, row("t1")))
         self.put("", (8, row("f1")))
-        for feature in ("", None): self.assertEqual([(r["event_id"], r["shared"]) for r in fc_evidence.task_rows("ENG-4", feature, "001")], [("t1", False)])
+        for feature in ("", None): self.assertEqual([(r["event_id"], r["shared"]) for r in fc_evidence.task_rows(None, "ENG-4", feature, "001")], [("t1", False)])
         self.assertEqual({v["id"] for q, v in self.calls}, {"ENG-4"})
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError): fc_evidence.task_rows("ENG-4", "ENG-1", "001")
+        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=RuntimeError("boom")), self.assertRaises(RuntimeError): fc_evidence.task_rows(None, "ENG-4", "ENG-1", "001")
 
     def test_refresh_builds_the_section_from_select_else_from_rows(self):
         seen, a, b = [], [row("s1", at="2026-10-21T09:00:00.000Z")], [row("r1", at="2026-10-21T10:00:00.000Z")]
         with mock.patch.object(fc_evidence, "rows", return_value=b):
-            self.assertIsNone(fc_evidence.refresh("ENG-4", lambda i: seen.append(i) or a))
+            self.assertIsNone(fc_evidence.refresh(None, "ENG-4", lambda i: seen.append(i) or a))
             self.assertEqual(seen, ["ENG-4"])
             self.assertIn(fc_evidence.table(a), self.desc)
-            fc_evidence.refresh("ENG-4")
+            fc_evidence.refresh(None, "ENG-4")
             self.assertIn(fc_evidence.table(b), self.desc)
             self.assertNotIn("| s1 |", self.desc)
         self.put("ENG-4", (10, row("t1")), (9, row("o", task_ids=["002"])))
         self.put("ENG-1", (8, row("f1")))
-        fc_evidence.refresh("ENG-4", lambda i: fc_evidence.task_rows(i, "ENG-1", "001"))
+        fc_evidence.refresh(None, "ENG-4", lambda i: fc_evidence.task_rows(None, i, "ENG-1", "001"))
         self.assertEqual([l.split(" | ")[0] for l in self.desc.splitlines() if l[:4] in ("| t1", "| f1", "| o ")], ["| t1", "| f1"])
 
     def test_a_select_that_raises_says_the_line_writes_nothing_and_raises_nothing(self):
         self.desc = "## Goal\nx\n"
-        self.assertIsNone(fc_evidence.refresh("ENG-4", mock.Mock(side_effect=RuntimeError("e" * 300))))
+        self.assertIsNone(fc_evidence.refresh(None, "ENG-4", mock.Mock(side_effect=RuntimeError("e" * 300))))
         self.assertEqual(self.said, ["ledger ENG-4: Evidence section not refreshed (%s)" % ("e" * 200)])
         self.assertEqual(self.desc, "## Goal\nx\n")
         self.assertFalse([q for q, v in self.calls if "issueUpdate" in q])

@@ -89,4 +89,4 @@ def record_depth(proj, repo, cfg, run_cfg, depth, task_id):
     if not events:
         return True
     feature = json.loads((proj / "linear.json").read_text()).get("feature")
-    return fc_ledger.add_row(feature, events)
+    return fc_ledger.add_row(proj, feature, events)

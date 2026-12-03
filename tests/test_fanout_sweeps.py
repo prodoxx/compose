@@ -124,7 +124,7 @@ class SufficiencyWide(unittest.TestCase):
         def ask(env, cfg, state, questions, label):
             self.meet()
             return {"answers": {n: {"choice": "proven", "probabilities": {"proven": 1}} if q["type"] == "choice" else {"noul": 1} for n, q in questions.items()}}
-        def rows(issue, feature, tid):
+        def rows(proj, issue, feature, tid):
             if tid == "034":
                 raise RuntimeError("Linear: down")
             time.sleep(0.03 if tid == "031" else 0)  # the first task answers last
@@ -292,10 +292,10 @@ class SharedState(unittest.TestCase):
                 mock.patch.object(fc_ledger, "landed", return_value=set()), mock.patch.object(fc_ledger.time, "sleep"), mock.patch.object(fc.fc_core, "say"), \
                 mock.patch.object(fc_ledger, "UNSAVED", []), mock.patch.object(fc_ledger, "SAVED", set()):
             with down:
-                self.hammer(lambda n, i: fc_ledger.add_row(f"ENG-{n}", [row(n, i)]))
+                self.hammer(lambda n, i: fc_ledger.add_row(None, f"ENG-{n}", [row(n, i)]))
             self.assertEqual(sorted(r["event_id"] for r in fc_ledger.unsaved()), sorted(f"e{n}-{i}" for n in range(self.THREADS) for i in range(self.EACH)))
             with mock.patch.object(fc.fc_linear, "linear_comment") as sent:
-                self.hammer(lambda n, i: fc_ledger.add_row(f"ENG-{n}", []))
+                self.hammer(lambda n, i: fc_ledger.add_row(None, f"ENG-{n}", []))
             self.assertEqual((fc_ledger.unsaved(), sent.call_count, len(fc_ledger.SAVED)), ([], self.THREADS, self.THREADS * self.EACH))
 
     def test_one_issue_asked_for_by_many_threads_of_a_sweep_is_read_once_and_a_failed_read_is_read_again(self):

@@ -382,9 +382,14 @@ def submit_after_verify(proj):
     return isinstance(cfg, dict) and cfg.get("submit_after_verify") is True
 
 def push_stance(proj):
-    """Who pushes a verified stack: `auto` (the project's submit_after_verify; compose submits when verify passes), `posture`
-    (away/yolo with push: the team lead submits), or `ask` (the product owner is asked once)."""
-    if submit_after_verify(proj):
+    """Who pushes a verified stack: `auto` (the project's submit_after_verify, or its evidence going to GitHub: compose submits the
+    stack after a verify and marks it ready once one passes), `posture` (away/yolo with push: the team lead submits), or `ask`
+    (the product owner is asked once)."""
+    try:
+        github = fc_config.evidence_target(proj) == "github"
+    except SystemExit:  # a typo in verify.json `evidence` is said by the commands that post evidence, never by a read like this one
+        github = False
+    if submit_after_verify(proj) or github:
         return "auto"
     y = yolo_state(proj)
     return "posture" if y and y.get("push") else "ask"

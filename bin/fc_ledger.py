@@ -1,6 +1,7 @@
 """The evidence ledger's write side: evidence events, written as JSON lines in a fenced block of one Linear comment per
 batch on the task or feature issue, retried, and kept in memory while unsaved. Stages hand it events and never write
-Linear themselves; fc_evidence reads the rows back and derives the `## Evidence` section."""
+Linear themselves; fc_evidence reads the rows back and derives the `## Evidence` section. A project whose evidence goes to
+GitHub (fc_evidence.target) keeps them in its results/evidence.jsonl instead, and fc_ghevidence posts them on its PRs."""
 
 import hashlib, json, secrets, threading, time
 
@@ -44,20 +45,25 @@ def comment_text(rows):
     return f"Evidence: {rows[0]['source']} {', '.join(phases)}\n\n```evidence\n" + \
         "\n".join(json.dumps(r) for r in rows) + "\n```"
 
-def landed(issue, batch):
+def landed(proj, issue, batch):
     """The event ids of `batch` already in the issue's comments, none when they cannot be read: a write that timed out may have
     landed after all, and writing it again would add a second identical row."""
     try:
-        return {r["event_id"] for r in fc_evidence.rows(issue)} & {r["event_id"] for r in batch}
+        return {r["event_id"] for r in fc_evidence.rows(proj, issue)} & {r["event_id"] for r in batch}
     except Exception:
         return set()
 
-def add_row(issue, rows):
+def add_row(proj, issue, rows):
     """Write the issue's unsaved rows and these as one comment, retried; False while anything stays unsaved. Before every try
     but a first one on fresh rows, the rows already on the issue are left out (see landed), so a retry never repeats a write
     that went through. A write still in flight when its timeout is given up on can land beside the retry: the reading side
-    keeps one row per event id."""
-    if not issue or not fc_linear.linear_ready():
+    keeps one row per event id. A project whose evidence goes to GitHub keeps them in its evidence.jsonl, which never waits."""
+    if not issue:
+        return True
+    if fc_evidence.on_github(proj):
+        fc_evidence.store(proj, issue, rows)
+        return True
+    if not fc_linear.linear_ready():
         return True
     seen, batch = set(), []
     with _LOCK:
@@ -73,7 +79,7 @@ def add_row(issue, rows):
     for n in range(3):
         try:
             if n or unsure:
-                there = landed(issue, batch)
+                there = landed(proj, issue, batch)
                 with _LOCK:
                     SAVED.update((issue, e) for e in there)
                 batch = [r for r in batch if r["event_id"] not in there]
@@ -97,11 +103,11 @@ def unsaved():
     """The rows not saved yet, every issue, in order."""
     return [r for _, r in UNSAVED]
 
-def record(issue, events):
+def record(proj, issue, events):
     """Write the events on the issue, then refresh its `## Evidence` section; the write's result."""
-    ok = add_row(issue, events)
+    ok = add_row(proj, issue, events)
     if ok:
-        fc_evidence.refresh(issue)
+        fc_evidence.refresh(proj, issue)
     return ok
 
 def run_events(proj, repo, meta, result):
@@ -162,9 +168,9 @@ def record_task(repo, proj, meta, events):
     issue = meta.get("linear")
     path = proj / "linear.json"
     feature = json.loads(path.read_text()).get("feature") if path.exists() else None
-    ok = add_row(issue, events)
+    ok = add_row(proj, issue, events)
     if ok:
-        fc_evidence.refresh(issue, lambda i: counted(repo, proj, meta, fc_evidence.task_rows(i, feature, meta["id"])))
+        fc_evidence.refresh(proj, issue, lambda i: counted(repo, proj, meta, fc_evidence.task_rows(proj, i, feature, meta["id"])))
     return ok
 
 def verify_record(proj, repo, report):
@@ -192,16 +198,16 @@ def verify_record(proj, repo, report):
             + [ev("review", "dismissed", f"{d['id']} {d['file']}: {d['reason']}") for d in rv.get("dismissed", [])]
     acc = report.get("acceptance")
     rows = (acc or {}).get("criteria")
-    oks = [record(feature, checks or [ev("checks", "skipped", "no checks ran")]),
-           record(feature, e2e or [ev("e2e", "skipped", "no e2e cases ran")]),
-           record(feature, review)]
+    oks = [record(proj, feature, checks or [ev("checks", "skipped", "no checks ran")]),
+           record(proj, feature, e2e or [ev("e2e", "skipped", "no e2e cases ran")]),
+           record(proj, feature, review)]
     if not rows:
         if acc is None:
-            oks.append(record(feature, [ev("acceptance", "skipped", "acceptance did not run")]))
+            oks.append(record(proj, feature, [ev("acceptance", "skipped", "acceptance did not run")]))
         elif "error" in acc:
-            oks.append(record(feature, [ev("acceptance", "error", acc["error"])]))
+            oks.append(record(proj, feature, [ev("acceptance", "error", acc["error"])]))
         else:
-            oks.append(record(feature, [ev("acceptance", "skipped", acc.get("note", ""))]))
+            oks.append(record(proj, feature, [ev("acceptance", "skipped", acc.get("note", ""))]))
     for t in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)):
         ids, rid = criterion_ids(t), run_id(proj, t["id"])
         texts = fc_tasks.parse_criteria(t.get("body", ""))

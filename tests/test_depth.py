@@ -154,7 +154,7 @@ class DepthEvents(unittest.TestCase):
         run_cfg = {"review": False, "e2e": [{"name": "a"}]}
         with mock.patch.object(self.ledger, "add_row", return_value=False) as add_row:
             self.assertIs(fc_depth.record_depth(self.proj, self.repo, CFG, run_cfg, "FAST", "061"), False)
-        add_row.assert_called_once_with("ENG-1", self.events(CFG, run_cfg, sha=self.head))
+        add_row.assert_called_once_with(self.proj, "ENG-1", self.events(CFG, run_cfg, sha=self.head))
 
     def test_record_depth_with_no_events_returns_true_without_add_row(self):
         with mock.patch.object(self.ledger, "add_row") as add_row:

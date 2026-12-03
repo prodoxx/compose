@@ -175,7 +175,7 @@ def catch_up(repo, proj, tasks, ids, trunk, kinds):
             outside = "scope" in kinds and diff_signals(repo, meta, base, branch)["outside"]
             ledger = []
             if any(k in LEDGER for k in kinds):
-                rows = fc_evidence.task_rows(meta["linear"], feature, meta["id"])
+                rows = fc_evidence.task_rows(proj, meta["linear"], feature, meta["id"])
                 ledger = [t for t in ledger_triggers(repo, proj, meta, rows) if t in kinds]
             triggers = [t for t in (["diff"] if "diff" in kinds else []) + (["scope"] if outside else []) + ledger if (t, run_id) not in done]
             if triggers:

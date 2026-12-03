@@ -182,7 +182,7 @@ def cmd_prove(a):
     events = [fc_ledger.event("", sha, [], [], "case", "prove",
                               *{"feature_missing": ("fail_expected", True), "passes": ("pass", False)}.get(row["verdict"], ("error", None)),
                               f"{row['name']}: {row['why']}") for row in rows]
-    fc_ledger.record(feature, events)
+    fc_ledger.record(proj, feature, events)
     bad = [x for x in rows if x["verdict"] != "feature_missing"]
     fc_core.say(f"prove  {'PASS' if ok else 'FAIL'}  {len(rows) - len(bad)}/{len(rows)} case(s) fail because the feature is missing" + (f", {len(lint)} lint" if lint else "")
                 + f"  wall {fc_core.fmt(time.time() - t0)}")

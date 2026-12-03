@@ -83,4 +83,4 @@ def record_proof(proj, meta, proof):
     result = "pass" if proof["tip_exit"] == 0 else "fail"
     final = fc_ledger.event(rid, proof["tip_sha"], [tid], crit, "final", "run", result, None,
                             f"regression test {c} {'passes' if result == 'pass' else 'fails'} on the fix")
-    return fc_ledger.add_row(meta.get("linear"), [red, final])
+    return fc_ledger.add_row(proj, meta.get("linear"), [red, final])

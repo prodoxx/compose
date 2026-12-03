@@ -67,8 +67,8 @@ class Record(unittest.TestCase):
             with self.subTest(base=base, tip_exit=tip_exit):
                 self.add.reset_mock()
                 fc_regproof.record_proof(Path("p"), self.META, self.proof(base, tip_exit))
-                self.add.assert_called_once_with("ENG-3", self.rows(red, final))
+                self.add.assert_called_once_with(Path("p"), "ENG-3", self.rows(red, final))
 
     def test_a_failed_pick_has_an_empty_tip_sha(self):
         fc_regproof.record_proof(Path("p"), self.META, self.proof(("pass", False), 1, tip_sha=""))
-        self.assertEqual(self.add.call_args[0][1][1]["commit_sha"], "")
+        self.assertEqual(self.add.call_args[0][2][1]["commit_sha"], "")

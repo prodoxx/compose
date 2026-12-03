@@ -145,9 +145,9 @@ class VerifyBatch(unittest.TestCase):
         said, calls, unsaved = [], [], []
         def events(*args):
             calls.append(("events", args, json.loads((self.proj / "results" / "verify.json").read_text())["rounds"])); return [{"event_id": "c1"}]
-        def record(issue, evs):
+        def record(proj, issue, evs):
             calls.append(("record", issue, evs)); unsaved.extend((issue, e) for e in evs if lost); return not lost
-        def add(issue, rows):
+        def add(proj, issue, rows):
             calls.append(("flush", issue)); return False
         with mock.patch.object(fc.fc_verify, "run_stages", return_value=(passed, {"checks": []}, "" if passed else "finding")), mock.patch.object(fc_ledger, "verify_record"), \
                 mock.patch.object(fc_ledger, "UNSAVED", unsaved), mock.patch.object(fc_ledger, "add_row", add), mock.patch.object(fc_ledger, "record", record), \

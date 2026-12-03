@@ -697,14 +697,14 @@ class LedgerCatchUp(unittest.TestCase):
 
     def test_the_rows_are_read_once_per_task_from_its_issue_the_feature_and_its_id_and_never_without_a_ledger_kind(self):
         got, re, tr, lt = self.go(("diff", "failed tests"))
-        self.assertEqual([c.args for c in tr.call_args_list], [(f"XX-{t}", "ENG-1", t) for t in ("001", "002", "003")])
+        self.assertEqual([c.args[1:] for c in tr.call_args_list], [(f"XX-{t}", "ENG-1", t) for t in ("001", "002", "003")])
         self.assertEqual([c.args[3] for c in lt.call_args_list], [["row"]] * 3)
         (self.proj / "linear.json").unlink()
-        self.assertEqual([c.args for c in self.go(("failed tests",), ids=("001",))[2].call_args_list], [("XX-001", None, "001")])
+        self.assertEqual([c.args[1:] for c in self.go(("failed tests",), ids=("001",))[2].call_args_list], [("XX-001", None, "001")])
         for kinds in (("diff", "scope"), ()): self.assertEqual((self.go(kinds)[2].call_count, self.go(kinds)[3].call_count), (0, 0))
 
     def test_a_task_rows_or_ledger_triggers_error_is_that_tasks_failure_and_the_others_go_on(self):
-        def rows(issue, feature, tid):
+        def rows(proj, issue, feature, tid):
             if tid == "002": raise RuntimeError("Linear: boom")
             return ["row"]
         got, re, tr, lt = self.go(("diff", "failed tests"), rows={"side_effect": rows})

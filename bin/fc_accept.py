@@ -275,7 +275,7 @@ def proven_by_test(repo, proj, rows):
             continue
         try:
             if meta["id"] not in events:
-                found = fc_evidence.task_rows(meta["linear"], feature, meta["id"])
+                found = fc_evidence.task_rows(proj, meta["linear"], feature, meta["id"])
                 events[meta["id"]] = [e for e in fc_ledger.counted(repo, proj, meta, found) if e["phase"] in ("final", "scoped")]
             cid = fc_ledger.criterion_ids(meta)[fc_tasks.parse_criteria(meta["body"]).index(r["criterion"])]
         except Exception as e:  # noqa: BLE001
@@ -368,7 +368,7 @@ def jev_sufficiency(cfg, proj, repo, acceptance=None):
     def one(meta):
         """(the task's events, the line it says): its rows read, Jev asked, the events recorded on its own issue."""
         try:
-            rows = [r for r in fc_ledger.counted(repo, proj, meta, fc_evidence.task_rows(meta["linear"], feature, meta["id"]))
+            rows = [r for r in fc_ledger.counted(repo, proj, meta, fc_evidence.task_rows(proj, meta["linear"], feature, meta["id"]))
                     if r["phase"] not in ("sufficiency", "cost", "design")]  # a design row is about the node, never proof of a criterion
             shown = rows[-JEV_EVENTS:]
             questions = sufficiency_questions(meta, shown)

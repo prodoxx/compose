@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr
+import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -28,14 +28,19 @@ def lease_push(b, head):
 
 def layer_gate(a, repo, proj, layers, trunk, wt):
     """The gate of a submit, run once the layers stand and before anything is pushed: fc_layergate.layer_checks, then every layer whose open PR
-    holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on."""
-    fc_fanout.widen(fc_core.project_config(proj), getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
-    try:
-        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False))
-    finally:
-        fc_sidetrees.release(repo, proj)
-    if why:
-        return why
+    holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
+    A draft submit (`a.draft`, the evidence-on-GitHub push after a verify) runs no layer checks, since the verify that just ran decides
+    whether the PRs are ready, and pushes a changed layer whose PR is still a draft with a lease as --update would: a draft is compose's
+    own work in progress. A changed layer whose PR is ready for review still stops it without --update."""
+    draft = getattr(a, "draft", False)
+    if not draft:
+        fc_fanout.widen(fc_core.project_config(proj), getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
+        try:
+            why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False))
+        finally:
+            fc_sidetrees.release(repo, proj)
+        if why:
+            return why
     below = fc_stack.layer_base(repo, proj, trunk)
     for i, l in enumerate(layers, 1):
         b = l["branch"]
@@ -47,7 +52,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
         head = info["headRefOid"]
         own = fc_core.sh(["git", "diff", "--name-only", prev, b], repo).stdout.split()
         cause = change_cause(own, fc_core.sh(["git", "diff", "--name-only", head, tip], repo, check=False).stdout.split())
-        if not a.update:
+        if not (a.update or (draft and info.get("isDraft"))):
             return changed_stop(i, b, info, tip, cause)
         q = fc_core.sh(lease_push(b, head), repo, check=False)
         if q.returncode:
@@ -56,6 +61,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     return ""
 
 def cmd_stack(a):
+    """`compose stack`; a submit of a project whose evidence goes to GitHub then posts the evidence on its PRs (fc_ghevidence.publish)."""
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = a.trunk or fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
@@ -64,6 +70,16 @@ def cmd_stack(a):
         if fc_layers.STACK_STOP:
             sys.exit(1)  # the STOP line already said why and what to do
         print("stack  nothing to register: no unmerged task branches")
+        return
+    if a.submit and fc_evidence.on_github(proj) and not getattr(a, "draft", False):  # a draft submit's caller publishes
+        fc_ghevidence.publish(repo, proj)
+
+def verify_ran_now(proj, since):
+    """True when a full verify wrote results/verify.json at or after `since`, passed or failed."""
+    try:
+        return (proj / "results" / "verify.json").stat().st_mtime >= since
+    except OSError:
+        return False
 
 def verify_passed_now(proj, since):
     """True when a full verify wrote a passing results/verify.json at or after `since` (smoke and review-only runs write other files)."""
@@ -83,23 +99,52 @@ def submit_after_verify(a, proj):
     new branches and opens draft PRs. Never --update (a force push), never land. A stop is reported to the team lead and tried no more."""
     fc_core.say("verify passed and submit_after_verify is on: submitting the stack with a plain push (no --update, no land)")
     ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=False, fresh=False)
+    if why := submit_quietly(ns):
+        report_stop(proj, "submit_after_verify", "verified stack not pushed", why)
+
+def submit_quietly(ns):
+    """Run `compose stack` with `ns`; "" when it went through, else why it stopped."""
     fc_layers.STACK_STOP = ""
     try:
         cmd_stack(ns)
-        return
+        return ""
     except SystemExit as e:
-        why = fc_layers.STACK_STOP or f"compose stack exited {e.code}"
+        return fc_layers.STACK_STOP or f"compose stack exited {e.code}"
+
+def report_stop(proj, who, what, why):
+    """Tell the team lead a push compose made on its own stopped: a needs-user report when only the product owner may allow what
+    it needs (submit_stop_state), else blocked; one line either way."""
     state = submit_stop_state(why)
     ask = " A force push (`compose stack --submit --update`, --force-with-lease) needs your go." if "--update" in why else ""
-    message = f"verified stack not pushed: {why}.{ask}"
+    message = f"{what}: {why}.{ask}"
     name = fc_herdr.agent_name(proj.name, "orchestrator")
     if fc_crew.crew_record(proj, name):
         fc_crew.write_report(proj, name, state, message)
         fc_crew.crew_attention(proj, name, state, message)
-    fc_core.say(f"submit_after_verify {state}: {message}")
+    fc_core.say(f"{who} {state}: {message}")
+
+def evidence_to_github(a, proj, passed):
+    """After a full verify of a project whose evidence goes to GitHub: submit the stack as draft PRs (no layer checks, a changed
+    draft pushed with a lease; see layer_gate), post the evidence on them, and when the verify passed and every row is on its PR,
+    mark them ready for review. A stopped submit is reported to the team lead and its rows wait in results/evidence.jsonl."""
+    fc_core.say(f"verify {'passed' if passed else 'did not pass'} and evidence goes to GitHub: submitting the stack as draft PRs")
+    ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=False,
+                         fresh=False, draft=True)
+    if why := submit_quietly(ns):
+        report_stop(proj, "evidence github", "stack not pushed as drafts, so its evidence is not on GitHub", why)
+        return
+    repo = Path(ns.repo).resolve()
+    if not fc_ghevidence.publish(repo, proj):
+        fc_core.say("evidence github: the PRs stay drafts while their evidence is not all on GitHub; the next verify or `compose stack --submit` posts it")
+    elif not passed:
+        fc_core.say("evidence github: the PRs stay drafts until a verify passes")
+    else:
+        fc_ghevidence.ready(repo, proj)
 
 def cmd_verify(a):
-    """`compose verify`, then the project's standing go for the push: with verify.json submit_after_verify on, a full verify that passed submits the stack."""
+    """`compose verify`, then the project's standing go for the push: with verify.json submit_after_verify on, a full verify that passed submits the stack.
+    A project whose evidence goes to GitHub submits it as drafts after every full verify, posts the evidence on them, and marks them
+    ready for review once one passes (evidence_to_github)."""
     proj = fc_core.project_dir(a)
     started = time.time()
     code = 0
@@ -107,7 +152,10 @@ def cmd_verify(a):
         fc_verify.cmd_verify(a)
     except SystemExit as e:
         code = e.code
-    if code in (0, None) and fc_tasks.submit_after_verify(proj) and verify_passed_now(proj, started):
+    if fc_evidence.on_github(proj):  # its draft push covers submit_after_verify's
+        if verify_ran_now(proj, started):
+            evidence_to_github(a, proj, code in (0, None) and verify_passed_now(proj, started))
+    elif code in (0, None) and fc_tasks.submit_after_verify(proj) and verify_passed_now(proj, started):
         submit_after_verify(a, proj)
     sys.exit(code)
 
