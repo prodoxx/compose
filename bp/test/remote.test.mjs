@@ -292,6 +292,128 @@ test('a host where the ssh user is not at the desktop, or with no Chromium, ends
   } finally { cleanup(w); }
 });
 
+// A Playwright Chromium on the working Mac, as far as --install reads it: the build directory and its Info.plist.
+const localBuild = (home, rev, version) => {
+  const contents = path.join(home, `Library/Caches/ms-playwright/chromium-${rev}/chrome-mac-${ARCH}/Google Chrome for Testing.app/Contents`);
+  mkdirSync(contents, { recursive: true });
+  writeFileSync(path.join(contents, 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+\t<key>CFBundleName</key>
+\t<string>Google Chrome for Testing</string>
+\t<key>CFBundleShortVersionString</key>
+\t<string>${version}</string>
+</dict>
+</plist>
+`);
+};
+// A zip laid out like Chrome for Testing's chrome-mac-<arch>.zip: one top directory chrome-mac-<arch> holding the app, made with ditto.
+const cftZip = (w, arch) => {
+  const src = path.join(w.dir, 'zip-src', `chrome-mac-${arch}`);
+  const macos = path.join(src, 'Google Chrome for Testing.app/Contents/MacOS');
+  mkdirSync(macos, { recursive: true });
+  const bin = path.join(macos, 'Google Chrome for Testing'); writeFileSync(bin, '#!/bin/sh\necho "Google Chrome for Testing 157.0.1234.5"\n'); chmodSync(bin, 0o755);
+  const zip = path.join(w.dir, `chrome-mac-${arch}.zip`);
+  const r = spawnSync('ditto', ['-c', '-k', '--keepParent', src, zip], { encoding: 'utf8' });
+  assert.equal(r.status, 0, r.stderr);
+  return zip;
+};
+// curl on the browser host: a request to this machine (the port check) goes to the real curl; a download is logged, and saves
+// FAKE_ZIP, fails like `curl -f` on a 404 (FAKE_CURL=404), or saves half a file and fails (FAKE_CURL=cut).
+const curlStub = (w) => {
+  const log = path.join(w.dir, 'curl.log');
+  stub(w, 'curl', `case "$*" in *127.0.0.1*) exec /usr/bin/curl "$@";; esac
+for a in "$@"; do printf '%s\\n' "$a"; done > "${log}"
+out=; prev=; for a in "$@"; do [ "$prev" = -o ] && out=$a; prev=$a; done
+case "$FAKE_CURL" in
+  404) echo "curl: (22) The requested URL returned error: 404" >&2; exit 22;;
+  cut) head -c 1000 "$FAKE_ZIP" > "$out"; echo "curl: (18) transfer closed with 1000 bytes remaining to read" >&2; exit 18;;
+esac
+cat "$FAKE_ZIP" > "$out"`);
+  return () => (existsSync(log) ? readFileSync(log, 'utf8').trim().split('\n') : null);
+};
+
+test('host --install downloads the working Mac\'s Chromium version onto a host that has none', () => {
+  const w = world();
+  try {
+    atDesktop(w);
+    // The browser host is an Intel Mac, whatever this one is, so the build must be the host's arch.
+    stub(w, 'uname', 'echo x86_64');
+    const curlArgs = curlStub(w);
+    const zip = cftZip(w, 'x64');
+    localBuild(w.home, 1300, '157.0.1234.5'); localBuild(w.home, 1200, '150.0.1.1');
+    const pw = path.join(w.remoteHome, 'Library/Caches/ms-playwright');
+    const bin = path.join(pw, 'chromium-1300/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
+    const leftovers = () => (existsSync(pw) ? spawnSync('ls', ['-A', pw], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean) : []);
+
+    // Without --install nothing changes: no-chromium, and nothing is downloaded.
+    const plain = rbp(['host'], w, { BP_HOST: 'air', FAKE_ZIP: zip });
+    assert.equal(plain.status, 4, plain.stderr);
+    assert.equal(lastLine(plain.stderr), 'reason: no-chromium');
+    assert.equal(curlArgs(), null, 'bp host without --install downloaded something');
+
+    // A download that fails, or stops half way, or a file that is not a zip, leaves nothing where bp host would count it.
+    for (const [what, env, text] of [['a 404', { FAKE_CURL: '404' }, /returned error: 404/], ['a cut download', { FAKE_CURL: 'cut' }, /transfer closed/], ['a file that is not a zip', { FAKE_ZIP: BP }, /unpack/]]) {
+      const r = rbp(['host', '--install'], w, { BP_HOST: 'air', FAKE_ZIP: zip, ...env });
+      assert.equal(r.status, 4, `${what}: ${r.stdout}${r.stderr}`);
+      assert.match(r.stderr, text, what);
+      assert.match(r.stderr, /could not install Chromium 157\.0\.1234\.5 on browser host air/, what);
+      assert.match(r.stderr, /bp host --install again/, what);
+      assert.equal(lastLine(r.stderr), 'reason: no-chromium', what);
+      assert.deepEqual(leftovers(), [], `${what} left something in ms-playwright`);
+      assert.ok(!existsSync(`/tmp/bp-ssh-${w.port}.sock`), `${what} left the connection it opened`);
+    }
+
+    const r = rbp(['host', '--install'], w, { BP_HOST: 'air', FAKE_ZIP: zip });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    const args = curlArgs();
+    assert.equal(args.at(-1), 'https://cdn.playwright.dev/builds/cft/157.0.1234.5/mac-x64/chrome-mac-x64.zip');
+    assert.ok(args.includes('-f') || args.some((a) => /^-[a-zA-Z]*f/.test(a)), `curl would save an error page: ${args.join(' ')}`);
+    assert.ok(args.some((a) => /^-[a-zA-Z]*L/.test(a)), `curl does not follow redirects: ${args.join(' ')}`);
+    const out = r.stdout.trim().split('\n');
+    assert.match(out[0], /^installing Chromium 157\.0\.1234\.5 \(chromium-1300\) on browser host air/);
+    assert.deepEqual(out.slice(1), ['installed chromium-1300 on browser host air', 'host air', `user ${me}`, 'desktop yes', 'chromium chromium-1300', `port ${w.port} free`, 'ok']);
+    // Playwright's own layout, with no marker file of Playwright's and nothing left of the download.
+    assert.deepEqual(leftovers(), ['chromium-1300']);
+    assert.deepEqual(spawnSync('ls', ['-A', path.join(pw, 'chromium-1300')], { encoding: 'utf8' }).stdout.trim().split('\n'), ['chrome-mac-x64']);
+    assert.match(spawnSync(bin, ['--version'], { encoding: 'utf8' }).stdout, /157\.0\.1234\.5/);
+
+    // A host with a usable build downloads nothing and says ok, like plain bp host.
+    rmSync(path.join(w.dir, 'curl.log'));
+    const again = rbp(['host', '--install'], w, { BP_HOST: 'air', FAKE_ZIP: zip });
+    assert.equal(again.status, 0, again.stderr);
+    assert.doesNotMatch(again.stdout, /install/);
+    assert.equal(lastLine(again.stdout), 'ok');
+    assert.equal(curlArgs(), null, 'a host with a build downloaded again');
+  } finally { cleanup(w); }
+});
+
+test('host --install never replaces a build directory already on the host, and needs a Chromium on this Mac', () => {
+  const w = world();
+  try {
+    atDesktop(w); stub(w, 'uname', 'echo x86_64');
+    const curlArgs = curlStub(w); const zip = cftZip(w, 'x64');
+    // This Mac has no Playwright Chromium to take the version from.
+    const none = rbp(['host', '--install'], w, { BP_HOST: 'air', FAKE_ZIP: zip });
+    assert.equal(none.status, 1, none.stderr);
+    assert.match(none.stderr, /this Mac has no Playwright Chromium/);
+    assert.match(none.stderr, /npx playwright install chromium/);
+    assert.equal(curlArgs(), null);
+    // chromium-1300 is there with only an arm64 build, so it does not count for an Intel host, and bp leaves it as it is.
+    localBuild(w.home, 1300, '157.0.1234.5');
+    const other = path.join(w.remoteHome, 'Library/Caches/ms-playwright/chromium-1300/chrome-mac-arm64/keep');
+    mkdirSync(path.dirname(other), { recursive: true }); writeFileSync(other, 'mine');
+    const r = rbp(['host', '--install'], w, { BP_HOST: 'air', FAKE_ZIP: zip });
+    assert.equal(r.status, 4, r.stderr);
+    assert.match(r.stderr, /chromium-1300 is already there/);
+    assert.equal(lastLine(r.stderr), 'reason: no-chromium');
+    assert.equal(curlArgs(), null, 'bp downloaded into a directory it must not touch');
+    assert.equal(readFileSync(other, 'utf8'), 'mine');
+    assert.deepEqual(spawnSync('ls', ['-A', path.join(w.remoteHome, 'Library/Caches/ms-playwright')], { encoding: 'utf8' }).stdout.trim().split('\n'), ['chromium-1300']);
+  } finally { cleanup(w); }
+});
+
 test('help lists host and BP_HOST', () => {
   const w = world();
   try {

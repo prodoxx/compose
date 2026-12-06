@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake, install } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -444,14 +444,20 @@ const cmds = {
     });
   },
   // The browser host's state, one fact per line, for compose and people to check before a hand test. Works without BP_PORT (no port line
-  // then, and a connection of its own). A connection it opened is closed again; one a session holds is left alone.
-  async host() {
+  // then, and a connection of its own). A connection it opened is closed again; one a session holds is left alone. With --install, a host
+  // with no Chromium gets this Mac's newest Playwright Chromium version, and is checked again.
+  async host(_, flags) {
     const host = hostName();
     if (!host) { console.log('no browser host: bp runs its browser on this Mac. Set one with compose browser <machine>, or BP_HOST=<machine> for one command'); return; }
     const port = /^\d+$/.test(PORT || '') ? PORT : `host-${process.pid}`;
     const opened = await openMaster(host, port);
     try {
-      const f = await checkHost(host, port);
+      let f;
+      try { f = await checkHost(host, port); } catch (e) {
+        if (!flags.install || e.reason !== 'no-chromium') throw e;
+        console.log(`installed ${await install(host, port)} on browser host ${host}`);
+        f = await checkHost(host, port);
+      }
       if (port === PORT) await needFreeHostPort(host);
       console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
     } finally { if (opened) await closeMaster(host, port); }

@@ -1,6 +1,6 @@
 // The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
@@ -136,6 +136,62 @@ export async function checkHost(host, port) {
   if (facts.user !== facts.console) throw new HostError(`the ssh user ${facts.user} is not the user at the desktop of browser host ${host} (the desktop belongs to ${facts.console || 'nobody'}), so a browser there would have no window: log in at the browser host as ${facts.user}, leave it logged in and awake, then run the command again`, 4, 'no-desktop');
   if (!facts.chromium.length) throw new HostError(`browser host ${host} has no Playwright Chromium for ${facts.arch} in ~/Library/Caches/ms-playwright: run bp host --install to put one there (or npx playwright install chromium at that Mac), then run the command again`, 4, 'no-chromium');
   return { user: facts.user, chromium: facts.chromium, arch: facts.arch };
+}
+
+// The newest Playwright Chromium on this Mac whose version can be read: { version, revision } from its Info.plist and its directory
+// name, both checked to a strict pattern since they go into a script on the host. Null when there is none.
+function localChromium() {
+  const dir = `${process.env.HOME}/Library/Caches/ms-playwright`; const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
+  let builds = [];
+  try { builds = readdirSync(dir).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.slice(9) - a.slice(9)); } catch {}
+  for (const d of builds) {
+    const plist = `${dir}/${d}/chrome-mac-${arch}/Google Chrome for Testing.app/Contents/Info.plist`;
+    const r = spawnSync('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', '-o', '-', plist], { encoding: 'utf8' });
+    const version = r.status === 0 ? r.stdout.trim() : '';
+    if (/^\d+(\.\d+){3}$/.test(version)) return { version, revision: d.slice(9) };
+  }
+  return null;
+}
+
+// The download on the host may take INSTALL_CURL_S seconds, and the whole install INSTALL_MS: the zip is about 190 MB, and compose gives
+// `bp host --install` 900 s, of which the connection and three checks may take about 105.
+const INSTALL_CURL_S = 660;
+const INSTALL_MS = 750000;
+// Downloads Chrome for Testing <v> for the host's own arch and unpacks it as Playwright lays out chromium-<rev>, in a temporary directory
+// beside the builds that the check never counts (it starts with a dot). Only a build whose binary is there is moved into place, a
+// chromium-<rev> already there is never touched, and the temporary directory goes on every way out. Needs only sh, curl and ditto.
+const INSTALL = (version, revision) => `v=${shq(version)}; rev=${shq(revision)}
+case "$(uname -m)" in arm64) arch=arm64 ;; x86_64) arch=x64 ;; *) echo "no Chrome for Testing build exists for this Mac's architecture $(uname -m)" >&2; exit 1 ;; esac
+pw="$HOME/Library/Caches/ms-playwright"; dest="$pw/chromium-$rev"
+bin="chrome-mac-$arch/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"
+if [ -e "$dest" ] || [ -L "$dest" ]; then echo "~/Library/Caches/ms-playwright/chromium-$rev is already there with no usable build for $arch in it, and bp never replaces it" >&2; exit 3; fi
+mkdir -p "$pw" || exit 1
+find "$pw" -maxdepth 1 -name '.bp-install.*' -mmin +60 -exec rm -rf {} + 2>/dev/null
+tmp=$(mktemp -d "$pw/.bp-install.XXXXXX") || exit 1
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+url="https://cdn.playwright.dev/builds/cft/$v/mac-$arch/chrome-mac-$arch.zip"
+curl -fsSL --connect-timeout 30 --speed-limit 20000 --speed-time 60 --max-time ${INSTALL_CURL_S} -o "$tmp/chrome.zip" "$url" || { c=$?; echo "downloading $url failed (curl exit $c)" >&2; exit 1; }
+mkdir "$tmp/build" && ditto -xk "$tmp/chrome.zip" "$tmp/build" || { echo "could not unpack the download from $url with ditto" >&2; exit 1; }
+[ -x "$tmp/build/$bin" ] || { echo "the download from $url holds no $bin" >&2; exit 1; }
+if [ -e "$dest" ] || [ -L "$dest" ]; then echo "~/Library/Caches/ms-playwright/chromium-$rev appeared while bp was downloading, and bp never replaces it" >&2; exit 3; fi
+mv "$tmp/build" "$dest" || exit 1
+echo "installed=chromium-$rev"`;
+
+// Puts the working Mac's newest Playwright Chromium version on the host, for the host's arch, and resolves `chromium-<revision>`.
+// `say` gets the line printed before the download starts. Throws an Error when this Mac has no Playwright Chromium to read the version
+// from, and HostError 4 `no-chromium` with the host's own error text when the download or the unpack fails there.
+export async function install(host, port, say = (line) => console.log(line)) {
+  const local = localChromium();
+  if (!local) throw new Error('this Mac has no Playwright Chromium to take the version from (looked in ~/Library/Caches/ms-playwright): run npx playwright install chromium on this Mac, then run bp host --install again');
+  const { version, revision } = local;
+  say(`installing Chromium ${version} (chromium-${revision}) on browser host ${host}: a download of about 190 MB, which can take a few minutes`);
+  const r = await remote(host, port, INSTALL(version, revision), { timeout: INSTALL_MS });
+  if (r.code === 0 && r.stdout.includes(`installed=chromium-${revision}`)) return `chromium-${revision}`;
+  const why = r.timedOut ? `it did not finish in ${INSTALL_MS / 1000}s` : r.code === 255 ? `ssh failed: ${r.stderr.trim() || 'exit 255'}` : r.stderr.trim() || `the install exited ${r.code}`;
+  const next = r.code === 3 ? 'remove that directory at that Mac, or run npx playwright install chromium there, then run the command again'
+    : `check that browser host ${host} is awake, can reach cdn.playwright.dev and has 500 MB free, then run bp host --install again (or run npx playwright install chromium at that Mac)`;
+  throw new HostError(`could not install Chromium ${version} on browser host ${host}: ${why}\n${next}`, 4, 'no-chromium');
 }
 
 // The session file on the working Mac: which host, connection, SOCKS port, directory, profile and pid this port's browser has.
