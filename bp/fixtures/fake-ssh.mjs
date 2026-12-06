@@ -16,8 +16,11 @@
 //   FAKE_SSH_SOCKS_TAKEN=1 `-O forward -R <n>` with a number other than 0 fails, as when that port is taken on the host.
 // The master: `-fN` with `-o ControlMaster=yes` writes the ControlPath as a plain file and exits 0 (a real one goes to the background).
 // `-O check` exits 0 when that file exists, `-O exit` removes it, `-O forward -L ...` exits 0; each fails with 255 when there is no file.
+// A control file whose content is `dead` is a socket left by a master that was killed: every -O request fails with 255 and leaves it,
+// and a new `-fN` with ControlMaster=yes, like real ssh, says "already exists, disabling multiplexing", exits 0 and writes no master
+// (a real one would go on as a plain connection in the background that -O exit can never end; this one ends at once).
 import { spawn } from 'node:child_process';
-import { appendFileSync, writeFileSync, existsSync, rmSync } from 'node:fs';
+import { appendFileSync, writeFileSync, existsSync, rmSync, readFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
 if (process.env.FAKE_SSH_LOG) appendFileSync(process.env.FAKE_SSH_LOG, JSON.stringify({ pid: process.pid, argv }) + '\n');
@@ -43,10 +46,12 @@ for (; i < argv.length; i++) {
 }
 const host = argv[i]; const command = argv.slice(i + 1).join(' ');
 const control = opts.controlpath;
-const master = !!control && existsSync(control);
+const socket = !!control && existsSync(control);
+const master = socket && readFileSync(control, 'utf8') !== 'dead';
 const fail = (msg) => { process.stderr.write(msg + '\n'); process.exit(255); };
 
 if (request) {
+  if (socket && !master) fail(`Control socket connect(${control}): Connection refused`);
   if (request === 'exit') { if (!master) fail(`Control socket connect(${control}): No such file or directory`); rmSync(control); process.stderr.write('Exit request sent.\n'); process.exit(0); }
   if (mode === 'down' || !master) fail(`Control socket connect(${control}): No such file or directory`);
   if (request === 'check') { process.stderr.write(`Master running (pid=${process.pid})\n`); process.exit(0); }
@@ -64,6 +69,7 @@ if (mode === 'check' && !master) {
   process.stderr.write('# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/fake0123456789\n');
   setInterval(() => {}, 1 << 30);
 } else if (opts.controlmaster === 'yes' && flags.has('f') && flags.has('N')) {
+  if (socket) { process.stderr.write(`ControlSocket ${control} already exists, disabling multiplexing\n`); process.exit(0); }
   writeFileSync(control, `fake ssh master for ${host}\n`);
   process.exit(0);
 } else if (!command) {

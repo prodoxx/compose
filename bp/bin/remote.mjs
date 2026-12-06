@@ -17,7 +17,14 @@ export function hostName() {
   let name = process.env.BP_HOST; let from = 'BP_HOST';
   if (name === undefined) {
     const file = path.join(process.env.COMPOSE_CONFIG ? path.dirname(process.env.COMPOSE_CONFIG) : `${process.env.HOME}/.compose`, 'config.json');
-    try { const v = JSON.parse(readFileSync(file, 'utf8')).browser_host; name = typeof v === 'string' ? v : ''; } catch { name = ''; }
+    // Only a missing file or key means "no browser host". A file bp cannot read must not quietly put the browser on this Mac.
+    const broken = (why) => new Error(`cannot read the browser host from ${file}: ${why}. Fix that file, or set the browser host again with compose browser <machine>`);
+    let text = null;
+    try { text = readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw broken(e.message); }
+    let v = null;
+    if (text !== null) { try { v = JSON.parse(text)?.browser_host ?? null; } catch (e) { throw broken(`it is not valid JSON (${e.message})`); } }
+    if (v !== null && typeof v !== 'string') throw broken(`browser_host is ${JSON.stringify(v)}, not a machine name`);
+    name = v || '';
     from = `browser_host in ${file}`;
   }
   if (name.startsWith('-') || /\s/.test(name)) throw new Error(`the browser host ${JSON.stringify(name)} (${from}) is not a name ssh can take: it starts with "-" or holds a space. Set it to a machine name or user@host with compose browser <machine>`);
@@ -66,6 +73,9 @@ const waitForApproval = (host, seconds) => {
 export async function openMaster(host, port) {
   const { control } = paths(port);
   if ((await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() })).code === 0) return false;
+  // A socket whose master is dead (killed with SIGKILL) fails the check but stays. ssh would then log in without multiplexing and leave
+  // a background connection that -O exit can never end, so it goes first.
+  rmSync(control, { force: true });
   const child = spawn(sshBin(), ['-fN', '-o', 'ControlMaster=yes', '-o', `ControlPath=${control}`, '-o', 'ControlPersist=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', host], { stdio: ['ignore', 'ignore', 'pipe'] });
   // With -f, ssh exits once it is logged in and its background copy keeps stderr open, so the end is the child's `exit`, not `close`.
   const outcome = await new Promise((resolve) => {

@@ -102,6 +102,34 @@ test('BP_HOST overrides config.json, and an empty BP_HOST means none', () => {
   } finally { cleanup(w); }
 });
 
+test('a config.json bp cannot read stops bp host with the file named, instead of turning the browser host off', () => {
+  const w = world();
+  try {
+    mkdirSync(path.join(w.home, '.compose'));
+    const file = path.join(w.home, '.compose/config.json');
+    for (const [what, body] of [['not valid JSON', '{"browser_host": "air",'], ['a browser_host that is not a string', JSON.stringify({ browser_host: ['air'] })]]) {
+      writeFileSync(file, body);
+      const r = rbp(['host'], w);
+      assert.equal(r.status, 1, `${what}: ${r.stdout}${r.stderr}`);
+      assert.ok(r.stderr.includes(file), `${what}: the message does not name ${file}: ${r.stderr}`);
+      assert.match(r.stderr, /compose browser <machine>/);
+      assert.doesNotMatch(r.stdout, /no browser host/);
+      assert.ok(!existsSync(w.log), `${what}: ssh ran`);
+      // BP_HOST, even empty, is read before the file, so it still works with a broken config.
+      const none = rbp(['host'], w, { BP_HOST: '' });
+      assert.equal(none.status, 0, none.stderr);
+      assert.match(none.stdout, /no browser host/);
+    }
+    // A browser_host that is null or empty is not set.
+    for (const v of [null, '']) {
+      writeFileSync(file, JSON.stringify({ browser_host: v }));
+      const r = rbp(['host'], w);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stdout, /no browser host/);
+    }
+  } finally { cleanup(w); }
+});
+
 test('a host name that ssh would read as an option is refused before any ssh runs', () => {
   const w = world();
   try {
@@ -141,6 +169,22 @@ test('bp host keeps a connection that was already open', () => {
     assert.equal(r.status, 0, r.stderr);
     assert.ok(!sshCalls(w).some((c) => c.argv.includes('-fN') || c.argv.includes('exit')), 'bp host opened or closed a connection a session holds');
     assert.ok(existsSync(`/tmp/bp-ssh-${w.port}.sock`));
+  } finally { cleanup(w); }
+});
+
+test('a control socket left by a dead connection is cleared, so bp host opens a real shared connection and closes it', () => {
+  const w = world();
+  try {
+    atDesktop(w); fakeBuild(w.remoteHome, 9999);
+    // What a master killed with SIGKILL leaves: the socket file with nobody behind it. Real ssh with ControlMaster=yes would then log in
+    // as a plain connection, go to the background, and never be ended by -O exit.
+    writeFileSync(`/tmp/bp-ssh-${w.port}.sock`, 'dead');
+    const r = rbp(['host'], w, { BP_HOST: 'air' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(lastLine(r.stdout), 'ok');
+    const master = sshCalls(w).find((c) => c.argv.includes('-fN'));
+    assert.ok(master, 'no shared connection was opened');
+    assert.ok(!existsSync(`/tmp/bp-ssh-${w.port}.sock`), 'the dead socket is still there, so the connection bp opened could not be closed');
   } finally { cleanup(w); }
 });
 
