@@ -5,6 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
+import { hostName, openMaster, closeMaster, checkHost } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -356,8 +357,20 @@ const cmds = {
       c.on('exit', (code, signal) => { if (code || signal) { console.error('jev exited', code ?? signal); process.exitCode = code || 1; } resolve(); });
     });
   },
+  // The browser host's state, one fact per line, for compose and people to check before a hand test. Works without BP_PORT (no port line
+  // then, and a connection of its own). A connection it opened is closed again; one a session holds is left alone.
+  async host() {
+    const host = hostName();
+    if (!host) { console.log('no browser host: bp runs its browser on this Mac. Set one with compose browser <machine>, or BP_HOST=<machine> for one command'); return; }
+    const port = /^\d+$/.test(PORT || '') ? PORT : `host-${process.pid}`;
+    const opened = await openMaster(host, port);
+    try {
+      const f = await checkHost(host, port);
+      console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
+    } finally { if (opened) await closeMaster(host, port); }
+  },
   async kill() { needPort(); spawn('pkill', ['-f', `remote-debugging-port=${PORT}`]); console.log('killed Chromium on', PORT); },
-  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
+  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
   launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
@@ -375,6 +388,8 @@ const cmds = {
                                                say where to stop in the goal. jev types each secret field from that env var itself.
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
   kill                                         stop the Chromium on this port
+  host                                         check the browser host over ssh: user, desktop, Chromium builds, port; exit 3 = ask the product owner to open
+                                               the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>
 A command that works in a tab brings it to the front first, and a click that opens a tab names it and brings the clicked tab back.
 <sel> is a target id prefix or a URL substring.`); },
 };
@@ -383,4 +398,5 @@ const flags = {}; const args = [];
 for (let i = 0; i < rest.length; i++) { if (rest[i].startsWith('--')) { flags[rest[i].slice(2)] = rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; } else args.push(rest[i]); }
 if (['--help', '-h'].includes(cmd) || flags.help || args.includes('-h')) { await cmds.help(); process.exit(0); }
 if (!cmds[cmd]) { console.error('unknown command', cmd); await cmds.help(); process.exit(2); }
-try { await cmds[cmd](args, flags); } catch (e) { console.error('error:', e.message); process.exit(1); }
+// A browser host error carries its own exit code (3 approval, 4 cannot be used) and a reason code, printed last for compose to read.
+try { await cmds[cmd](args, flags); } catch (e) { console.error('error:', e.message); if (e.reason) console.error('reason:', e.reason); process.exit(e.exitCode || 1); }

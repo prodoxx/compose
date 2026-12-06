@@ -1,0 +1,121 @@
+// The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
+// shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { hostname } from 'node:os';
+import path from 'node:path';
+
+// An error that stops bp because the browser host cannot be used. `exitCode` 3 means "needs an approval", 4 "cannot be used";
+// `reason` is the code bp prints as the last line, so compose and agents can tell the cases apart without reading the words.
+export class HostError extends Error {
+  constructor(message, exitCode, reason) { super(message); this.exitCode = exitCode; this.reason = reason; }
+}
+
+// BP_HOST wins when it is set at all, so `BP_HOST= bp ...` turns the host off for one command. A name ssh would read as an option
+// (`-oProxyCommand=...`) or split in two is refused here, before any ssh runs.
+export function hostName() {
+  let name = process.env.BP_HOST; let from = 'BP_HOST';
+  if (name === undefined) {
+    const file = path.join(process.env.COMPOSE_CONFIG ? path.dirname(process.env.COMPOSE_CONFIG) : `${process.env.HOME}/.compose`, 'config.json');
+    try { const v = JSON.parse(readFileSync(file, 'utf8')).browser_host; name = typeof v === 'string' ? v : ''; } catch { name = ''; }
+    from = `browser_host in ${file}`;
+  }
+  if (name.startsWith('-') || /\s/.test(name)) throw new Error(`the browser host ${JSON.stringify(name)} (${from}) is not a name ssh can take: it starts with "-" or holds a space. Set it to a machine name or user@host with compose browser <machine>`);
+  return name;
+}
+
+// The working Mac's short name, as it appears in names on the browser host, which two working Macs may share.
+const macName = () => hostname().split('.')[0].toLowerCase().replace(/[^a-z0-9-]/g, '-');
+export const paths = (port) => {
+  const mac = macName();
+  return { session: `/tmp/bp-remote-${port}.json`, control: `/tmp/bp-ssh-${port}.sock`, mac, dir: `/tmp/bp-session-${mac}-${port}`, profile: `/tmp/bp-profile-${mac}-${port}` };
+};
+
+const sshBin = () => process.env.BP_SSH || 'ssh';
+const SSH_MS = () => Number(process.env.BP_SSH_TIMEOUT) || 15000;
+const APPROVAL_S = () => (process.env.BP_APPROVAL_WAIT === undefined || process.env.BP_APPROVAL_WAIT === '' ? 1800 : Number(process.env.BP_APPROVAL_WAIT) || 0);
+// ssh joins its command words with spaces and the host's login shell reads them, so every word is quoted for a shell.
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+const sharedOpts = (port) => ['-o', `ControlPath=${paths(port).control}`, '-o', 'BatchMode=yes'];
+
+// Runs BP_SSH and collects its output. `timeout` (ms) kills a run that takes longer; it then resolves with code null and `timedOut`.
+export function ssh(args, { timeout = 0, input } = {}) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(sshBin(), args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
+    let stdout = ''; let stderr = ''; let timedOut = false;
+    child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
+    const timer = timeout ? setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout) : null;
+    child.on('error', (e) => { clearTimeout(timer); reject(new Error(`could not run ${sshBin()}: ${e.message}`)); });
+    child.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, stdout, stderr, ...(timedOut && { timedOut }) }); });
+    if (input !== undefined) child.stdin.end(input);
+  });
+}
+
+const unreachable = (host, why) => new HostError(`browser host ${host} is not reachable (${why})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, 'unreachable');
+
+// Tailscale may not count an approval when no connection is waiting for it, so after bp ends one connection that does nothing else
+// waits in the background, with no keepalive limit, for BP_APPROVAL_WAIT seconds. A small detached node process holds the timer,
+// since bp itself exits at once to put the link in front of the agent.
+const WATCH = 'const c=require("child_process").spawn(process.argv[1],process.argv.slice(3),{stdio:"ignore"});const t=setTimeout(()=>c.kill(),process.argv[2]*1000);c.on("exit",()=>clearTimeout(t));c.on("error",()=>clearTimeout(t))';
+const waitForApproval = (host, seconds) => {
+  spawn(process.execPath, ['-e', WATCH, sshBin(), String(seconds), '-o', 'ServerAliveInterval=0', '-o', 'BatchMode=yes', host, 'true'], { detached: true, stdio: 'ignore' }).unref();
+};
+
+// Opens the shared connection for this port, which later ssh calls ride on. Resolves true when it opened one, false when one was
+// already open. Throws HostError 3 `approval` when Tailscale asks for an approval, and 4 `unreachable` when ssh fails or hangs.
+export async function openMaster(host, port) {
+  const { control } = paths(port);
+  if ((await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() })).code === 0) return false;
+  const child = spawn(sshBin(), ['-fN', '-o', 'ControlMaster=yes', '-o', `ControlPath=${control}`, '-o', 'ControlPersist=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', host], { stdio: ['ignore', 'ignore', 'pipe'] });
+  // With -f, ssh exits once it is logged in and its background copy keeps stderr open, so the end is the child's `exit`, not `close`.
+  const outcome = await new Promise((resolve) => {
+    let stderr = '';
+    const done = (r) => { clearTimeout(timer); child.stderr.destroy(); resolve({ ...r, stderr: stderr.trim() }); };
+    const timer = setTimeout(() => { child.kill('SIGKILL'); done({ timedOut: true }); }, SSH_MS());
+    child.stderr.on('data', (d) => {
+      stderr += d;
+      const link = stderr.match(/To authenticate, visit: (https:\/\/\S+)/);
+      if (link) { child.kill('SIGTERM'); done({ link: link[1] }); }
+    });
+    child.on('error', (e) => done({ code: null, error: e.message }));
+    child.on('exit', (code) => done({ code }));
+  });
+  if (outcome.link) {
+    const wait = APPROVAL_S();
+    if (wait > 0) waitForApproval(host, wait);
+    throw new HostError(`browser host ${host} needs a Tailscale approval before ssh can log in: ${outcome.link}\nask the product owner to open this link, then run the command again${wait > 0 ? ` (a connection waits for the approval for ${Math.round(wait / 60)} min)` : ''}`, 3, 'approval');
+  }
+  if (outcome.timedOut) throw unreachable(host, `ssh did not log in within ${SSH_MS() / 1000}s${outcome.stderr ? ': ' + outcome.stderr : ''}`);
+  if (outcome.error) throw new Error(`could not run ${sshBin()}: ${outcome.error}`);
+  if (outcome.code !== 0) throw unreachable(host, outcome.stderr || `ssh exited ${outcome.code}`);
+  return true;
+}
+
+// Ends the shared connection for this port, if there is one.
+export async function closeMaster(host, port) { await ssh(['-O', 'exit', '-o', `ControlPath=${paths(port).control}`, host], { timeout: SSH_MS() }); }
+
+// Runs a POSIX sh script on the host over the shared connection. A command there gets 30 s unless `opts.timeout` says otherwise.
+export const remote = (host, port, script, opts = {}) => ssh([...sharedOpts(port), host, `sh -c ${shq(script)}`], { timeout: 30000, ...opts });
+
+// One round trip for every fact bp needs. Builds are listed newest first, and only those with a binary for the host's own arch.
+const CHECK = `echo "user=$(id -un)"
+echo "console=$(stat -f %Su /dev/console 2>/dev/null)"
+case "$(uname -m)" in arm64) arch=arm64 ;; *) arch=x64 ;; esac
+echo "arch=$arch"
+cd "$HOME/Library/Caches/ms-playwright" 2>/dev/null || exit 0
+for v in $(ls | grep -E '^chromium-[0-9]+$' | sort -t- -k2 -rn); do
+  [ -x "$v/chrome-mac-$arch/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" ] && echo "chromium=$v"
+done
+exit 0`;
+
+// The browser host's facts, or a HostError 4 saying what is wrong there and how to fix it.
+export async function checkHost(host, port) {
+  const r = await remote(host, port, CHECK);
+  if (r.code !== 0) throw unreachable(host, r.timedOut ? 'the check did not answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`);
+  const lines = r.stdout.split('\n');
+  const one = (k) => (lines.find((l) => l.startsWith(`${k}=`)) || '').slice(k.length + 1);
+  const facts = { user: one('user'), console: one('console'), arch: one('arch'), chromium: lines.filter((l) => l.startsWith('chromium=')).map((l) => l.slice(9)) };
+  if (facts.user !== facts.console) throw new HostError(`the ssh user ${facts.user} is not the user at the desktop of browser host ${host} (the desktop belongs to ${facts.console || 'nobody'}), so a browser there would have no window: log in at the browser host as ${facts.user}, leave it logged in and awake, then run the command again`, 4, 'no-desktop');
+  if (!facts.chromium.length) throw new HostError(`browser host ${host} has no Playwright Chromium for ${facts.arch} in ~/Library/Caches/ms-playwright: run bp host --install to put one there (or npx playwright install chromium at that Mac), then run the command again`, 4, 'no-chromium');
+  return { user: facts.user, chromium: facts.chromium, arch: facts.arch };
+}
