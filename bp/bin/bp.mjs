@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake, install } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -306,19 +306,28 @@ async function needFreeHostPort(host) {
 
 // A remote session, the design's steps in order: the shared connection, the host check, the two paths, Chromium under caffeinate on the
 // host (its builds newest first, or BP_CHROME as a path there), the first screenshot through the forward, then the session file. A
-// launch that fails leaves nothing behind: once the port check has passed, no browser of this Mac was on the port before, so whatever
-// is there now is this launch's and is stopped by its mark, with the session's directory, before a connection this launch opened is closed.
+// launch that fails, or is stopped by a signal, leaves nothing behind: once the port check has passed, no browser of this Mac was on the
+// port before, so whatever is there now is this launch's and is stopped by its mark, with the session's directory, before the
+// connection this launch opened is closed.
 async function launchRemote(host, url, flags, ext) {
   needPort();
   // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
   const vp = viewport(flags);
-  const opened = await openMaster(host, PORT); let checked = false;
+  let opened = await openMaster(host, PORT, { keep: true }); let checked = false; let undone = null;
+  const undo = () => (undone ??= (async () => {
+    if (checked) await stopRemote(host, PORT, { last: true }).catch(() => {});
+    if (opened) await closeMaster(host, PORT, { last: true });
+  })());
+  const settled = beforeClose(undo);
   try {
     const facts = await checkHost(host, PORT);
     await needFreeHostPort(host);
     checked = true;
+    // A connection found open with no session of this Mac behind it (the port is free there) may be one that ends by itself when idle,
+    // or one that still carries a dead session's two paths. The session gets a connection of its own.
+    if (!opened) { await closeMaster(host, PORT); opened = await openMaster(host, PORT, { keep: true }); }
     const socks = await openPaths(host, PORT);
     const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).profile;
     // The extension is copied into the session's directory on the host. stopRemote removes that directory when a build fails, so every
@@ -333,10 +342,11 @@ async function launchRemote(host, url, flags, ext) {
     const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
     writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir: paths(PORT).dir, profile, pid: up.pid });
+    // From here the browser and its connection are the session's, for bp kill to end.
+    settled(); keepMaster(PORT);
     console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + extOnHost : ''} browser ${up.product} host ${host}`);
   } catch (e) {
-    if (checked) await stopRemote(host, PORT).catch(() => {});
-    if (opened) await closeMaster(host, PORT);
+    await undo(); settled();
     throw e;
   }
 }
@@ -445,22 +455,27 @@ const cmds = {
   },
   // The browser host's state, one fact per line, for compose and people to check before a hand test. Works without BP_PORT (no port line
   // then, and a connection of its own). A connection it opened is closed again; one a session holds is left alone. With --install, a host
-  // with no Chromium gets this Mac's newest Playwright Chromium version, and is checked again.
+  // with no Chromium gets this Mac's newest Playwright Chromium version, and is checked again. BP_HOST_TIMEOUT (ms) is how long all of
+  // it may take (default 45000, and 870000 with --install): after that it ends with exit 4 `unreachable` and its connection closed.
   async host(_, flags) {
     const host = hostName();
     if (!host) { console.log('no browser host: bp runs its browser on this Mac. Set one with compose browser <machine>, or BP_HOST=<machine> for one command'); return; }
     const port = /^\d+$/.test(PORT || '') ? PORT : `host-${process.pid}`;
-    const opened = await openMaster(host, port);
-    try {
-      let f;
-      try { f = await checkHost(host, port); } catch (e) {
-        if (!flags.install || e.reason !== 'no-chromium') throw e;
-        console.log(`installed ${await install(host, port)} on browser host ${host}`);
-        f = await checkHost(host, port);
-      }
-      if (port === PORT) await needFreeHostPort(host);
-      console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
-    } finally { if (opened) await closeMaster(host, port); }
+    // The whole check has a time limit of its own, so a caller with a limit (compose, the doctor) never has to kill bp in the middle of
+    // it and leave its connection behind.
+    await within(Number(process.env.BP_HOST_TIMEOUT) || (flags.install ? 870000 : 45000), host, async () => {
+      const opened = await openMaster(host, port);
+      try {
+        let f;
+        try { f = await checkHost(host, port); } catch (e) {
+          if (!flags.install || e.reason !== 'no-chromium') throw e;
+          console.log(`installed ${await install(host, port)} on browser host ${host}`);
+          f = await checkHost(host, port);
+        }
+        if (port === PORT) await needFreeHostPort(host);
+        console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
+      } finally { if (opened) await closeMaster(host, port); }
+    });
   },
   // A browser on this Mac with no session file is the whole story (a --headless launch, or no browser host), so the host is not asked
   // then. The host is asked when the port has a session file, or when nothing here matched (a session whose file is gone), and its
@@ -517,7 +532,8 @@ const cmds = {
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
   kill                                         stop the Chromium on this port (on the browser host: only the one this Mac started for this port)
   host [--install]                             check the browser host over ssh: user, desktop, Chromium builds, port (--install: put Playwright's Chromium there); exit 3 = ask the product owner to open
-                                               the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>
+                                               the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>.
+                                               BP_HOST_TIMEOUT: ms the whole check may take (default 45000, and 870000 with --install), then exit 4 with its connection closed
 A browser host (BP_HOST, or browser_host set by compose browser) changes only where launch runs the browser: a headed launch opens it on
 that Mac, every other command talks to 127.0.0.1:BP_PORT through an ssh forward as before, and a lost connection is reopened once
 (exit 4 with reason: lost when it cannot be: bp kill, then bp launch).
@@ -530,4 +546,5 @@ for (let i = 0; i < rest.length; i++) { if (rest[i].startsWith('--')) { flags[re
 if (['--help', '-h'].includes(cmd) || flags.help || args.includes('-h')) { await cmds.help(); process.exit(0); }
 if (!cmds[cmd]) { console.error('unknown command', cmd); await cmds.help(); process.exit(2); }
 // A browser host error carries its own exit code (3 approval, 4 cannot be used) and a reason code, printed last for compose to read.
-try { await cmds[cmd](args, flags); } catch (e) { console.error('error:', e.message); if (e.reason) console.error('reason:', e.reason); process.exit(e.exitCode || 1); }
+// A command that fails while bp is being stopped by a signal says nothing more: the signal's handler closes what bp opened and exits.
+try { await cmds[cmd](args, flags); } catch (e) { if (stopping()) await new Promise(() => {}); console.error('error:', e.message); if (e.reason) console.error('reason:', e.reason); process.exit(e.exitCode || 1); }

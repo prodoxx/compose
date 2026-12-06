@@ -1,7 +1,7 @@
 // The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, statSync, readdirSync, existsSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 
@@ -46,20 +46,78 @@ const SSH_MS = () => Number(process.env.BP_SSH_TIMEOUT) || 15000;
 const APPROVAL_S = () => (process.env.BP_APPROVAL_WAIT === undefined || process.env.BP_APPROVAL_WAIT === '' ? 1800 : Number(process.env.BP_APPROVAL_WAIT) || 0);
 // ssh joins its command words with spaces and the host's login shell reads them, so every word is quoted for a shell.
 const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
-const sharedOpts = (port) => ['-o', `ControlPath=${paths(port).control}`, '-o', 'BatchMode=yes'];
+// An ssh that logs in gives up on a host that does not answer after BP_SSH_TIMEOUT, also when bp is no longer there to end it.
+const connectOpt = () => ['-o', `ConnectTimeout=${Math.max(1, Math.ceil(SSH_MS() / 1000))}`];
+// A call that rides the shared connection. ControlMaster=no is said out loud, so a `ControlMaster auto` in the user's own ssh config
+// cannot make such a call open a connection of that kind in place of one that died.
+const sharedOpts = (port) => ['-o', 'ControlMaster=no', '-o', `ControlPath=${paths(port).control}`, '-o', 'BatchMode=yes', ...connectOpt()];
+const cannotRun = (why) => new Error(`could not run ${sshBin()}: ${why}. Install OpenSSH, or set BP_SSH to the ssh program to use, then run the command again`);
+
+// Tailscale's approval line in what ssh printed. A link counts only once the whitespace after it has arrived, or the output has ended,
+// so a link cut at the edge of a chunk is never taken for the whole one.
+const approvalLink = (text, ended) => (text.match(ended ? /To authenticate, visit: (https:\/\/\S+)(?=\s|$)/ : /To authenticate, visit: (https:\/\/\S+)(?=\s)/) || [])[1] || null;
+
+// What this command has open, so it can be closed when bp is stopped (SIGINT, SIGTERM) or gives up (a deadline): the ssh processes in
+// flight, the shared connections it opened and has not closed or handed to a session (control path -> host), and what a command wants
+// done before those are closed (a launch stops the browser it started).
+const running = new Set(); const opened = new Map(); const hooks = [];
+let halted = null;
+// Registers `fn` to run when bp gives up, before the connections are closed. Returns a function that takes it back.
+export const beforeClose = (fn) => { hooks.push(fn); return () => { const i = hooks.indexOf(fn); if (i >= 0) hooks.splice(i, 1); }; };
+// The connection of this port now belongs to a session: bp no longer closes it when it stops.
+export const keepMaster = (port) => { opened.delete(paths(port).control); };
+// Ends every ssh in flight, runs the hooks, then closes the connections this command opened. After it has started, only calls marked
+// `last` (the cleanup's own) still run ssh; any other call waits for ever, since the process is about to exit. Resolves when all is closed.
+export function giveUp() {
+  halted ??= (async () => {
+    for (const c of running) c.kill('SIGKILL');
+    for (const fn of hooks.splice(0)) await fn().catch(() => {});
+    for (const [control, host] of [...opened]) { await ssh(['-O', 'exit', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS(), last: true }).catch(() => {}); opened.delete(control); }
+  })();
+  return halted;
+}
+let armed = false; let signalled = false;
+// True once a signal is ending bp: its handler closes what bp opened and exits, so nothing else should report or exit meanwhile.
+export const stopping = () => signalled;
+// From the first ssh on, a signal that would end bp closes what bp opened first. A second signal ends bp at once.
+const arm = () => {
+  if (armed) return; armed = true;
+  for (const [signal, n] of [['SIGINT', 2], ['SIGTERM', 15]]) {
+    process.on(signal, () => {
+      if (signalled) process.exit(128 + n);
+      signalled = true;
+      giveUp().finally(() => { console.error(`bp: stopped by ${signal}; what this command opened on the browser host is closed`); process.exit(128 + n); });
+    });
+  }
+};
 
 // Runs BP_SSH and collects its output. `timeout` (ms) kills a run that takes longer; it then resolves with code null and `timedOut`.
-// An ssh that something else ended resolves with code null and `signal`.
+// An ssh that something else ended resolves with code null and `signal`. With `watch`, a Tailscale approval link on stderr ends the run
+// and resolves with code null and `link`: such an ssh would wait for the approval for as long as it is allowed to.
 // `input` (a string, a Buffer or a readable stream) goes to ssh's stdin. An ssh that exits before reading it all (a host that does not
 // answer) breaks the pipe; that is not an error of its own, since ssh's exit code already says what went wrong.
-export function ssh(args, { timeout = 0, input } = {}) {
+export function ssh(args, { timeout = 0, input, watch = false, last = false } = {}) {
+  if (halted && !last) return new Promise(() => {});
+  arm();
   return new Promise((resolve, reject) => {
     const child = spawn(sshBin(), args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
-    let stdout = ''; let stderr = ''; let timedOut = false;
-    child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
+    running.add(child);
+    let stdout = ''; let stderr = ''; let timedOut = false; let link = null; let grace; let settled = false;
+    child.stdout.on('data', (d) => { stdout += d; });
+    child.stderr.on('data', (d) => { stderr += d; if (watch && !link && (link = approvalLink(stderr, false))) child.kill('SIGTERM'); });
     const timer = timeout ? setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout) : null;
-    child.on('error', (e) => { clearTimeout(timer); reject(new Error(`could not run ${sshBin()}: ${e.message}`)); });
-    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, stdout, stderr, ...(timedOut ? { timedOut } : signal && { signal }) }); });
+    // The end is `close`, when all output has been read. But an ssh that rides a shared connection hands its output pipes to that
+    // connection's process, which keeps them open for as long as the command runs on the host: for ever on a connection that carries
+    // nothing any more. So once this ssh has exited, a run bp ended itself is over at once, and any other within 5 s.
+    const finish = (code, signal) => {
+      if (settled) return; settled = true;
+      clearTimeout(timer); clearTimeout(grace); running.delete(child); child.stdout.destroy(); child.stderr.destroy();
+      if (watch && !timedOut) link ??= code === 0 ? null : approvalLink(stderr, true);
+      resolve(link ? { code: null, stdout, stderr, link } : { code: timedOut ? null : code, stdout, stderr, ...(timedOut ? { timedOut } : signal && { signal }) });
+    };
+    child.on('error', (e) => { if (settled) return; settled = true; clearTimeout(timer); running.delete(child); reject(cannotRun(e.message)); });
+    child.on('exit', (code, signal) => { if (timedOut || link || halted) finish(code, signal); else grace = setTimeout(() => finish(code, signal), 5000); });
+    child.on('close', (code, signal) => finish(code, signal));
     if (input !== undefined) {
       child.stdin.on('error', () => {});
       if (typeof input.pipe === 'function') input.pipe(child.stdin); else child.stdin.end(input);
@@ -67,54 +125,101 @@ export function ssh(args, { timeout = 0, input } = {}) {
   });
 }
 
-const unreachable = (host, why) => new HostError(`browser host ${host} is not reachable (${why})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, 'unreachable');
+// ssh's own words for a host whose key this Mac has not accepted yet. BatchMode cannot ask, so the person has to once.
+const noKey = (host, why) => (/Host key verification failed/.test(why) ? `ssh does not know its host key yet: run ssh ${host} once in a terminal on this Mac and accept the key, then run the command again` : why);
+const unreachable = (host, why) => new HostError(`browser host ${host} is not reachable (${noKey(host, why)})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, 'unreachable');
 
 // Tailscale may not count an approval when no connection is waiting for it, so after bp ends one connection that does nothing else
 // waits in the background, with no keepalive limit, for BP_APPROVAL_WAIT seconds. A small detached node process holds the timer,
-// since bp itself exits at once to put the link in front of the agent.
+// since bp itself exits at once to put the link in front of the agent. The connection is of no shared kind, whatever the user's ssh
+// config says, so it never takes a shared connection's place.
 const WATCH = 'const c=require("child_process").spawn(process.argv[1],process.argv.slice(3),{stdio:"ignore"});const t=setTimeout(()=>c.kill(),process.argv[2]*1000);c.on("exit",()=>clearTimeout(t));c.on("error",()=>clearTimeout(t))';
 const waitForApproval = (host, seconds) => {
-  spawn(process.execPath, ['-e', WATCH, sshBin(), String(seconds), '-o', 'ServerAliveInterval=0', '-o', 'BatchMode=yes', host, 'true'], { detached: true, stdio: 'ignore' }).unref();
+  spawn(process.execPath, ['-e', WATCH, sshBin(), String(seconds), '-o', 'ServerAliveInterval=0', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', ...connectOpt(), host, 'true'], { detached: true, stdio: 'ignore' }).unref();
+};
+// The error for a login Tailscale holds until the product owner approves it, after one connection is left waiting for that.
+const approval = (host, link) => {
+  const wait = APPROVAL_S();
+  if (wait > 0) waitForApproval(host, wait);
+  return new HostError(`browser host ${host} needs a Tailscale approval before ssh can log in: ${link}\nask the product owner to open this link, then run the command again${wait > 0 ? ` (a connection waits for the approval for ${Math.round(wait / 60)} min)` : ''}`, 3, 'approval');
 };
 
-// Opens the shared connection for this port, which later ssh calls ride on. Resolves true when it opened one, false when one was
-// already open. Throws HostError 3 `approval` when Tailscale asks for an approval, and 4 `unreachable` when ssh fails or hangs.
-export async function openMaster(host, port) {
+// How long (s) a connection that no session keeps may sit idle before it ends by itself. bp closes such a connection when it is done;
+// this is for a bp that was killed before it could (SIGKILL, a caller's time limit). Measured on OpenSSH against the browser host: an idle
+// `-fN` connection with ControlPersist=20 was gone 20 s after it opened, and 20 s after the last command through it.
+const IDLE_S = 30;
+
+// Opens the shared connection for this port, which later ssh calls ride on. Resolves true when it opened one, false when a working one
+// was already open. `keep` is for a session: its connection lives until bp kill closes it. Any other connection ends by itself once it
+// is idle (IDLE_S), should bp never close it. Throws HostError 3 `approval` when Tailscale asks for an approval, and 4 `unreachable`
+// when ssh fails or hangs.
+export async function openMaster(host, port, { keep = false } = {}) {
   const { control } = paths(port);
-  if ((await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() })).code === 0) return false;
-  // A socket whose master is dead (killed with SIGKILL) fails the check but stays. ssh would then log in without multiplexing and leave
-  // a background connection that -O exit can never end, so it goes first.
-  rmSync(control, { force: true });
-  const child = spawn(sshBin(), ['-fN', '-o', 'ControlMaster=yes', '-o', `ControlPath=${control}`, '-o', 'ControlPersist=yes', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', host], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const check = await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() });
+  if (check.code === 0) {
+    // The check only proves the local ssh is there. After this Mac slept or changed network its connection may carry nothing, so one
+    // command is tried through it, and a connection that does not answer is ended and opened again.
+    if ((await remote(host, port, 'true', { timeout: SSH_MS() })).code === 0) return false;
+    await ssh(['-O', 'exit', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() });
+    rmSync(control, { force: true });
+  } else if (check.timedOut) {
+    // Something may still be behind a socket that only did not answer in time, and a second connection beside it could never be closed.
+    throw new HostError(`the ssh connection of this Mac for port ${port} did not answer within ${SSH_MS() / 1000}s (its control socket is ${control})\nend it with: ssh -O exit -o ControlPath=${control} ${host} (or end that ssh process), then run the command again`, 4, 'unreachable');
+  } else if (existsSync(control)) {
+    // A socket whose ssh is gone (killed with SIGKILL) refuses the check but stays. ssh would then log in without multiplexing and leave
+    // a background connection that -O exit can never end, so the socket goes first: only when nothing answers on it.
+    if (!/Connection refused|No such process|No such file or directory/.test(check.stderr)) throw new HostError(`cannot use the ssh control socket ${control}: ${check.stderr.trim() || `ssh -O check exited ${check.code}`}\nremove that file if no ssh uses it, then run the command again`, 4, 'unreachable');
+    rmSync(control, { force: true });
+  }
+  if (halted) return new Promise(() => {});
+  arm(); opened.set(control, host);
+  const child = spawn(sshBin(), ['-fN', '-o', 'ControlMaster=yes', '-o', `ControlPath=${control}`, '-o', `ControlPersist=${keep ? 'yes' : IDLE_S}`, ...connectOpt(), '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3', '-o', 'BatchMode=yes', host], { stdio: ['ignore', 'ignore', 'pipe'] });
+  running.add(child);
   // With -f, ssh exits once it is logged in and its background copy keeps stderr open, so the end is the child's `exit`, not `close`.
   const outcome = await new Promise((resolve) => {
     let stderr = '';
-    const done = (r) => { clearTimeout(timer); child.stderr.destroy(); resolve({ ...r, stderr: stderr.trim() }); };
+    const done = (r) => { clearTimeout(timer); running.delete(child); child.stderr.destroy(); resolve({ ...r, stderr: stderr.trim() }); };
     const timer = setTimeout(() => { child.kill('SIGKILL'); done({ timedOut: true }); }, SSH_MS());
     child.stderr.on('data', (d) => {
       stderr += d;
-      const link = stderr.match(/To authenticate, visit: (https:\/\/\S+)/);
-      if (link) { child.kill('SIGTERM'); done({ link: link[1] }); }
+      const link = approvalLink(stderr, false);
+      if (link) { child.kill('SIGTERM'); done({ link }); }
     });
     child.on('error', (e) => done({ code: null, error: e.message }));
-    child.on('exit', (code) => done({ code }));
+    child.on('exit', (code) => done({ code, link: code === 0 ? null : approvalLink(stderr, true) }));
   });
-  if (outcome.link) {
-    const wait = APPROVAL_S();
-    if (wait > 0) waitForApproval(host, wait);
-    throw new HostError(`browser host ${host} needs a Tailscale approval before ssh can log in: ${outcome.link}\nask the product owner to open this link, then run the command again${wait > 0 ? ` (a connection waits for the approval for ${Math.round(wait / 60)} min)` : ''}`, 3, 'approval');
-  }
+  if (outcome.code !== 0) opened.delete(control);
+  if (outcome.link) throw approval(host, outcome.link);
   if (outcome.timedOut) throw unreachable(host, `ssh did not log in within ${SSH_MS() / 1000}s${outcome.stderr ? ': ' + outcome.stderr : ''}`);
-  if (outcome.error) throw new Error(`could not run ${sshBin()}: ${outcome.error}`);
+  if (outcome.error) throw cannotRun(outcome.error);
   if (outcome.code !== 0) throw unreachable(host, outcome.stderr || `ssh exited ${outcome.code}`);
   return true;
 }
 
-// Ends the shared connection for this port, if there is one.
-export async function closeMaster(host, port) { await ssh(['-O', 'exit', '-o', `ControlPath=${paths(port).control}`, host], { timeout: SSH_MS() }); }
+// Ends the shared connection for this port, if there is one. `opts.last` marks a call of the cleanup when bp gives up.
+export async function closeMaster(host, port, opts = {}) {
+  const { control } = paths(port);
+  await ssh(['-O', 'exit', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS(), last: opts.last });
+  opened.delete(control);
+}
 
-// Runs a POSIX sh script on the host over the shared connection. A command there gets 30 s unless `opts.timeout` says otherwise.
-export const remote = (host, port, script, opts = {}) => ssh([...sharedOpts(port), host, `sh -c ${shq(script)}`], { ...opts, timeout: opts.timeout ?? 30000 });
+// Runs a POSIX sh script on the host over the shared connection. A command there gets 30 s unless `opts.timeout` says otherwise. Should
+// the shared connection be gone, ssh logs in on its own for this one command; when Tailscale holds that login for an approval, this
+// throws HostError 3 `approval` with the link instead of waiting out the time limit.
+export async function remote(host, port, script, opts = {}) {
+  const r = await ssh([...sharedOpts(port), host, `sh -c ${shq(script)}`], { ...opts, timeout: opts.timeout ?? 30000, watch: true });
+  if (r.link) throw approval(host, r.link);
+  return r;
+}
+
+// Runs `work` and gives it `ms` in all. When the time is up, everything this command has open is closed (giveUp) and this throws
+// HostError 4 `unreachable` saying the check did not finish; a failure of `work` that the closing itself caused is reported the same way.
+export async function within(ms, host, work) {
+  let timer; let late = null;
+  const over = new Promise((resolve) => { timer = setTimeout(() => { late = giveUp(); resolve(); }, ms); });
+  const tooLate = async () => { await late; throw unreachable(host, `the check did not finish within ${ms / 1000} s`); };
+  try { return await Promise.race([work(), over.then(tooLate)]); } catch (e) { if (late) await tooLate(); throw e; } finally { clearTimeout(timer); }
+}
 
 // One round trip for every fact bp needs. Builds are listed newest first, and only those with a binary for the host's own arch.
 const CHECK = `echo "user=$(id -un)"
@@ -262,13 +367,14 @@ echo "pid=$pid"`);
 }
 
 // Stops this session's browser on the host and removes <dir>. Only a process that passes the owner test is signalled, with everything it
-// started (see END). Resolves 'stopped', or 'none' when no browser of this session was there.
-export async function stopRemote(host, port) {
+// started (see END). Resolves 'stopped', or 'none' when no browser of this session was there. `opts.last` marks a call of the cleanup
+// when bp gives up.
+export async function stopRemote(host, port, opts = {}) {
   const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
 ${OWNED}
 ${END}
 if owned; then end; echo stopped; else echo none; fi
-rm -rf "$d"`);
+rm -rf "$d"`, { last: opts.last });
   if (r.code !== 0 || !/^(stopped|none)$/m.test(r.stdout)) throw unreachable(host, `stopping the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
   return r.stdout.match(/^(stopped|none)$/m)[1];
 }

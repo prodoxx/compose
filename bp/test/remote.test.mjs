@@ -39,8 +39,9 @@ const cleanup = (w) => {
   for (const pid of w.pids) for (const p of [-pid, pid]) try { process.kill(p, 'SIGKILL'); } catch {}
   for (const f of [`/tmp/bp-ssh-${w.port}.sock`, sessionFile(w), hostDir(w), `/tmp/bp-profile-${MAC}-${w.port}`, w.dir]) rmSync(f, { recursive: true, force: true });
 };
-// bp with the fake ssh; BP_HOST and COMPOSE_CONFIG are cleared so the developer's own setting never reaches a test.
-const bpEnv = (w, env) => ({ ...process.env, BP_HOST: undefined, COMPOSE_CONFIG: undefined, BP_PORT: w.port, BP_SSH: FAKE_SSH, BP_SSH_TIMEOUT: '1500', BP_APPROVAL_WAIT: '0',
+// bp with the fake ssh; BP_HOST and COMPOSE_CONFIG are cleared so the developer's own setting never reaches a test. Every call of the
+// fake ssh is a Node start, which takes seconds on a loaded machine, so ssh gets 10 s here; a test of the time limit sets a short one.
+const bpEnv = (w, env) => ({ ...process.env, BP_HOST: undefined, COMPOSE_CONFIG: undefined, BP_PORT: w.port, BP_SSH: FAKE_SSH, BP_SSH_TIMEOUT: '10000', BP_APPROVAL_WAIT: '0',
   HOME: w.home, PATH: `${w.macBin}:${process.env.PATH}`, FAKE_SSH_HOME: w.remoteHome, FAKE_SSH_LOG: w.log, FAKE_SSH_PATH: w.bin, ...env });
 const rbp = (args, w, env = {}) => spawnSync(process.execPath, [BP, ...args], { cwd: w.dir, encoding: 'utf8', timeout: 20000, env: bpEnv(w, env) });
 // The same, without blocking this process, for a test that serves a page bp's browser loads.
@@ -49,6 +50,14 @@ const rbpAsync = (args, w, env = {}) => new Promise((resolve) => {
   let stdout = ''; let stderr = '';
   c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; }); c.on('close', (status) => resolve({ status, stdout, stderr }));
 });
+// bp started and left running, so a test can signal it: { child, done } where done resolves like rbpAsync.
+const rbpStart = (args, w, env = {}) => {
+  const child = spawn(process.execPath, [BP, ...args], { cwd: w.dir, env: bpEnv(w, env) });
+  let stdout = ''; let stderr = '';
+  child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
+  return { child, done: new Promise((resolve) => child.on('close', (status, signal) => resolve({ status, signal, stdout, stderr }))) };
+};
+const until = async (what, ms = 10000) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await what()) return true; await sleep(50); } return false; };
 const sshCalls = (w) => (existsSync(w.log) ? readFileSync(w.log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)) : []);
 const lastLine = (s) => s.trim().split('\n').pop();
 // A Playwright Chromium on the browser host: the path bp looks for, as a script that runs the fake Chromium with `env` (FAKE_SHOT, FAKE_PRODUCT).
@@ -167,7 +176,12 @@ test('bp host prints the facts of a host that is ready, and closes the connectio
     assert.equal(r.status, 0, r.stderr);
     assert.deepEqual(r.stdout.trim().split('\n'), ['host air', `user ${me}`, 'desktop yes', 'chromium chromium-9999 chromium-1200', `port ${w.port} free`, 'ok']);
     const master = sshCalls(w).find((c) => c.argv.includes('-fN'));
-    for (const o of ['ControlMaster=yes', `ControlPath=/tmp/bp-ssh-${w.port}.sock`, 'ControlPersist=yes', 'ServerAliveInterval=15', 'ServerAliveCountMax=3', 'BatchMode=yes']) assert.ok(master.argv.includes(o), `the shared connection was opened without ${o}`);
+    // A connection bp host opens ends by itself when it is idle, so nothing is left for ever should bp be killed before it closes it.
+    for (const o of ['ControlMaster=yes', `ControlPath=/tmp/bp-ssh-${w.port}.sock`, 'ControlPersist=30', 'ConnectTimeout=10', 'ServerAliveInterval=15', 'ServerAliveCountMax=3', 'BatchMode=yes']) assert.ok(master.argv.includes(o), `the shared connection was opened without ${o}: ${master.argv.join(' ')}`);
+    // Every other call rides that connection and never opens one of its own kind, whatever the user's ssh config says.
+    const riding = sshCalls(w).filter((c) => !c.argv.includes('-O') && !c.argv.includes('-fN'));
+    assert.ok(riding.length >= 2, 'the check and the port check did not both run');
+    for (const c of riding) for (const o of ['ControlMaster=no', `ControlPath=/tmp/bp-ssh-${w.port}.sock`, 'BatchMode=yes', 'ConnectTimeout=10']) assert.ok(c.argv.includes(o), `a call on the shared connection ran without ${o}: ${c.argv.join(' ')}`);
     assert.ok(!existsSync(`/tmp/bp-ssh-${w.port}.sock`), 'bp host left the connection it opened');
     // Without BP_PORT there is no port to report on.
     const noPort = rbp(['host'], w, { BP_HOST: 'air', BP_PORT: undefined });
@@ -231,7 +245,7 @@ test('an approval request leaves one background connection waiting unless BP_APP
     assert.equal(waiting.length, 1, 'no background connection is waiting for the approval');
     assert.ok(alive(waiting[0].pid), 'the background connection is not running');
     assert.ok(waiting[0].argv.includes('air') && waiting[0].argv.at(-1) === 'true');
-    assert.ok(!waiting[0].argv.some((a) => a.startsWith('ControlPath=')), 'the waiting connection must not take the shared connection\'s place');
+    for (const o of ['ControlMaster=no', 'ControlPath=none', 'ConnectTimeout=10']) assert.ok(waiting[0].argv.includes(o), `the waiting connection ran without ${o}, so it could take a shared connection's place or wait for ever to connect: ${waiting[0].argv.join(' ')}`);
     const first = sshCalls(w).find((c) => c.argv.includes('-fN'));
     assert.ok(!alive(first.pid), 'the attempt that met the approval request is still running');
   } finally {
@@ -273,7 +287,7 @@ test('a host that never finishes logging in ends with exit 4 after BP_SSH_TIMEOU
     const hang = path.join(w.bin, 'hang-ssh'); const pids = path.join(w.dir, 'hang.pids');
     writeFileSync(hang, `#!/bin/sh\ncase "$*" in *"-O check"*) exit 255;; esac\necho $$ >> "${pids}"\nexec sleep 30\n`); chmodSync(hang, 0o755);
     const start = Date.now();
-    const r = rbp(['host'], w, { BP_HOST: 'air', BP_SSH: hang });
+    const r = rbp(['host'], w, { BP_HOST: 'air', BP_SSH: hang, BP_SSH_TIMEOUT: '700' });
     assert.ok(Date.now() - start < 5000, `bp host took ${Date.now() - start} ms`);
     assert.equal(r.status, 4, r.stderr);
     assert.match(r.stderr, /browser host air is not reachable/);
@@ -281,6 +295,107 @@ test('a host that never finishes logging in ends with exit 4 after BP_SSH_TIMEOU
     const hung = readFileSync(pids, 'utf8').trim().split('\n').map(Number);
     assert.equal(hung.length, 1);
     assert.ok(!alive(hung[0]), 'the hung ssh was left running');
+  } finally { cleanup(w); }
+});
+
+test('bp host gives up after BP_HOST_TIMEOUT with exit 4, and closes the connection it opened', async () => {
+  const w = world();
+  try {
+    hostBuild(w, 9999);
+    // The check on the host hangs: the user at the desktop is never told.
+    stub(w, 'stat', 'sleep 4');
+    const start = Date.now();
+    const r = await rbpAsync(['host'], w, { BP_HOST: 'air', BP_HOST_TIMEOUT: '1500' });
+    assert.ok(Date.now() - start < 10000, `bp host took ${Date.now() - start} ms`);
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.match(r.stderr, /browser host air is not reachable \(the check did not finish within 1\.5 s\)/);
+    assert.equal(lastLine(r.stderr), 'reason: unreachable');
+    assert.ok(!existsSync(sock(w)), 'bp host left the connection it opened');
+    for (const c of sshCalls(w)) assert.ok(await waitGone(c.pid), `ssh ${c.argv.join(' ')} is still running`);
+  } finally { cleanup(w); }
+});
+
+test('bp host stopped by SIGINT or SIGTERM closes the connection it opened before it exits', async () => {
+  for (const [signal, code] of [['SIGTERM', 143], ['SIGINT', 130]]) {
+    const w = world();
+    try {
+      hostBuild(w, 9999); stub(w, 'stat', 'sleep 4');
+      const { child, done } = rbpStart(['host'], w, { BP_HOST: 'air' });
+      assert.ok(await until(() => sshCalls(w).some((c) => /console=/.test(c.argv.at(-1)))), 'the check never started');
+      assert.ok(existsSync(sock(w)), 'no connection was open when the signal was sent');
+      child.kill(signal);
+      const r = await done;
+      assert.equal(r.status, code, `${signal}: ${r.stdout}${r.stderr}`);
+      assert.ok(!existsSync(sock(w)), `${signal}: bp host left the connection it opened`);
+    } finally { cleanup(w); }
+  }
+});
+
+test('a connection found open that carries nothing any more is replaced by a new one', () => {
+  const w = world();
+  try {
+    atDesktop(w); hostBuild(w, 9999);
+    // What is left after this Mac slept or changed network: the local ssh is there and says so, and a command through it never returns.
+    writeFileSync(sock(w), 'stuck');
+    const start = Date.now();
+    const r = rbp(['host'], w, { BP_HOST: 'air', BP_SSH_TIMEOUT: '3000' });
+    // The stuck connection keeps the output pipes of the command open for 15 s; bp does not wait for them once its time is up.
+    assert.ok(Date.now() - start < 12000, `bp host took ${Date.now() - start} ms`);
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(lastLine(r.stdout), 'ok');
+    const calls = sshCalls(w).map((c) => (c.argv.includes('-O') ? c.argv[c.argv.indexOf('-O') + 1] : c.argv.includes('-fN') ? 'open' : 'run'));
+    assert.deepEqual(calls.slice(0, 4), ['check', 'run', 'exit', 'open'], `the stuck connection was not tried once, ended and opened again: ${calls.join(' ')}`);
+    assert.ok(!existsSync(sock(w)), 'the connection bp host opened in its place was left open');
+  } finally { cleanup(w); }
+});
+
+test('a connection that does not answer the check within BP_SSH_TIMEOUT is left alone, and bp says how to end it', () => {
+  const w = world();
+  try {
+    atDesktop(w); hostBuild(w, 9999);
+    writeFileSync(sock(w), 'slow');
+    const r = rbp(['host'], w, { BP_HOST: 'air', BP_SSH_TIMEOUT: '700' });
+    assert.equal(r.status, 4, r.stdout + r.stderr);
+    assert.ok(r.stderr.includes(`ssh -O exit -o ControlPath=${sock(w)} air`), `the message does not say how to end the connection: ${r.stderr}`);
+    assert.equal(lastLine(r.stderr), 'reason: unreachable');
+    assert.equal(readFileSync(sock(w), 'utf8'), 'slow', 'the socket of a connection that may be alive was removed');
+    assert.ok(!sshCalls(w).some((c) => c.argv.includes('-fN')), 'a second connection was opened beside one that may be alive');
+  } finally { cleanup(w); }
+});
+
+test('an approval link that arrives in two pieces is printed whole', () => {
+  const w = world();
+  try {
+    const r = rbp(['host'], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'check-split' });
+    assert.equal(r.status, 3, r.stderr);
+    assert.match(r.stderr, /https:\/\/login\.tailscale\.com\/a\/fake0123456789\n/);
+  } finally { cleanup(w); }
+});
+
+test('a command that meets a Tailscale approval on a connection of its own ends with exit 3 and the link, not a long wait', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w); hostBuild(w, 9999);
+  const r = launched(w, rbp(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '5000' }));
+  assert.equal(r.status, 0, r.stderr);
+  // The session's connection is gone, and a new login needs an approval: ssh would wait for it for as long as the copy may take.
+  rmSync(sock(w));
+  const file = path.join(w.dir, 'cv.pdf'); writeFileSync(file, 'x');
+  const start = Date.now();
+  const u = rbp(['upload', 'about:blank', file], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'check' });
+  assert.ok(Date.now() - start < 10000, `the upload took ${Date.now() - start} ms`);
+  assert.equal(u.status, 3, u.stdout + u.stderr);
+  assert.match(u.stderr, /https:\/\/login\.tailscale\.com\/a\/fake0123456789/);
+  assert.match(u.stderr, /ask the product owner to open this link, then run the command again/);
+  assert.equal(lastLine(u.stderr), 'reason: approval');
+});
+
+test('an ssh program that cannot be run says to install OpenSSH or set BP_SSH', () => {
+  const w = world();
+  try {
+    const r = rbp(['host'], w, { BP_HOST: 'air', BP_SSH: path.join(w.dir, 'no-such-ssh') });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /could not run .*no-such-ssh/);
+    assert.match(r.stderr, /install OpenSSH.* or set BP_SSH/i);
   } finally { cleanup(w); }
 });
 
@@ -436,7 +551,8 @@ test('help lists host and BP_HOST', () => {
   try {
     const r = rbp(['help'], w);
     assert.match(r.stdout, /^ {2}host\b/m);
-    assert.match(r.stdout, /BP_HOST/);
+    assert.match(r.stdout, /BP_HOST\b/);
+    assert.match(r.stdout, /BP_HOST_TIMEOUT/);
   } finally { cleanup(w); }
 });
 
@@ -453,6 +569,8 @@ test('launch with a browser host starts Chromium there, behind the proxy, and na
   assert.ok(calls.some((c) => c.argv.includes('forward') && c.argv.includes(`127.0.0.1:${w.port}:127.0.0.1:${w.port}`)), 'the debug port was not forwarded with the same number');
   assert.ok(calls.some((c) => c.argv.includes('forward') && c.argv.includes('-R') && c.argv.includes('0')), 'no SOCKS path was opened');
   assert.ok(calls.some((c) => /caffeinate -dims /.test(c.argv.at(-1))), 'Chromium was not started through caffeinate -dims');
+  const master = calls.find((c) => c.argv.includes('-fN'));
+  for (const o of ['ControlMaster=yes', 'ControlPersist=yes', 'ConnectTimeout=10']) assert.ok(master.argv.includes(o), `the session's connection was opened without ${o}: ${master.argv.join(' ')}`);
   const s = readSession(w);
   assert.equal(s.host, 'air'); assert.equal(s.socks, 50123); assert.equal(String(s.port), w.port);
   assert.equal(s.control, `/tmp/bp-ssh-${w.port}.sock`); assert.equal(s.dir, hostDir(w)); assert.equal(s.profile, `/tmp/bp-profile-${MAC}-${w.port}`);
@@ -534,6 +652,8 @@ test('a launch whose start is cut off after the browser came up leaves no browse
   const w = world(); t.after(() => cleanup(w));
   ready(w); hostBuild(w, 9999);
   // The ssh command that starts the browser dies right after the browser's process started, as when the connection drops there.
+  // (The host's ps is slow when asked for the group, so the command is still running when it is cut off.)
+  stub(w, 'ps', 'case "$*" in *pgid=*) sleep 0.5;; esac\nexec /bin/ps "$@"');
   stub(w, 'caffeinate', 'kill -9 "$FAKE_SSH_PID"\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"');
   const r = await rbpAsync(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '3000' });
   assert.equal(r.status, 4, r.stdout + r.stderr);
@@ -561,6 +681,33 @@ test('a browser that does not lead its own process group on the host fails the l
   assert.ok(await noBrowserOn(w), 'the browser was left running on the host');
   assert.ok(await waitGone(Number(readFileSync(kid, 'utf8'))), 'a child of the browser was left running on the host');
   assert.ok(!existsSync(hostDir(w)) && !existsSync(sock(w)) && !existsSync(sessionFile(w)), 'the failed launch left its session directory, connection or session file');
+});
+
+test('a launch stopped by SIGTERM stops the browser it started on the host and leaves nothing there', async (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w); hostBuild(w, 9999, { FAKE_SHOT: 'hang' });
+  // The browser is up and the launch waits for its first screenshot, which never comes.
+  const { child, done } = rbpStart(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '15000' });
+  assert.ok(await until(() => existsSync(path.join(hostDir(w), 'owner')) && portAnswers(w.port)), 'the browser never came up');
+  for (const pid of browsersOn(w)) w.pids.push(pid);
+  child.kill('SIGTERM');
+  const r = await done;
+  assert.equal(r.status, 143, r.stdout + r.stderr);
+  assert.ok(await noBrowserOn(w), 'the interrupted launch left its browser running on the host');
+  assert.ok(!existsSync(hostDir(w)) && !existsSync(sock(w)) && !existsSync(sessionFile(w)), 'the interrupted launch left its session directory, connection or session file');
+});
+
+test('launch opens a connection of its own in place of one it found open with no session behind it', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w); hostBuild(w, 9999);
+  // Left by a bp host that was killed: it would end by itself and take the session's two paths with it.
+  writeFileSync(sock(w), 'left by a check');
+  const r = launched(w, rbp(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '5000' }));
+  assert.equal(r.status, 0, r.stderr);
+  const calls = sshCalls(w); const open = calls.findIndex((c) => c.argv.includes('-fN'));
+  assert.ok(open > 0 && calls.slice(0, open).some((c) => c.argv.includes('exit')), 'the connection found open was not ended before a new one was opened');
+  assert.ok(calls[open].argv.includes('ControlPersist=yes'), 'the session did not get a connection that lives as long as it does');
+  assert.ok(calls.findIndex((c) => c.argv.includes('forward')) > open, 'the two paths were opened on the connection that was found, not on the new one');
 });
 
 test('kill stops only the browser this session started, and cleans up', async (t) => {
