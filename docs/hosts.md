@@ -8,7 +8,7 @@ Three hosts are supported, and compose tells them apart by the variables each se
 |---|---|---|---|
 | [herdr](https://herdr.dev/tui/), the TUI | `HERDR_ENV=1` with `HERDR_SOCKET_PATH` | `HERDR_PANE_ID` | `herdr` ([herdr.md](herdr.md)) |
 | the [Herdr app](https://herdr.dev) | `HC_TERMINAL_ID` with `HC_TERMINAL_SOCKET` | `HC_TERMINAL_ID` | `hc` (herdr-core runs the terminals) and `herdr-app` (the window) |
-| [Rex](https://www.superlogical.com/rex) | `REX_BLOCK` (`REX_SESSION` is not needed) | `REX_BLOCK` | `rex` (in `REX_BIN_DIR`, which Rex sets, else on PATH) |
+| [Rex](https://www.superlogical.com/rex) | `REX_BLOCK` (`REX_SESSION` is not needed) | `REX_BLOCK` | `rex` (in `REX_BIN_DIR`, which Rex sets, else on PATH, else the copy Rex.app keeps for its server, so a command run outside a Rex terminal still reaches it) |
 
 herdr is checked first: a herdr pane that runs inside the Herdr app or Rex is still steered through herdr.
 `COMPOSE_HOST=<herdr|hc|rex>` names the host for a session whose variables were lost, and `COMPOSE_NO_HERDR=1` makes every host headless.
@@ -85,6 +85,10 @@ The compose panels in the Herdr app read those labels live, and `compose fleet -
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
 They open on the active workspace.
+What waits on the product owner is answered in the chat of the project's engineering manager, so each item, and each PR, goes to that pane.
+The state names the session (`manager`), which may sit in another host: for one in Rex the panel runs `compose fleet --show-manager --project <slug>`, which focuses its block and brings Rex forward.
+Rex.app switches to the block's session by itself only with Remote Control on (its Settings, under General); without it the command says which session to pick.
+A project whose manager's session has ended gets a new one: Claude in the repository, in a tab named `manager: <slug>`.
 
 ## `compose stages`
 

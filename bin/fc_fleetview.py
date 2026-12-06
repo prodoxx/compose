@@ -7,10 +7,12 @@ So it answers in milliseconds and can be polled by the Herdr app's compose panel
 GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
 progress and what the project cost. `--workspaces` instead prints every workspace with the repositories recorded under it and
-which one is active, so a panel can show one workspace's projects alone; it holds no key and needs no repository."""
-import json, re, subprocess, sys
+which one is active, so a panel can show one workspace's projects alone; it holds no key and needs no repository.
+`--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
+sits: the one place where the terminal host is asked."""
+import functools, json, re, subprocess, sys
 from pathlib import Path
-import fc_cost, fc_config, fc_core, fc_background, fc_history, fc_repos, fc_status, fc_tasks, fc_waiting
+import fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -106,9 +108,50 @@ def stories(cache, feature, rows, base):
             for k, v in sorted(issues.items(), key=lambda kv: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", kv[0])])
             if "Story" in (v.get("labels") or ()) or (v.get("parentId") == feature and k in under)]
 
+APPS = {fc_host.REX: "Rex", fc_host.HC: "Herdr"}  # the macOS app that draws each host's window
+
+@functools.lru_cache(maxsize=None)
+def seat_live(host, session):
+    """Whether the session still runs in its host. One session drives many projects, so each is asked about once a call."""
+    if host == fc_host.REX:
+        return fc_rex.live(session)
+    return fc_hc.live(session) if host == fc_host.HC else fc_herdr.herdr_manager_live(session)
+
+def manager(proj):
+    """The project's engineering manager, where the product owner answers what waits on them: the session its record names, the host
+    that session sits in and whether it still runs there. None when no session has driven the project."""
+    rec = fc_fleet.manager_record(proj)
+    if not (session := rec.get("session")):
+        return None
+    host = fc_host.kind_of(session)
+    return {"session": session, "host": host, "live": bool(seat_live(host, session)), "since": rec.get("since") or ""}
+
+def show_manager(proj):
+    """Take the person to the project's engineering manager in whichever host it sits, and bring that host's window forward (macOS):
+    a panel in one host does it for a manager in another. {"project", "session", "host", "shown", "why"}: `why` says what stopped
+    it (no manager yet, its session ended, herdr, which is steered only from its own terminal) or what the host did not do."""
+    m = manager(proj) or {}
+    out = {"project": Path(proj).name, "session": m.get("session"), "host": m.get("host"), "shown": False, "why": ""}
+    if not m:
+        return {**out, "why": "no engineering manager session has driven it yet"}
+    where = f"{fc_host.name(m['host'])} pane {m['session']}"
+    if not m["live"]:
+        return {**out, "why": f"its engineering manager's session has ended ({where})"}
+    if m["host"] == fc_host.HERDR:
+        return {**out, "why": f"its engineering manager sits in {where}, which only herdr's own terminal shows"}
+    if m["host"] == fc_host.REX:
+        session, block = fc_rex.find(m["session"])
+        note = fc_rex.focus(space=session, tab=(block or {}).get("window_id"), pane=m["session"])
+    else:
+        note = fc_hc.focus(pane=m["session"])
+    if sys.platform == "darwin":
+        subprocess.run(["open", "-a", APPS[m["host"]]], capture_output=True, timeout=15, check=False)
+    return {**out, "shown": True, "why": note or ""}
+
 def state(repo, proj, cache, feature, base):
     """Where the project stands: the board's count, the run, the last verify with why it failed, the runs in flight, the open items
-    of the waiting list as they are stored (read only: nothing is synced and no host is asked), its stories and its cost."""
+    of the waiting list as they are stored (read only: nothing is synced), its engineering manager (its host is asked whether the
+    session still runs, nothing more), its stories and its cost."""
     rows = fc_status.board(repo, proj)["rows"]
     m = fc_tasks.run_marker(proj)
     v, verify = proj / "results" / "verify.json", None
@@ -121,7 +164,7 @@ def state(repo, proj, cache, feature, base):
     return {"board": {"total": len(rows), "built": sum(fc_status.built(r) for r in rows), "failed": [r["id"] for r in rows if r["state"] in fc_status.FAILED_STATES]},
             "run": "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none",
             "verify": verify, "in_flight": [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)],
-            "waiting": waiting, "stories": stories(cache, feature, rows, base), "cost": cost(repo, proj, rows)}
+            "waiting": waiting, "manager": manager(proj), "stories": stories(cache, feature, rows, base), "cost": cost(repo, proj, rows)}
 
 def project_view(repo, proj, live=False, full=False):
     """One project as `compose fleet --json` prints it. `issues` is every synced issue with its title, parent and Linear page, so a
@@ -174,7 +217,8 @@ def workspaces():
 
 def cmd_fleet(a):
     """Print the projects of the repository (or --project's alone): the feature, task progress, and the stack's PRs with risk.
-    With --workspaces, print the workspaces and their repositories instead."""
+    With --workspaces, print the workspaces and their repositories instead; with --show-manager, take the person to --project's
+    engineering manager and print what happened (exit 1 when it could not be shown)."""
     if getattr(a, "workspaces", False):
         print(json.dumps(workspaces(), indent=2))
         return
@@ -183,6 +227,12 @@ def cmd_fleet(a):
         if a.project not in projects:
             sys.exit(f"no project {a.project!r}; known: {sorted(projects)}")
         projects = {a.project: projects[a.project]}
+    if getattr(a, "show_manager", False):
+        if not a.project:
+            sys.exit("fleet --show-manager needs the project: compose fleet --show-manager --project <slug>")
+        got = show_manager(projects[a.project][1])
+        print(json.dumps(got, indent=2))
+        sys.exit(0 if got["shown"] else 1)
     views = [project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)) for _, (wt, proj) in sorted(projects.items())]
     if a.json:
         print(json.dumps({"projects": views}, indent=2))

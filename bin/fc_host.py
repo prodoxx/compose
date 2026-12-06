@@ -1,4 +1,4 @@
-import os, shutil
+import os, re, shutil
 from pathlib import Path
 import fc_harness
 
@@ -14,13 +14,25 @@ SESSION_VARS = {HERDR: "HERDR_PANE_ID", HC: "HC_TERMINAL_ID", REX: "REX_BLOCK"}
 def which(name):
     return shutil.which(name)
 
+# The copy of the rex CLI that Rex.app keeps for its server (macOS): what REX_BIN_DIR names in a Rex terminal.
+REX_BUNDLED = Path.home() / "Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
+
 def rex_bin():
-    """The rex CLI: in REX_BIN_DIR (Rex sets it in every terminal it opens), else on PATH. None when neither has it: the app's own copy
-    lives in its bundle, so outside a Rex terminal `rex` is found only once the person put it on PATH."""
+    """The rex CLI: in REX_BIN_DIR (Rex sets it in every terminal it opens), else on PATH, else the copy Rex.app keeps for its server,
+    so a command run outside a Rex terminal (a panel of another host asking about a session in Rex) still reaches it. None when none has it."""
     d = os.environ.get("REX_BIN_DIR")
     if d and os.access(Path(d) / "rex", os.X_OK):
         return str(Path(d) / "rex")
-    return which("rex")
+    return which("rex") or (str(REX_BUNDLED) if os.access(REX_BUNDLED, os.X_OK) else None)
+
+def kind_of(session):
+    """The host a session id belongs to, told by its shape: Rex's `block:<id>`, herdr's `w1:p2`, else the Herdr app's terminal (`t7`).
+    None for no id. For a session other than this one, whose variables cannot be read."""
+    if not session:
+        return None
+    if session.startswith("block:"):
+        return REX
+    return HERDR if re.fullmatch(r"w\w+:p\w+", session) else HC
 
 def kind():
     """Which host this session's terminal belongs to, or None (headless). `COMPOSE_NO_HERDR` makes every host headless;

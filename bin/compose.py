@@ -227,6 +227,7 @@ def main():
             s.add_argument("--live", action="store_true", help="add each PR's state on GitHub (open, draft, merged, closed) and review decision")
             s.add_argument("--state", action="store_true", help="add where each project stands: tasks built, the run, the last verify, what waits on you, each story's progress, the cost")
             s.add_argument("--workspaces", action="store_true", help="print every workspace with its repositories and the active one, as JSON, instead of the projects")
+            s.add_argument("--show-manager", action="store_true", help="take you to --project's engineering manager session in whichever host it sits (Rex, the Herdr app), bring that window forward, and print what happened as JSON")
         if name == "tier":
             s.add_argument("value", choices=(*fc_tiers.PINS, "clear"))
             s.add_argument("--story")

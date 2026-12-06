@@ -79,8 +79,21 @@ class Installed(unittest.TestCase):
             self.assertEqual(fc_host.rex_bin(), str(d / "rex"))
         with mock.patch.dict(os.environ, {"REX_BIN_DIR": "/nowhere"}), mock.patch.object(fc_host, "which", return_value="/usr/local/bin/rex"):
             self.assertEqual(fc_host.rex_bin(), "/usr/local/bin/rex")
-        with mock.patch.dict(os.environ, {"REX_BIN_DIR": ""}), mock.patch.object(fc_host, "which", return_value=None):
+        with mock.patch.dict(os.environ, {"REX_BIN_DIR": ""}), mock.patch.object(fc_host, "which", return_value=None), mock.patch.object(fc_host, "REX_BUNDLED", Path("/nowhere/rex")):
             self.assertIsNone(fc_host.rex_bin())
+
+    def test_rex_bin_falls_back_on_the_copy_rex_keeps_for_its_server(self):
+        """A command run outside a Rex terminal, as another host's panel runs one, has neither REX_BIN_DIR nor rex on PATH."""
+        d = Path(tempfile.mkdtemp())
+        (d / "rex").write_text("#!/bin/sh\n")
+        os.chmod(d / "rex", 0o755)
+        with mock.patch.dict(os.environ, {"REX_BIN_DIR": ""}), mock.patch.object(fc_host, "which", return_value=None), mock.patch.object(fc_host, "REX_BUNDLED", d / "rex"):
+            self.assertEqual(fc_host.rex_bin(), str(d / "rex"))
+        with mock.patch.dict(os.environ, {"REX_BIN_DIR": ""}), mock.patch.object(fc_host, "which", return_value="/usr/local/bin/rex"), mock.patch.object(fc_host, "REX_BUNDLED", d / "rex"):
+            self.assertEqual(fc_host.rex_bin(), "/usr/local/bin/rex")  # PATH first: the person's choice
+
+    def test_a_session_id_tells_its_host_by_its_shape(self):
+        self.assertEqual([fc_host.kind_of(s) for s in ("block:01a2-99", "w1:p2", "t7", "", None)], ["rex", "herdr", "hc", None, None])
 
 
 class PaneEnv(unittest.TestCase):

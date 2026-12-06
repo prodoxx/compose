@@ -205,6 +205,46 @@ class FleetView(unittest.TestCase):
         self.assertNotIn("board", plain)  # only when asked: the board costs git calls
         self.assertNotIn("body", plain["prs"][0])
 
+    def test_state_names_the_engineering_manager_its_host_and_whether_it_still_runs(self):
+        """A panel takes the product owner to the pane where a question is answered: the project's engineering manager."""
+        quiet = (mock.patch.object(fc_fleetview.fc_status, "board", return_value={"rows": []}), mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=[]),
+                 mock.patch.object(fc_fleetview.fc_history, "read", return_value=[]), mock.patch.object(fc_fleetview.fc_cost, "rows", return_value=[]),
+                 mock.patch.object(fc_fleetview.fc_cost, "priced", return_value=(0.0, 0.0)))
+        for p in quiet:
+            p.start()
+            self.addCleanup(p.stop)
+        self.assertIsNone(fc_fleetview.project_view(self.wt, self.proj, full=True)["manager"])  # nobody has driven it yet
+        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "block:01a2-99", "since": "2026-12-04 19:54:11"}))
+        fc_fleetview.seat_live.cache_clear()
+        with mock.patch.object(fc_fleetview.fc_rex, "live", return_value=True) as live:
+            a, b = fc_fleetview.project_view(self.wt, self.proj, full=True), fc_fleetview.project_view(self.wt, self.proj, full=True)
+        self.assertEqual(a["manager"], {"session": "block:01a2-99", "host": "rex", "live": True, "since": "2026-12-04 19:54:11"})
+        self.assertEqual((b["manager"], live.call_count), (a["manager"], 1))  # one session drives many projects: its host is asked once
+        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "t7", "since": "x"}))
+        with mock.patch.object(fc_fleetview.fc_hc, "live", return_value=False):
+            self.assertEqual(fc_fleetview.project_view(self.wt, self.proj, full=True)["manager"], {"session": "t7", "host": "hc", "live": False, "since": "x"})
+
+    def test_show_manager_takes_the_person_to_it_in_its_own_host_and_says_why_when_it_cannot(self):
+        self.assertEqual(fc_fleetview.show_manager(self.proj), {"project": "shop", "session": None, "host": None, "shown": False, "why": "no engineering manager session has driven it yet"})
+        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "block:9", "since": "x"}))
+        fc_fleetview.seat_live.cache_clear()
+        with mock.patch.object(fc_fleetview.fc_rex, "live", return_value=False), mock.patch.object(fc_fleetview.fc_rex, "focus") as focus:
+            got = fc_fleetview.show_manager(self.proj)
+        self.assertEqual((got["shown"], got["why"], focus.called), (False, "its engineering manager's session has ended (Rex pane block:9)", False))
+        fc_fleetview.seat_live.cache_clear()
+        with mock.patch.object(fc_fleetview.fc_rex, "live", return_value=True), mock.patch.object(fc_fleetview.fc_rex, "find", return_value=("session:1", {"block_id": "block:9", "window_id": "window:4"})), \
+                mock.patch.object(fc_fleetview.fc_rex, "focus", return_value=None) as focus, mock.patch.object(fc_fleetview.sys, "platform", "darwin"), \
+                mock.patch.object(fc_fleetview.subprocess, "run") as run:
+            got = fc_fleetview.show_manager(self.proj)
+        self.assertEqual(got, {"project": "shop", "session": "block:9", "host": "rex", "shown": True, "why": ""})
+        focus.assert_called_once_with(space="session:1", tab="window:4", pane="block:9")
+        self.assertEqual(run.call_args.args[0], ["open", "-a", "Rex"])  # the manager is in another app: its window comes forward
+        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p2", "since": "x"}))
+        fc_fleetview.seat_live.cache_clear()
+        with mock.patch.object(fc_fleetview.fc_herdr, "herdr_manager_live", return_value=True):
+            got = fc_fleetview.show_manager(self.proj)
+        self.assertEqual((got["shown"], got["why"]), (False, "its engineering manager sits in herdr pane w1:p2, which only herdr's own terminal shows"))
+
     def test_live_adds_each_prs_state_from_one_graphql_call(self):
         answer = {"data": {"repository": {"p41": {"number": 41, "state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED"},
                                           "p42": {"number": 42, "state": "OPEN", "isDraft": True, "reviewDecision": None}}}}
