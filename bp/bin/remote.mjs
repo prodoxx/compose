@@ -1,7 +1,7 @@
 // The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 
@@ -118,4 +118,79 @@ export async function checkHost(host, port) {
   if (facts.user !== facts.console) throw new HostError(`the ssh user ${facts.user} is not the user at the desktop of browser host ${host} (the desktop belongs to ${facts.console || 'nobody'}), so a browser there would have no window: log in at the browser host as ${facts.user}, leave it logged in and awake, then run the command again`, 4, 'no-desktop');
   if (!facts.chromium.length) throw new HostError(`browser host ${host} has no Playwright Chromium for ${facts.arch} in ~/Library/Caches/ms-playwright: run bp host --install to put one there (or npx playwright install chromium at that Mac), then run the command again`, 4, 'no-chromium');
   return { user: facts.user, chromium: facts.chromium, arch: facts.arch };
+}
+
+// The session file on the working Mac: which host, connection, SOCKS port, directory, profile and pid this port's browser has.
+export const readSession = (port) => { try { return JSON.parse(readFileSync(paths(port).session, 'utf8')); } catch { return null; } };
+export const writeSession = (port, s) => writeFileSync(paths(port).session, JSON.stringify(s) + '\n');
+export const dropSession = (port) => rmSync(paths(port).session, { force: true });
+
+// Opens the two paths of a session on the shared connection: the debug port with the same number on both Macs, and a SOCKS proxy on the
+// host that sends the browser's traffic out through this Mac. `socks` asks for that port again (a reconnect); without it ssh picks one.
+// Resolves the SOCKS port.
+export async function openPaths(host, port, socks) {
+  const fwd = (spec) => ssh(['-O', 'forward', '-o', `ControlPath=${paths(port).control}`, ...spec, host], { timeout: SSH_MS() });
+  const l = await fwd(['-L', `127.0.0.1:${port}:127.0.0.1:${port}`]);
+  if (l.code !== 0) throw new HostError(`could not forward port ${port} of this Mac to browser host ${host} (${l.stderr.trim() || `ssh exited ${l.code}`}): something on this Mac may hold it, pick another BP_PORT`, 4, 'port-taken');
+  const r = await fwd(['-R', String(socks || 0)]);
+  const got = socks ? Number(socks) : Number(r.stdout.trim());
+  if (r.code !== 0 || !got) throw new HostError(`browser host ${host} did not open the SOCKS path${socks ? ` on port ${socks}` : ''} its browser reaches this Mac through (${r.stderr.trim() || `ssh exited ${r.code}`})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, socks ? 'lost' : 'unreachable');
+  return got;
+}
+
+// The owner test, the one check before anything is done to a process on the host: the pid in <dir>/owner is alive and its command line
+// holds this session's debug port. A browser bp did not start never passes it. Sets $pid. Needs $d and $port.
+const OWNED = `owned() {
+  pid=$(sed -n 's/.*"pid": *\\([0-9][0-9]*\\).*/\\1/p' "$d/owner" 2>/dev/null)
+  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
+  ps -ww -o command= -p "$pid" | grep -Eq -- "--remote-debugging-port=$port( |\\$)"
+}`;
+// A path for the host's shell: quoted, with a leading ~/ left to the host's $HOME.
+const hostPath = (p) => (p.startsWith('~/') ? `"$HOME"/${shq(p.slice(2))}` : shq(p));
+
+// Starts `caffeinate -dims <bin> <args>` on the host so it outlives this ssh command (nohup, stdio closed) and leads its own process group
+// (set -m), writes <dir>/owner, and resolves the pid, which is caffeinate's: it ends when the browser does and keeps the display awake.
+export async function startRemote(host, port, { bin, args }) {
+  const { dir, mac } = paths(port);
+  const r = await remote(host, port, `d=${shq(dir)}
+mkdir -p "$d" || exit 1
+set -m
+nohup caffeinate -dims ${hostPath(bin)} ${args.map(shq).join(' ')} </dev/null >/dev/null 2>&1 &
+pid=$!
+printf '{"mac":"%s","port":%s,"pid":%s}\\n' ${shq(mac)} ${shq(port)} "$pid" > "$d/owner" || exit 1
+echo "pid=$pid"`);
+  const pid = Number((r.stdout.match(/^pid=(\d+)$/m) || [])[1]);
+  if (r.code !== 0 || !pid) throw unreachable(host, `starting the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
+  return pid;
+}
+
+// Stops this session's browser on the host and removes <dir>. Only a process that passes the owner test is signalled: TERM to its process
+// group (or to it alone, should it not lead one), KILL after 3 s. Resolves 'stopped', or 'none' when no browser of this session was there.
+export async function stopRemote(host, port) {
+  const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
+${OWNED}
+if owned; then
+  t=$pid; [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$pid" ] && t=-$pid
+  kill -s TERM -- "$t" 2>/dev/null
+  i=0; while kill -0 -- "$t" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+  kill -0 -- "$t" 2>/dev/null && kill -s KILL -- "$t" 2>/dev/null
+  echo stopped
+else
+  echo none
+fi
+rm -rf "$d"`);
+  if (r.code !== 0 || !/^(stopped|none)$/m.test(r.stdout)) throw unreachable(host, `stopping the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
+  return r.stdout.match(/^(stopped|none)$/m)[1];
+}
+
+// Who holds the debug port on the host: 'free', 'mine' (this Mac's own session for this port, by the owner test) or 'other'. A connection
+// curl cannot make (exit 7) means nothing listens; any other outcome means something does.
+export async function portOwner(host, port) {
+  const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
+${OWNED}
+curl -s -o /dev/null -m 3 "http://127.0.0.1:$port/json/version"; c=$?
+if owned; then echo mine; elif [ $c -eq 7 ]; then echo free; else echo other; fi`);
+  const owner = (r.stdout.match(/^(free|mine|other)$/m) || [])[1];
+  if (r.code !== 0 || !owner) throw unreachable(host, `checking port ${port} there failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
+  return owner;
 }

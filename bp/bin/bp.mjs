@@ -2,10 +2,10 @@
 // bp: drive a Chromium over raw CDP. No dependencies. Node 22+.
 // Usage: bp <command> [args]   (bp help)
 import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { hostName, openMaster, closeMaster, checkHost } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -256,38 +256,93 @@ async function afterClick(b, clicked, before, wait = 300) {
   return `\nopened ${opened.length > 1 ? opened.length + ' tabs' : 'a tab'}: ${opened.map((t) => `${t.targetId.slice(0, 8)} ${t.url.slice(0, 100)}`).join(', ')}\nthe clicked tab ${clicked.targetId.slice(0, 8)} is back in front; use the new id as <sel> to work in the new tab`;
 }
 
+const portAnswers = () => fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false);
+const viewport = (flags) => {
+  const vp = flags.viewport === undefined ? null : String(flags.viewport).match(/^(\d+)x(\d+)$/);
+  if (flags.viewport !== undefined && !vp) throw new Error('--viewport takes WIDTHxHEIGHT, for example 390x844');
+  return vp;
+};
+// The flags every launch passes, here or on the browser host; the launch URL stays last.
+const browserArgs = ({ profile, ext, vp, url, extra = [] }) => [`--user-data-dir=${profile}`, '--no-first-run', ...NO_KEYCHAIN, `--remote-debugging-port=${PORT}`, ...extra,
+  ...(ext ? [`--load-extension=${ext}`] : []), ...(vp ? [`--window-size=${vp[1]},${vp[2]}`] : []), url || 'about:blank'];
+// A browser is up only once it has taken a screenshot of its first page: the debug port answering proves nothing about the compositor,
+// and a build that never answers Page.captureScreenshot would pass every other command and hang the first shot. One that fails is
+// stopped and the next candidate tried; each reason is kept for the error when none works. `start(c, args)` runs one build, here or on
+// the browser host, and returns { pid, gone(), stop() }; `why` is added to the error when no build comes up.
+async function bringUp(tries, args, start, why) {
+  const failed = [];
+  for (const c of tries) {
+    const b = await start(c, args);
+    let reason = 'did not open the debug port';
+    for (let i = 0; i < 40 && !b.gone(); i++) {
+      if (await portAnswers()) {
+        reason = null;
+        try { return { pid: b.pid, product: await firstShot(args.at(-1), c.bin, b.gone) }; } catch (e) { reason = e.message; }
+        break;
+      }
+      await sleep(250);
+    }
+    await b.stop();
+    failed.push(`${c.bin}: ${reason}`);
+    if (c !== tries[tries.length - 1]) console.error(`bp: ${failed[failed.length - 1]}; trying the next Chromium`);
+  }
+  throw new Error(`no Chromium came up able to take a screenshot:\n  ${failed.join('\n  ')}\nSet BP_CHROME=<path> to another build (a branded Chrome works for shots that need no extension)${why}`);
+}
+
+// Is the browser host's debug port free for this Mac? Throws HostError 4 when another browser holds it, or this Mac's own earlier session.
+async function needFreeHostPort(host) {
+  const owner = await portOwner(host, PORT);
+  if (owner === 'mine') throw new HostError(`an earlier session of this Mac is still running on browser host ${host} at :${PORT}: bp kill ends it, then run the command again`, 4, 'own-session');
+  if (owner === 'other') throw new HostError(`port ${PORT} is taken on browser host ${host} by a browser this Mac did not start, and bp never touches it: pick another BP_PORT, then run the command again`, 4, 'port-taken');
+}
+
+// A remote session, the design's steps in order: the shared connection, the host check, the two paths, Chromium under caffeinate on the
+// host (its builds newest first, or BP_CHROME as a path there), the first screenshot through the forward, then the session file. A
+// connection this launch opened is closed again when the launch fails.
+async function launchRemote(host, url, flags, ext) {
+  needPort();
+  // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
+  // on the host, answering through its forward, which the host check below names.
+  if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
+  const vp = viewport(flags);
+  const opened = await openMaster(host, PORT);
+  try {
+    const facts = await checkHost(host, PORT);
+    await needFreeHostPort(host);
+    const socks = await openPaths(host, PORT);
+    const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).profile;
+    const tries = process.env.BP_CHROME ? [{ bin: process.env.BP_CHROME }] : facts.chromium.map((v) => ({ bin: `~/Library/Caches/ms-playwright/${v}/chrome-mac-${facts.arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing` }));
+    const start = async (c, args) => ({ pid: await startRemote(host, PORT, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT) });
+    const args = browserArgs({ profile, ext, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
+    const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
+    writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir: paths(PORT).dir, profile, pid: up.pid });
+    console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${up.product} host ${host}`);
+  } catch (e) {
+    if (opened) await closeMaster(host, PORT);
+    throw e;
+  }
+}
+
 const cmds = {
   async launch([url], flags) {
-    const ext = flags.ext || process.env.BP_EXT; const profile = flags.profile || process.env.BP_PROFILE || `/tmp/bp-profile-${PORT}`;
+    const ext = flags.ext || process.env.BP_EXT;
     const headless = !!(flags.headless || process.env.BP_HEADLESS === '1');
+    // A headless browser takes no focus, so it gains nothing from the browser host and always runs here.
+    const host = headless ? '' : hostName();
+    if (host) return launchRemote(host, url, flags, ext);
+    const profile = flags.profile || process.env.BP_PROFILE || `/tmp/bp-profile-${PORT}`;
     const tries = candidates({ headless, ext });
     if (!tries.length || !existsSync(tries[0].bin)) throw new Error(`Chromium not found at ${tries[0]?.bin || `${pwDir()}/chromium-*`}; set BP_CHROME. Chrome 154+ ignores --load-extension, use Playwright's build.`);
     needPort();
-    if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
-    const vp = flags.viewport === undefined ? null : String(flags.viewport).match(/^(\d+)x(\d+)$/);
-    if (flags.viewport !== undefined && !vp) throw new Error('--viewport takes WIDTHxHEIGHT, for example 390x844');
-    // A browser is up only once it has taken a screenshot of its first page: the debug port answering proves nothing about the compositor,
-    // and a build that never answers Page.captureScreenshot would pass every other command and hang the first shot. One that fails is
-    // stopped and the next candidate tried; each reason is kept for the error when none works.
-    const failed = [];
-    for (const c of tries) {
-      const args = [`--user-data-dir=${profile}`, '--no-first-run', ...NO_KEYCHAIN, `--remote-debugging-port=${PORT}`]; if (ext) args.push(`--load-extension=${ext}`); if (vp) args.push(`--window-size=${vp[1]},${vp[2]}`); if (headless && !c.shell) args.push('--headless=new'); args.push(url || 'about:blank');
-      const child = spawn(c.bin, args, { detached: true, stdio: 'ignore' }); child.unref();
+    if (await portAnswers()) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
+    const vp = viewport(flags);
+    const start = (c, args) => {
+      const child = spawn(c.bin, headless && !c.shell ? [...args.slice(0, -1), '--headless=new', args.at(-1)] : args, { detached: true, stdio: 'ignore' }); child.unref();
       let gone = false; const exited = new Promise((r) => child.once('exit', () => { gone = true; r(); }));
-      let reason = 'did not open the debug port';
-      for (let i = 0; i < 40 && !gone; i++) {
-        if (await fetch(`http://127.0.0.1:${PORT}/json/version`).then(() => true, () => false)) {
-          reason = null;
-          try { const product = await firstShot(url || 'about:blank', c.bin, () => gone); console.log(`up on :${PORT} pid ${child.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${product}`); return; } catch (e) { reason = e.message; }
-          break;
-        }
-        await sleep(250);
-      }
-      await stopBrowser(child, exited);
-      failed.push(`${c.bin}: ${reason}`);
-      if (c !== tries[tries.length - 1]) console.error(`bp: ${failed[failed.length - 1]}; trying the next Chromium`);
-    }
-    throw new Error(`no Chromium came up able to take a screenshot:\n  ${failed.join('\n  ')}\nSet BP_CHROME=<path> to another build (a branded Chrome works for shots that need no extension)`);
+      return { pid: child.pid, gone: () => gone, stop: () => stopBrowser(child, exited) };
+    };
+    const up = await bringUp(tries, browserArgs({ profile, ext, vp, url }), start, '');
+    console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${up.product}`);
   },
   async list() { const b = await connect(); const { targetInfos } = await b.send('Target.getTargets'); for (const t of targetInfos) console.log(t.type.padEnd(14), t.targetId.slice(0, 8), t.url.slice(0, 100), t.title ? '| ' + t.title.slice(0, 50) : ''); b.close(); },
   async open([url], flags) { const b = await connect(); const { targetId } = await b.send('Target.createTarget', { url }); await sleep(Number(flags.wait || 5000)); if (flags.out) { const { sessionId } = await b.send('Target.attachToTarget', { targetId, flatten: true }); console.log('shot', await shot(b, sessionId, flags.out)); } console.log('target', targetId.slice(0, 8)); b.close(); },
@@ -366,12 +421,34 @@ const cmds = {
     const opened = await openMaster(host, port);
     try {
       const f = await checkHost(host, port);
+      if (port === PORT) await needFreeHostPort(host);
       console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
     } finally { if (opened) await closeMaster(host, port); }
   },
-  async kill() { needPort(); spawn('pkill', ['-f', `remote-debugging-port=${PORT}`]); console.log('killed Chromium on', PORT); },
+  // A remote session is ended on the host by its owner mark, never by a pattern there. With no session file a browser on this Mac (a
+  // --headless launch) is ended too, and the host is only a warning when it cannot be reached, as that browser was the session then.
+  async kill() {
+    needPort();
+    const s = readSession(PORT); const host = s?.host || hostName();
+    const local = !s && spawnSync('pgrep', ['-f', `remote-debugging-port=${PORT}( |$)`]).status === 0;
+    const killLocal = () => { spawnSync('pkill', ['-f', `remote-debugging-port=${PORT}( |$)`]); console.log('killed Chromium on', PORT); };
+    if (!host) return killLocal();
+    let r;
+    try {
+      await openMaster(host, PORT);
+      r = await stopRemote(host, PORT);
+    } catch (e) {
+      await closeMaster(host, PORT); dropSession(PORT);
+      const left = `the browser of this session may still be running on ${host}: run bp kill again once the host answers`;
+      if (local) { killLocal(); console.error(`bp: ${e.message}\n${left}`); return; }
+      throw new HostError(`${e.message}\nthe session file on this Mac is removed, but ${left}`, e.exitCode || 4, e.reason || 'unreachable');
+    }
+    await closeMaster(host, PORT); dropSession(PORT);
+    console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
+    if (local) killLocal();
+  },
   async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
-  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser)
+  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, and the line ends with host <name>)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
   snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks open and closed shadow roots and iframes, cross-site ones too); --host limits to one shadow root
@@ -387,7 +464,7 @@ const cmds = {
   goal <url> "<goal>" ["<goal 2>"...] [--secrets '{"Password":"$E2E_PASSWORD"}']   run compose's jev against this Chromium toward a goal;
                                                say where to stop in the goal. jev types each secret field from that env var itself.
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
-  kill                                         stop the Chromium on this port
+  kill                                         stop the Chromium on this port (on the browser host: only the one this Mac started for this port)
   host                                         check the browser host over ssh: user, desktop, Chromium builds, port; exit 3 = ask the product owner to open
                                                the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>
 A command that works in a tab brings it to the front first, and a click that opens a tab names it and brings the clicked tab back.
