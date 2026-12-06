@@ -81,7 +81,7 @@ In Rex a background agent is a detached block: compose makes it with the server 
 Rex has no labels besides the block's own, so its panel-free listing is `compose fleet` and `compose status`.
 herdr draws every agent it holds, so there only implementers go without a pane: each turn runs as a headless pi.
 
-The compose panel in the Herdr app reads those labels live, and `compose fleet --json --live` for each project's stack: every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes.
+The compose panels in the Herdr app read those labels live, and `compose fleet --json --live --state` for each project: its stack (every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes), its stories, what waits on the product owner, the run, the last verify and the cost.
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 
 ## `compose stages`

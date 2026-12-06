@@ -225,6 +225,7 @@ def main():
         if name == "fleet":
             s.add_argument("--json", action="store_true", help="print the projects as JSON")
             s.add_argument("--live", action="store_true", help="add each PR's state on GitHub (open, draft, merged, closed) and review decision")
+            s.add_argument("--state", action="store_true", help="add where each project stands: tasks built, the run, the last verify, what waits on you, each story's progress, the cost")
         if name == "tier":
             s.add_argument("value", choices=(*fc_tiers.PINS, "clear"))
             s.add_argument("--story")

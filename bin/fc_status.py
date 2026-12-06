@@ -121,6 +121,12 @@ def board(repo, proj):
     _board[proj] = (stamp, b)
     return b
 
+DONE_STATES = ("merged", "passed", "hand_done", "already_green")
+
+def built(row):
+    """Whether the task's row is one compose counts as done: its code passed and sits on its branch or the trunk."""
+    return row["state"].split(" ")[0] in DONE_STATES
+
 FAILED_STATES = ("failed", "contradiction", "rejected_size", "rejected_docs", "rejected_scope", "rejected_regression", "rejected_tampered", "interrupted")
 
 def verify_why(vd):
@@ -150,7 +156,7 @@ def digest(repo, proj):
     """The project's honest state in one line, for the product owner who asks "where are we": tasks done of all, the run, the last
     verify and why it failed, a halt, and every question waiting on them. `status --digest` prints it; `watch` sends its changes."""
     rows = board(repo, proj)["rows"]
-    done = sum(r["state"].split(" ")[0] in ("merged", "passed", "hand_done", "already_green") for r in rows)
+    done = sum(built(r) for r in rows)
     bad = [r["id"] for r in rows if r["state"] in FAILED_STATES]
     out = [f"{proj.name}: {done}/{len(rows)} tasks done" + (f", failed {','.join(bad)}" if bad else "")]
     m = fc_tasks.run_marker(proj)

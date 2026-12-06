@@ -4,10 +4,12 @@ Everything here is read from the project's own files, never from Linear, GitHub,
 as the last sync stored them (results/tasks.json), the stack's PRs as `stack --submit` recorded them (results/prs.json, layers.json)
 with the text compose wrote for each (pr_text.json), and the Linear pages built from the organization in the repo's linear.json.
 So it answers in milliseconds and can be polled by the Herdr app's compose panel (docs/hosts.md). `--live` adds each PR's state on
-GitHub (open, draft, merged, closed, and its review decision), one `gh pr list` per repository."""
+GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
+stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
+progress and what the project cost."""
 import json, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_background, fc_repos, fc_tasks
+import fc_cost, fc_core, fc_background, fc_history, fc_repos, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -73,7 +75,54 @@ def gh_states(gh_repo, numbers):
     return {r["number"]: {"state": "draft" if r.get("isDraft") and r.get("state") == "OPEN" else (r.get("state") or "").lower(),
                           "review": (r.get("reviewDecision") or "").lower()} for r in found.values() if isinstance(r, dict) and r.get("number")}
 
-def project_view(repo, proj, live=False):
+def cost(repo, proj, rows):
+    """What the project cost: `real` dollars paid and `list` dollars (the list price of Claude Code on the subscription, which paid
+    nothing), over the tasks' implementers and every teammate session, with a row per teammate and run provider. `unpriced` when a
+    teammate's model has no price."""
+    runs = [e for e in fc_history.read(repo, proj.name, 0) if e["kind"] == "run-end"]
+    out, real, listed, unpriced = [], sum(r.get("cost") or 0 for r in rows), sum(r.get("reference_cost") or 0 for r in rows), False
+    for r in fc_cost.rows(proj, runs):
+        p = fc_cost.priced(r)
+        unpriced = unpriced or p is None
+        real, listed = real + (p or (0, 0))[0], listed + (p or (0, 0))[1]
+        out.append({"name": r["name"], "role": r["role"], "model": r["model"], "turns": r["turns"] or 0,
+                    "tokens_in": sum(r[k] or 0 for k in ("input", "cache_created", "cache_read")), "tokens_out": r["output"] or 0,
+                    "real": (p or (0, 0))[0], "list": (p or (0, 0))[1], "priced": p is not None})
+    return {"real": round(real, 4), "list": round(listed, 4), "unpriced": unpriced, "rows": out}
+
+def stories(cache, feature, rows, base):
+    """The feature's stories with how many of each one's tasks are built: an issue labelled Story, else one whose parent is the
+    feature and that has tasks of its own."""
+    issues = {k: v for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
+    done = {r["id"] for r in rows if fc_status.built(r)}
+    under = {}
+    for t in cache.get("tasks") or []:
+        parent = (issues.get(str(t.get("linear"))) or {}).get("parentId")
+        if parent:
+            under.setdefault(parent, []).append(t.get("id") in done)
+    return [{"id": k, "title": v.get("title", ""), "status": v.get("status") or "", "url": base + k if base else "",
+             "tasks": {"total": len(under.get(k, ())), "built": sum(under.get(k, ()))}}
+            for k, v in sorted(issues.items(), key=lambda kv: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", kv[0])])
+            if "Story" in (v.get("labels") or ()) or (v.get("parentId") == feature and k in under)]
+
+def state(repo, proj, cache, feature, base):
+    """Where the project stands: the board's count, the run, the last verify with why it failed, the runs in flight, the open items
+    of the waiting list as they are stored (read only: nothing is synced and no host is asked), its stories and its cost."""
+    rows = fc_status.board(repo, proj)["rows"]
+    m = fc_tasks.run_marker(proj)
+    v, verify = proj / "results" / "verify.json", None
+    if isinstance(vd := read(v, None), dict):
+        verify = {"passed": bool(vd.get("passed")), "at": int(v.stat().st_mtime), "why": "" if vd.get("passed") else fc_status.verify_why(vd)}
+    try:
+        waiting = [{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")} for i in fc_waiting.open_items(proj)]
+    except (OSError, ValueError, KeyError):
+        waiting = []
+    return {"board": {"total": len(rows), "built": sum(fc_status.built(r) for r in rows), "failed": [r["id"] for r in rows if r["state"] in fc_status.FAILED_STATES]},
+            "run": "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none",
+            "verify": verify, "in_flight": [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)],
+            "waiting": waiting, "stories": stories(cache, feature, rows, base), "cost": cost(repo, proj, rows)}
+
+def project_view(repo, proj, live=False, full=False):
     """One project as `compose fleet --json` prints it. `issues` is every synced issue with its title, parent and Linear page, so a
     host's panel can put an agent working on a task under its story."""
     proj, cache = Path(proj), fc_tasks.linear_cache(proj)
@@ -98,7 +147,8 @@ def project_view(repo, proj, live=False):
     base = fc_background.linear_url(repo, "X")[:-1]  # the organization's issue page, "" when the link names no project
     issues = {k: {"title": (v or {}).get("title", ""), "parent": (v or {}).get("parentId") or "", "url": base + k if base else ""}
               for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
-    return {"project": proj.name, "worktree": str(repo), "repo": gh_repo,
+    more = state(repo, proj, cache, feature, base) if full else {}
+    return {"project": proj.name, "worktree": str(repo), "repo": gh_repo, **more,
             "feature": {"id": feature, "title": titles[feature], "url": fc_background.linear_url(repo, feature) if feature else ""},
             "tasks": {"total": len(tasks), "done": sum(1 for t in tasks if fc_tasks.linear_done(t)), "states": states},
             "prs": stack, "issues": issues}
@@ -116,7 +166,7 @@ def cmd_fleet(a):
         if a.project not in projects:
             sys.exit(f"no project {a.project!r}; known: {sorted(projects)}")
         projects = {a.project: projects[a.project]}
-    views = [project_view(wt, proj, getattr(a, "live", False)) for _, (wt, proj) in sorted(projects.items())]
+    views = [project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)) for _, (wt, proj) in sorted(projects.items())]
     if a.json:
         print(json.dumps({"projects": views}, indent=2))
         return
