@@ -3,7 +3,7 @@ title: "Which browser calls take the keyboard focus on macOS when bp runs with a
 author: Reggie
 date: 2026-12-06
 branch: headed-without-focus
-cost: { minutes: 32, tokens: 128828 }
+cost: { minutes: 33, tokens: 130734 }
 id: l-70aafec2
 scope: repo
 status: active
@@ -30,6 +30,14 @@ touches:
 - A macOS guest (`limactl start template:macos-26`) is the one VM where Chrome renders on the shared GPU. A page saw `ANGLE (Apple, ANGLE Metal Renderer: Apple Paravirtual device, Unspecified Version)`, WebGPU present, `navigator.platform` MacIntel and the same Mac user agent as the host. The host itself reports `... Apple M4 Max ...` in that string, so the name still tells a site it is a VM.
 - That browser was ready in 3.4 s, `bp shot` took 0.1 s, bot.sannysoft.com failed nothing, and the frontmost app on the host did not change while bp drove it.
 - The guest was installed and ready about 6 minutes after the command (the installer file is 18 GB and is kept in `~/Library/Caches/lima`; the VM took 26 GB).
+Anything that stops a Lima VM checks for leftover processes itself and does not trust `limactl list`.
+A plain `limactl stop` is tried first, and a force stop is followed by a process check.
+This applies to any design where `bp` runs its browser in a Lima VM: `cmds.kill` in `bp/bin/bp.mjs` stops a browser with `pkill -f remote-debugging-port=PORT`, and a VM stop needs the same kind of process check.
+
+In the code:
+- check: `pgrep -fl 'limactl hostagent'` and `pgrep -fl '\.lima/.*/ssh\.sock'`
+- stop a leftover agent: `kill <pid>`, then `kill -9 <pid>` when it is still there after 3 seconds
+- the ssh mux for the VM goes away with the agent
 
 ## Tried and ruled out
 - `open -g -n -a <app> --args ...`: the browser still came to the front at launch.
@@ -56,3 +64,7 @@ In the code: `bp/bin/bp.mjs` `target()` (the `Target.activateTarget` before each
 - Lima cannot turn a macOS guest's display window off, and that window came to the front on the host at each boot of the guest.
 - A macOS guest gets no automatic port forwarding: `ssh -F ~/.lima/<name>/ssh.config -L 127.0.0.1:<port>:127.0.0.1:<port> lima-<name>`. The host is 192.168.5.2 from the guest, and the folders given with `--mount-only` appear at the same path.
 - `open -n -a <app> --args ...` over ssh starts the browser in the guest's desktop session once that session exists.
+`limactl stop --force` removes the VM's pid and socket files, so `limactl list` shows the VM as Stopped.
+The `limactl hostagent` process for that VM can stay alive with no VM behind it and spin at 100% of one core.
+It was seen on the `bp-fc-spike` VM (vz, nested virtualization): the agent ran for 93 minutes at 100% CPU after the force stop, until the product owner noticed the battery drain.
+It ignored SIGTERM and needed SIGKILL.
