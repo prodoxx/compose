@@ -33,6 +33,7 @@ fc_evidence
 fc_ledger
 fc_ghevidence
 fc_linear_cmd
+fc_linearws
 fc_repolist
 fc_policy
 fc_routectx

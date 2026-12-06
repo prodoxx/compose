@@ -35,7 +35,7 @@ class LinearProject(unittest.TestCase):
     def args(self, action, *target, **kw):
         return SimpleNamespace(**{**dict(repo=str(self.repo), project=None, action=action, target=list(target), body=False, comments=False, json=False,
                                          append=False, description=False, any_project=False, fresh=False, label=None, parent=None, search=None, state=None,
-                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None), **kw})
+                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None, assignee=None, out=None), **kw})
 
     def fails(self, fn, *args):
         err = io.StringIO()
@@ -154,7 +154,7 @@ class LinkedWorktrees(unittest.TestCase):
 
 
 class LinearGet(unittest.TestCase):
-    QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { body createdAt user { name } } } }"
+    QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
     args, fails = LinearProject.args, LinearProject.fails
 
     def setUp(self):
@@ -165,8 +165,8 @@ class LinearGet(unittest.TestCase):
         self.issue = {"identifier": "ENG-7", "title": "Fix the cart", "description": "Steps here.", "state": {"name": "In Progress"},
                       "labels": {"nodes": [{"name": "bug"}, {"name": "ui"}]}, "project": {"id": "p1", "name": "Shop"}, "parent": None,
                       "inverseRelations": {"nodes": []},
-                      "comments": {"nodes": [{"body": "second", "createdAt": "2026-03-04T09:00:00.000Z", "user": {"name": "Bob"}},
-                                             {"body": "first", "createdAt": "2026-01-02T23:30:00.000Z", "user": {"name": "Ann"}}]}}
+                      "comments": {"nodes": [{"id": "c-bob", "body": "second", "createdAt": "2026-03-04T09:00:00.000Z", "user": {"name": "Bob"}},
+                                             {"id": "c-ann", "body": "first", "createdAt": "2026-01-02T23:30:00.000Z", "user": {"name": "Ann"}}]}}
         for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_linear, "linear_gql", self.gql)):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
 
@@ -220,7 +220,7 @@ class LinearGet(unittest.TestCase):
         self.assertEqual(self.get("ENG-7", body=True), [line, "blocked by: ENG-2 (Todo), ENG-3 (Done)", "Steps here."])
 
     def test_body_then_comments_oldest_first(self):
-        line, ann, bob = "ENG-7 In Progress bug Fix the cart", ["--- Ann 2026-01-02", "first"], ["--- Bob 2026-03-04", "second"]
+        line, ann, bob = "ENG-7 In Progress bug Fix the cart", ["--- Ann 2026-01-02 c-ann", "first"], ["--- Bob 2026-03-04 c-bob", "second"]
         self.assertEqual(self.get("ENG-7", body=True, comments=True), [line, "Steps here."] + ann + bob)
         self.assertEqual(self.get("ENG-7", comments=True), [line] + ann + bob)
         self.assertEqual(self.get("ENG-7", body=True), [line, "Steps here."])
@@ -241,7 +241,7 @@ class LinearGet(unittest.TestCase):
         got = self.get("ENG-7", body=True, comments=True)
         self.assertEqual(got[got.index("```") + 1:], ['--- section hashes (--section "<heading>" --expect <hash>)', f"{hash_of('## Goal')} ## Goal",
                                                       f"{hash_of('## Notes')} ## Notes", f"{hash_of('### Codebase brief')} ### Codebase brief",
-                                                      self.NESTED, "--- Ann 2026-01-02", "first", "--- Bob 2026-03-04", "second"])
+                                                      self.NESTED, "--- Ann 2026-01-02 c-ann", "first", "--- Bob 2026-03-04 c-bob", "second"])
         self.assertEqual(len({hash_of(h) for h in ("## Goal", "## Notes", "### Codebase brief")}), 3)
         self.assertRegex(hash_of("## Goal"), r"^[0-9a-f]{8}$")
 
@@ -306,7 +306,7 @@ class LinearList(unittest.TestCase):
 
     def test_without_parent_or_search_it_refuses_and_queries_nothing(self):
         for kw in ({}, {"state": "Todo", "label": ["ui"]}):
-            self.assertEqual(self.fails(fc.fc_linear_cmd.verb_list, self.args("list", **kw)), (1, 'list needs --parent <id> or --search "<terms>"'))
+            self.assertEqual(self.fails(fc.fc_linear_cmd.verb_list, self.args("list", **kw)), (1, 'list needs --parent <id>, --search "<terms>" or --assignee <me|name|email>; --any-project lists across every project'))
         self.assertFalse([q for q, _ in self.calls if "issues(" in q])
 
     def test_reads_every_page_and_prints_each_line_in_order(self):

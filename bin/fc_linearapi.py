@@ -1,7 +1,7 @@
 """The one way the CLI calls Linear's GraphQL API: every call is paced with every other compose process on the machine (fc_pace),
 learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
 The key is the active workspace's `linear_api_key`; it goes in a header, never argv or a results file."""
-import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.request
+import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request
 import fc_config, fc_pace, fc_states
 
 LINEAR_URL = "https://api.linear.app/graphql"
@@ -195,3 +195,38 @@ def linear_gql(query, variables):
             transient += 1
             print(f"Linear: no answer to a read ({why}); trying again in {wait}s, retry {transient} of {len(LINEAR_TRANSIENT_WAITS)}", file=sys.stderr)
             time.sleep(wait)
+
+def user_filter(ref):
+    """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""
+    return {"or": [{k: {"eqIgnoreCase": ref}} for k in ("displayName", "name", "email")]}
+
+UPLOAD_HOST = "uploads.linear.app"  # the one host the key is sent to: an image or a file attached in an issue or a comment
+UPLOAD_LIMIT = 100 * 1024 * 1024
+UPLOAD_HOPS = 4
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None  # fetch_upload follows a redirect by hand, so the key never goes where the redirect points
+
+def fetch_upload(url):
+    """(bytes, content type) of a Linear upload. The key goes to uploads.linear.app only, as the Authorization header (never in argv,
+    a url, or a file); a redirect, which Linear answers with for a signed copy, is followed without it."""
+    key = fc_config.LINEAR_KEY
+    opener, hop, headers = urllib.request.build_opener(_NoRedirect), 0, {"Authorization": key}
+    while True:
+        parts = urllib.parse.urlsplit(url)
+        if parts.scheme != "https" or (hop == 0 and parts.hostname != UPLOAD_HOST):
+            raise RuntimeError(f"not a Linear upload: {url.split('?')[0]} (compose sends the key to https://{UPLOAD_HOST}/ only)")
+        try:
+            with opener.open(urllib.request.Request(url, headers=headers), timeout=60) as r:
+                data = r.read(UPLOAD_LIMIT + 1)
+                if len(data) > UPLOAD_LIMIT:
+                    raise RuntimeError(f"the upload is over {UPLOAD_LIMIT // 1024 // 1024} MB: not downloaded")
+                return data, r.headers.get_content_type()
+        except urllib.error.HTTPError as e:
+            where = e.headers.get("Location") if e.code in (301, 302, 303, 307, 308) else None
+            e.close()
+            if not where or hop == UPLOAD_HOPS:
+                raise RuntimeError(f"Linear answered HTTP {e.code} for the upload"
+                                   + (": the link has expired or the key of this workspace cannot see it; read the issue again for a fresh link" if e.code in (400, 401, 403, 404) else "")) from None
+            url, headers, hop = urllib.parse.urljoin(url, where), {}, hop + 1
