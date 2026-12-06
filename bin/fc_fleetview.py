@@ -6,10 +6,11 @@ with the text compose wrote for each (pr_text.json), and the Linear pages built 
 So it answers in milliseconds and can be polled by the Herdr app's compose panel (docs/hosts.md). `--live` adds each PR's state on
 GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
-progress and what the project cost."""
+progress and what the project cost. `--workspaces` instead prints every workspace with the repositories recorded under it and
+which one is active, so a panel can show one workspace's projects alone; it holds no key and needs no repository."""
 import json, re, subprocess, sys
 from pathlib import Path
-import fc_cost, fc_core, fc_background, fc_history, fc_repos, fc_status, fc_tasks, fc_waiting
+import fc_cost, fc_config, fc_core, fc_background, fc_history, fc_repos, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -163,8 +164,20 @@ def line(p):
     state = f"  {p['state']}" if p.get("state") else ""
     return f"#{p['number']} {p['repo']}  {p['title']}  [{p['issue']}]  risk {mark}{state}  {p['linear_url'] or p['github_url']}"
 
+def workspaces():
+    """Every workspace and where its repositories are checked out on this machine (the path map `sync` keeps, minus folders that
+    are gone), with the active one named: what a panel needs to show one workspace alone."""
+    held = fc_repos.read_all()
+    names = ["default", *[n for n in fc_config.read_config().get("workspaces", {}) if n != "default"]]
+    return {"active": fc_config.WORKSPACE,
+            "workspaces": [{"name": n, "repos": {r: p for r, p in sorted(held.get(n, {}).items()) if Path(p).is_dir()}} for n in names]}
+
 def cmd_fleet(a):
-    """Print the projects of the repository (or --project's alone): the feature, task progress, and the stack's PRs with risk."""
+    """Print the projects of the repository (or --project's alone): the feature, task progress, and the stack's PRs with risk.
+    With --workspaces, print the workspaces and their repositories instead."""
+    if getattr(a, "workspaces", False):
+        print(json.dumps(workspaces(), indent=2))
+        return
     projects = fc_core.all_projects(Path(a.repo).resolve())
     if a.project:
         if a.project not in projects:

@@ -1,11 +1,12 @@
 """Agents that run in the background (fc_fleet.background): what the host's panels show for each, and ending them, since no tab
 holds one, so closing a project's tabs or its space would leave them running.
 
-The labels name the project, the role, and the Linear issue the agent works on with its title and page, so the Herdr app's compose
-panel lists who is running and on what without asking Linear (docs/hosts.md)."""
+The labels name the project, the role, the workspace compose was on when it started the agent, and the Linear issue the agent works
+on with its title and page, so the Herdr app's compose panel lists who is running and on what without asking Linear, and can show
+one workspace's agents alone (docs/hosts.md)."""
 import json, re, urllib.parse
 from pathlib import Path
-import fc_core, fc_tasks, fc_herdr, fc_fleet, fc_reports
+import fc_core, fc_config, fc_tasks, fc_herdr, fc_fleet, fc_reports
 
 def linear_url(repo, ident):
     """The Linear page of issue `ident`: `https://linear.app/<organization>/issue/<id>`, the organization read from the project URL
@@ -15,8 +16,8 @@ def linear_url(repo, ident):
     return f"https://linear.app/{org}/issue/{ident}" if org and ident else ""
 
 def agent_labels(proj, role, ident=None, title=None):
-    """What a host's panel shows for an agent of the project: its project, role, and the Linear issue it works on, with that issue's
-    title and page. Without `ident` the issue is the project's feature, as the last sync stored it."""
+    """What a host's panel shows for an agent of the project: its project, role, the active workspace, and the Linear issue it works
+    on, with that issue's title and page. Without `ident` the issue is the project's feature, as the last sync stored it."""
     proj = Path(proj)
     if not ident:
         feature = fc_tasks.linear_cache(proj).get("feature") or {}
@@ -27,8 +28,8 @@ def agent_labels(proj, role, ident=None, title=None):
             except (OSError, ValueError):
                 ident = None
     one_line = lambda t: re.sub(r"\s+", " ", t or "").strip()[:140]
-    return {"project": proj.name, "worktree": str(proj.resolve().parents[1]), "role": role, "issue": ident or "", "issue_title": one_line(title),
-            "issue_url": linear_url(proj.resolve().parents[1], ident) if ident else ""}
+    return {"project": proj.name, "worktree": str(proj.resolve().parents[1]), "workspace": fc_config.WORKSPACE, "role": role,
+            "issue": ident or "", "issue_title": one_line(title), "issue_url": linear_url(proj.resolve().parents[1], ident) if ident else ""}
 
 def show(pane):
     """Give a background agent a pane in its space so the product owner can read or answer it; the tab id, or None when the host

@@ -4,7 +4,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from tests.test_trail_setup import fc
-import fc_fleet, fc_hc, fc_herdr, fc_crew, fc_clean, fc_config, fc_core, fc_implement, fc_models, fc_fleetview, fc_background  # noqa: E402
+import fc_fleet, fc_hc, fc_herdr, fc_crew, fc_clean, fc_config, fc_core, fc_implement, fc_models, fc_fleetview, fc_background, fc_repos  # noqa: E402
 os.environ["HERDR_ENV"] = ""
 
 HC_ENV = {"COMPOSE_HOST": "hc", "HC_TERMINAL_ID": "t1", "HC_TERMINAL_SOCKET": "/s/default.sock", "COMPOSE_ROLE": ""}
@@ -95,10 +95,12 @@ class IssueLabels(unittest.TestCase):
     def test_a_teammate_shows_the_feature_unless_its_title_or_role_names_a_ticket(self):
         wt = str(self.proj.resolve().parents[1])
         self.assertEqual(fc_background.agent_labels(self.proj, "implementer", "JOB-12", "Parse\n the  page"),
-                         {"project": "shop", "worktree": wt, "role": "implementer", "issue": "JOB-12", "issue_title": "Parse the page",
-                          "issue_url": "https://linear.app/acme/issue/JOB-12"})
+                         {"project": "shop", "worktree": wt, "workspace": "default", "role": "implementer", "issue": "JOB-12",
+                          "issue_title": "Parse the page", "issue_url": "https://linear.app/acme/issue/JOB-12"})
         self.assertEqual(fc_background.teammate_labels(self.proj, "architect", "architect")["issue"], "JOB-1")
         self.assertEqual(fc_background.teammate_labels(self.proj, "architect", "architect")["issue_title"], "Job import")
+        with mock.patch.object(fc_config, "WORKSPACE", "personal"):  # the workspace compose is on when it starts the agent
+            self.assertEqual(fc_background.agent_labels(self.proj, "implementer")["workspace"], "personal")
         named = fc_background.teammate_labels(self.proj, "planner-job-12", "planner")
         self.assertEqual((named["issue"], named["issue_title"]), ("JOB-12", "Parse the page"))
         titled = fc_background.teammate_labels(self.proj, "planner", "JOB-99: Import from a URL")
@@ -214,6 +216,17 @@ class FleetView(unittest.TestCase):
         self.assertIn("p41: pullRequest(number: 41)", argv[4])
         with mock.patch.object(fc_fleetview.subprocess, "run", side_effect=OSError("no gh")):
             self.assertEqual([p["state"] for p in fc_fleetview.project_view(self.wt, self.proj, live=True)["prs"]], ["", ""])
+
+    def test_workspaces_lists_each_one_with_its_repositories_and_the_active_one(self):
+        here = Path(tempfile.mkdtemp())
+        (here / "shop").mkdir()
+        held = {"work": {"acme/shop": str(here / "shop"), "acme/gone": str(here / "gone")}, "old": {"acme/x": str(here / "shop")}}
+        with mock.patch.object(fc_repos, "read_all", return_value=held), mock.patch.object(fc_config, "WORKSPACE", "work"), \
+             mock.patch.object(fc_config, "read_config", return_value={"workspace": "work", "workspaces": {"work": {}, "personal": {}}}):
+            got = fc_fleetview.workspaces()
+        self.assertEqual(got, {"active": "work", "workspaces": [{"name": "default", "repos": {}},
+                                                                 {"name": "work", "repos": {"acme/shop": str(here / "shop")}},  # a folder that is gone is left out
+                                                                 {"name": "personal", "repos": {}}]})  # a removed workspace's map is not listed
 
     def test_the_text_form_is_one_line_per_pr(self):
         with mock.patch.object(fc_core, "all_projects", return_value={"shop": (self.wt, self.proj)}), mock.patch("sys.stdout", new_callable=io.StringIO) as out:

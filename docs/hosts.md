@@ -66,7 +66,7 @@ A Claude teammate's `--settings` and its MCP deny list grow with the machine, so
 
 With `fleet.background` on ([config.md](config.md#background-agents)), "auto" in the Herdr app and Rex, only the engineering manager and the roles in `fleet.foreground` (the team lead by default) get a pane.
 Every other agent compose starts runs in herdr-core with no pane: `hc run` without the `herdr.space` label, so the window draws nothing for it.
-It carries `compose.space` instead, and labels naming its project, role and Linear issue: `compose.project`, `compose.role`, `compose.issue`, `compose.issue_title`, `compose.issue_url`, and `compose.worktree`.
+It carries `compose.space` instead, and labels naming its project, role, workspace and Linear issue: `compose.project`, `compose.role`, `compose.workspace` (the one compose was on when it started the agent), `compose.issue`, `compose.issue_title`, `compose.issue_url`, and `compose.worktree`.
 `hc ls` leaves labels out, so compose lists the terminals through core's own API (`hc connect`, `terminal.list`), one call for every agent.
 It stays a named agent: `compose crew prompt`, `crew read` and `crew keys` reach it, the watch reads its screen, and its status is what it reports over OSC 7501.
 `compose crew focus` gives it a tab of its own in the project's space (`hc label <t> herdr.space=<space>`), and the window's `terminal.park` takes the tab away again with the agent still running.
@@ -83,6 +83,8 @@ herdr draws every agent it holds, so there only implementers go without a pane: 
 
 The compose panels in the Herdr app read those labels live, and `compose fleet --json --live --state` for each project: its stack (every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes), its stories, what waits on the product owner, the run, the last verify and the cost.
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
+The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
+They open on the active workspace.
 
 ## `compose stages`
 
