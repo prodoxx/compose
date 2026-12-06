@@ -140,6 +140,10 @@ def project_view(repo, proj, live=False, full=False):
     except (OSError, ValueError):
         gh_repo = ""
     stack = prs(proj, repo, gh_repo, feature, titles)
+    if full:  # the whole text compose wrote for the PR, for a panel that shows it
+        texts = read(proj / "pr_text.json", {})
+        for p in stack:
+            p["body"] = (texts.get(p["branch"]) or {}).get("body") or ""
     if live:
         known = gh_states(gh_repo, [p["number"] for p in stack])
         for p in stack:

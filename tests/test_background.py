@@ -198,7 +198,10 @@ class FleetView(unittest.TestCase):
         self.assertEqual((self.proj / "results" / "waiting.json").read_text(), before)  # read, never synced
         self.assertEqual(v["stories"], [{"id": "JOB-5", "title": "Import a job", "status": "", "url": "https://linear.app/acme/issue/JOB-5", "tasks": {"total": 1, "built": 1}}])
         self.assertEqual((v["cost"]["real"], v["cost"]["list"], v["cost"]["rows"][0]["tokens_in"]), (0.75, 3.0, 15))
-        self.assertNotIn("board", fc_fleetview.project_view(self.wt, self.proj))  # only when asked: the board costs git calls
+        self.assertEqual(v["prs"][0]["body"], self.BODY)  # the whole PR text, for a panel that shows it
+        plain = fc_fleetview.project_view(self.wt, self.proj)
+        self.assertNotIn("board", plain)  # only when asked: the board costs git calls
+        self.assertNotIn("body", plain["prs"][0])
 
     def test_live_adds_each_prs_state_from_one_graphql_call(self):
         answer = {"data": {"repository": {"p41": {"number": 41, "state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED"},
