@@ -49,6 +49,7 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const sharedOpts = (port) => ['-o', `ControlPath=${paths(port).control}`, '-o', 'BatchMode=yes'];
 
 // Runs BP_SSH and collects its output. `timeout` (ms) kills a run that takes longer; it then resolves with code null and `timedOut`.
+// An ssh that something else ended resolves with code null and `signal`.
 // `input` (a string, a Buffer or a readable stream) goes to ssh's stdin. An ssh that exits before reading it all (a host that does not
 // answer) breaks the pipe; that is not an error of its own, since ssh's exit code already says what went wrong.
 export function ssh(args, { timeout = 0, input } = {}) {
@@ -58,7 +59,7 @@ export function ssh(args, { timeout = 0, input } = {}) {
     child.stdout.on('data', (d) => { stdout += d; }); child.stderr.on('data', (d) => { stderr += d; });
     const timer = timeout ? setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout) : null;
     child.on('error', (e) => { clearTimeout(timer); reject(new Error(`could not run ${sshBin()}: ${e.message}`)); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, stdout, stderr, ...(timedOut && { timedOut }) }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, stdout, stderr, ...(timedOut ? { timedOut } : signal && { signal }) }); });
     if (input !== undefined) {
       child.stdin.on('error', () => {});
       if (typeof input.pipe === 'function') input.pipe(child.stdin); else child.stdin.end(input);
@@ -222,36 +223,51 @@ const OWNED = `owned() {
 // A path for the host's shell: quoted, with a leading ~/ left to the host's $HOME.
 const hostPath = (p) => (p.startsWith('~/') ? `"$HOME"/${shq(p.slice(2))}` : shq(p));
 
+// Ends $pid and everything it started, for the host's shell: its process group when it leads one (one signal reaches them all).
+// Otherwise it and its descendants by pid: each is stopped before its children are listed, so none can start another that the list
+// would miss, then all get TERM and go on. KILL after 3 s either way. A process that has ended but was not collected by its parent yet
+// (state Z) counts as gone. Needs $pid; only ps, awk and kill.
+const END = `kin() { kill -s STOP "$1" 2>/dev/null; for c in $(ps -Ao pid=,ppid= | awk -v p="$1" '$2 == p { print $1 }'); do kin "$c"; done; echo "$1"; }
+live() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in ''|Z*) return 1 ;; esac; }
+some() { for p in $t; do case "$p" in -*) kill -0 -- "$p" 2>/dev/null && return 0 ;; *) live "$p" && return 0 ;; esac; done; return 1; }
+end() {
+  if [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$pid" ]; then t=-$pid; kill -s TERM -- $t 2>/dev/null
+  else t=$(kin "$pid"); kill -s TERM -- $t 2>/dev/null; kill -s CONT -- $t 2>/dev/null; fi
+  i=0; while some && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
+  some && kill -s KILL -- $t 2>/dev/null
+  i=0; while some && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
+}`;
+
 // Starts `caffeinate -dims <bin> <args>` on the host so it outlives this ssh command (nohup, stdio closed) and leads its own process group
-// (set -m), writes <dir>/owner, and resolves the pid, which is caffeinate's: it ends when the browser does and keeps the display awake.
+// (set -m), and resolves its pid, which is caffeinate's: it ends when the browser does and keeps the display awake. The started process
+// writes <dir>/owner itself, before it becomes caffeinate, so the mark is there even when this ssh command is cut off right after the
+// start, and a later stopRemote finds the browser. A process that does not lead its own group (a sh without job control) is ended again
+// with its children, and the launch fails: its helpers could not be ended together later.
 export async function startRemote(host, port, { bin, args }) {
   const { dir, mac } = paths(port);
   const r = await remote(host, port, `d=${shq(dir)}
-mkdir -p "$d" || exit 1
+${END}
+mkdir -p "$d" && rm -f "$d/owner" || exit 1
 set -m
-nohup caffeinate -dims ${hostPath(bin)} ${args.map(shq).join(' ')} </dev/null >/dev/null 2>&1 &
+nohup sh -c 'printf "{\\"mac\\":\\"%s\\",\\"port\\":%s,\\"pid\\":%s}\\n" "$1" "$2" "$$" > "$3/owner" || exit 1; shift 3; exec caffeinate -dims "$@"' sh ${shq(mac)} ${shq(port)} "$d" ${hostPath(bin)} ${args.map(shq).join(' ')} </dev/null >/dev/null 2>&1 &
 pid=$!
-printf '{"mac":"%s","port":%s,"pid":%s}\\n' ${shq(mac)} ${shq(port)} "$pid" > "$d/owner" || exit 1
+i=0; while [ ! -s "$d/owner" ] && live "$pid" && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
+if [ ! -s "$d/owner" ]; then live "$pid" && end; echo "the browser's process did not write its mark $d/owner" >&2; exit 1; fi
+if [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" != "$pid" ]; then end; rm -rf "$d"; echo nogroup; exit 0; fi
 echo "pid=$pid"`);
+  if (r.code === 0 && /^nogroup$/m.test(r.stdout)) throw new Error(`the browser bp started on browser host ${host} did not get a process group of its own, so bp could not have ended it together with its helpers later, and bp ended it again. The sh that ssh runs on that Mac has no job control (set -m does nothing there): make /bin/sh on that Mac bash, as macOS ships it, then run the command again`);
   const pid = Number((r.stdout.match(/^pid=(\d+)$/m) || [])[1]);
-  if (r.code !== 0 || !pid) throw unreachable(host, `starting the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
+  if (r.code !== 0 || !pid) throw unreachable(host, `starting the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code ?? `on ${r.signal}`}`}`);
   return pid;
 }
 
-// Stops this session's browser on the host and removes <dir>. Only a process that passes the owner test is signalled: TERM to its process
-// group (or to it alone, should it not lead one), KILL after 3 s. Resolves 'stopped', or 'none' when no browser of this session was there.
+// Stops this session's browser on the host and removes <dir>. Only a process that passes the owner test is signalled, with everything it
+// started (see END). Resolves 'stopped', or 'none' when no browser of this session was there.
 export async function stopRemote(host, port) {
   const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
 ${OWNED}
-if owned; then
-  t=$pid; [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$pid" ] && t=-$pid
-  kill -s TERM -- "$t" 2>/dev/null
-  i=0; while kill -0 -- "$t" 2>/dev/null && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
-  kill -0 -- "$t" 2>/dev/null && kill -s KILL -- "$t" 2>/dev/null
-  echo stopped
-else
-  echo none
-fi
+${END}
+if owned; then end; echo stopped; else echo none; fi
 rm -rf "$d"`);
   if (r.code !== 0 || !/^(stopped|none)$/m.test(r.stdout)) throw unreachable(host, `stopping the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
   return r.stdout.match(/^(stopped|none)$/m)[1];

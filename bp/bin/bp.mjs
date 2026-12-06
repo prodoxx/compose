@@ -306,22 +306,23 @@ async function needFreeHostPort(host) {
 
 // A remote session, the design's steps in order: the shared connection, the host check, the two paths, Chromium under caffeinate on the
 // host (its builds newest first, or BP_CHROME as a path there), the first screenshot through the forward, then the session file. A
-// connection this launch opened is closed again when the launch fails.
+// launch that fails leaves nothing behind: once the port check has passed, no browser of this Mac was on the port before, so whatever
+// is there now is this launch's and is stopped by its mark, with the session's directory, before a connection this launch opened is closed.
 async function launchRemote(host, url, flags, ext) {
   needPort();
   // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
   const vp = viewport(flags);
-  const opened = await openMaster(host, PORT); let copying = false;
+  const opened = await openMaster(host, PORT); let checked = false;
   try {
     const facts = await checkHost(host, PORT);
     await needFreeHostPort(host);
+    checked = true;
     const socks = await openPaths(host, PORT);
     const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).profile;
     // The extension is copied into the session's directory on the host. stopRemote removes that directory when a build fails, so every
     // build after the first gets a fresh copy.
-    copying = !!ext;
     const extOnHost = ext ? await copyTo(host, PORT, ext, 'ext') : null; let first = true;
     const tries = process.env.BP_CHROME ? [{ bin: process.env.BP_CHROME }] : facts.chromium.map((v) => ({ bin: `~/Library/Caches/ms-playwright/${v}/chrome-mac-${facts.arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing` }));
     const start = async (c, args) => {
@@ -334,8 +335,7 @@ async function launchRemote(host, url, flags, ext) {
     writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir: paths(PORT).dir, profile, pid: up.pid });
     console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + extOnHost : ''} browser ${up.product} host ${host}`);
   } catch (e) {
-    // What a failed launch copied there goes too. No browser of this Mac runs on the port by then: the port check passed before the copy.
-    if (copying) await stopRemote(host, PORT).catch(() => {});
+    if (checked) await stopRemote(host, PORT).catch(() => {});
     if (opened) await closeMaster(host, PORT);
     throw e;
   }
@@ -462,28 +462,41 @@ const cmds = {
       console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
     } finally { if (opened) await closeMaster(host, port); }
   },
-  // A remote session is ended on the host by its owner mark, never by a pattern there. With no session file a browser on this Mac (a
-  // --headless launch) is ended too, and the host is only a warning when it cannot be reached, as that browser was the session then.
+  // A browser on this Mac with no session file is the whole story (a --headless launch, or no browser host), so the host is not asked
+  // then. The host is asked when the port has a session file, or when nothing here matched (a session whose file is gone), and its
+  // browser is ended by its owner mark, never by a pattern there. A browser on this Mac on the same port goes in the same run.
   async kill() {
     needPort();
-    // A host a session file names is used only when ssh can take it; otherwise the setting decides, as with no session file.
-    const s = readSession(PORT); const host = (sshCanTake(s?.host) && s.host) || hostName();
-    const local = !s && spawnSync('pgrep', ['-f', `remote-debugging-port=${PORT}( |$)`]).status === 0;
-    const killLocal = () => { spawnSync('pkill', ['-f', `remote-debugging-port=${PORT}( |$)`]); console.log('killed Chromium on', PORT); };
+    const pattern = `remote-debugging-port=${PORT}( |$)`;
+    const localUp = () => spawnSync('pgrep', ['-f', pattern]).status === 0;
+    const killLocal = () => { spawnSync('pkill', ['-f', pattern]); console.log('killed Chromium on', PORT); };
+    const hasFile = existsSync(paths(PORT).session);
+    if (!hasFile && localUp()) return killLocal();
+    // A host a session file names is used only when ssh can take it; otherwise the setting decides, as with no session file. A setting
+    // bp cannot read still fails loudly, after the browser on this Mac is ended.
+    const s = readSession(PORT);
+    let host;
+    try { host = (sshCanTake(s?.host) && s.host) || hostName(); } catch (e) { if (localUp()) killLocal(); throw e; }
     if (!host) { dropSession(PORT); return killLocal(); }
     let r;
     try {
       await openMaster(host, PORT);
       r = await stopRemote(host, PORT);
     } catch (e) {
+      // An approval the product owner has not given yet: the session file stays, so the next kill still knows the host and the session.
+      if (e.exitCode === 3) {
+        if (localUp()) killLocal();
+        throw hasFile ? new HostError(`${e.message}\nthe session on this Mac is kept: run bp kill again once the link is opened`, 3, e.reason) : e;
+      }
       await closeMaster(host, PORT); dropSession(PORT);
-      const left = `the browser of this session may still be running on ${host}: run bp kill again once the host answers`;
-      if (local) { killLocal(); console.error(`bp: ${e.message}\n${left}`); return; }
-      throw new HostError(`${e.message}\nthe session file on this Mac is removed, but ${left}`, e.exitCode || 4, e.reason || 'unreachable');
+      if (localUp()) killLocal();
+      const left = hasFile ? `the session file on this Mac is removed, but the browser of this session may still be running on ${host}: run bp kill again once the host answers`
+        : `this Mac has no session file for port ${PORT}, and bp could not ask ${host} whether an earlier session left a browser there: run bp kill again once the host answers`;
+      throw new HostError(`${e.message}\n${left}`, e.exitCode || 4, e.reason || 'unreachable');
     }
     await closeMaster(host, PORT); dropSession(PORT);
     console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
-    if (local) killLocal();
+    if (localUp()) killLocal();
   },
   async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
   launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, --ext is copied there from this Mac, --profile is a path there, and the line ends with host <name>)
