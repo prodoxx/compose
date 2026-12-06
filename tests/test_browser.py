@@ -69,6 +69,20 @@ class Browser(unittest.TestCase):
         self.assertTrue(shown.endswith(listed), shown)
         self.assertLess(shown.index("chromium chromium-1255"), shown.index("MACHINE"))
 
+    def test_show_never_passes_on_a_stored_name_ssh_would_misread(self):
+        for bad in ("-oX", "a b"):
+            with self.subTest(bad):
+                self.cfg.write_text(json.dumps({"browser_host": bad}))
+                with mock.patch.object(fc_browser, "host_state") as hs:
+                    code, out = self.run_cmd()
+                self.assertIsNone(code)
+                hs.assert_not_called()
+                self.assertIn(repr(bad), out)
+                self.assertIn("compose browser off", out)
+                self.assertIn("compose browser <machine>", out)
+                self.assertIn("MACHINE", out)  # the list still prints
+                self.assertEqual(self.sh.call_args.args[0], ["tailscale", "status", "--json"])
+
     def test_show_says_why_a_set_host_does_not_answer(self):
         self.cfg.write_text(json.dumps({"browser_host": "air"}))
         with mock.patch.object(fc_browser, "host_state", return_value=(4, "unreachable", "error: no route")):
@@ -201,7 +215,7 @@ class DoctorLine(unittest.TestCase):
             hs.assert_not_called()
             self.cfg.write_text(json.dumps({"browser_host": "air"}))
             seen = {}
-            def ok(host, install=False):
+            def ok(host, install=False, timeout=None):
                 seen.update(wait=os.environ.get("BP_APPROVAL_WAIT"), ssh=os.environ.get("BP_SSH_TIMEOUT"))
                 return (0, "", OK_TEXT)
             hs.side_effect = ok
@@ -215,6 +229,23 @@ class DoctorLine(unittest.TestCase):
             self.assertEqual(fc_browser.doctor_line(), "browser host: air approval - optional")
             hs.side_effect = OSError("boom")
             self.assertEqual(fc_browser.doctor_line(), "browser host: air error - optional")
+
+    def test_the_doctor_gives_bp_host_5_seconds_at_most(self):
+        self.cfg.write_text(json.dumps({"browser_host": "air"}))
+        with mock.patch.object(fc_browser.fc_core, "sh", return_value=mock.Mock(returncode=0, stdout=OK_TEXT, stderr="")) as sh:
+            self.assertEqual(fc_browser.doctor_line(), "browser host: air ok")
+        self.assertEqual(sh.call_args.args[0], ["bp", "host"])
+        self.assertEqual(sh.call_args.kwargs["timeout"], 5)
+        with mock.patch.object(fc_browser.fc_core, "sh", side_effect=subprocess.TimeoutExpired("bp", 5)):
+            self.assertEqual(fc_browser.doctor_line(), "browser host: air unreachable - optional")
+
+    def test_a_stored_name_ssh_would_misread_is_never_passed_on(self):
+        for bad in ("-oX", "a b"):
+            with self.subTest(bad):
+                self.cfg.write_text(json.dumps({"browser_host": bad}))
+                with mock.patch.object(fc_browser, "host_state") as hs, mock.patch.object(fc_browser.fc_core, "sh") as sh:
+                    self.assertEqual(fc_browser.doctor_line(), f"browser host: {bad} invalid - optional")
+                hs.assert_not_called(); sh.assert_not_called()
 
     def test_the_doctor_prints_it_before_the_problems_and_its_exit_code_does_not_change(self):
         for line in ("browser host: none (optional)", "browser host: air unreachable - optional"):
@@ -258,6 +289,13 @@ class Host(unittest.TestCase):
         self.assertTrue(env["BP_PORT"].isdigit())
         fc_browser.host_state("air", install=True)
         self.assertEqual(self.calls[1][0], ["bp", "host", "--install"])
+
+    def test_host_state_takes_an_explicit_timeout_and_otherwise_a_larger_default(self):
+        self.answers["host"] = (0, OK_TEXT, "")
+        fc_browser.host_state("air", timeout=5)
+        self.assertEqual(self.calls[-1][2], 5)
+        fc_browser.host_state("air")
+        self.assertGreater(self.calls[-1][2], 5)
 
     def test_host_state_splits_the_reason_from_the_errors(self):
         self.answers["host"] = (3, "host air\n", f"error: approval needed\n{LINK}\nreason: approval\n")

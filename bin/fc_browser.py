@@ -77,13 +77,13 @@ def list_lines(current):
     return lines + list(LIST_END)
 
 
-def host_state(host, install=False):
-    """(exit code, reason, text) of `bp host` for `host`, run with a free BP_PORT, and with --install when asked. `reason` is bp's
+def host_state(host, install=False, timeout=None):
+    """(exit code, reason, text) of `bp host` for `host`, run with a free BP_PORT, and with --install when asked, killed after `timeout` seconds (default: the ssh wait plus 5, or 900 with --install). `reason` is bp's
     last stderr line `reason: <code>` ('' when it printed none); `text` is what bp said, without that line."""
     env = {**os.environ, "BP_HOST": host, "BP_PORT": str(fc_core.free_port())}
     ssh_s = int(env.get("BP_SSH_TIMEOUT") or 15000) / 1000
     try:
-        p = fc_core.sh(["bp", "host", *(["--install"] if install else [])], Path.home(), check=False, env=env, timeout=900 if install else ssh_s + 5)
+        p = fc_core.sh(["bp", "host", *(["--install"] if install else [])], Path.home(), check=False, env=env, timeout=timeout or (900 if install else ssh_s + 5))
     except FileNotFoundError:
         return 1, "", "bp is not on PATH: run compose setup"
     except subprocess.TimeoutExpired:
@@ -168,7 +168,7 @@ def failure(host, code, reason, text):
 
 
 def valid(name):
-    return bool(name) and NAME.fullmatch(name) is not None
+    return isinstance(name, str) and NAME.fullmatch(name) is not None
 
 
 def cmd_browser(a):
@@ -186,7 +186,10 @@ def cmd_browser(a):
         else:
             print("no browser host was set: hand tests run on this Mac")
     elif machine is None:
-        if host:
+        if host and not valid(host):
+            print(f"browser host: {host!r} in {fc_config.CONFIG_PATH} is not a usable machine name, so bp is not asked. "
+                  "Replace it with `compose browser <machine>`, or remove it with `compose browser off`.")
+        elif host:
             code, reason, text = host_state(host)
             print(f"browser host: {host}" + ("" if code == 0 else f" ({reason or 'error'})"))
             print(text)
@@ -215,16 +218,18 @@ def cmd_browser(a):
 
 def doctor_line():
     """The doctor's line about the browser host, never a problem: 'browser host: none (optional)', 'browser host: air ok', or
-    'browser host: air <reason> - optional'. bp host gets 5 seconds and leaves no approval connection waiting."""
+    'browser host: air <reason> - optional', or '<value> invalid' for a stored name ssh would misread. bp host is killed after 5 seconds and leaves no approval connection waiting."""
     try:
         host = fc_config.read_config().get("browser_host")
     except (Exception, SystemExit):
         return "browser host: unknown (optional)"
     if not host:
         return "browser host: none (optional)"
+    if not valid(host):  # a hand-edited value ssh would read as an option or two words: never passed to bp
+        return f"browser host: {host} invalid - optional"
     try:
         with quick_env(BP_APPROVAL_WAIT="0", BP_SSH_TIMEOUT="5000"):
-            code, reason, _ = host_state(host)
+            code, reason, _ = host_state(host, timeout=5)
     except Exception:
         code, reason = 1, "error"
     return f"browser host: {host} ok" if code == 0 else f"browser host: {host} {reason or 'error'} - optional"
