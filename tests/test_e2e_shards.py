@@ -56,7 +56,7 @@ class Shards(unittest.TestCase):
     def stage(self, names, cfg=None, proj=True, width=6, gate=None):
         cases = [self.case(n) for n in names]
         cfg = {"e2e": cases, "e2e_setup": f"cd {self.root} && serve $E2E_PORT", "e2e_browser": False, "main_repo": self.main, "install": "bun i", **(cfg or {})}
-        self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready = [], [], [], [], [], []
+        self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready, self.shells = [], [], [], [], [], [], []
 
         def jev(case, repo):
             with self.lock:
@@ -79,7 +79,7 @@ class Shards(unittest.TestCase):
                 mock.patch.object(fc_sidetrees, "at", side_effect=lambda wt, rev: self.stood.append((wt, rev)) or wt), \
                 mock.patch.object(fc.fc_worktree, "ready_checkout", side_effect=lambda repo, wt, **k: self.ready.append((repo, wt, k))), \
                 mock.patch.object(fc.fc_worktree, "dirty_paths", side_effect=lambda repo: self.dirty), \
-                mock.patch.object(fc.fc_core, "sh", return_value=mock.Mock(stdout="abc123\n", returncode=0)), \
+                mock.patch.object(fc.fc_core, "sh", side_effect=lambda cmd, cwd, **k: self.shells.append((cmd, k.get("env"))) or mock.Mock(stdout="abc123\n", returncode=0)), \
                 mock.patch.object(fc.fc_fleet, "stage"), mock.patch.object(fc_fanout, "WIDTH", width), contextlib.redirect_stdout(out):
             ok = fc_e2e.e2e_stage(self.root, cfg, {}, report, findings, self.proj / "results", proj=self.proj if proj else None)
         return ok, report, findings, out.getvalue()
@@ -112,6 +112,17 @@ class Shards(unittest.TestCase):
         self.assertEqual(sorted(self.ready, key=str), sorted([(self.main, s, {"install": "bun i", "generate": None}) for s in self.sides[:2]], key=str))
         self.assertEqual(len(self.reaped), 1)
         self.assertIn("5 case(s) in 3 shard(s) side by side", out)
+
+    def test_the_stage_browser_never_uses_the_browser_host(self):
+        for headed in (False, True):
+            with self.subTest(e2e_headed=headed), mock.patch.dict(os.environ, {"BP_HOST": "air", "COMPOSE_E2E_HEADLESS": ""}), mock.patch.object(fc.fc_proc, "keep_awake"):
+                ok, _, _, _ = self.stage(list("ab"), cfg={"e2e_browser": True, "e2e_headed": headed, "browser_host": "air"})
+                self.assertTrue(ok)
+                launches = [(cmd, env) for cmd, env in self.shells if cmd[:2] == ["bp", "launch"]]
+                self.assertEqual(len(launches), 2)  # one browser per shard, each local
+                for cmd, env in launches:
+                    self.assertEqual(env["BP_HOST"], "")  # empty means no browser host, over the machine's BP_HOST and the config key
+                    self.assertEqual("--headless" in cmd, not headed)
 
     def test_the_report_keeps_the_cases_order_and_screenshots_are_numbered_by_the_whole_list(self):
         self.outcome = {(n, "beside"): {**PASS, "stdout": n} for n in "abcde"}

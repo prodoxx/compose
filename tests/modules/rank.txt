@@ -94,6 +94,7 @@ fc_crewpick
 fc_crew
 fc_shed
 fc_toolbug
+fc_browser
 fc_init
 fc_clean
 fc_herdrconf

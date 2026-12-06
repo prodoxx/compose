@@ -88,6 +88,33 @@ A repo needs no setup ahead of time.
 The first run in a repo asks for its Linear project and writes `.compose/linear.json` in the repo's main checkout, which stays out of git and serves every worktree of the repo.
 Each `compose linear project`, `spec-check` or `planner` after that lists the repo on the project when it is missing there and records its path in `~/.compose/repos.json`.
 
+## A second Mac for hand tests
+
+This is optional.
+By default `bp` opens its hand-test browser on the Mac you work on, and a headed window there takes your keyboard focus.
+A second Mac that stays on can show the browser instead, a real headed Chrome on real hardware, with no window on your Mac.
+
+At the second Mac, once:
+
+1. Let your Mac log in over SSH.
+   With Tailscale on both Macs, run `tailscale set --ssh` there.
+   Without Tailscale, turn on Remote Login in System Settings (General, then Sharing) and add your Mac's SSH key.
+2. Log in at its desktop as the user SSH lands in, and leave it logged in and awake.
+
+compose and Node are not needed on the second Mac.
+
+At your Mac, one command does the rest:
+
+```sh
+compose browser list              # the Macs on your tailnet, by the name to type
+compose browser <machine>         # check it, open a real browser there, and save it only when that works
+```
+
+When a step fails, the command says which one and what to do, and saves nothing.
+Tailscale's first login asks for an approval: open the link it prints, then run the command again.
+A second Mac with no Chromium needs `compose browser <machine> --install`, which downloads one there.
+`compose browser off` turns it off, and [cli.md](cli.md#browser-host) has every form.
+
 ## Update
 
 Run the install command again: it pulls the checkout with `--ff-only`, relinks the CLI and the skill, and runs `compose setup`, which skips what is already done.

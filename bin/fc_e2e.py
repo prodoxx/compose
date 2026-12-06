@@ -92,7 +92,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
             if not headless:  # a watched window needs the display awake (cmd_verify already holds this for its whole run)
                 fc_proc.keep_awake()
             p = fc_core.sh(["bp", "launch", "about:blank", "--profile", profile, *(["--headless"] if headless else [])], repo, timeout=30, check=False,
-                   env={**os.environ, "BP_PORT": env["BP_PORT"]})
+                   env={**os.environ, "BP_PORT": env["BP_PORT"], "BP_HOST": ""})  # verify never uses the browser host: the stage browser is local
             if p.returncode:  # the cases then fail on the dead CDP port, which reads as a tool error, not the app's
                 fc_core.say(f"e2e    browser launch failed: {(p.stderr or p.stdout).strip()[-300:]}")
         if cfg.get("e2e_setup"):
