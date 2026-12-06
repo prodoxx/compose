@@ -29,10 +29,13 @@ class Settings(unittest.TestCase):
 
 
 class WhoRunsInTheBackground(unittest.TestCase):
-    def test_auto_is_on_in_the_herdr_app_and_off_where_every_agent_has_a_pane(self):
+    def test_auto_is_on_in_the_herdr_app_and_rex_and_off_in_herdr(self):
         with mock.patch.dict(os.environ, HC_ENV), fleet():
             self.assertTrue(fc_fleet.hides())
             self.assertEqual([fc_fleet.background(r) for r in ("implementer", "verify", "planner", "orchestrator")], [True, True, True, False])
+        with mock.patch.dict(os.environ, {"COMPOSE_HOST": "rex", "HERDR_ENV": ""}), fleet():
+            self.assertTrue(fc_fleet.hides())  # a detached block
+            self.assertEqual([fc_fleet.background(r) for r in ("implementer", "planner", "orchestrator")], [True, True, False])
         with mock.patch.dict(os.environ, HERDR_ENV), fleet():
             self.assertFalse(fc_fleet.hides())
             self.assertFalse(fc_fleet.background("implementer"))

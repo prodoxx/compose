@@ -95,7 +95,7 @@ Everything else you edit by hand.
 | `linear_states` | a map of compose's state to the team's name, or a list of names | none | The team's own names for the Linear states compose works by, see [Linear state names](workspaces.md#linear-state-names). |
 | `linear_skip_qa` | `{"label": <name>, "always": [<label names>]}`, both optional | `{"label": "Skip QA", "always": ["Task"]}` | The label for work manual testers skip, and the labels whose issues always take it, see [Skip QA](workspaces.md#skip-qa). |
 | `notify.ntfy` | an `http://` or `https://` topic URL | none (off) | Sends a phone notification for a gate only you can clear, see [Phone notifications](#phone-notifications). |
-| `fleet.background` | `"auto"`, `true` or `false` | `"auto"` | Whether agents run in the background, with no pane drawn: `"auto"` turns it on in the Herdr app only, see [Background agents](#background-agents). |
+| `fleet.background` | `"auto"`, `true` or `false` | `"auto"` | Whether agents run in the background, with no pane drawn: `"auto"` turns it on in the Herdr app and Rex, see [Background agents](#background-agents). |
 | `fleet.foreground` | a list of role names | `["orchestrator"]` | The roles that always get a pane: teammate roles, `implementer`, or `verify`. |
 
 A command's own flag always wins over the config.
@@ -335,10 +335,11 @@ Every other teammate, every implementer, and the verify follower run with nothin
 {"fleet": {"background": "auto", "foreground": ["orchestrator"]}}
 ```
 
-`"auto"` is on in the Herdr app and off in herdr and Rex.
+`"auto"` is on in the Herdr app and Rex, and off in herdr.
 In the Herdr app a background agent is a terminal herdr-core runs with no pane, still named, so `compose crew prompt`, `crew read` and `crew keys` reach it as before.
 The compose panel lists it with its Linear issue, and `compose crew focus` gives it a tab when you want to watch it or answer it ([hosts.md](hosts.md#background-agents)).
-herdr and Rex draw every agent they hold, so there `true` only takes the implementers out of their tab: each turn then runs as a headless pi, which the team lead cannot steer mid-turn.
+In Rex a background agent is a detached block: it runs in the project's session in no window, and `compose crew focus` places it in a window of its own.
+herdr draws every agent it holds, so there `true` only takes the implementers out of their tab: each turn then runs as a headless pi, which the team lead cannot steer mid-turn.
 `false` gives every agent a pane, as before.
 
 ## Phone notifications

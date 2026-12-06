@@ -87,13 +87,13 @@ class Agents(unittest.TestCase):
             self.addCleanup(p.stop)
 
     def test_labelled_terminal_blocks_over_every_session_with_their_status(self):
-        self.assertEqual(fc_rex.agents(), [{"name": "shop-001", "pane_id": B, "workspace_id": S, "tab_id": W, "agent_status": "working"}])
+        self.assertEqual(fc_rex.agents(), [{"name": "shop-001", "pane_id": B, "workspace_id": S, "tab_id": W, "agent_status": "working", "background": False}])
         self.assertEqual(self.rex.argv("block", "call"), [["block", "call", "-b", B, "program_status"]])
 
     def test_one_agent_by_name_or_block_with_its_process(self):
         self.rex.answers[("block", "call", "-b", B, "process")] = json.dumps({"foreground": {"pid": 77, "cwd": "/w/shop"}})
         for ref in ("shop-001", B):
-            self.assertEqual(fc_rex.agent(ref), {"name": "shop-001", "pane_id": B, "workspace_id": S, "tab_id": W, "agent_status": "working", "pids": [77], "cwd": "/w/shop", "label": "shop-001 · 001 Parse"})
+            self.assertEqual(fc_rex.agent(ref), {"name": "shop-001", "pane_id": B, "workspace_id": S, "tab_id": W, "agent_status": "working", "background": False, "pids": [77], "cwd": "/w/shop", "label": "shop-001 · 001 Parse"})
         self.assertIsNone(fc_rex.agent("nobody"))
 
     def test_status_words_and_a_blocked_block_refuses_a_prompt(self):
@@ -303,7 +303,8 @@ class ParallelStarts(unittest.TestCase):
             return SimpleNamespace(returncode=0, stdout=json.dumps(out), stderr="")
         with mock.patch.object(fc_rex.subprocess, "run", run), mock.patch.object(fc_host, "rex_bin", return_value="/bin/rex"), \
                 mock.patch.dict(os.environ, {"COMPOSE_HOST": "rex", "HERDR_ENV": ""}), mock.patch.object(fc_rex, "wait"), \
-                mock.patch.object(fc_fleet, "agent", return_value=None):
+                mock.patch.object(fc_fleet, "agent", return_value=None), \
+                mock.patch.object(fc.fc_config, "FLEET", {"background": False, "foreground": []}):  # the window is what this is about
             ts = [threading.Thread(target=fc_fleet.start_implementer, args=("/p/shop", S, "/w", {}, f"shop-00{i}", f"00{i} T", [], "m")) for i in (1, 2, 3)]
             for t in ts:
                 t.start()
@@ -315,3 +316,38 @@ class ParallelStarts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Background(unittest.TestCase):
+    """A background agent is a detached block: it runs in the session and Rex draws it in no window until show() places it."""
+    def setUp(self):
+        self.rex = Rex(**{"api__call": '{"block_id": "block:bg", "revision": 1}', "ls": SESSIONS,
+                          "block__ls": json.dumps({"blocks": [{"block_id": "block:bg", "label": "shop-planner · plan", "flavor": "com.superlogical.terminal.shell", "placement": "detached"},
+                                                             {"block_id": B, "label": "shop-001 · 001 Parse", "flavor": "com.superlogical.terminal.shell", "placement": "placed", "window_id": W}]}),
+                          "window__new": '{"window_id": "window:new", "block_ids": ["block:tmp"]}', "block__call": WORKING})
+        for p in (mock.patch.object(fc_rex.subprocess, "run", self.rex), mock.patch.object(fc_host, "rex_bin", return_value="/bin/rex"),
+                  mock.patch.dict(os.environ, {"REX_SESSION": "", "REX_BLOCK": ""})):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_a_background_start_makes_a_detached_block_and_no_window(self):
+        self.assertEqual(fc_rex.start(S, "planner", "/w", {"A": "1"}, "shop-planner", ["claude"], title="plan", background=True), {"tab": None, "pane": "block:bg"})
+        call = self.rex.argv("api", "call")[0]
+        self.assertEqual(call[:5], ["api", "call", "-s", S, "session.new_block"])
+        args = json.loads(call[5])
+        self.assertEqual((args["flavor"], args["label"], args["options"]["cwd"], args["options"]["command"][-1]), (fc_rex.SHELL_FLAVOR, "shop-planner · plan", "/w", "claude"))
+        self.assertEqual(self.rex.argv("window", "new"), [])
+
+    def test_agents_say_which_run_in_the_background(self):
+        self.assertEqual([(a["name"], a["background"]) for a in fc_rex.agents()], [("shop-planner", True), ("shop-001", False)])
+
+    def test_show_gives_it_a_window_of_its_own_and_hide_takes_it_out_again(self):
+        self.assertEqual(fc_rex.show("shop-planner"), "window:new")
+        self.assertEqual(self.rex.argv("window", "new")[0][:5], ["window", "new", "-s", S, "shop-planner"])
+        move = [c for c in self.rex.argv("api", "call") if c[4] == "session.move_block"][0]
+        self.assertEqual(json.loads(move[5]), {"block_id": "block:bg", "anchor_block_id": "block:tmp"})
+        self.assertEqual(self.rex.argv("block", "close"), [["block", "close", "block:tmp"]])  # the placeholder
+        self.assertEqual(fc_rex.show("shop-001"), W)  # already in a window: nothing moves
+        fc_rex.hide("shop-001")
+        detach = [c for c in self.rex.argv("api", "call") if c[4] == "session.detach_block"][0]
+        self.assertEqual(json.loads(detach[5]), {"block_id": B})

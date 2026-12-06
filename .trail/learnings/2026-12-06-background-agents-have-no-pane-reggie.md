@@ -13,12 +13,14 @@ touches:
   - bin/fc_fleet.py
   - bin/fc_fleetview.py
   - bin/fc_config.py
+  - bin/fc_rex.py
 ---
 
 ## Decided
-- With 50 agents drawn at once the window server works hard for no one, so `fleet.background` ("auto": on in the Herdr app only) runs every agent but the engineering manager and `fleet.foreground` (the team lead by default) with no pane.
+- With 50 agents drawn at once the window server works hard for no one, so `fleet.background` ("auto": on in the Herdr app and Rex) runs every agent but the engineering manager and `fleet.foreground` (the team lead by default) with no pane.
 - In the Herdr app a background agent is an hc terminal without the `herdr.space` label: the window draws nothing for it, and it stays a named agent that crew prompt, read and keys reach.
-- herdr and Rex draw every agent they hold, so there only implementers go background (each turn a headless pi); teammates and verify keep their tabs.
+- In Rex a background agent is a detached block (server API `session.new_block`, no CLI command for it): capture, send and block calls reach it, and show places it beside a placeholder in a new window, then closes the placeholder, since Rex places a detached block only beside a placed one.
+- herdr draws every agent it holds, so there only implementers go background (each turn a headless pi); teammates and verify keep their tabs.
 - `compose fleet` reads only the project's own files (tasks.json, prs.json, layers.json, pr_text.json); `--live` adds one GitHub GraphQL call per repo, so the Herdr app's compose panel can poll it.
 
 ## Tried and ruled out

@@ -47,14 +47,14 @@ def backend():
     return BACKENDS.get(kind())
 
 def hides():
-    """Whether the host can run an agent with no pane: the Herdr app (core runs it, the window draws nothing). herdr and Rex cannot."""
+    """Whether the host can run an agent with no pane: the Herdr app (a terminal with no herdr.space) and Rex (a detached block). herdr cannot."""
     return hasattr(backend(), "show")
 
 def background(role):
     """Whether an agent of `role` (a teammate's role, `implementer`, or `verify`) runs in the background, with no pane drawn: the
     config's `fleet.background` ("auto": where the host hides() agents; true; false), never for a role in `fleet.foreground` (the
-    team lead by default). In the Herdr app a background agent is a terminal core runs with no pane; in herdr and Rex only the
-    implementers can go without one (each turn a headless pi), so teammates and verify keep their tabs there."""
+    team lead by default). In the Herdr app a background agent is a terminal core runs with no pane, in Rex a detached block; in
+    herdr only the implementers can go without one (each turn a headless pi), so teammates and verify keep their tabs there."""
     bg = fc_config.FLEET.get("background", "auto")
     return (hides() if bg == "auto" else bool(bg)) and role not in fc_config.FLEET.get("foreground", ())
 

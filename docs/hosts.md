@@ -64,7 +64,7 @@ A Claude teammate's `--settings` and its MCP deny list grow with the machine, so
 
 ## Background agents
 
-With `fleet.background` on ([config.md](config.md#background-agents)), "auto" in the Herdr app, only the engineering manager and the roles in `fleet.foreground` (the team lead by default) get a pane.
+With `fleet.background` on ([config.md](config.md#background-agents)), "auto" in the Herdr app and Rex, only the engineering manager and the roles in `fleet.foreground` (the team lead by default) get a pane.
 Every other agent compose starts runs in herdr-core with no pane: `hc run` without the `herdr.space` label, so the window draws nothing for it.
 It carries `compose.space` instead, and labels naming its project, role and Linear issue: `compose.project`, `compose.role`, `compose.issue`, `compose.issue_title`, `compose.issue_url`, and `compose.worktree`.
 `hc ls` leaves labels out, so compose lists the terminals through core's own API (`hc connect`, `terminal.list`), one call for every agent.
@@ -73,6 +73,13 @@ It stays a named agent: `compose crew prompt`, `crew read` and `crew keys` reach
 A teammate that stops at a dialog before its brief gets a tab at once, so there is somewhere to answer it.
 No tab holds a background agent, so `teardown` and `clean` end them by name: an implementer and the verify follower always, a teammate once it reported `done` (or with `clean --force`), and the team lead only on `clean`.
 A background agent still running keeps the project's space open on `clean`, as a teammate's open tab does.
+
+In Rex a background agent is a detached block: compose makes it with the server API's `session.new_block` (the CLI has no command for it), so it runs in the project's session, in no window, and Rex draws nothing for it.
+`rex block ls` lists it with `placement` `detached`, and `capture`, `send` and `block call` reach it as they reach any block, so prompts, reads and status work as before.
+`compose crew focus` places it in a window of its own named after the agent: Rex places a detached block only beside a placed one, so compose opens the window with a placeholder and closes that once the block is in.
+`session.detach_block` takes it out again, still running.
+Rex has no labels besides the block's own, so its panel-free listing is `compose fleet` and `compose status`.
+herdr draws every agent it holds, so there only implementers go without a pane: each turn runs as a headless pi.
 
 The compose panel in the Herdr app reads those labels live, and `compose fleet --json --live` for each project's stack: every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes.
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.

@@ -16,6 +16,8 @@ TEAMMATE_RULE = (" You run in a tab of the project's Rex session, which compose 
 GUARD_EVERY = 5  # seconds between two looks at whether a teammate renamed a project's session (see restore_names)
 WATCHED = {}  # slug -> project worktree: the projects this process works in, whose session compose keeps named
 _guard = {"at": None, "busy": False}
+SHELL_FLAVOR = "com.superlogical.terminal.shell"
+DETACHED_SIZE = {"columns": 200, "rows": 50}  # a detached block has no window to take its size from; placing it resizes it
 PROMPT_START_WAIT = 5  # seconds a prompt gets to show as a turn (working or blocked) before it counts as stalled, as herdr's own gate
 
 def _json(p):
@@ -45,7 +47,7 @@ def rex_err(*args, timeout=60, text=False):
     args = list(map(str, args))
     plain = text or args[0] in PLAIN or (args[0] in ("block", "window") and len(args) > 1 and args[1] in ("rename", "close", "focus")) \
         or args[:2] in (["session", "move"], ["session", "rename"])
-    raw = args[:2] == ["block", "call"]  # answers JSON by itself and takes no --json
+    raw = args[:2] in (["block", "call"], ["api", "call"])  # answer JSON by themselves and take no --json
     cut = args.index("--") if "--" in args else len(args)  # --json goes before the program's own arguments
     argv = args if plain or raw else [*args[:cut], "--json", *args[cut:]]
     try:
@@ -58,6 +60,10 @@ def rex_err(*args, timeout=60, text=False):
 
 def rex(*args, timeout=60):
     return rex_err(*args, timeout=timeout)[0]
+
+def api(method, session, args):
+    """One call of the server's API in `session` (the CLI has no command for detached blocks): (result, error)."""
+    return rex_err("api", "call", "-s", session, method, json.dumps(args), timeout=90)
 
 def sessions():
     return (rex("ls") or {}).get("sessions") or []
@@ -89,8 +95,13 @@ def agents():
     for s in listed.get("sessions") or []:
         for b in blocks(s["session_id"]):
             if name := name_of(b.get("label")):
-                out.append({"name": name, "pane_id": b["block_id"], "workspace_id": s["session_id"], "tab_id": b.get("window_id"), "agent_status": status(b["block_id"])})
+                out.append({"name": name, "pane_id": b["block_id"], "workspace_id": s["session_id"], "tab_id": b.get("window_id"), "agent_status": status(b["block_id"]),
+                            "background": detached(b)})
     return out
+
+def detached(block):
+    """Whether the block runs in no window, so Rex draws nothing for it (a background agent, see start)."""
+    return (block.get("placement") or "placed") != "placed"
 
 def find(ref):
     """The block of agent `ref` (a name, else a block id): (session, block record) or (None, None)."""
@@ -107,7 +118,7 @@ def agent(ref):
     proc = rex("block", "call", "-b", b["block_id"], "process") or {}
     fg = proc.get("foreground") or proc.get("child") or {}
     return {"name": name_of(b.get("label")), "pane_id": b["block_id"], "workspace_id": s, "tab_id": b.get("window_id"), "agent_status": status(b["block_id"]),
-            "pids": [fg["pid"]] if fg.get("pid") else [], "cwd": fg.get("cwd"), "label": b.get("label")}
+            "background": detached(b), "pids": [fg["pid"]] if fg.get("pid") else [], "cwd": fg.get("cwd"), "label": b.get("label")}
 
 def _block(ref):
     _, b = find(ref)
@@ -267,10 +278,17 @@ def tabs(space):
 def start(space, label, cwd, env, name, argv, join=False, title=None, background=False, labels=None):
     """Start `argv` in `cwd` with `env` as a block labelled `<name> · <title>`: split into the window labelled `label` when `join` and it
     exists (the implementers'), else in a new window named `label`. {"tab": window id, "pane": block id}. Raises RuntimeError when Rex refused.
-    Rex draws every block it holds, so `background` and `labels` (the Herdr app's) change nothing here."""
+    With `background` the block is detached: it runs in the session, answers capture, send and block calls, and sits in no window, so
+    Rex draws nothing for it until show() places it ({"tab": None}). `labels` are the Herdr app's panel labels; Rex has none."""
     if not space:
         raise RuntimeError("rex: no session for the project")
     shown = SEP.join((name, title or label))
+    if background:
+        got, err = api("session.new_block", space, {"flavor": SHELL_FLAVOR, "label": shown, "options": {
+            "command": fc_host.with_env({**fc_host.pane_env(), **env}, argv), "cwd": str(cwd), "size": DETACHED_SIZE}})
+        if err or not (got or {}).get("block_id"):
+            raise RuntimeError(f"rex session.new_block: {err or 'no block'}")
+        return {"tab": None, "pane": got["block_id"]}
     cmd = ["--focus=false", "-c", str(cwd), "--", *fc_host.with_env({**fc_host.pane_env(), **env}, argv)]
     tab = tabs(space).get(label, {}).get("tab_id") if join else None
     if tab:
@@ -286,6 +304,28 @@ def start(space, label, cwd, env, name, argv, join=False, title=None, background
         tab = got.get("window_id")
         rex("block", "rename", ids[0], shown)
     return {"tab": tab, "pane": ids[0]}
+
+def show(pane):
+    """Give a background block a window of its own in its session, named after its agent; the window id, or None when it is gone or
+    Rex refused. Rex places a detached block only beside a placed one, so a placeholder opens the window and closes once it is in."""
+    s, b = find(pane)
+    if not b:
+        return None
+    if not detached(b):
+        return b.get("window_id")
+    got, err = rex_err("window", "new", "-s", s, name_of(b.get("label")) or "agent", "--focus=false", "--", "/bin/sleep", "60", timeout=90)
+    ids = (got or {}).get("block_ids") or []
+    if err or not ids:
+        return None
+    _, err = api("session.move_block", s, {"block_id": b["block_id"], "anchor_block_id": ids[0]})
+    rex("block", "close", ids[0])
+    return None if err else got.get("window_id")
+
+def hide(pane):
+    """Take the block out of its window, still running: the background again. Its window closes when it held only this block."""
+    s, b = find(pane)
+    if b:
+        api("session.detach_block", s, {"block_id": b["block_id"]})
 
 def pane_label(pane, title=None, state=None, tokens=None, clear=None):
     """The block's label: `<name> · <title> · <state> · <tokens>`, each part kept from the last label when not given now."""
