@@ -5,11 +5,12 @@
 //   FAKE_RESTORED=<n>  n restored tabs are listed before the launch URL's tab, and a capture on one always fails with -32603;
 //   FAKE_WARMUP=<ms>   every capture fails with -32603 until that long after the browser started (tabs that are still loading);
 //   FAKE_HANG=<list>   comma separated `Method` or `Method:type` that are never answered (an Input.dispatchMouseEvent:mousePressed);
-//   FAKE_LOG=<file>    every message it receives is appended there as a json line.
+//   FAKE_LOG=<file>    every message it receives is appended there as a json line;
+//   FAKE_ARGS=<file>   the arguments it was started with are written there as a json array.
 // Flags: --remote-debugging-port=<n>; the last argument that is not a flag is the launch URL.
 import { createServer } from 'node:http';
 import { createHash } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, writeFileSync } from 'node:fs';
 
 const port = Number(process.argv.find((a) => a.startsWith('--remote-debugging-port='))?.split('=')[1]);
 const hang = process.env.FAKE_SHOT === 'hang';
@@ -19,6 +20,7 @@ const restored = Number(process.env.FAKE_RESTORED || 0);
 const warmup = Number(process.env.FAKE_WARMUP || 0);
 const hung = (process.env.FAKE_HANG || '').split(',').filter(Boolean);
 const started = Date.now();
+if (process.env.FAKE_ARGS) writeFileSync(process.env.FAKE_ARGS, JSON.stringify(process.argv.slice(2)));
 const pages = [...Array.from({ length: restored }, (_, i) => ({ type: 'page', targetId: `T0RESTORE${i}`, url: `http://restored.example/${i}`, title: '' })), { type: 'page', targetId: 'T0FAKE0000', url: launchUrl, title: '' }];
 const targetOf = new Map();
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';

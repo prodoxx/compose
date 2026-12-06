@@ -74,7 +74,8 @@ def gh_states(gh_repo, numbers):
                           "review": (r.get("reviewDecision") or "").lower()} for r in found.values() if isinstance(r, dict) and r.get("number")}
 
 def project_view(repo, proj, live=False):
-    """One project as `compose fleet --json` prints it."""
+    """One project as `compose fleet --json` prints it. `issues` is every synced issue with its title, parent and Linear page, so a
+    host's panel can put an agent working on a task under its story."""
     proj, cache = Path(proj), fc_tasks.linear_cache(proj)
     feature = (cache.get("feature") or {}).get("id") or read(proj / "linear.json", {}).get("feature") or ""
     tasks = cache.get("tasks") or []
@@ -94,10 +95,13 @@ def project_view(repo, proj, live=False):
         known = gh_states(gh_repo, [p["number"] for p in stack])
         for p in stack:
             p.update(known.get(p["number"]) or {"state": "", "review": ""})
+    base = fc_background.linear_url(repo, "X")[:-1]  # the organization's issue page, "" when the link names no project
+    issues = {k: {"title": (v or {}).get("title", ""), "parent": (v or {}).get("parentId") or "", "url": base + k if base else ""}
+              for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
     return {"project": proj.name, "worktree": str(repo), "repo": gh_repo,
             "feature": {"id": feature, "title": titles[feature], "url": fc_background.linear_url(repo, feature) if feature else ""},
             "tasks": {"total": len(tasks), "done": sum(1 for t in tasks if fc_tasks.linear_done(t)), "states": states},
-            "prs": stack}
+            "prs": stack, "issues": issues}
 
 def line(p):
     """The text form of one PR: `#289 owner/repo  title  [JOB-12]  Medium  <linear page>`."""

@@ -23,6 +23,12 @@ So `launch` checks the tab for its own URL, not whichever page is listed first, 
 It calls the build broken only when the capture still fails after `BP_SHOT_TIMEOUT` ms.
 It does not switch session restore off: the restored tabs are part of what a reused profile keeps, Chrome has no flag for it, and bp does not rewrite a profile's Preferences.
 
+`launch` never reads the operating system's keychain.
+Chrome keeps the key for a profile's cookies and saved passwords there ("Chrome Safe Storage" on macOS), and macOS puts a Keychain dialog on the screen when it does not know the caller.
+That is a Chromium build it has not seen yet, which loads no http page until the dialog is answered, and any launch under another `HOME`, where no login keychain is found (compose's own tests run under a temp one).
+So every build is started with `--use-mock-keychain` and `--password-store=basic`, the flags Playwright passes: Chrome encrypts with a fixed key, which suits a test profile.
+A profile that was first used before this loses its cookies once, so its sites ask for a login again, because Chrome can no longer read what it encrypted with the Keychain key.
+
 ## A typical session
 
 ```sh

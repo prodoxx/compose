@@ -10,6 +10,8 @@ const BP = path.resolve(import.meta.dirname, '../bin/bp.mjs');
 const pw = `${process.env.HOME}/Library/Caches/ms-playwright`;
 const v = existsSync(pw) && readdirSync(pw).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.slice(9) - a.slice(9))[0];
 const CHROME = process.env.BP_CHROME || `${pw}/${v}/chrome-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
+// A test that starts Chromium itself passes what `bp launch` passes, so no test run puts a Keychain dialog on the screen either.
+const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic'];
 const bp = (args, env = {}, cwd = tmpdir()) => spawnSync(process.execPath, [BP, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
 // Chrome writes its profile while it shuts down, so the profile is removed only once it has exited (SIGKILL after `grace` ms).
 const stopChrome = async (chrome, profile, grace = 5000) => {
@@ -75,7 +77,7 @@ test('--help and -h print usage and exit 0 without running any command', () => {
 test('type focuses the --selector element, even inside a shadow root, before typing', { skip: !existsSync(CHROME) && 'Playwright Chromium not installed' }, async (t) => {
   const profile = mkdtempSync(path.join(tmpdir(), 'bp-type-'));
   // Port 0: Chrome listens on a free port and writes it to DevToolsActivePort, so runs that overlap never share a browser.
-  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', ...NO_KEYCHAIN, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
   t.after(() => stopChrome(chrome, profile));
   const portFile = path.join(profile, 'DevToolsActivePort'); let port;
   for (let i = 0; i < 40 && !port; i++) { await new Promise((r) => setTimeout(r, 250)); port = existsSync(portFile) && readFileSync(portFile, 'utf8').match(/^\d+/)?.[0]; }
@@ -259,6 +261,19 @@ test('launch retries a capture that fails while the tab is loading, and says wha
   assert.equal(await portAnswers(port), false, 'the browser was left running');
 });
 
+// Chrome keeps the key for a profile's cookies in the macOS Keychain ("Chrome Safe Storage"), and reading it there puts a Keychain dialog on
+// the user's screen: for a build macOS has not seen yet, and for every launch under another HOME (compose's own tests run under a temp one).
+test('launch starts Chromium with a mock keychain, so it never asks for the user\'s Keychain', async (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'bp-keychain-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const port = await freePort(); const browser = path.join(dir, 'chrome'); fakeBrowser(browser, 'ok', 'FakeChrome/157');
+  const args = path.join(dir, 'args.json');
+  const r = await bpAsync(['launch', 'http://app.test:3000', '--headless', '--profile', path.join(dir, 'profile')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '3000', FAKE_ARGS: args, HOME: dir });
+  t.after(() => stopFake(port, r.stdout));
+  assert.equal(r.status, 0, r.stderr);
+  const argv = JSON.parse(readFileSync(args, 'utf8'));
+  for (const flag of ['--use-mock-keychain', '--password-store=basic']) assert.ok(argv.includes(flag), `launch did not pass ${flag}: ${argv.join(' ')}`);
+});
+
 // A fake browser that stays up for a test of its own: its port, a log of every CDP message it got, and a way to read that log.
 const fakeUp = async (t, { shot = 'ok', env = {}, url } = {}) => {
   const dir = mkdtempSync(path.join(tmpdir(), 'bp-fake-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
@@ -311,7 +326,7 @@ test('clicktext, snap and hosts reach closed shadow roots and cross-site iframes
   const server = createServer((req, res) => { const body = pages[req.url.split('?')[0]]; res.statusCode = body ? 200 : 404; res.setHeader('content-type', 'text/html'); res.end(body || ''); });
   await new Promise((r) => server.listen(0, '127.0.0.1', r)); t.after(() => server.close());
   const profile = mkdtempSync(path.join(tmpdir(), 'bp-closed-'));
-  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
+  const chrome = spawn(CHROME, ['--headless=new', `--user-data-dir=${profile}`, '--no-first-run', ...NO_KEYCHAIN, '--remote-debugging-port=0', 'about:blank'], { stdio: 'ignore' });
   t.after(() => stopChrome(chrome, profile));
   const portFile = path.join(profile, 'DevToolsActivePort'); let port;
   for (let i = 0; i < 40 && !port; i++) { await new Promise((r) => setTimeout(r, 250)); port = existsSync(portFile) && readFileSync(portFile, 'utf8').match(/^\d+/)?.[0]; }

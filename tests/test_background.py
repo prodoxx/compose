@@ -152,7 +152,7 @@ class FleetView(unittest.TestCase):
         self.proj = self.wt / ".compose" / "shop"
         (self.proj / "results").mkdir(parents=True)
         (self.proj / "results" / "tasks.json").write_text(json.dumps({
-            "feature": {"id": "JOB-1", "title": "Job import"}, "issues": {"JOB-12": {"title": "Parse the page"}},
+            "feature": {"id": "JOB-1", "title": "Job import"}, "issues": {"JOB-12": {"title": "Parse the page", "parentId": "JOB-5"}, "JOB-5": {"title": "Import a job", "parentId": "JOB-1"}},
             "tasks": [{"id": "001", "linear": "JOB-12", "title": "Parse the page", "linear_state": "Done"}, {"id": "002", "linear": "JOB-13", "title": "Save", "linear_state": "In Review"}]}))
         (self.proj / "layers.json").write_text(json.dumps({"compose/shop-layer-01": ["001"], "compose/shop-layer-02": ["002"]}))
         (self.proj / "results" / "prs.json").write_text(json.dumps({"compose/shop-layer-02": 42, "compose/shop-layer-01": 41}))
@@ -174,6 +174,11 @@ class FleetView(unittest.TestCase):
                                  "risk": {"level": "medium", "text": "⚠️ Medium: page-watch polls every 500 ms; check its cost."},
                                  "summary": "Read jobs on any employer site. Keep the job when the description is missing."})
         self.assertEqual((second["number"], second["issue"], second["risk"]["level"], second["summary"]), (42, "JOB-13", "", "Save it."))
+
+    def test_every_synced_issue_has_its_parent_so_a_panel_can_put_a_task_under_its_story(self):
+        issues = fc_fleetview.project_view(self.wt, self.proj)["issues"]
+        self.assertEqual(issues["JOB-12"], {"title": "Parse the page", "parent": "JOB-5", "url": "https://linear.app/acme/issue/JOB-12"})
+        self.assertEqual(issues["JOB-5"]["parent"], "JOB-1")
 
     def test_live_adds_each_prs_state_from_one_graphql_call(self):
         answer = {"data": {"repository": {"p41": {"number": 41, "state": "MERGED", "isDraft": False, "reviewDecision": "APPROVED"},

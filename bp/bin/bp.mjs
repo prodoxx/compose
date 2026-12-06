@@ -21,6 +21,12 @@ const candidates = ({ headless, ext }) => {
   return [...pwBuilds('chromium').map((v) => ({ bin: `${pwDir()}/${v}/chrome-mac-${pwArch()}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`, shell: false })),
     ...(headless && !ext ? pwBuilds('chromium_headless_shell').map((v) => ({ bin: `${pwDir()}/${v}/chrome-headless-shell-mac-${pwArch()}/chrome-headless-shell`, shell: true })) : [])].filter((c) => existsSync(c.bin));
 };
+// Chrome encrypts a profile's cookies and saved passwords with a key it keeps in the OS keychain ("Chrome Safe Storage" on macOS), and
+// reading it there puts a Keychain dialog on the user's screen whenever macOS does not know the caller: a Chromium build it has not seen
+// yet (and that Chrome loads no http page until the dialog is answered), or any launch under another HOME, where no login keychain is
+// found (compose's own tests run under a temp one). A bp profile is a test profile, so every launch gets the flags Playwright passes to
+// the same builds: Chrome uses a fixed key and never asks (--password-store=basic is the same for gnome-keyring and kwallet on Linux).
+const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Every CDP call gives up after BP_CDP_TIMEOUT ms (default 30000) with an error that names the call, so a page that stops answering
@@ -264,7 +270,7 @@ const cmds = {
     // stopped and the next candidate tried; each reason is kept for the error when none works.
     const failed = [];
     for (const c of tries) {
-      const args = [`--user-data-dir=${profile}`, '--no-first-run', `--remote-debugging-port=${PORT}`]; if (ext) args.push(`--load-extension=${ext}`); if (vp) args.push(`--window-size=${vp[1]},${vp[2]}`); if (headless && !c.shell) args.push('--headless=new'); args.push(url || 'about:blank');
+      const args = [`--user-data-dir=${profile}`, '--no-first-run', ...NO_KEYCHAIN, `--remote-debugging-port=${PORT}`]; if (ext) args.push(`--load-extension=${ext}`); if (vp) args.push(`--window-size=${vp[1]},${vp[2]}`); if (headless && !c.shell) args.push('--headless=new'); args.push(url || 'about:blank');
       const child = spawn(c.bin, args, { detached: true, stdio: 'ignore' }); child.unref();
       let gone = false; const exited = new Promise((r) => child.once('exit', () => { gone = true; r(); }));
       let reason = 'did not open the debug port';
