@@ -147,6 +147,10 @@ Both can be set at the top level or in one workspace, like `parallel`.
 ## Linear key
 
 A workspace's Linear key (`compose workspace key <name> --linear`) is required: every `compose linear` command and the CLI's own Linear writes use it, and compose uses no Linear MCP.
+The plugin's `compose guard` hook enforces that in every Claude Code session on the machine, the engineering manager's and a plain session in a repo included: with a Linear key set for the active workspace, a call to any Linear MCP tool (the claude.ai connector, `mcp__linear__*`) is denied, and the reason names the `compose linear` command that does the same.
+Without the key the hook allows the tool, so a machine without compose's Linear key keeps its connector.
+Set `COMPOSE_ALLOW_LINEAR_MCP=1` in the environment of a session that must use the connector for something `compose linear` cannot do.
+A session gets a workspace's data from `compose linear` with these verbs: `get`, `list`, `create`, `update`, `comment`, `cancel`, `labels`, `project`, `doc`, and for what the connector also served `whoami`, `users`, `teams`, `states`, `projects`, `attachments`, `download`, `assign` and `delete-comment` ([cli.md](cli.md)).
 It lets the CLI keep Linear's states true.
 It moves tasks to In Progress and In Review, rolls up the stories and the feature, and moves the feature to In Review on verify PASS.
 Without the key, `compose doctor` fails and `compose linear` stops with the line that stores one.

@@ -1,7 +1,7 @@
 import hashlib, json, os, re, shlex, sys, time
 from datetime import datetime
 from pathlib import Path
-import fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
+import fc_auth, fc_core, fc_config, fc_harness, fc_transcript, fc_compactlog, fc_worktree, fc_waiting
 
 # ---------- Claude Code hooks: `guard` keeps the planner out of code, `skillcheck` names changed skill files ----------
 
@@ -159,9 +159,58 @@ def figma_decision(tool, role):
             "Read through Framelink: `mcp__framelink-figma__get_figma_data` for a node tree, `mcp__framelink-figma__download_figma_images` for images, "
             "or `compose figma tree`.")
 
+LINEAR_USE = {  # a Linear MCP tool's `compose linear` equivalent: what the deny says to run instead ({id} is the call's own id when it names one)
+    "get_issue": "compose linear get {id} --body --comments",
+    "list_issues": 'compose linear list --search "<terms>" (or --parent <id>, --assignee me, --state <name>, --label <name>; --any-project for every project, --json for a script)',
+    "save_issue": ('compose linear create --title "<t>" --file <body.md> to make one, compose linear update {id} (--title, --state, --priority, --add-label, --drop-label, '
+                   '--parent, --add-blocked-by, --section|--append|--description with --file) to change one, compose linear assign {id} <me|name|email|none> to set the assignee'),
+    "whoami": "compose linear whoami", "get_workspace": "compose linear whoami",
+    "list_users": 'compose linear users [--search "<name>"]', "get_user": 'compose linear users --search "<name>"',
+    "list_teams": "compose linear teams", "get_team": "compose linear teams",
+    "list_issue_statuses": "compose linear states [<team key>]", "get_issue_status": "compose linear states [<team key>]",
+    "list_issue_labels": "compose linear labels", "create_issue_label": 'compose linear labels --create "<name>"',
+    "list_projects": 'compose linear projects [--search "<name>"]', "get_project": 'compose linear projects "<name, slug or url>" --body',
+    "save_project": 'compose linear project --section "## <heading>" --file <path> (this repo\'s project only)',
+    "list_comments": "compose linear get {id} --comments",
+    "save_comment": "compose linear comment {id} --file <body.md> (a new comment; to change one, compose linear delete-comment <comment id> and comment again)",
+    "delete_comment": "compose linear delete-comment <comment id> (compose linear get <issue> --comments prints each comment's id)",
+    "list_documents": 'compose linear doc list (this repo\'s project) or compose linear doc search "<terms>" (every project)',
+    "get_document": "compose linear doc get {id}",
+    "save_document": 'compose linear doc create --title "<t>" --file <path>, or compose linear doc update <id> (--section|--append|--description with --file)',
+    "extract_images": "compose linear attachments <issue id> lists its uploads, compose linear download <upload url> saves one to a file and prints the path to Read",
+    "get_attachment": "compose linear attachments <issue id> (compose linear download <upload url> saves an uploaded file and prints its path)",
+}
+LINEAR_SAME = {"create_issue": "save_issue", "update_issue": "save_issue", "list_my_issues": "list_issues", "search_issues": "list_issues", "create_comment": "save_comment",
+               "update_comment": "save_comment", "list_issue_comments": "list_comments", "get_issue_comments": "list_comments", "create_document": "save_document", "update_document": "save_document"}
+
+def linear_key_set():
+    """Whether the active workspace (its own Linear key, else default's) has a key: the one thing `compose linear` needs. Read from the files,
+    not through apply_config, which moves keys and exits on a bad config: a hook never stops a tool call for compose's own trouble."""
+    try:
+        cfg = json.loads(fc_config.CONFIG_PATH.read_text()) if fc_config.CONFIG_PATH.exists() else {}
+        return bool(fc_auth.workspace_key(fc_auth.read_auth(fc_config.AUTH_PATH), cfg.get("workspace") or "default", "linear"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+def linear_decision(tool, tool_input=None):
+    """None to allow, else why not: a tool of a Linear MCP server (the claude.ai connector `mcp__claude_ai_Linear__*`, `mcp__linear__*`, a plugin's) in any
+    session, with or without a role, where the workspace has a Linear key, so `compose linear` can do the work. Without a key, or with
+    COMPOSE_ALLOW_LINEAR_MCP set in the session's environment, it stands. The reason names the equivalent command."""
+    m = re.fullmatch(r"mcp__(.+?)__(.+)", tool or "")
+    if not m or "linear" not in m.group(1).lower() or os.environ.get("COMPOSE_ALLOW_LINEAR_MCP") or not linear_key_set():
+        return None
+    name = m.group(2).lower().replace("-", "_")
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    ident = next((v for v in (ti.get("id"), ti.get("issueId"), ti.get("issue")) if isinstance(v, str) and re.fullmatch(r"[\w:./-]{1,80}", v)), "<id>")
+    use = LINEAR_USE.get(LINEAR_SAME.get(name, name))
+    how = (f"Instead: {use.replace('{id}', ident)}" if use else f"compose linear has no verb for `{m.group(2)}`: `compose linear --help` lists what it has, and for the rest ask the product owner instead of using the MCP")
+    return (f"compose: this machine's Linear work goes through `compose linear`, never the Linear MCP (`{m.group(2)}`): it uses the workspace's own key, prints one line "
+            f"per item instead of the whole issue into your context, and keeps the fleet's one rate limit. {how}."
+            + (" Add --any-project for an issue outside this repo's Linear project; `compose linear --help` lists every verb." if use else ""))
+
 def cmd_guard(a):
     """Claude Code PreToolUse hook (the plugin's hooks.json): deny the team lead's file edits inside a repository, a crew
-    session's branch switch in the shared project worktree, and any compose session's read on the Figma connector."""
+    session's branch switch in the shared project worktree, any compose session's read on the Figma connector, and every session's Linear MCP tool."""
     try:
         ev = json.load(sys.stdin)
     except json.JSONDecodeError:
@@ -171,7 +220,7 @@ def cmd_guard(a):
     role = os.environ.get("COMPOSE_ROLE")
     why = (switch_decision(ti.get("command"), ev.get("cwd"), role, os.environ.get("COMPOSE_REPO")) if ev.get("tool_name") == "Bash" else None)
     why = why or next(filter(None, (guard_decision(ev.get("tool_name"), p, role) for p in edit_paths(ev))), None)
-    why = why or figma_decision(ev.get("tool_name"), role)
+    why = why or figma_decision(ev.get("tool_name"), role) or linear_decision(ev.get("tool_name"), ti)
     if why:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": why}}))
 

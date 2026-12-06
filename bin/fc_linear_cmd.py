@@ -276,7 +276,7 @@ def drop_get_cache(a):
 def verb_get(a):
     if not a.target:
         sys.exit("get needs an issue id")
-    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { body createdAt user { name } } } } }",
+    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } } }",
                                                       {"id": a.target[0]})["issue"])
     in_scope(issue, a)
     if a.json:
@@ -290,13 +290,15 @@ def verb_get(a):
         print_body(issue["description"])
     if a.comments:
         for c in sorted(issue["comments"]["nodes"], key=lambda c: c["createdAt"]):
-            print(f"--- {c['user']['name']} {c['createdAt'][:10]}")
+            print(f"--- {c['user']['name']} {c['createdAt'][:10]} {c['id']}")  # the id is what delete-comment takes
             print(c["body"])
 
 def verb_list(a):
-    if not a.parent and not a.search:
-        sys.exit('list needs --parent <id> or --search "<terms>"')
-    f = {"project": {"id": {"eq": linear_project(a.repo)["id"]}}}
+    if not (a.parent or a.search or a.assignee):
+        sys.exit('list needs --parent <id>, --search "<terms>" or --assignee <me|name|email>; --any-project lists across every project')
+    f = {} if a.any_project else {"project": {"id": {"eq": linear_project(a.repo)["id"]}}}
+    if a.assignee:
+        f["assignee"] = {"isMe": {"eq": True}} if a.assignee.lower() == "me" else fc_linearapi.user_filter(a.assignee)
     if a.parent:
         f["parent"] = {"id": {"eq": a.parent}}
     if a.search:
@@ -307,13 +309,7 @@ def verb_list(a):
     if a.label:
         f["labels"] = {"some": fc_labels.list_filter(a.label, fc_labels.types_map(a.repo))}
     query = "query($after: String, $f: IssueFilter) { issues(first: 100, after: $after, filter: $f) { pageInfo { hasNextPage endCursor } nodes { identifier title state { name } labels { nodes { name } } } } }"
-    nodes, after = [], None
-    while True:
-        page = fc_linear.linear_gql(query, {"after": after, "f": f})["issues"]
-        nodes += page["nodes"]
-        if not page["pageInfo"]["hasNextPage"]:
-            break
-        after = page["pageInfo"]["endCursor"]
+    nodes = fc_linear.linear_pages(query, {"f": f}, "issues")
     if a.json:
         print(json.dumps(nodes, indent=1))
         return

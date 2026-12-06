@@ -6,7 +6,7 @@ fc_linear_cmd's own verbs never call back up into it."""
 import argparse, json, re, subprocess, sys
 from pathlib import Path
 
-import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_repos, fc_tasks
+import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_linearws, fc_repos, fc_tasks
 
 CONTENT = "query($id: String!) { project(id: $id) { content } }"
 PROJECT_UPDATE = "mutation($id: String!, $in: ProjectUpdateInput!) { projectUpdate(id: $id, input: $in) { success } }"
@@ -208,6 +208,8 @@ def cmd_linear(a):
     `--body`, whose section hashes end it), and every other verb as fc_linear_cmd has it."""
     if a.action != "repos" and any(getattr(a, f, None) for f in ("add", "about", "drop")):
         sys.exit("--add, --about and --drop belong to compose linear repos")
+    if fc_linearws.takes(a):  # the workspace-wide verbs, which have no project to list the repo on
+        return fc_linearws.run(a)
     if not fc_config.LINEAR_KEY or a.action not in ("project", "repos") or (a.action == "project" and fc_linear_cmd.writes_body(a, "project")):
         return fc_linear_cmd.cmd_linear(a)
     if a.action == "repos":
