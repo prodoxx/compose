@@ -3,7 +3,7 @@ title: "Which browser calls take the keyboard focus on macOS when bp runs with a
 author: Reggie
 date: 2026-12-06
 branch: headed-without-focus
-cost: { minutes: 33, tokens: 130734 }
+cost: { minutes: 40, tokens: 189122 }
 id: l-70aafec2
 scope: repo
 status: active
@@ -38,6 +38,16 @@ In the code:
 - check: `pgrep -fl 'limactl hostagent'` and `pgrep -fl '\.lima/.*/ssh\.sock'`
 - stop a leftover agent: `kill <pid>`, then `kill -9 <pid>` when it is still there after 3 seconds
 - the ssh mux for the VM goes away with the agent
+A real second Mac on the tailnet is the one tested option that is headed, shows a real chip name, and takes no focus on the Mac the product owner works on.
+`bp` stays on the working Mac and is not changed for the test: Chrome is started on the other Mac over SSH, its debug port is forwarded back, and `connect()` in `bp/bin/bp.mjs` talks to `127.0.0.1:$BP_PORT` as it always does.
+A reverse forward carries the working Mac's dev server to the other Mac, so the page origin stays `http://localhost:<port>` with no Chrome flag.
+
+Measured on a MacBook Air (Apple M5, macOS 26.6.2, Chrome for Testing 159 from Playwright's `chromium-1255`):
+- debug port answered 2.0 s after the SSH spawn
+- `bp clicktext`, `type`, `eval`, `shot` each took 0.7 to 0.9 s (a raw request through the forward took 0.02 s)
+- `navigator.platform` MacIntel, WebGPU present, WebGL renderer `ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)`
+- bot.sannysoft.com: 31 checks passed, 0 failed
+- the frontmost app on the working Mac did not change during the run
 
 ## Tried and ruled out
 - `open -g -n -a <app> --args ...`: the browser still came to the front at launch.
@@ -48,6 +58,7 @@ In the code:
 - Firecracker's guide for older releases: the kernel and rootfs are no longer under `firecracker-ci/v<release>/`, they are under the newest `firecracker-ci/<YYYYMMDD>-<hash>-<n>/` prefix.
 - A Linux guest with the GPU shared (`limactl start --vm-type=krunkit template:fedora-44`, Mesa from the `slp/mesa-libkrun-vulkan` COPR). `vulkaninfo` showed `Virtio-GPU Venus (Apple M4 Max)`, but Chrome gave a page no WebGL in five setups: on Xvfb ANGLE's Vulkan backend stopped on a missing `VK_KHR_swapchain`, on a headless weston Chrome said the Wayland platform is not compatible with Vulkan, and OpenGL over Vulkan (zink) stopped on a missing `nullDescriptor` feature. That GPU path is built for compute, not for a browser's drawing.
 - `sysadminctl -autologin set` in the guest: error 22. Automatic login worked by writing `/etc/kcpassword` and `autoLoginUser` in `/Library/Preferences/com.apple.loginwindow`.
+- A macOS VM on the working Mac: it worked, but its WebGL renderer reads "Apple Paravirtual device", and the VM cost CPU and battery. The VMs were deleted at the product owner's request.
 
 ## Watch out
 - Focus emulation lasts only as long as the session that set it, and every bp command is its own session. Between commands the page is hidden again (frames 0, timers once a second) unless the browser was started with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`, which Playwright also passes; with them frames and timers ran at full rate between commands.
@@ -68,3 +79,14 @@ In the code: `bp/bin/bp.mjs` `target()` (the `Target.activateTarget` before each
 The `limactl hostagent` process for that VM can stay alive with no VM behind it and spin at 100% of one core.
 It was seen on the `bp-fc-spike` VM (vz, nested virtualization): the agent ran for 93 minutes at 100% CPU after the force stop, until the product owner noticed the battery drain.
 It ignored SIGTERM and needed SIGKILL.
+- Tailscale SSH on the other Mac runs in "check" mode: a new SSH connection prints a login.tailscale.com link and waits until a person approves it in a browser, then connections pass for the check period. An unattended run needs the tailnet's SSH rule set to "accept", or an approval inside the period.
+- A waiting SSH connection with `ServerAliveInterval=15` was dropped after 45 s, before the approval. Wait with `ServerAliveInterval=0`.
+- Chrome becomes the frontmost app on the other Mac. The same focus calls in `target()` and `cmds.open` apply there, so a person using that Mac gets the interruptions instead.
+- A plain binary spawn from an SSH session opened a headed window, because the SSH user was also the user logged in at that Mac's desktop. Not tested with the screen locked or the lid closed.
+- `cmds.kill` uses a local `pkill`, so it does not stop a browser on the other Mac. `cmds.upload` passes a local path to `DOM.setFileInputFiles`, so the file has to exist on the other Mac. `--ext` builds have the same need.
+- The other Mac had its own older compose and `bp`, and other debug-port browsers from other sessions. A stop must match the exact port.
+
+In the code:
+- spawn: `ssh <host> 'nohup "<Chrome for Testing binary>" --user-data-dir=/tmp/bp-air-profile-9781 --no-first-run --use-mock-keychain --password-store=basic --remote-debugging-port=9781 --window-size=1280,800 <url> &'`
+- one shared connection: `ssh -o ControlMaster=auto -o ControlPath=<sock> -o ControlPersist=4h <host>`, then `ssh -o ControlPath=<sock> -O forward -L 127.0.0.1:9781:127.0.0.1:9781 <host>` and `-O forward -R 127.0.0.1:8731:127.0.0.1:8731 <host>`
+- stop: `ssh <host> 'pkill -f "remote-debugging-port=9781"'`
