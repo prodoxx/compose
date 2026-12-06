@@ -356,16 +356,31 @@ def close_space(space):
 def space_is(space, slug):
     return fc_host.is_space_of((rex("session", "inspect", space) or {}).get("label"), slug)
 
+def app_show(session):
+    """Ask Rex.app itself, through its AppleScript `show`, to come forward on the session: it needs no Remote Control, only
+    macOS's one-time permission for the calling app to control Rex. None when done, else why not."""
+    if sys.platform != "darwin":
+        return "Rex.app is scripted on macOS only"
+    if not re.fullmatch(r"[\w:.-]+", session or ""):
+        return f"not a Rex session id: {session!r}"
+    try:
+        p = subprocess.run(["osascript", "-e", f'tell application "Rex" to show (first session whose id ends with "{session}")'],
+                           capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return f"osascript: {e}"
+    return None if p.returncode == 0 else p.stderr.strip()[-200:] or "osascript failed"
+
 def focus(space=None, tab=None, pane=None):
     """Focus the tab and pane in the session, and ask Rex.app to show the session. None when done; else a line saying the app did
-    not switch (it takes client actions only with Remote Control on, a setting that is the person's to change)."""
+    not switch. The app takes client actions only with Remote Control on, a setting that is the person's to change, so without it
+    the app is asked through its own AppleScript `show` (macOS), which also brings it forward."""
     if tab:
         rex("focus", *(["-s", space] if space else []), tab)
     if pane:
         rex("block", "focus", pane)
     if space:
         _, err = rex_err("do", "session.select", f"session_id={space}")  # the app shows it, when one client is connected and lets the CLI drive it
-        if err:
+        if err and app_show(space) is not None:
             shown = (rex("session", "inspect", space) or {}).get("label") or space
             return f"Rex.app did not switch to it ({err.removeprefix('Error: ')}); pick the session '{shown}' in its sidebar"
     return None

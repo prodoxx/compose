@@ -87,7 +87,7 @@ The panels show one scope at a time, so work and personal projects stay apart: a
 They open on the active workspace.
 What waits on the product owner is answered in the chat of the project's engineering manager, so each item, and each PR, goes to that pane.
 The state names the session (`manager`), which may sit in another host: for one in Rex the panel runs `compose fleet --show-manager --project <slug>`, which focuses its block and brings Rex forward.
-Rex.app switches to the block's session by itself only with Remote Control on (its Settings, under General); without it the command says which session to pick.
+Rex.app takes that switch from the CLI only with Remote Control on (its Settings, under General), so without it compose asks the app through its own AppleScript `show`, which needs no setting, only macOS's one-time permission for the calling app to control Rex.
 A project whose manager's session has ended gets a new one: Claude in the repository, in a tab named `manager: <slug>`.
 
 ## `compose stages`
@@ -109,7 +109,7 @@ When none is installed it prints herdr's install line and `or run compose setup`
 - A pane that has `REX_BLOCK` but no `REX_SESSION` is still a Rex pane.
   compose finds the session it runs in from the block (`rex block inspect`) to place the project's session under it, and names the project's session plainly when that fails.
 - compose runs every `rex` call without the terminal's `REX_SESSION` and `REX_BLOCK`: Rex scopes a block id to `REX_SESSION` when it is set, so from the manager's session a block in the project's session would be `not found`.
-- Rex.app shows another session only with Remote Control on (its Settings, under Rex Server); without it `compose crew focus` focuses the tab and pane and says the app did not switch.
+- Rex.app takes a session switch from the CLI only with Remote Control on (its Settings, under Rex Server); without it compose asks the app through its AppleScript `show` (macOS), and only when that fails too does `compose crew focus` say the app did not switch.
 - pi 1.3 in `--tui-mode regular` (how compose runs implementers) writes OSC 133 prompt marks to the primary screen, and Rex ends a `working` record at the next prompt, so an implementer shows no `working` spinner in Rex; compose follows the turn in pi's session file instead.
 - The compactor reads a pane with styling to tell a suggested prompt from typed text; the Herdr app and Rex answer plain text, so there a suggested prompt counts as typed and the compaction waits for the next quiet moment.
 - `compose doctor`'s herdr rows (its config, its integrations) are herdr's; the Herdr app and Rex need no settings from compose.

@@ -25,8 +25,9 @@ Finding the manager by the `compose.manager` label alone: only terminals of the 
 Finding `rex` only through `REX_BIN_DIR` or PATH: a panel's command runs outside any Rex terminal and has neither, so Rex looked not installed while it was running.
 
 ## Watch out
-Rex.app switches to another session by itself only with Remote Control on (its Settings, under General).
-Without it the pane is focused and Rex comes forward, but on whatever session it showed last; the command's `why` names the session to pick.
+Rex.app takes a session switch from its CLI (`rex do session.select`) only with Remote Control on (its Settings, under General).
+Without it compose asks the app through its own AppleScript `show` (`fc_rex.app_show`), which needs no setting and also brings Rex forward; AppleScript names a session `<host id>/session:<id>`, so the script matches the end of the id.
+Only when that fails too does the command's `why` name the session to pick.
 `fc_rex.live` says the block still exists, not that Claude still runs in it.
 `compose waiting` in a new session leaves out projects whose record names another session, even an ended one, so a new manager must name the project (`--project`).
 

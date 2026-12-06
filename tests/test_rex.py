@@ -252,13 +252,32 @@ class Sessions(unittest.TestCase):
         fc_rex.set_manager_label("block:m", None)
         self.assertEqual(self.rex.argv("block", "rename")[-1], ["block", "rename", "block:m", "shell"])
 
-    def test_focus_says_when_the_app_did_not_switch(self):
-        # Rex.app takes client actions only with Remote Control on: the server's focus moves, the app keeps showing what it showed.
-        self.assertIsNone(fc_rex.focus(space=S, tab=W, pane=B))
-        self.rex.answers[("do",)] = ("", 1, "Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under Rex Server.")
-        note = fc_rex.focus(space=S, tab=W, pane=B)
+    def test_focus_asks_the_app_itself_when_it_takes_no_client_actions_and_says_when_that_fails_too(self):
+        # Rex.app takes client actions only with Remote Control on. Its AppleScript `show` needs no setting, so focus falls back on it.
+        with mock.patch.object(fc_rex, "app_show") as show:
+            self.assertIsNone(fc_rex.focus(space=S, tab=W, pane=B))
+            show.assert_not_called()  # the client action worked
+            self.rex.answers[("do",)] = ("", 1, "Error: Rex.app is not accepting actions. Turn on Remote Control in its Settings under Rex Server.")
+            show.return_value = None
+            self.assertIsNone(fc_rex.focus(space=S, tab=W, pane=B))  # the app switched through its script
+            show.assert_called_once_with(S)
+            show.return_value = "not allowed to send Apple events to Rex"
+            note = fc_rex.focus(space=S, tab=W, pane=B)
         self.assertIn("Remote Control", note)
         self.assertIn("the session 'shop'", note)
+
+    def test_app_show_runs_rexs_own_script_on_macos_only_and_never_with_an_odd_id(self):
+        with mock.patch.object(fc_rex.sys, "platform", "darwin"):
+            self.assertIsNone(fc_rex.app_show(S))
+            self.assertEqual(self.rex.calls[-1], ["-e", f'tell application "Rex" to show (first session whose id ends with "{S}")'])
+            self.rex.answers[("-e",)] = ("", 1, "execution error: Rex got an error: Invalid index. (-1719)")
+            self.assertIn("Invalid index", fc_rex.app_show(S))
+            before = len(self.rex.calls)
+            self.assertIsNotNone(fc_rex.app_show('x" & (do shell script "id") & "'))  # an id is never spliced into a script unchecked
+            self.assertEqual(len(self.rex.calls), before)
+        with mock.patch.object(fc_rex.sys, "platform", "linux"):
+            self.assertIsNotNone(fc_rex.app_show(S))
+            self.assertEqual(len(self.rex.calls), before)
 
     def test_the_label_keeps_what_it_is_not_told_now(self):
         fc_rex.pane_label(B, state="attempt 2/3")
