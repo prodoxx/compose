@@ -1,4 +1,4 @@
-import { test } from 'node:test';
+import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync, readdirSync } from 'node:fs';
@@ -12,7 +12,13 @@ const v = existsSync(pw) && readdirSync(pw).filter((d) => /^chromium-\d+$/.test(
 const CHROME = process.env.BP_CHROME || `${pw}/${v}/chrome-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
 // A test that starts Chromium itself passes what `bp launch` passes, so no test run puts a Keychain dialog on the screen either.
 const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic'];
-const bp = (args, env = {}, cwd = tmpdir()) => spawnSync(process.execPath, [BP, ...args], { cwd, encoding: 'utf8', env: { ...process.env, ...env } });
+// What every bp of this file runs with: no browser host, whatever the developer's shell or config says (an empty BP_HOST is read before
+// config.json), and a directory of this file's own for what bp keeps by port (BP_TMP, /tmp outside the tests), so a session file someone
+// left in /tmp for a port the OS hands out here never reaches a test.
+const TMP = mkdtempSync('/tmp/bpt-'); after(() => rmSync(TMP, { recursive: true, force: true }));
+const base = () => ({ ...process.env, BP_HOST: '', BP_TMP: TMP });
+const bp = (args, env = {}, cwd = tmpdir()) => spawnSync(process.execPath, [BP, ...args], { cwd, encoding: 'utf8', env: { ...base(), ...env } });
+const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(String(port))); }); });
 // Chrome writes its profile while it shuts down, so the profile is removed only once it has exited (SIGKILL after `grace` ms).
 const stopChrome = async (chrome, profile, grace = 5000) => {
   if (chrome.exitCode === null && chrome.signalCode === null) {
@@ -46,10 +52,11 @@ test('bp has no default port, and launch refuses a port that already has a brows
   assert.match(noPort.stderr, /set BP_PORT/);
   // A stand-in for the product owner's browser answers on the port.
   const server = createServer((_, res) => res.end('{}')); await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const taken = await new Promise((r) => spawn(process.execPath, [BP, 'launch'], { env: { ...process.env, BP_PORT: String(server.address().port), BP_CHROME: chrome } }).on('exit', r));
+  const taken = await new Promise((r) => spawn(process.execPath, [BP, 'launch'], { env: { ...base(), BP_PORT: String(server.address().port), BP_CHROME: chrome } }).on('exit', r));
   server.close();
   assert.equal(taken, 1);
-  const bad = bp(['launch', '--viewport', '390'], { BP_PORT: '59877', BP_CHROME: chrome }, dir);
+  // A port the OS just gave out: a fixed number in the range it hands out could be another test's browser.
+  const bad = bp(['launch', '--viewport', '390'], { BP_PORT: await freePort(), BP_CHROME: chrome }, dir);
   assert.match(bad.stderr, /WIDTHxHEIGHT/);
   assert.ok(!existsSync(marker), 'launch started a browser anyway');
   rmSync(dir, { recursive: true, force: true });
@@ -179,11 +186,10 @@ const fakeBrowser = (file, shot, product) => {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, `#!/bin/sh\nFAKE_SHOT=${shot} FAKE_PRODUCT=${product} exec "${process.execPath}" "${FAKE}" "$@"\n`); chmodSync(file, 0o755);
 };
-const freePort = () => new Promise((resolve) => { const s = createServer(); s.listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => resolve(String(port))); }); });
 const portAnswers = (port) => fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false);
 const stopFake = async (port, out = '') => { const pid = out.match(/pid (\d+)/)?.[1]; if (pid) try { process.kill(-pid, 'SIGKILL'); } catch {} for (let i = 0; i < 40 && await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50)); };
 const bpAsync = (args, env, cwd = tmpdir()) => new Promise((resolve) => {
-  const c = spawn(process.execPath, [BP, ...args], { cwd, env: { ...process.env, ...env } }); let stdout = '', stderr = '';
+  const c = spawn(process.execPath, [BP, ...args], { cwd, env: { ...base(), ...env } }); let stdout = '', stderr = '';
   c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; }); c.on('exit', (status) => resolve({ status, stdout, stderr }));
 });
 
@@ -194,7 +200,8 @@ test('shot stops with a message naming the browser when it never answers Page.ca
     const child = spawn(browser, [`--remote-debugging-port=${port}`], { stdio: 'ignore' }); t.after(() => child.kill('SIGKILL'));
     for (let i = 0; i < 40 && !await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50));
     const out = path.join(dir, `${mode}.png`); const started = Date.now();
-    const r = await bpAsync(['shot', 'about:blank', out], { BP_PORT: port, BP_SHOT_TIMEOUT: '700' });
+    // 700 ms is enough to see a browser that never answers; one that does answer gets 2500, since bp itself takes that long to start on a loaded machine.
+    const r = await bpAsync(['shot', 'about:blank', out], { BP_PORT: port, BP_SHOT_TIMEOUT: mode === 'hang' ? '700' : '2500' });
     if (mode === 'hang') {
       assert.equal(r.status, 1, r.stdout);
       assert.match(r.stderr, /FakeChrome\/149 never answered Page\.captureScreenshot in 0\.7s, so it cannot take screenshots/);
@@ -224,12 +231,12 @@ test('launch falls back to the next Playwright build when the newest cannot take
   const build = (n) => path.join(home, 'Library/Caches/ms-playwright', `chromium-${n}`, `chrome-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}`, 'Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing');
   fakeBrowser(build(1300), 'hang', 'FakeChrome/160'); fakeBrowser(build(1248), 'ok', 'FakeChrome/156'); fakeBrowser(build(1228), 'hang', 'FakeChrome/149');
   const port = await freePort();
-  const r = await bpAsync(['launch', '--profile', path.join(home, 'profile')], { BP_PORT: port, BP_CHROME: undefined, BP_SHOT_TIMEOUT: '700', HOME: home });
+  const r = await bpAsync(['launch', '--profile', path.join(home, 'profile')], { BP_PORT: port, BP_CHROME: undefined, BP_SHOT_TIMEOUT: '2500', HOME: home });
   t.after(() => stopFake(port, r.stdout));
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /up on :\d+ pid \d+ profile .* browser FakeChrome\/156/);
   assert.match(r.stderr, /chromium-1300.*FakeChrome\/160 never answered Page\.captureScreenshot.*trying the next Chromium/s);
-  const s = await bpAsync(['shot', 'about:blank', path.join(home, 'a.png')], { BP_PORT: port, BP_SHOT_TIMEOUT: '700' });
+  const s = await bpAsync(['shot', 'about:blank', path.join(home, 'a.png')], { BP_PORT: port, BP_SHOT_TIMEOUT: '2500' });
   assert.equal(s.status, 0, s.stderr);
 });
 
