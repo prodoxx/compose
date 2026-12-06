@@ -246,19 +246,19 @@ test('launch retries a capture that fails while the tab is loading, and says wha
   const dir = mkdtempSync(path.join(tmpdir(), 'bp-warm-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
   const browser = path.join(dir, 'chrome'); fakeBrowser(browser, 'ok', 'FakeChrome/157');
   // Every capture fails with -32603 for the first 1.2s: launch waits it out and comes up.
-  let port = await freePort();
-  let r = await bpAsync(['launch', '--profile', path.join(dir, 'p1')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '5000', FAKE_WARMUP: '1200', HOME: dir });
-  t.after(() => stopFake(port, r.stdout));
-  assert.equal(r.status, 0, r.stderr);
-  assert.match(r.stdout, /up on :/);
+  const port1 = await freePort();
+  const r1 = await bpAsync(['launch', '--profile', path.join(dir, 'p1')], { BP_PORT: port1, BP_CHROME: browser, BP_SHOT_TIMEOUT: '5000', FAKE_WARMUP: '1200', HOME: dir });
+  t.after(() => stopFake(port1, r1.stdout));
+  assert.equal(r1.status, 0, r1.stderr);
+  assert.match(r1.stdout, /up on :/);
   // A tab that never becomes ready is not called a broken build until the wait (BP_SHOT_TIMEOUT) has passed, and no browser is left up.
-  port = await freePort(); const started = Date.now();
-  r = await bpAsync(['launch', '--profile', path.join(dir, 'p2')], { BP_PORT: port, BP_CHROME: browser, BP_SHOT_TIMEOUT: '1500', FAKE_WARMUP: '600000', HOME: dir });
-  t.after(() => stopFake(port, r.stdout));
-  assert.equal(r.status, 1);
+  const port2 = await freePort(); const started = Date.now();
+  const r2 = await bpAsync(['launch', '--profile', path.join(dir, 'p2')], { BP_PORT: port2, BP_CHROME: browser, BP_SHOT_TIMEOUT: '1500', FAKE_WARMUP: '600000', HOME: dir });
+  t.after(() => stopFake(port2, r2.stdout));
+  assert.equal(r2.status, 1);
   assert.ok(Date.now() - started >= 1500, 'launch gave up before the wait was over');
-  assert.match(r.stderr, /-32603.*still failing after/);
-  assert.equal(await portAnswers(port), false, 'the browser was left running');
+  assert.match(r2.stderr, /-32603.*still failing after/);
+  assert.equal(await portAnswers(port2), false, 'the browser was left running');
 });
 
 // Chrome keeps the key for a profile's cookies in the macOS Keychain ("Chrome Safe Storage"), and reading it there puts a Keychain dialog on
