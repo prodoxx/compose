@@ -57,11 +57,13 @@ class Shards(unittest.TestCase):
         cases = [self.case(n) for n in names]
         cfg = {"e2e": cases, "e2e_setup": f"cd {self.root} && serve $E2E_PORT", "e2e_browser": False, "main_repo": self.main, "install": "bun i", **(cfg or {})}
         self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready, self.shells = [], [], [], [], [], [], []
+        self.case_envs, self.setup_envs = [], []
 
         def jev(case, repo):
             with self.lock:
                 before = [c for c in self.calls if c[0] == case["name"]]
                 self.calls.append((case["name"], repo, case["env"]["E2E_PORT"], case["env"]["BU_NAME"], case["url"], case["assert"], case.get("record_dir")))
+                self.case_envs.append(case["env"])
             if gate:
                 gate(repo)
             kind = "alone" if before and self.outcome.get((case["name"], "beside"), PASS) is FAIL else "beside"
@@ -70,6 +72,7 @@ class Shards(unittest.TestCase):
         def popen(cmd, **k):
             with self.lock:
                 self.setups.append((str(k["cwd"]), cmd))
+                self.setup_envs.append(k["env"])
             return mock.Mock(pid=0)
         report, findings, out = {"e2e": []}, [], io.StringIO()
         with mock.patch.object(fc.fc_jev, "jev_e2e", jev), mock.patch.object(fc.fc_jev, "reap_orphans", side_effect=lambda: self.reaped.append(1) or []), \
@@ -123,6 +126,27 @@ class Shards(unittest.TestCase):
                 for cmd, env in launches:
                     self.assertEqual(env["BP_HOST"], "")  # empty means no browser host, over the machine's BP_HOST and the config key
                     self.assertEqual("--headless" in cmd, not headed)
+
+    def test_no_part_of_the_stage_uses_the_browser_host(self):
+        # the stage's shared env carries BP_HOST="", so its setup, every case, and every driver and assert a case runs (fc_jev builds their
+        # env from the case's) reach a local browser, over the machine's BP_HOST, e2e_env, a case's own env and the config key
+        with mock.patch.dict(os.environ, {"BP_HOST": "air"}):
+            cases = {"cfg": {"e2e_env": {"BP_HOST": "air"}, "browser_host": "air"}}
+            ok, _, _, _ = self.stage(list("abc"), **cases)
+            self.assertTrue(ok)
+            self.assertEqual(len(self.case_envs), 3)
+            self.assertEqual(len(self.setup_envs), 3)  # one setup per shard
+            for env in self.case_envs + self.setup_envs:
+                self.assertEqual(env["BP_HOST"], "")
+            owned = self.case("d") | {"env": {"BP_HOST": "pro"}}
+            with mock.patch.object(self, "case", lambda n: owned):
+                self.stage(["d"])
+            self.assertEqual(self.case_envs[-1]["BP_HOST"], "")
+
+    def test_a_driver_gets_the_case_env_so_it_inherits_the_stage_bp_host(self):
+        with mock.patch.dict(os.environ, {"BP_HOST": "air"}), mock.patch.object(fc.fc_jev.fc_proc, "run_limited", return_value=mock.Mock(stdout="", stderr="", returncode=0)) as run:
+            fc.fc_jev.driver_e2e({"name": "d", "driver": "bp text x", "env": {"BP_HOST": ""}}, self.root)
+        self.assertEqual(run.call_args.kwargs["env"]["BP_HOST"], "")
 
     def test_the_report_keeps_the_cases_order_and_screenshots_are_numbered_by_the_whole_list(self):
         self.outcome = {(n, "beside"): {**PASS, "stdout": n} for n in "abcde"}

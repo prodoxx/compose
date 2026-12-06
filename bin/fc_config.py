@@ -126,6 +126,24 @@ def check_effort(where, model, effort):
 def read_config():
     return json.loads(CONFIG_PATH.read_text()) if CONFIG_PATH.exists() else {}
 
+BROWSER_HOST_NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.@:%+-]*")  # what ssh takes as a host: never a leading "-", which it reads as an option
+
+def browser_host_ok(name):
+    """Whether `name` (browser_host in config.json) is a machine name ssh takes as a host, never as an option or two words."""
+    return isinstance(name, str) and BROWSER_HOST_NAME.fullmatch(name) is not None
+
+def browser_host_env():
+    """{"BP_HOST": <machine>} for the env of an implementer: it runs with a scratch COMPOSE_CONFIG, where bp would find no browser_host,
+    so its headed `bp launch` would open on this Mac. BP_HOST in this process's env wins, as it does for bp (empty is none);
+    {} when neither names a machine, and for a stored value browser_host_ok refuses."""
+    if "BP_HOST" in os.environ:
+        return {"BP_HOST": os.environ["BP_HOST"]}
+    try:
+        host = read_config().get("browser_host")
+    except (OSError, ValueError, AttributeError):
+        return {}
+    return {"BP_HOST": host} if browser_host_ok(host) else {}
+
 def write_config(cfg):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fc_core.atomic_write(CONFIG_PATH, json.dumps(cfg, indent=2) + "\n", keep_secrets=True)  # a config env's *_API_KEY stays as it is

@@ -99,6 +99,7 @@ At the second Mac, once:
 1. Let your Mac log in over SSH.
    With Tailscale on both Macs, run `tailscale set --ssh` there.
    Without Tailscale, turn on Remote Login in System Settings (General, then Sharing) and add your Mac's SSH key.
+   Then run `ssh <machine>` once in a terminal on your Mac and accept its host key, because compose's ssh never answers a prompt.
 2. Log in at its desktop as the user SSH lands in, and leave it logged in and awake.
 
 compose and Node are not needed on the second Mac.

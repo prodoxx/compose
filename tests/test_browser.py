@@ -116,7 +116,8 @@ class Browser(unittest.TestCase):
         self.assertTrue(next(l for l in out.splitlines() if "estevans" in l).startswith("  "))
 
     def test_list_still_answers_when_tailscale_is_missing_or_fails(self):
-        for effect in (FileNotFoundError("tailscale"), ts(None, 1), ts(None, 0), subprocess.TimeoutExpired("tailscale", 5)):
+        bad_json = mock.Mock(returncode=0, stdout="{not json", stderr="")
+        for effect in (FileNotFoundError("tailscale"), ts(None, 1), ts(None, 0), subprocess.TimeoutExpired("tailscale", 5), bad_json):
             with self.subTest(str(effect)[:30]):
                 self.sh.side_effect = effect if isinstance(effect, BaseException) else None
                 self.sh.return_value = effect
@@ -143,13 +144,13 @@ class Browser(unittest.TestCase):
 
     def test_each_failing_step_prints_its_message_and_saves_nothing(self):
         cases = [((3, "approval", f"error: approval needed\n{LINK}"), True, (LINK, "run the command again")),
-                 ((4, "unreachable", "error: air is not reachable"), True, ("tailscale set --ssh", "Remote Login")),
+                 ((4, "unreachable", "error: air is not reachable"), True, ("tailscale set --ssh", "Remote Login", "run `ssh air` once in a terminal", "accept")),
                  ((4, "no-desktop", "error: nobody at the desktop\nuser reggie"), True, ("log in", "reggie")),
                  ((4, "no-chromium", "error: no chromium"), True, ("compose browser air --install",)),
-                 ((0, "", OK_TEXT), False, ("window did not paint", "locked screen or a closed lid"))]
+                 ((0, "", OK_TEXT), False, ("window did not paint\nwake it and run again",))]
         for state, proved, texts in cases:
             with self.subTest(state[1] or "prove"):
-                prove = (True, "") if proved else (False, "window did not paint")
+                prove = (True, "") if proved else (False, "window did not paint\nwake it and run again")
                 with mock.patch.object(fc_browser, "host_state", return_value=state) as hs, mock.patch.object(fc_browser, "prove", return_value=prove) as pr:
                     code, out = self.run_cmd("air")
                 self.assertEqual(code, 1)
@@ -158,7 +159,7 @@ class Browser(unittest.TestCase):
                 self.assertEqual(pr.called, state[0] == 0)
                 for t in texts:
                     self.assertIn(t, out)
-                self.assertNotIn("—", out)
+                self.assertNotIn("\u2014", out)  # no em dash
 
     def test_a_failure_keeps_the_browser_host_that_was_set(self):
         self.cfg.write_text(json.dumps({"browser_host": "old"}))
@@ -193,6 +194,43 @@ class Browser(unittest.TestCase):
         self.assertFalse(self.cfg.exists())
 
 
+    def test_a_stored_browser_host_that_is_no_string_still_shows_and_lists(self):
+        self.cfg.write_text(json.dumps({"browser_host": 5}))
+        with mock.patch.object(fc_browser, "host_state") as hs:
+            code, out = self.run_cmd()
+            self.assertIsNone(code)
+            hs.assert_not_called()
+            self.assertIn("5", out.splitlines()[0])
+            self.assertIn("compose browser off", out)
+            self.assertIn("reggies-macbook-air", out)  # the list still prints
+            self.assertIsNone(self.run_cmd("list")[0])
+
+    def test_the_no_desktop_advice_names_the_user_bp_says_ssh_lands_in(self):
+        text = "error: the ssh user alice is not the user at the desktop of browser host air (the desktop belongs to bob), so a browser there would have no window"
+        with mock.patch.dict(os.environ, {"USER": "workmacuser"}), mock.patch.object(fc_browser, "host_state", return_value=(4, "no-desktop", text)):
+            code, out = self.run_cmd("air")
+        self.assertEqual(code, 1)
+        self.assertIn("log in as alice", out)
+        self.assertNotIn("workmacuser", out)
+
+    def test_install_that_still_finds_no_chromium_shows_only_what_bp_said(self):
+        text = "error: could not install Chromium on air: 1 GB free is needed"
+        with mock.patch.object(fc_browser, "host_state", return_value=(4, "no-chromium", text)):
+            code, out = self.run_cmd("air", install=True)
+        self.assertEqual(code, 1)
+        self.assertIn(text, out)
+        self.assertNotIn("--install", out)
+
+    def test_a_bad_bp_ssh_timeout_is_no_traceback(self):
+        self.sh.side_effect = lambda cmd, *a, **k: mock.Mock(returncode=4, stdout="", stderr="error: x\nreason: unreachable\n") if cmd[0] == "bp" else ts(STATUS)
+        with mock.patch.dict(os.environ, {"BP_SSH_TIMEOUT": "soon"}):
+            code, out = self.run_cmd("air")
+            self.assertEqual(code, 1)
+            self.assertIn("error: x", out)
+            self.cfg.write_text(json.dumps({"browser_host": "air"}))
+            self.assertIsNone(self.run_cmd()[0])
+
+
 class Names(unittest.TestCase):
     def test_tailnet_macs_keeps_only_peer_macs_by_their_first_label(self):
         macs = fc_browser.tailnet_macs(STATUS)
@@ -214,15 +252,8 @@ class DoctorLine(unittest.TestCase):
             self.assertEqual(fc_browser.doctor_line(), "browser host: none (optional)")
             hs.assert_not_called()
             self.cfg.write_text(json.dumps({"browser_host": "air"}))
-            seen = {}
-            def ok(host, install=False, timeout=None):
-                seen.update(wait=os.environ.get("BP_APPROVAL_WAIT"), ssh=os.environ.get("BP_SSH_TIMEOUT"))
-                return (0, "", OK_TEXT)
-            hs.side_effect = ok
+            hs.return_value = (0, "", OK_TEXT)
             self.assertEqual(fc_browser.doctor_line(), "browser host: air ok")
-            self.assertEqual(seen, {"wait": "0", "ssh": "5000"})
-            self.assertNotIn("BP_APPROVAL_WAIT", os.environ)  # the doctor's knobs do not leak
-            hs.side_effect = None
             hs.return_value = (4, "unreachable", "error: x")
             self.assertEqual(fc_browser.doctor_line(), "browser host: air unreachable - optional")
             hs.return_value = (3, "approval", LINK)
@@ -232,10 +263,14 @@ class DoctorLine(unittest.TestCase):
 
     def test_the_doctor_gives_bp_host_5_seconds_at_most(self):
         self.cfg.write_text(json.dumps({"browser_host": "air"}))
-        with mock.patch.object(fc_browser.fc_core, "sh", return_value=mock.Mock(returncode=0, stdout=OK_TEXT, stderr="")) as sh:
+        with mock.patch.object(fc_browser.fc_core, "sh", return_value=mock.Mock(returncode=0, stdout=OK_TEXT, stderr="")) as sh, \
+                mock.patch.dict(os.environ, {"BP_HOST_TIMEOUT": "900000", "BP_SSH_TIMEOUT": "60000", "BP_APPROVAL_WAIT": "1800"}):
             self.assertEqual(fc_browser.doctor_line(), "browser host: air ok")
+            self.assertEqual(os.environ["BP_SSH_TIMEOUT"], "60000")  # the doctor's knobs do not leak into this process
         self.assertEqual(sh.call_args.args[0], ["bp", "host"])
-        self.assertEqual(sh.call_args.kwargs["timeout"], 5)
+        self.assertEqual(sh.call_args.kwargs["timeout"], 5)  # a backstop above bp's own 4 s deadline
+        env = sh.call_args.kwargs["env"]
+        self.assertEqual((env["BP_HOST_TIMEOUT"], env["BP_SSH_TIMEOUT"], env["BP_APPROVAL_WAIT"]), ("4000", "4000", "0"))
         with mock.patch.object(fc_browser.fc_core, "sh", side_effect=subprocess.TimeoutExpired("bp", 5)):
             self.assertEqual(fc_browser.doctor_line(), "browser host: air unreachable - optional")
 
@@ -297,6 +332,39 @@ class Host(unittest.TestCase):
         fc_browser.host_state("air")
         self.assertGreater(self.calls[-1][2], 5)
 
+    def test_compose_browser_leaves_bp_its_own_deadline_with_a_backstop_above_it(self):
+        self.answers["host"] = (0, OK_TEXT, "")
+        with mock.patch.dict(os.environ, {"BP_HOST_TIMEOUT": "1000"}):
+            fc_browser.host_state("air")
+            self.assertEqual(self.calls[-1][2], 60)  # bp's default deadline is 45 s
+            fc_browser.host_state("air", install=True)
+            self.assertEqual(self.calls[-1][2], 900)  # and 870 s with --install
+        for _, env, _ in self.calls:
+            self.assertNotIn("BP_HOST_TIMEOUT", env)
+
+    def test_the_bp_knobs_that_would_skew_a_check_or_a_proof_are_not_passed_on(self):
+        knobs = {"BP_HEADLESS": "1", "BP_CHROME": "/x/chrome", "BP_PROFILE": "/x/p", "BP_EXT": "/x/ext"}
+        self.answers = {"host": (0, OK_TEXT, ""), "launch": (0, "up on :1 pid 2 profile proof browser c host air\n", ""), "eval": (0, '"compose browser check"', "")}
+        with mock.patch.dict(os.environ, knobs):
+            fc_browser.host_state("air")
+            fc_browser.prove("air")
+        self.assertEqual([c[0][1] for c in self.calls], ["host", "launch", "eval", "shot", "kill"])
+        for cmd, env, _ in self.calls:
+            for k in knobs:
+                self.assertNotIn(k, env, cmd)
+
+    def test_what_bp_writes_for_agents_is_not_shown_to_the_product_owner(self):
+        self.answers["host"] = (4, "", "error: air is not reachable\nask the product owner what to do; do not run headless or on this Mac unless they say so\nreason: unreachable\n")
+        code, reason, text = fc_browser.host_state("air")
+        self.assertEqual((code, reason), (4, "unreachable"))
+        self.assertIn("air is not reachable", text)
+        self.assertNotIn("ask the product owner", text)
+        self.answers = {"launch": (4, "", "error: air went away\nask the product owner what to do\nreason: lost\n")}
+        ok, text = fc_browser.prove("air")
+        self.assertFalse(ok)
+        self.assertIn("air went away", text)
+        self.assertNotIn("ask the product owner", text)
+
     def test_host_state_splits_the_reason_from_the_errors(self):
         self.answers["host"] = (3, "host air\n", f"error: approval needed\n{LINK}\nreason: approval\n")
         code, reason, text = fc_browser.host_state("air")
@@ -322,7 +390,7 @@ class Host(unittest.TestCase):
                 shot["url"] = cmd[2]
                 import urllib.request
                 shot["page"] = urllib.request.urlopen(cmd[2], timeout=5).read().decode()  # the page is really served while launch runs
-                return mock.Mock(returncode=0, stdout="up\n", stderr="")
+                return mock.Mock(returncode=0, stdout="up on :9 pid 1 profile proof browser c host air\n", stderr="")
             if cmd[1] == "eval":
                 return mock.Mock(returncode=0, stdout='"compose browser check"\n', stderr="")
             if cmd[1] == "shot":
@@ -333,6 +401,7 @@ class Host(unittest.TestCase):
         self.assertTrue(ok, text)
         self.assertEqual([c[0][1] for c in self.calls], ["launch", "eval", "shot", "kill"])
         self.assertRegex(shot["url"], r"^http://localhost:\d+/$")
+        self.assertEqual(self.calls[0][0][3:], ["--profile", "proof"])  # a relative profile lives in the session directory and goes with it
         self.assertIn("compose browser check", shot["page"])
         port = shot["url"].split(":")[-1].rstrip("/")
         self.assertEqual(self.calls[1][0][2:], [f"localhost:{port}", "document.title"])
@@ -345,12 +414,49 @@ class Host(unittest.TestCase):
         for failing in ("launch", "eval", "shot"):
             with self.subTest(failing):
                 self.calls.clear()
-                self.answers = {"eval": (0, '"compose browser check"', ""), failing: (1, "", f"{failing} went wrong")}
+                self.answers = {"launch": (0, "up host air", ""), "eval": (0, '"compose browser check"', ""), failing: (1, "", f"{failing} went wrong")}
                 self.run.side_effect = self.fake
                 ok, text = fc_browser.prove("air")
                 self.assertFalse(ok)
                 self.assertIn(f"{failing} went wrong", text)
+                self.assertIn("locked screen or a closed lid", text)
+                self.assertIn("compose browser air", text)
                 self.assertEqual(self.calls[-1][0][1], "kill")
+
+    def test_prove_fails_when_the_browser_did_not_open_on_the_host(self):
+        for line in ("up on :9 pid 1 profile proof browser c", "up on :9 pid 1 profile proof browser c host other", "up host airplane"):
+            with self.subTest(line):
+                self.calls.clear()
+                self.answers = {"launch": (0, line + "\n", ""), "eval": (0, '"compose browser check"', "")}
+                self.run.side_effect = self.fake
+                ok, text = fc_browser.prove("air")
+                self.assertFalse(ok)
+                self.assertIn("not on air", text)
+                self.assertEqual(self.calls[-1][0][1], "kill")
+        self.answers["launch"] = (0, "up on :9 pid 1 profile proof browser c host me@air\n", "")
+        self.assertIn("not on air", fc_browser.prove("air")[1])
+
+    def test_a_proof_whose_browser_could_not_be_closed_fails(self):
+        def run(launch):
+            self.calls.clear()
+            self.answers = {"launch": launch, "eval": (0, '"compose browser check"', ""), "kill": (4, "", "error: air went away\nreason: lost\n")}
+            def fake(cmd, cwd, timeout=None, check=True, env=None):
+                if cmd[1] == "shot":
+                    Path(cmd[3]).write_bytes(b"x" * 5000)
+                return self.fake(cmd, cwd, timeout, check, env)
+            self.run.side_effect = fake
+            return fc_browser.prove("air")
+        ok, text = run((0, "up host air", ""))
+        self.assertFalse(ok)
+        port = self.calls[0][1]["BP_PORT"]
+        self.assertIn("could not close the browser on air", text)
+        self.assertIn("air went away", text)
+        self.assertIn(f"BP_HOST=air BP_PORT={port} bp kill", text)
+        self.assertNotIn("reason:", text)
+        ok, text = run((1, "", "launch went wrong"))  # both are said
+        self.assertFalse(ok)
+        self.assertIn("launch went wrong", text)
+        self.assertIn("could not close the browser on air", text)
 
     def test_prove_wants_the_right_title_and_a_real_png(self):
         def run(title, size):
@@ -359,13 +465,75 @@ class Host(unittest.TestCase):
                 self.calls.append(cmd)
                 if cmd[1] == "shot":
                     Path(cmd[3]).write_bytes(b"x" * size)
-                return mock.Mock(returncode=0, stdout=title if cmd[1] == "eval" else "", stderr="")
+                return mock.Mock(returncode=0, stdout=title if cmd[1] == "eval" else "up host air" if cmd[1] == "launch" else "", stderr="")
             self.run.side_effect = fake
             return fc_browser.prove("air")
         self.assertTrue(run("compose browser check\n", 1001)[0])
         self.assertFalse(run("Some other page\n", 5000)[0])
         self.assertFalse(run("compose browser check\n", 1000)[0])
         self.assertEqual(self.calls[-1][1], "kill")
+
+
+class Implementers(unittest.TestCase):
+    """Every implementer compose starts runs with a scratch COMPOSE_CONFIG, so compose hands it the browser host as BP_HOST: its headed
+    `bp launch` then opens where the manager's would."""
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        self.cfg = self.root / "config.json"
+        for p in (mock.patch.object(fc_config, "CONFIG_PATH", self.cfg), mock.patch.dict(os.environ)):
+            p.start(); self.addCleanup(p.stop)
+        os.environ.pop("BP_HOST", None)
+
+    def envs(self):
+        """The env of each implementer start: pi, OpenCode, pi in a herdr pane, a harness such as Codex, and Claude Code."""
+        seen = []
+        ok = lambda out: mock.Mock(return_value=mock.Mock(stdout=out, stderr="", returncode=0))
+        pi_out, oc_out, claude_out = '{"type":"tool_execution_start"}', '{"type":"text","sessionID":"s","part":{"text":"ok"}}', '{"result": "ok"}'
+        for name, out, call in (("pi", pi_out, lambda: fc.fc_models.pi_turn(str(self.root), "openrouter-fast/x/y", "hi")),
+                                ("opencode", oc_out, lambda: fc.fc_models.opencode(str(self.root), "openrouter/x", "hi")),
+                                ("harness", "", lambda: fc.fc_implement.implementer(str(self.root), "codex:gpt", "hi")),
+                                ("claude", claude_out, lambda: fc.fc_implement.implementer(str(self.root), "claude:claude-sonnet-5-5", "hi"))):
+            run = ok(out)
+            with mock.patch.object(fc.fc_proc, "run", run), mock.patch.object(fc.fc_implement.fc_harness, "harness_of", lambda m: m.startswith("codex:")), \
+                    mock.patch.object(fc.fc_implement.fc_harness, "once_command", return_value=["codex"]), mock.patch.object(fc.fc_implement.fc_harness, "once_result", return_value=(None, "", 0, {})):
+                call()
+            seen.append((name, run.call_args[1]["env"]))
+        panes = []
+        with mock.patch.object(fc.fc_herdr, "herdr", return_value=None), \
+                mock.patch.object(fc.fc_herdr, "herdr_implementer_pane", lambda space, cwd, env, label: panes.append(env) or "p1"), \
+                mock.patch.object(fc.fc_herdr, "herdr_agent_start", return_value={}), mock.patch.object(fc.fc_herdr, "herdr_error", return_value=(None, "timeout")):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                fc.fc_implement.herdr_pi(str(self.root / "wt"), "openrouter-fast/x/y", "hi", None, {"meta": {"id": "001"}, "proj": self.root / "proj", "space": "s"}, timeout=1)
+        return seen + [("herdr pi", panes[0])]
+
+    def test_every_implementer_gets_the_browser_host(self):
+        self.cfg.write_text(json.dumps({"browser_host": "me@air"}))
+        for name, env in self.envs():
+            with self.subTest(name):
+                self.assertEqual(env.get("BP_HOST"), "me@air")
+                self.assertNotEqual(Path(env["COMPOSE_CONFIG"]), self.cfg)  # still a scratch config
+
+    def test_no_browser_host_adds_nothing_and_a_bad_one_is_not_passed_on(self):
+        for stored in ({}, {"browser_host": "-oProxyCommand=x"}, {"browser_host": 5}):
+            self.cfg.write_text(json.dumps(stored))
+            for name, env in self.envs():
+                with self.subTest(name, stored=stored):
+                    self.assertNotIn("BP_HOST", env)
+
+    def test_bp_host_in_the_environment_wins_as_it_does_for_bp(self):
+        self.cfg.write_text(json.dumps({"browser_host": "air"}))
+        for value in ("pro", ""):
+            os.environ["BP_HOST"] = value
+            for name, env in self.envs():
+                with self.subTest(name, value=value):
+                    self.assertEqual(env.get("BP_HOST"), value)
+
+    def test_a_claude_code_call_that_cannot_run_a_command_gets_no_browser_host(self):
+        self.cfg.write_text(json.dumps({"browser_host": "air"}))
+        run = mock.Mock(return_value=mock.Mock(stdout='{"result": "ok"}', stderr="", returncode=0))
+        with mock.patch.object(fc.fc_proc, "run", run):
+            fc.fc_claude.claude_once(str(self.root), "hi", tools="Read,Grep,Glob")
+        self.assertNotIn("BP_HOST", run.call_args[1]["env"])
 
 
 if __name__ == "__main__":

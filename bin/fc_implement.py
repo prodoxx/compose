@@ -12,7 +12,8 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
         raise fc_models.PaymentRequired(fake, "Payment required to access this resource (simulated)")
     prompt = fc_core.scrub(prompt)
     if fc_harness.harness_of(model):
-        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env=fc_claude.headless_env(), timeout=timeout or 900)
+        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_config.browser_host_env()},
+                        timeout=timeout or 900)  # a scratch config: the browser host reaches its headed `bp launch` as BP_HOST
         return fc_harness.once_result(model, p)
     if fc_claude.is_claude(model):
         return fc_claude.claude_once(cwd, prompt, model=fc_claude.claude_id(model), effort=effort)
@@ -35,7 +36,7 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
         guard = fc_readguard.guard_file(cwd)
         env = {**({"OPENROUTER_API_KEY": os.environ["OPENROUTER_API_KEY"]} if "OPENROUTER_API_KEY" in os.environ else {}),
                "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1", "COMPOSE_CONFIG": fc_core.scratch_config(),
-               "PI_CODING_AGENT_DIR": fc_models.pi_agent_dir(cwd), **fc_providers.pi_env(model)}
+               "PI_CODING_AGENT_DIR": fc_models.pi_agent_dir(cwd), **fc_providers.pi_env(model), **fc_config.browser_host_env()}
         if guard.exists():
             env["COMPOSE_READGUARD"] = fc_readguard.command(guard)
         sdir = Path(cwd).parent / (Path(cwd).name + ".pi-sessions")

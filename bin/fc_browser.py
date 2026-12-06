@@ -3,16 +3,19 @@
 The command lists the Macs Tailscale knows, sets one up and proves it with a real headed browser, or turns it off. `bp` does the work
 on the machine: `bp host` is the check, `bp launch`, `eval`, `shot` and `kill` are the proof."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
-import contextlib, datetime, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
+import datetime, http.server, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
 import fc_config, fc_core
 
 TITLE = "compose browser check"
 PAGE = f"<!doctype html><title>{TITLE}</title><body style='font:48px sans-serif;background:#e8f0fe;padding:40px'><h1>{TITLE}</h1><p>This window closes by itself.</p></body>"
-NAME = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_.@:%+-]*")  # what ssh takes as a host: never a leading "-", which it reads as an option
 LIST_END = ("Pick one with: compose browser <machine>", "A Mac that is not on the tailnet works too, by any name ssh accepts.")
 SSH_ADVICE = ("Allow SSH at {host}, once: with Tailscale on both Macs, run `tailscale set --ssh` there.\n"
-              "Without Tailscale, turn on Remote Login in System Settings (General, then Sharing) and add this Mac's SSH key.")
+              "Without Tailscale, turn on Remote Login in System Settings (General, then Sharing) and add this Mac's SSH key, "
+              "then run `ssh {host}` once in a terminal here and accept its host key: compose's ssh never answers a prompt.")
+SKEW = ("BP_HEADLESS", "BP_CHROME", "BP_PROFILE", "BP_EXT", "BP_HOST_TIMEOUT")  # an inherited one would run the check or the proof elsewhere, or on other terms
+CHECK_LIMIT, INSTALL_LIMIT = 60, 900  # seconds: a backstop above bp host's own deadline (45 s, 870 s with --install), which closes its connection
+FOR_AGENTS = "ask the product owner"  # bp's lines that start so are written for an agent, not for the product owner compose talks to
 
 
 def tailscale_status():
@@ -55,7 +58,7 @@ def ago(stamp, now=None):
 
 def same_machine(host, name):
     """True when the configured browser host (a name, a full DNS name, or user@name) is the tailnet machine `name`."""
-    return bool(host) and host.rsplit("@", 1)[-1].split(".")[0] == name
+    return isinstance(host, str) and bool(host) and host.rsplit("@", 1)[-1].split(".")[0] == name
 
 
 def list_lines(current):
@@ -77,32 +80,30 @@ def list_lines(current):
     return lines + list(LIST_END)
 
 
-def host_state(host, install=False, timeout=None):
-    """(exit code, reason, text) of `bp host` for `host`, run with a free BP_PORT, and with --install when asked, killed after `timeout` seconds (default: the ssh wait plus 5, or 900 with --install). `reason` is bp's
-    last stderr line `reason: <code>` ('' when it printed none); `text` is what bp said, without that line."""
-    env = {**os.environ, "BP_HOST": host, "BP_PORT": str(fc_core.free_port())}
-    ssh_s = int(env.get("BP_SSH_TIMEOUT") or 15000) / 1000
+def bp_env(host, **knobs):
+    """The env of a `bp` call for `host`: this process's, without the SKEW knobs, on a free BP_PORT, with `knobs` on top."""
+    return {**{k: v for k, v in os.environ.items() if k not in SKEW}, "BP_HOST": host, "BP_PORT": str(fc_core.free_port()), **knobs}
+
+
+def for_people(text):
+    """bp's `text` without its lines for agents (FOR_AGENTS) and its `reason:` line: what compose shows the product owner."""
+    return "\n".join(l for l in text.splitlines() if l.strip() and not l.startswith((FOR_AGENTS, "reason:")))
+
+
+def host_state(host, install=False, timeout=None, knobs=None):
+    """(exit code, reason, text) of `bp host` for `host`, run with a free BP_PORT and `knobs` in its env, and with --install when asked.
+    bp keeps its own deadline (BP_HOST_TIMEOUT, unset here unless `knobs` set it); the call is killed after `timeout` seconds only as a
+    backstop (default CHECK_LIMIT, or INSTALL_LIMIT with --install). `reason` is bp's last stderr line `reason: <code>` ('' when it
+    printed none); `text` is what bp said for people (for_people)."""
+    env = bp_env(host, **(knobs or {}))
     try:
-        p = fc_core.sh(["bp", "host", *(["--install"] if install else [])], Path.home(), check=False, env=env, timeout=timeout or (900 if install else ssh_s + 5))
+        p = fc_core.sh(["bp", "host", *(["--install"] if install else [])], Path.home(), check=False, env=env, timeout=timeout or (INSTALL_LIMIT if install else CHECK_LIMIT))
     except FileNotFoundError:
         return 1, "", "bp is not on PATH: run compose setup"
     except subprocess.TimeoutExpired:
         return 4, "unreachable", f"error: bp host did not answer for {host} in time"
-    lines = [l for l in (p.stdout + "\n" + p.stderr).splitlines() if l.strip()]
     reason = next((l[len("reason:"):].strip() for l in reversed(p.stderr.splitlines()) if l.startswith("reason:")), "")
-    return p.returncode, reason, "\n".join(l for l in lines if not l.startswith("reason:"))
-
-
-@contextlib.contextmanager
-def quick_env(**knobs):
-    """Set environment variables for the block, and put them back."""
-    saved = {k: os.environ.get(k) for k in knobs}
-    os.environ.update(knobs)
-    try:
-        yield
-    finally:
-        for k, v in saved.items():
-            os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
+    return p.returncode, reason, for_people(p.stdout + "\n" + p.stderr)
 
 
 class Page(http.server.BaseHTTPRequestHandler):
@@ -120,44 +121,63 @@ class Page(http.server.BaseHTTPRequestHandler):
 
 def prove(host):
     """Serve one page from this Mac, open it in a headed browser on `host`, read its title, take a screenshot, close the browser.
-    (True, what was seen) when the title matches and the png is larger than 1000 bytes; (False, the browser's report) otherwise. `bp kill` always runs."""
-    env = {**os.environ, "BP_HOST": host, "BP_PORT": str(fc_core.free_port())}
+    (True, what was seen) when bp's launch line says the browser is on `host`, the title matches, the png is larger than 1000 bytes and
+    bp closed the browser; (False, what went wrong and what to do) otherwise. `bp kill` always runs. The browser uses the relative
+    profile `proof`, which bp keeps in the session's directory on `host` and removes with it, so a proof leaves nothing there."""
+    env = bp_env(host)
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     port = server.server_address[1]
     tmp = Path(tempfile.mkdtemp(prefix="compose-browser-"))
     shot, sel = tmp / "check.png", f"localhost:{port}"
+    again = f"run the command again: compose browser {host}"
+    dark = f"A browser that starts but shows nothing is often a locked screen or a closed lid at {host}: wake and unlock it, then {again}"
 
     def bp(*args, timeout):
         try:
             return fc_core.sh(["bp", *args], Path.home(), check=False, env=env, timeout=timeout)
         except (OSError, subprocess.SubprocessError) as e:
             return subprocess.CompletedProcess(args, 1, "", f"bp {args[0]}: {e}")
-    said = lambda p: "\n".join(s.strip() for s in (p.stdout, p.stderr) if s.strip())
-    try:
-        launched = bp("launch", f"http://localhost:{port}/", timeout=120)
+    said = lambda p: for_people(p.stdout + "\n" + p.stderr)
+
+    def steps():
+        launched = bp("launch", f"http://localhost:{port}/", "--profile", "proof", timeout=120)
         if launched.returncode:
-            return False, said(launched)
+            return False, f"{said(launched)}\n{dark}"
+        if not any(l.rstrip().endswith(f" host {host}") for l in launched.stdout.splitlines()):
+            return False, (f"{said(launched)}\nbp opened the browser, but not on {host}, so this proves nothing there: the bp on PATH may be older "
+                           f"than this compose. Run compose update, then {again}")
         title = bp("eval", sel, "document.title", timeout=60)
         if title.returncode or title.stdout.strip().strip("\"'") != TITLE:
-            return False, said(title) or f"the page title read {title.stdout.strip()!r}, not {TITLE!r}"
+            return False, f"{said(title) or f'the page title read {title.stdout.strip()!r}, not {TITLE!r}'}\n{dark}"
         taken = bp("shot", sel, str(shot), timeout=60)
         if taken.returncode:
-            return False, said(taken)
+            return False, f"{said(taken)}\n{dark}"
         size = shot.stat().st_size if shot.exists() else 0
         if size <= 1000:
-            return False, f"the screenshot is {size} bytes: the window painted nothing"
+            return False, f"the screenshot is {size} bytes: the window painted nothing\n{dark}"
         return True, f"the browser loaded the page and took a {size} byte screenshot"
+    try:
+        ok, seen = steps()
     finally:
-        bp("kill", timeout=60)
+        killed = bp("kill", timeout=60)
         server.shutdown()
         server.server_close()
         shutil.rmtree(tmp, ignore_errors=True)
+    if killed.returncode:  # a browser left open there is not a working setup, even when the rest passed
+        close = f"BP_HOST={shlex.quote(host)} BP_PORT={env['BP_PORT']} bp kill"
+        return False, (f"{seen}\n" if not ok else "") + (f"could not close the browser on {host}: {said(killed) or 'bp kill failed'}\n"
+                                                         f"Close it from this Mac with: {close}\nThen {again}")
+    return ok, seen
 
 
-def failure(host, code, reason, text):
-    """What to do about a `bp host` that failed, in the words of the design's table; bp's own text goes first."""
-    user = host.split("@")[0] if "@" in host else (re.search(r"(?m)^user\s+(\S+)", text) or [None, None])[1] or os.environ.get("USER") or "the user ssh logs in as"
+def failure(host, code, reason, text, install=False):
+    """What to do about a `bp host` that failed, in the words of the design's table; bp's own text goes first. After --install, a host that
+    still has no Chromium gets bp's text alone: it says what went wrong with the install and what to do."""
+    if reason == "no-chromium" and install:
+        return text
+    user = next((m[1] for m in (re.search(r"\bthe ssh user (\S+)", text),) if m), None) or (host.split("@")[0] if "@" in host else None) \
+        or (re.search(r"(?m)^user\s+(\S+)", text) or [None, None])[1] or "the user ssh logs in as"
     advice = {
         "approval": "Open the link above to approve the login, then run the command again: compose browser " + host,
         "unreachable": SSH_ADVICE.format(host=host) + "\nThen run the command again: compose browser " + host,
@@ -165,10 +185,6 @@ def failure(host, code, reason, text):
         "no-chromium": f"{host} has no Playwright Chromium. To put one there: compose browser {host} --install",
     }.get(reason, f"Fix what is said above, then run the command again: compose browser {host}")
     return f"{text}\n{advice}"
-
-
-def valid(name):
-    return isinstance(name, str) and NAME.fullmatch(name) is not None
 
 
 def cmd_browser(a):
@@ -186,7 +202,7 @@ def cmd_browser(a):
         else:
             print("no browser host was set: hand tests run on this Mac")
     elif machine is None:
-        if host and not valid(host):
+        if host and not fc_config.browser_host_ok(host):
             print(f"browser host: {host!r} in {fc_config.CONFIG_PATH} is not a usable machine name, so bp is not asked. "
                   "Replace it with `compose browser <machine>`, or remove it with `compose browser off`.")
         elif host:
@@ -198,18 +214,18 @@ def cmd_browser(a):
         print()
         print("\n".join(list_lines(host)))
     else:
-        if not valid(machine):
+        if not fc_config.browser_host_ok(machine):
             sys.exit(f"{machine!r} is not a machine name ssh would take as a host: use a name from `compose browser list`, a host name, or user@host")
         print(f"checking {machine} ...")
         code, reason, text = host_state(machine, install=a.install)
         if code:
-            print(failure(machine, code, reason, text))
+            print(failure(machine, code, reason, text, install=a.install))
             sys.exit(1)
         print(text)
         print(f"opening a headed browser on {machine} for a few seconds ...")
         ok, seen = prove(machine)
         if not ok:
-            print(f"{seen}\nA browser that starts but shows nothing is often a locked screen or a closed lid at {machine}: wake and unlock it, then run the command again: compose browser {machine}")
+            print(seen)
             sys.exit(1)
         print(seen)
         fc_config.write_config({**fc_config.read_config(), "browser_host": machine})
@@ -218,18 +234,18 @@ def cmd_browser(a):
 
 def doctor_line():
     """The doctor's line about the browser host, never a problem: 'browser host: none (optional)', 'browser host: air ok', or
-    'browser host: air <reason> - optional', or '<value> invalid' for a stored name ssh would misread. bp host is killed after 5 seconds and leaves no approval connection waiting."""
+    'browser host: air <reason> - optional', or '<value> invalid' for a stored name ssh would misread. bp host gets 4 seconds of its own
+    (BP_HOST_TIMEOUT and BP_SSH_TIMEOUT), is killed after 5 as a backstop, and leaves no approval connection waiting."""
     try:
         host = fc_config.read_config().get("browser_host")
     except (Exception, SystemExit):
         return "browser host: unknown (optional)"
     if not host:
         return "browser host: none (optional)"
-    if not valid(host):  # a hand-edited value ssh would read as an option or two words: never passed to bp
+    if not fc_config.browser_host_ok(host):  # a hand-edited value ssh would read as an option or two words: never passed to bp
         return f"browser host: {host} invalid - optional"
     try:
-        with quick_env(BP_APPROVAL_WAIT="0", BP_SSH_TIMEOUT="5000"):
-            code, reason, _ = host_state(host, timeout=5)
+        code, reason, _ = host_state(host, timeout=5, knobs={"BP_APPROVAL_WAIT": "0", "BP_SSH_TIMEOUT": "4000", "BP_HOST_TIMEOUT": "4000"})
     except Exception:
         code, reason = 1, "error"
     return f"browser host: {host} ok" if code == 0 else f"browser host: {host} {reason or 'error'} - optional"
