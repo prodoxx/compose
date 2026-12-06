@@ -84,8 +84,9 @@ With a browser host set:
 - All of the remote browser's traffic goes through the working Mac.
   So every `localhost` port there works, with the `localhost` origin, and so do outside sites, over the working Mac's network.
 - The debug port has the same number on both Macs, so `BP_PORT` has to be free on the browser host too.
-- `--profile <dir>`, `BP_CHROME` and `--ext` mean paths on the browser host.
-  An `--ext` directory is copied there at `launch`, and an extension that is rebuilt later needs `bp kill` and `bp launch` to be copied again.
+- `--profile <dir>` and `BP_CHROME` mean paths on the browser host.
+- `--ext <dir>` is a directory on the working Mac.
+  It is copied to the browser host at `launch`, and an extension that is rebuilt later needs `bp kill` and `bp launch` to be copied again.
   The profile persists on the browser host, by default at `/tmp/bp-profile-<mac>-<port>`, where `<mac>` is the working Mac's short name.
 - `bp upload` copies the file to the browser host first, then sets the file input to that copy.
 - `bp kill` ends only the browser its own session started, closes the connection and removes the session's files on both Macs.
