@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -35,9 +35,17 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const CDP_MS = () => Number(process.env.BP_CDP_TIMEOUT) || 30000;
 // A mouse event is answered at once by a page that is alive, so waiting long for one only delays the report.
 const INPUT_MS = () => Math.min(6000, CDP_MS());
-async function connect() {
+// A browser on the browser host answers through this Mac's forward. When it does not, and this port has a session file, the shared
+// connection is reopened once (`again`) and the browser asked again; a launch waiting for its own new browser passes `again: false`.
+async function connect({ again = true } = {}) {
   needPort();
-  const v = await (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
+  const version = async () => (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
+  let v;
+  try { v = await version(); } catch (e) {
+    if (!again || !existsSync(paths(PORT).session)) throw e;
+    await reconnect(PORT);
+    try { v = await version(); } catch (e2) { throw lostSession(readSession(PORT)?.host, PORT, `the connection is open again, but the browser does not answer (${e2.cause?.code || e2.message}); it may have been closed on the host`); }
+  }
   return new Promise((resolve, reject) => {
     const ws = new WebSocket(v.webSocketDebuggerUrl); let id = 0; const pending = new Map();
     const opening = setTimeout(() => reject(new Error(`the browser on :${PORT} did not open its debugging websocket in 5s`)), 5000);
@@ -217,7 +225,7 @@ async function firstShot(first, bin, gone) {
   while (!gone() && Date.now() - start < limit) {
     let b;
     try {
-      b = await connect();
+      b = await connect({ again: false });
       const pages = (await b.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page');
       const mine = pages.filter((t) => t.url === first || t.url === href);
       // The launch URL may have redirected away; once the browser has had a moment, any page that can take a shot proves the build.
@@ -305,19 +313,29 @@ async function launchRemote(host, url, flags, ext) {
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
   const vp = viewport(flags);
-  const opened = await openMaster(host, PORT);
+  const opened = await openMaster(host, PORT); let copying = false;
   try {
     const facts = await checkHost(host, PORT);
     await needFreeHostPort(host);
     const socks = await openPaths(host, PORT);
     const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).profile;
+    // The extension is copied into the session's directory on the host. stopRemote removes that directory when a build fails, so every
+    // build after the first gets a fresh copy.
+    copying = !!ext;
+    const extOnHost = ext ? await copyTo(host, PORT, ext, 'ext') : null; let first = true;
     const tries = process.env.BP_CHROME ? [{ bin: process.env.BP_CHROME }] : facts.chromium.map((v) => ({ bin: `~/Library/Caches/ms-playwright/${v}/chrome-mac-${facts.arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing` }));
-    const start = async (c, args) => ({ pid: await startRemote(host, PORT, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT) });
-    const args = browserArgs({ profile, ext, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
+    const start = async (c, args) => {
+      if (ext && !first) await copyTo(host, PORT, ext, 'ext');
+      first = false;
+      return { pid: await startRemote(host, PORT, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT) };
+    };
+    const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
     writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir: paths(PORT).dir, profile, pid: up.pid });
-    console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + ext : ''} browser ${up.product} host ${host}`);
+    console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + extOnHost : ''} browser ${up.product} host ${host}`);
   } catch (e) {
+    // What a failed launch copied there goes too. No browser of this Mac runs on the port by then: the port check passed before the copy.
+    if (copying) await stopRemote(host, PORT).catch(() => {});
     if (opened) await closeMaster(host, PORT);
     throw e;
   }
@@ -375,7 +393,18 @@ const cmds = {
   },
   async scroll([sel, dy]) { const b = await connect(); const { s } = await target(b, sel); await b.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 400, deltaX: 0, deltaY: +dy }, s); console.log('scrolled', dy); b.close(); },
   async eval([sel, expr]) { const b = await connect(); const { s } = await target(b, sel); const v = await evalIn(b, s, expr); console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 1)); b.close(); },
-  async upload([sel, file], flags) { const b = await connect(); const { s } = await target(b, sel); const { root } = await b.send('DOM.getDocument', { depth: -1, pierce: true }, s); const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: flags.selector || 'input[type=file]' }, s); if (!nodeId) throw new Error('no file input'); await b.send('DOM.setFileInputFiles', { files: [path.resolve(file)], nodeId }, s); console.log('file set'); b.close(); },
+  // With a browser host the browser reads files there, so the file is copied into the session's directory first and the input gets the copy.
+  async upload([sel, file], flags) {
+    const b = await connect(); const { s } = await target(b, sel);
+    const { root } = await b.send('DOM.getDocument', { depth: -1, pierce: true }, s); const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: flags.selector || 'input[type=file]' }, s); if (!nodeId) throw new Error('no file input');
+    let f = path.resolve(file);
+    if (existsSync(paths(PORT).session)) {
+      const host = readSession(PORT)?.host;
+      if (!sshCanTake(host)) { b.close(); throw lostSession(hostName() || 'the browser host', PORT, `its session file ${paths(PORT).session} cannot be read`); }
+      try { f = await copyTo(host, PORT, f, 'uploads'); } catch (e) { b.close(); throw e; }
+    }
+    await b.send('DOM.setFileInputFiles', { files: [f], nodeId }, s); console.log('file set'); b.close();
+  },
   async shot([sel, out]) { const b = await connect(); const { s } = await target(b, sel); console.log('shot', await shot(b, s, out)); b.close(); },
   async reload([sel], flags) { const b = await connect(); const { s } = await target(b, sel); await b.send('Page.reload', {}, s); await sleep(Number(flags.wait || 5000)); console.log('reloaded'); b.close(); },
   async form([sel]) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `(() => { const f=[...document.querySelectorAll('input,textarea,select')].filter(e=>e.type!=='hidden'&&e.getBoundingClientRect().height>0); const filled=f.filter(e=>e.type==='checkbox'||e.type==='radio'?e.checked:(e.value||'').length>0); return 'fields '+f.length+' filled '+filled.length+'\\n'+f.map(e=>(e.type||e.tagName)+' '+JSON.stringify((e.labels&&e.labels[0]&&e.labels[0].innerText||e.placeholder||e.name||e.id||'').slice(0,50))+' => '+((e.type==='checkbox'||e.type==='radio')?e.checked:((e.value||'').length?'[filled '+(e.value||'').length+']':'[empty]'))).join('\\n'); })()`)); b.close(); },
@@ -429,10 +458,11 @@ const cmds = {
   // --headless launch) is ended too, and the host is only a warning when it cannot be reached, as that browser was the session then.
   async kill() {
     needPort();
-    const s = readSession(PORT); const host = s?.host || hostName();
+    // A host a session file names is used only when ssh can take it; otherwise the setting decides, as with no session file.
+    const s = readSession(PORT); const host = (sshCanTake(s?.host) && s.host) || hostName();
     const local = !s && spawnSync('pgrep', ['-f', `remote-debugging-port=${PORT}( |$)`]).status === 0;
     const killLocal = () => { spawnSync('pkill', ['-f', `remote-debugging-port=${PORT}( |$)`]); console.log('killed Chromium on', PORT); };
-    if (!host) return killLocal();
+    if (!host) { dropSession(PORT); return killLocal(); }
     let r;
     try {
       await openMaster(host, PORT);
@@ -448,7 +478,7 @@ const cmds = {
     if (local) killLocal();
   },
   async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
-  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, and the line ends with host <name>)
+  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, --ext is copied there from this Mac, --profile is a path there, and the line ends with host <name>)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
   snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks open and closed shadow roots and iframes, cross-site ones too); --host limits to one shadow root
@@ -457,7 +487,7 @@ const cmds = {
   form <sel>                                   every form field and whether it is filled (no values)
   click <sel> <x> <y> | clicktext <sel> <regex> (finds the label in any shadow root or iframe; both click with a real mouse press) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
   eval <sel> <js>                              run JS in the page, prints the value
-  upload <sel> <file> [--selector css]         set a file input
+  upload <sel> <file> [--selector css]         set a file input (with a browser host the file is copied there first)
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>
   cookies <sel> [clear] [--urls a,b]           list or clear cookies (logs the user out of that site)
   record <url-substr> <dir> [--interval ms] [--exclude regex]   screenshot on every change + index.md
@@ -465,8 +495,11 @@ const cmds = {
                                                say where to stop in the goal. jev types each secret field from that env var itself.
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
   kill                                         stop the Chromium on this port (on the browser host: only the one this Mac started for this port)
-  host                                         check the browser host over ssh: user, desktop, Chromium builds, port; exit 3 = ask the product owner to open
+  host [--install]                             check the browser host over ssh: user, desktop, Chromium builds, port (--install: put Playwright's Chromium there); exit 3 = ask the product owner to open
                                                the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>
+A browser host (BP_HOST, or browser_host set by compose browser) changes only where launch runs the browser: a headed launch opens it on
+that Mac, every other command talks to 127.0.0.1:BP_PORT through an ssh forward as before, and a lost connection is reopened once
+(exit 4 with reason: lost when it cannot be: bp kill, then bp launch).
 A command that works in a tab brings it to the front first, and a click that opens a tab names it and brings the clicked tab back.
 <sel> is a target id prefix or a URL substring.`); },
 };

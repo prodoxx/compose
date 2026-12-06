@@ -13,13 +13,15 @@
 //                            and every -O request but `exit` fails as if the master were gone;
 //   FAKE_SSH_LOG=<file>    every invocation is appended there as a json line {"pid": <this process>, "argv": [...]};
 //   FAKE_SSH_SOCKS=<port>  what `-O forward -R 0` prints, the port the host picked (default 50123);
-//   FAKE_SSH_SOCKS_TAKEN=1 `-O forward -R <n>` with a number other than 0 fails, as when that port is taken on the host.
+//   FAKE_SSH_SOCKS_TAKEN=1 `-O forward -R <n>` with a number other than 0 fails, as when that port is taken on the host;
+//   FAKE_SSH_ON_FORWARD=<sh> run with /bin/sh -c, and waited for, when `-O forward -L ...` succeeds. In the fake world the browser listens
+//                          on this machine, so a test makes "the forward is back" mean "the browser answers again" with it.
 // The master: `-fN` with `-o ControlMaster=yes` writes the ControlPath as a plain file and exits 0 (a real one goes to the background).
 // `-O check` exits 0 when that file exists, `-O exit` removes it, `-O forward -L ...` exits 0; each fails with 255 when there is no file.
 // A control file whose content is `dead` is a socket left by a master that was killed: every -O request fails with 255 and leaves it,
 // and a new `-fN` with ControlMaster=yes, like real ssh, says "already exists, disabling multiplexing", exits 0 and writes no master
 // (a real one would go on as a plain connection in the background that -O exit can never end; this one ends at once).
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, writeFileSync, existsSync, rmSync, readFileSync } from 'node:fs';
 
 const argv = process.argv.slice(2);
@@ -56,6 +58,7 @@ if (request) {
   if (mode === 'down' || !master) fail(`Control socket connect(${control}): No such file or directory`);
   if (request === 'check') { process.stderr.write(`Master running (pid=${process.pid})\n`); process.exit(0); }
   if (request === 'forward') {
+    if (forwards.L.length && process.env.FAKE_SSH_ON_FORWARD) spawnSync('/bin/sh', ['-c', process.env.FAKE_SSH_ON_FORWARD], { stdio: 'ignore' });
     for (const r of forwards.R) {
       if (r === '0') console.log(process.env.FAKE_SSH_SOCKS || '50123');
       else if (/^\d+$/.test(r) && process.env.FAKE_SSH_SOCKS_TAKEN === '1') fail(`mux_client_forward: forwarding request failed: remote port forwarding failed for listen port ${r}`);

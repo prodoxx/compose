@@ -1,7 +1,7 @@
 // The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
 import { spawn } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, statSync, readdirSync } from 'node:fs';
 import { hostname } from 'node:os';
 import path from 'node:path';
 
@@ -10,6 +10,9 @@ import path from 'node:path';
 export class HostError extends Error {
   constructor(message, exitCode, reason) { super(message); this.exitCode = exitCode; this.reason = reason; }
 }
+
+// A name ssh reads as a host: not an option (`-oProxyCommand=...`) and not two words. Also checked on the host a session file names.
+export const sshCanTake = (name) => typeof name === 'string' && name !== '' && !name.startsWith('-') && !/\s/.test(name);
 
 // BP_HOST wins when it is set at all, so `BP_HOST= bp ...` turns the host off for one command. A name ssh would read as an option
 // (`-oProxyCommand=...`) or split in two is refused here, before any ssh runs.
@@ -27,7 +30,7 @@ export function hostName() {
     name = v || '';
     from = `browser_host in ${file}`;
   }
-  if (name.startsWith('-') || /\s/.test(name)) throw new Error(`the browser host ${JSON.stringify(name)} (${from}) is not a name ssh can take: it starts with "-" or holds a space. Set it to a machine name or user@host with compose browser <machine>`);
+  if (name && !sshCanTake(name)) throw new Error(`the browser host ${JSON.stringify(name)} (${from}) is not a name ssh can take: it starts with "-" or holds a space. Set it to a machine name or user@host with compose browser <machine>`);
   return name;
 }
 
@@ -46,6 +49,8 @@ const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 const sharedOpts = (port) => ['-o', `ControlPath=${paths(port).control}`, '-o', 'BatchMode=yes'];
 
 // Runs BP_SSH and collects its output. `timeout` (ms) kills a run that takes longer; it then resolves with code null and `timedOut`.
+// `input` (a string, a Buffer or a readable stream) goes to ssh's stdin. An ssh that exits before reading it all (a host that does not
+// answer) breaks the pipe; that is not an error of its own, since ssh's exit code already says what went wrong.
 export function ssh(args, { timeout = 0, input } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(sshBin(), args, { stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] });
@@ -54,7 +59,10 @@ export function ssh(args, { timeout = 0, input } = {}) {
     const timer = timeout ? setTimeout(() => { timedOut = true; child.kill('SIGKILL'); }, timeout) : null;
     child.on('error', (e) => { clearTimeout(timer); reject(new Error(`could not run ${sshBin()}: ${e.message}`)); });
     child.on('close', (code) => { clearTimeout(timer); resolve({ code: timedOut ? null : code, stdout, stderr, ...(timedOut && { timedOut }) }); });
-    if (input !== undefined) child.stdin.end(input);
+    if (input !== undefined) {
+      child.stdin.on('error', () => {});
+      if (typeof input.pipe === 'function') input.pipe(child.stdin); else child.stdin.end(input);
+    }
   });
 }
 
@@ -105,7 +113,7 @@ export async function openMaster(host, port) {
 export async function closeMaster(host, port) { await ssh(['-O', 'exit', '-o', `ControlPath=${paths(port).control}`, host], { timeout: SSH_MS() }); }
 
 // Runs a POSIX sh script on the host over the shared connection. A command there gets 30 s unless `opts.timeout` says otherwise.
-export const remote = (host, port, script, opts = {}) => ssh([...sharedOpts(port), host, `sh -c ${shq(script)}`], { timeout: 30000, ...opts });
+export const remote = (host, port, script, opts = {}) => ssh([...sharedOpts(port), host, `sh -c ${shq(script)}`], { ...opts, timeout: opts.timeout ?? 30000 });
 
 // One round trip for every fact bp needs. Builds are listed newest first, and only those with a binary for the host's own arch.
 const CHECK = `echo "user=$(id -un)"
@@ -203,4 +211,57 @@ if owned; then echo mine; elif [ $c -eq 7 ]; then echo free; else echo other; fi
   const owner = (r.stdout.match(/^(free|mine|other)$/m) || [])[1];
   if (r.code !== 0 || !owner) throw unreachable(host, `checking port ${port} there failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code}`}`);
   return owner;
+}
+
+// A session whose connection could not be brought back. Its browser may still run on the host, but this Mac cannot reach it, and a new
+// browser would not have its page state, so the way on is a new session.
+export const lostSession = (host, port, why) => new HostError(`the browser session on ${host} was lost (port ${port}: ${why})\nits page state cannot be reached any more: run bp kill, then bp launch to start a new one`, 4, 'lost');
+
+// Brings back a session's lost connection: ends what is left of it, opens it again with its two paths, and asks for the SOCKS port the
+// running browser was started with. Throws HostError 4 `lost` when the session file cannot be used or a step fails; an approval request
+// stays HostError 3 with its link, since once it is approved the same command brings the session back.
+export async function reconnect(port) {
+  const file = paths(port).session; const now = hostName();
+  let s;
+  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw lostSession(now || 'the browser host', port, `its session file ${file} cannot be read: ${e.message}`); }
+  const host = s?.host;
+  if (!sshCanTake(host)) throw lostSession(now || 'the browser host', port, `its session file ${file} names no host ssh can take: ${JSON.stringify(host)}`);
+  if (host !== now) throw lostSession(host, port, `the browser host is ${now ? `now ${now}` : 'turned off'}`);
+  const socks = Number(s.socks);
+  if (!Number.isInteger(socks) || socks <= 0) throw lostSession(host, port, `its session file ${file} holds no SOCKS port`);
+  await closeMaster(host, port);
+  try {
+    await openMaster(host, port);
+    await openPaths(host, port, socks);
+  } catch (e) {
+    if (e.exitCode === 3) throw e;
+    await closeMaster(host, port);
+    throw lostSession(host, port, `the connection could not be opened again: ${e.message.split('\n')[0]}`);
+  }
+}
+
+const sizeOf = (p) => { const st = statSync(p); return st.isDirectory() ? readdirSync(p).reduce((n, f) => n + sizeOf(path.join(p, f)), 0) : st.size; };
+
+// Copies a file or a directory from this Mac into <dir>/<sub>/ on the host, in place of an earlier copy of the same name, and resolves its
+// path there. A tar of it streams through the shared connection into `tar -x`, so no name needs quoting and the host needs no rsync or scp.
+// Links are followed, so a link copies what it points to. The copy may take 60 s plus 4 ms per KB (it must move at 256 KB/s or more),
+// so a large file over a slow tailnet path is not cut off and a stuck one still ends.
+export async function copyTo(host, port, localPath, sub) {
+  const src = path.resolve(localPath); const name = path.basename(src);
+  let bytes;
+  try { bytes = sizeOf(src); } catch (e) { throw new Error(`cannot copy ${src} to browser host ${host}: ${e.code === 'ENOENT' ? 'there is no file or directory there' : e.message}. Check the path, then run the command again`); }
+  const into = `${paths(port).dir}/${sub}`; const limit = 60000 + Math.ceil(bytes / 256);
+  const tar = spawn('tar', ['-c', '-f', '-', '-L', '--no-xattrs', '--no-mac-metadata', '-C', path.dirname(src), `./${name}`], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COPYFILE_DISABLE: '1' } });
+  let tarErr = ''; tar.stderr.on('data', (d) => { tarErr += d; });
+  const tarDone = new Promise((resolve) => { tar.on('exit', (code) => resolve(code)); tar.on('error', (e) => { tarErr += e.message; resolve(null); }); });
+  const r = await remote(host, port, `t=${shq(into)}
+mkdir -p "$t" && rm -rf "$t"/${shq(name)} && tar -x -f - -C "$t"`, { input: tar.stdout, timeout: limit });
+  if (r.code !== 0) {
+    // A tar that ssh stopped reading from would wait on a full pipe for ever.
+    tar.kill(); await tarDone;
+    throw new HostError(`could not copy ${src} to browser host ${host} (${r.timedOut ? `the copy took over ${Math.round(limit / 1000)}s` : r.stderr.trim() || `ssh exited ${r.code}`})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, 'unreachable');
+  }
+  const tarCode = await tarDone;
+  if (tarCode !== 0) throw new Error(`could not read ${src} to copy it to browser host ${host}: ${tarErr.trim() || `tar exited ${tarCode}`}`);
+  return `${into}/${name}`;
 }

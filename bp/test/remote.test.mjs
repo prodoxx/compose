@@ -29,7 +29,7 @@ const sessionFile = (w) => `/tmp/bp-remote-${w.port}.json`;
 const hostDir = (w) => `/tmp/bp-session-${MAC}-${w.port}`;
 // Every browser a test started (each leads its own process group) is ended, and every file bp keeps for the port is removed.
 const cleanup = (w) => {
-  for (const pid of w.pids) try { process.kill(-pid, 'SIGKILL'); } catch {}
+  for (const pid of w.pids) for (const p of [-pid, pid]) try { process.kill(p, 'SIGKILL'); } catch {}
   for (const f of [`/tmp/bp-ssh-${w.port}.sock`, sessionFile(w), hostDir(w), `/tmp/bp-profile-${MAC}-${w.port}`, w.dir]) rmSync(f, { recursive: true, force: true });
 };
 // bp with the fake ssh; BP_HOST and COMPOSE_CONFIG are cleared so the developer's own setting never reaches a test.
@@ -442,11 +442,148 @@ test('kill with an unreachable host removes the local session and says the brows
   assert.ok(!existsSync(sessionFile(w)), 'the session file was kept');
 });
 
+// A session file as launch writes it, for a browser that is not answering on this port yet.
+const writeSessionFile = (w, s = {}) => writeFileSync(sessionFile(w), JSON.stringify({ host: 'air', port: w.port, control: `/tmp/bp-ssh-${w.port}.sock`, socks: 50123, dir: hostDir(w), profile: `/tmp/bp-profile-${MAC}-${w.port}`, pid: 1, ...s }) + '\n');
+// What FAKE_SSH_ON_FORWARD runs: in the fake world the browser listens on this Mac, so "the forward is back" is a fake Chromium that
+// starts on the port. It returns once the port answers and leaves the browser's pid in a file for cleanup.
+const browserOnForward = (w) => {
+  const script = path.join(w.dir, 'on-forward.sh'); const pidFile = path.join(w.dir, 'browser.pid');
+  writeFileSync(script, `"${process.execPath}" "${FAKE_CHROMIUM}" --remote-debugging-port=${w.port} </dev/null >/dev/null 2>&1 &
+echo $! > "${pidFile}"
+i=0; while ! curl -s -o /dev/null "http://127.0.0.1:${w.port}/json/version" && [ $i -lt 100 ]; do sleep 0.05; i=$((i+1)); done
+`);
+  return { script: `sh '${script}'`, pid: () => (existsSync(pidFile) ? Number(readFileSync(pidFile, 'utf8')) : 0) };
+};
+const forwardsR = (w, n) => sshCalls(w).filter((c) => c.argv.includes('forward') && c.argv[c.argv.indexOf('-R') + 1] === n);
+
+test('a tab command reopens a lost connection once, on the same proxy port, and goes on', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  writeSessionFile(w);
+  const fwd = browserOnForward(w);
+  const r = rbp(['list'], w, { BP_HOST: 'air', FAKE_SSH_ON_FORWARD: fwd.script });
+  if (fwd.pid()) w.pids.push(fwd.pid());
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout.trim().split('\n').filter((l) => l.startsWith('page')).length, 1, r.stdout);
+  assert.equal(forwardsR(w, '50123').length, 1, 'the SOCKS path was not asked for again on the stored port, exactly once');
+  assert.equal(forwardsR(w, '0').length, 0, 'the reconnect let ssh pick a new SOCKS port the running browser does not know');
+  assert.ok(sshCalls(w).some((c) => c.argv.includes('-fN')), 'no shared connection was opened');
+  // The connection is back, so the next command needs no reconnect.
+  const calls = sshCalls(w).length;
+  const again = rbp(['list'], w, { BP_HOST: 'air' });
+  assert.equal(again.status, 0, again.stderr);
+  assert.equal(sshCalls(w).length, calls, 'a command with a live browser ran ssh');
+});
+
+test('a session that cannot be reopened ends with exit 4 and says how to start a new one', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  writeSessionFile(w);
+  for (const env of [{ FAKE_SSH_SOCKS_TAKEN: '1' }, { FAKE_SSH_MODE: 'down' }]) {
+    const r = rbp(['list'], w, { BP_HOST: 'air', ...env });
+    assert.equal(r.status, 4, `${JSON.stringify(env)}: ${r.stderr}`);
+    assert.match(r.stderr, /session on air was lost/);
+    assert.match(r.stderr, /bp kill, then bp launch/);
+    assert.doesNotMatch(r.stderr, /do not run headless/, 'the lost message carries the unreachable one\'s advice');
+    assert.equal(lastLine(r.stderr), 'reason: lost');
+    assert.ok(!existsSync(`/tmp/bp-ssh-${w.port}.sock`), 'a failed reconnect left the connection it opened');
+  }
+  // An approval request keeps its link and exit 3: once it is approved, the same command brings the session back.
+  const a = rbp(['list'], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'check' });
+  assert.equal(a.status, 3, a.stderr);
+  assert.match(a.stderr, /https:\/\/login\.tailscale\.com\/a\//);
+  assert.equal(lastLine(a.stderr), 'reason: approval');
+  assert.ok(existsSync(sessionFile(w)), 'an approval request dropped the session');
+});
+
+test('a session file that is not JSON, or names another host, is a lost session, and kill still cleans it up', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w);
+  for (const [what, write] of [['not JSON', () => writeFileSync(sessionFile(w), '{"host": "air",')],
+    ['another host', () => writeSessionFile(w, { host: 'mini' })],
+    ['a host ssh would read as an option', () => writeSessionFile(w, { host: '-oProxyCommand=touch /tmp/bp-pwned' })]]) {
+    write(); rmSync(w.log, { force: true });
+    const r = rbp(['list'], w, { BP_HOST: 'air' });
+    assert.equal(r.status, 4, `${what}: ${r.stderr}`);
+    assert.match(r.stderr, /bp kill, then bp launch/, what);
+    assert.equal(lastLine(r.stderr), 'reason: lost', what);
+    assert.ok(!existsSync(w.log), `${what}: the tab command ran ssh`);
+    const k = rbp(['kill'], w, { BP_HOST: 'air' });
+    assert.equal(k.status, 0, `${what}: ${k.stderr}`);
+    assert.ok(!existsSync(sessionFile(w)), `${what}: kill left the session file`);
+    assert.ok(sshCalls(w).every((c) => !c.argv.some((a) => a.startsWith('-oProxyCommand'))), `${what}: kill passed the stored host to ssh`);
+  }
+  // With no browser host at all, kill still removes a session file it cannot read.
+  writeFileSync(sessionFile(w), 'not json');
+  const k = rbp(['kill'], w, { BP_HOST: '' });
+  assert.equal(k.status, 0, k.stderr);
+  assert.ok(!existsSync(sessionFile(w)), 'kill with no browser host left the session file');
+});
+
+test('upload copies the file to the host first and sets the input to the copy', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w); fakeBuild(w.remoteHome, 9999);
+  const cdp = path.join(w.dir, 'cdp.log');
+  const r = launched(w, rbp(['launch'], w, { BP_HOST: 'air', FAKE_LOG: cdp, BP_SHOT_TIMEOUT: '3000' }));
+  assert.equal(r.status, 0, r.stderr);
+  const file = path.join(w.dir, 'my "cv" final.pdf'); const bytes = Buffer.from(Array.from({ length: 300000 }, (_, i) => (i * 7) & 255));
+  writeFileSync(file, bytes);
+  const u = rbp(['upload', 'about:blank', file], w, { BP_HOST: 'air' });
+  assert.equal(u.status, 0, u.stderr);
+  assert.match(u.stdout, /file set/);
+  const set = readFileSync(cdp, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).find((m) => m.method === 'DOM.setFileInputFiles');
+  assert.ok(set, 'the file input was never set');
+  assert.equal(set.params.files[0], `${hostDir(w)}/uploads/my "cv" final.pdf`);
+  assert.ok(readFileSync(set.params.files[0]).equals(bytes), 'the copy on the host has other bytes than the file');
+});
+
+test('an upload to a host that does not answer ends with exit 4, not a crash', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w); fakeBuild(w.remoteHome, 9999);
+  const r = launched(w, rbp(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '3000' }));
+  assert.equal(r.status, 0, r.stderr);
+  // Larger than a pipe holds, so the copy is still writing when ssh exits without reading it.
+  const file = path.join(w.dir, 'big.bin'); writeFileSync(file, Buffer.alloc(4 << 20, 1));
+  const u = rbp(['upload', 'about:blank', file], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'down' });
+  assert.equal(u.status, 4, u.stderr);
+  assert.doesNotMatch(u.stderr, /EPIPE|node:internal|at .*\.mjs:\d+/);
+  assert.match(u.stderr, /could not copy .*big\.bin to browser host air/);
+  assert.equal(lastLine(u.stderr), 'reason: unreachable');
+});
+
+test('launch --ext copies the extension to the host and loads the copy, for every build it tries', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  ready(w);
+  // The newest build cannot take a screenshot, so it is stopped (which removes the session directory) and the next one is tried.
+  fakeBuild(w.remoteHome, 9999, { FAKE_SHOT: 'hang' }); fakeBuild(w.remoteHome, 1200);
+  const ext = path.join(w.dir, 'my ext'); mkdirSync(ext); writeFileSync(path.join(ext, 'manifest.json'), '{"manifest_version": 3, "name": "x", "version": "1"}');
+  const args = path.join(w.dir, 'args.json');
+  const r = launched(w, rbp(['launch', '--ext', ext], w, { BP_HOST: 'air', FAKE_ARGS: args, BP_SHOT_TIMEOUT: '700' }));
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stderr, /trying the next Chromium/);
+  const copy = `${hostDir(w)}/ext/my ext`;
+  assert.ok(JSON.parse(readFileSync(args, 'utf8')).includes(`--load-extension=${copy}`), 'the browser was not given the copy on the host');
+  assert.ok(existsSync(`${copy}/manifest.json`), 'the second build was started without the extension on the host');
+  // A launch that fails removes what it copied.
+  const k = rbp(['kill'], w, { BP_HOST: 'air' }); assert.equal(k.status, 0, k.stderr);
+  const bad = rbp(['launch', '--ext', path.join(w.dir, 'nothing here')], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '700' });
+  assert.equal(bad.status, 1, bad.stderr);
+  assert.match(bad.stderr, /nothing here/);
+  assert.ok(!existsSync(hostDir(w)) && !existsSync(`/tmp/bp-ssh-${w.port}.sock`), 'a failed --ext launch left its session directory or connection');
+});
+
+test('remote() keeps its 30 s limit when a caller passes timeout: undefined', () => {
+  const code = `const seen = []; const o = globalThis.setTimeout; globalThis.setTimeout = (f, ms, ...a) => { seen.push(ms); return o(f, ms, ...a); };
+const m = await import(${JSON.stringify(path.resolve(import.meta.dirname, '../bin/remote.mjs'))});
+await m.remote('air', '1', 'true', { timeout: undefined }); console.log(JSON.stringify(seen));`;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', code], { encoding: 'utf8', env: { ...process.env, BP_SSH: '/usr/bin/true' } });
+  assert.equal(r.status, 0, r.stderr);
+  assert.ok(JSON.parse(r.stdout).includes(30000), `no 30 s timer was set: ${r.stdout}`);
+});
+
 // The real thing: BP_TEST_HOST names a Mac that can show a browser. It opens a window there for a few seconds and none on this Mac.
-test('a real browser host: launch, a page from this Mac, click, shot, kill', { skip: !process.env.BP_TEST_HOST && 'set BP_TEST_HOST to run' }, async (t) => {
+test('a real browser host: launch, a page from this Mac, click, shot, upload, kill, launch --ext', { skip: !process.env.BP_TEST_HOST && 'set BP_TEST_HOST to run' }, async (t) => {
   const port = process.env.BP_PORT || '9797';
   const dir = mkdtempSync(path.join(tmpdir(), 'bp-real-')); t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const page = '<!doctype html><title>start</title><button onclick="document.title=\'clicked\'" style="font-size:40px">Press me</button>';
+  const page = '<!doctype html><title>start</title><button onclick="document.title=\'clicked\'" style="font-size:40px">Press me</button><input type=file>';
   const web = createServer((req, res) => { res.setHeader('content-type', 'text/html'); res.end(page); });
   await new Promise((r) => web.listen(0, '127.0.0.1', r)); t.after(() => web.close());
   const url = `http://localhost:${web.address().port}/`;
@@ -470,10 +607,28 @@ test('a real browser host: launch, a page from this Mac, click, shot, kill', { s
   const shot = await run(['shot', url, png]);
   assert.equal(shot.status, 0, shot.stderr);
   assert.ok(statSync(png).size > 1000, `the screenshot is only ${statSync(png).size} bytes`);
+  const file = path.join(dir, 'my "cv" final.txt'); writeFileSync(file, 'hello from the working Mac\n');
+  const up1 = await run(['upload', url, file]);
+  assert.equal(up1.status, 0, up1.stderr);
+  const picked = await run(['eval', url, 'document.querySelector("input[type=file]").files[0].name + " " + document.querySelector("input[type=file]").files[0].size']);
+  assert.equal(picked.stdout.trim(), `my "cv" final.txt ${statSync(file).size}`, picked.stderr);
   const k = await run(['kill']);
   assert.equal(k.status, 0, k.stderr);
   up = false;
   const h = await run(['host']);
   assert.equal(h.status, 0, h.stderr);
   assert.match(h.stdout, new RegExp(`^port ${port} free$`, 'm'));
+  // A minimal MV3 extension from this Mac: its service worker runs in the browser on the host.
+  const ext = path.join(dir, 'tiny ext'); mkdirSync(ext);
+  writeFileSync(path.join(ext, 'manifest.json'), JSON.stringify({ manifest_version: 3, name: 'bp remote test', version: '1', background: { service_worker: 'sw.js' } }));
+  writeFileSync(path.join(ext, 'sw.js'), 'self.addEventListener("install", () => {});\n');
+  const e = await run(['launch', '--ext', ext, 'about:blank']);
+  assert.equal(e.status, 0, e.stdout + e.stderr);
+  up = true;
+  let workers = '';
+  for (let i = 0; i < 20 && !/^service_worker\s+\S+\s+chrome-extension:\/\//m.test(workers); i++) { await sleep(500); workers = (await run(['list'])).stdout; }
+  assert.match(workers, /^service_worker\s+\S+\s+chrome-extension:\/\//m, `no extension service worker in bp list:\n${workers}`);
+  const k2 = await run(['kill']);
+  assert.equal(k2.status, 0, k2.stderr);
+  up = false;
 });
