@@ -263,8 +263,8 @@ class Sessions(unittest.TestCase):
             show.assert_called_once_with(S)
             show.return_value = "not allowed to send Apple events to Rex"
             note = fc_rex.focus(space=S, tab=W, pane=B)
-        self.assertIn("Remote Control", note)
-        self.assertIn("the session 'shop'", note)
+        self.assertEqual(note, "Rex.app did not switch to it: pick the session 'shop' in its sidebar. To let it switch, either works: not allowed to send Apple events to Rex; "
+                               "or Rex.app is not accepting actions. Turn on Remote Control in its Settings under Rex Server")
 
     def test_app_show_runs_rexs_own_script_on_macos_only_and_never_with_an_odd_id(self):
         with mock.patch.object(fc_rex.sys, "platform", "darwin"):
@@ -272,6 +272,10 @@ class Sessions(unittest.TestCase):
             self.assertEqual(self.rex.calls[-1], ["-e", f'tell application "Rex" to show (first session whose id ends with "{S}")'])
             self.rex.answers[("-e",)] = ("", 1, "execution error: Rex got an error: Invalid index. (-1719)")
             self.assertIn("Invalid index", fc_rex.app_show(S))
+            self.rex.answers[("-e",)] = ("", 1, "execution error: Not authorized to send Apple events to Rex. (-1743)")
+            self.assertIn("Privacy & Security, Automation", fc_rex.app_show(S))
+            with mock.patch.object(fc_rex.subprocess, "run", side_effect=fc_rex.subprocess.TimeoutExpired("osascript", 20)):
+                self.assertIn("answer Allow", fc_rex.app_show(S))  # macOS holds the request while its question waits on screen
             before = len(self.rex.calls)
             self.assertIsNotNone(fc_rex.app_show('x" & (do shell script "id") & "'))  # an id is never spliced into a script unchecked
             self.assertEqual(len(self.rex.calls), before)

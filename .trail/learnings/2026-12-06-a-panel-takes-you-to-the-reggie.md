@@ -28,6 +28,8 @@ Finding `rex` only through `REX_BIN_DIR` or PATH: a panel's command runs outside
 Rex.app takes a session switch from its CLI (`rex do session.select`) only with Remote Control on (its Settings, under General).
 Without it compose asks the app through its own AppleScript `show` (`fc_rex.app_show`), which needs no setting and also brings Rex forward; AppleScript names a session `<host id>/session:<id>`, so the script matches the end of the id.
 Only when that fails too does the command's `why` name the session to pick.
+macOS asks once per calling app whether it may control Rex (the Herdr app's panel and a terminal inside Herdr count as two apps), and holds every script request to Rex while that question waits on screen, so a request that times out means the question is unanswered, not that Rex is stuck.
+Do not probe it with System Events window queries or `screencapture`: each raises its own permission question on the person's screen.
 `fc_rex.live` says the block still exists, not that Claude still runs in it.
 `compose waiting` in a new session leaves out projects whose record names another session, even an ended one, so a new manager must name the project (`--project`).
 

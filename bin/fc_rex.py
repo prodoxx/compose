@@ -356,6 +356,8 @@ def close_space(space):
 def space_is(space, slug):
     return fc_host.is_space_of((rex("session", "inspect", space) or {}).get("label"), slug)
 
+APP_SHOW_WAIT = 20  # seconds Rex.app gets to show a session: long enough to answer macOS's one-time question about it
+
 def app_show(session):
     """Ask Rex.app itself, through its AppleScript `show`, to come forward on the session: it needs no Remote Control, only
     macOS's one-time permission for the calling app to control Rex. None when done, else why not."""
@@ -365,10 +367,16 @@ def app_show(session):
         return f"not a Rex session id: {session!r}"
     try:
         p = subprocess.run(["osascript", "-e", f'tell application "Rex" to show (first session whose id ends with "{session}")'],
-                           capture_output=True, text=True, timeout=20, stdin=subprocess.DEVNULL)
-    except (OSError, subprocess.TimeoutExpired) as e:
+                           capture_output=True, text=True, timeout=APP_SHOW_WAIT, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:  # macOS holds the request while its question is on screen
+        return "macOS is asking whether this app may control Rex: answer Allow on that question, once"
+    except OSError as e:
         return f"osascript: {e}"
-    return None if p.returncode == 0 else p.stderr.strip()[-200:] or "osascript failed"
+    if p.returncode == 0:
+        return None
+    if "-1743" in p.stderr or "not authorized" in p.stderr.lower():
+        return "macOS does not let this app control Rex: turn it on in System Settings, Privacy & Security, Automation"
+    return p.stderr.strip()[-200:] or "osascript failed"
 
 def focus(space=None, tab=None, pane=None):
     """Focus the tab and pane in the session, and ask Rex.app to show the session. None when done; else a line saying the app did
@@ -380,9 +388,9 @@ def focus(space=None, tab=None, pane=None):
         rex("block", "focus", pane)
     if space:
         _, err = rex_err("do", "session.select", f"session_id={space}")  # the app shows it, when one client is connected and lets the CLI drive it
-        if err and app_show(space) is not None:
+        if err and (why := app_show(space)) is not None:
             shown = (rex("session", "inspect", space) or {}).get("label") or space
-            return f"Rex.app did not switch to it ({err.removeprefix('Error: ')}); pick the session '{shown}' in its sidebar"
+            return f"Rex.app did not switch to it: pick the session '{shown}' in its sidebar. To let it switch, either works: {why}; or {err.removeprefix('Error: ').rstrip('.')}"
     return None
 
 def live(pane):
