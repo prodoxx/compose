@@ -67,7 +67,7 @@ class Policy(unittest.TestCase):
         self.assertEqual(fc.fc_compact.backoff(6, 1000.0), (6, 1300.0))
 
     def test_cooldown_reasons(self):
-        self.assertEqual(fc.fc_compact.cooldown_reason({"retry_after": 2000.0}, 90000, 5, 1000.0), "TypeSafe backoff")
+        self.assertEqual(fc.fc_compact.cooldown_reason({"retry_after": 2000.0}, 90000, 5, 1000.0), "Jev backoff")
         self.assertEqual(fc.fc_compact.cooldown_reason({"baseline": 50000}, 60000, 5, 1000.0), "Settling after a compaction")
         self.assertEqual(fc.fc_compact.cooldown_reason({"baseline": 50000}, 80000, 2, 1000.0), "Settling after a compaction")
         self.assertEqual(fc.fc_compact.cooldown_reason({"last_asked_at": 950.0, "last_asked_tokens": 10000}, 90000, 5, 1000.0), "Asked recently")
@@ -451,7 +451,7 @@ class Consider(unittest.TestCase):
     def setUp(self):
         d = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, d)
         for target, name, val in ((fc.fc_config, "CONFIG_PATH", d / "config.json"), (fc.fc_config, "COMPACT", dict(fc.fc_config.COMPACT_DEFAULTS)),
-                                  (fc.fc_config, "apply_config", lambda **k: None), (fc.fc_config, "typesafe_key", lambda env, what: "k")):
+                                  (fc.fc_config, "apply_config", lambda **k: None), (fc.fc_config, "jev_key", lambda env, what: "k")):
             p = mock.patch.object(target, name, val); p.start(); self.addCleanup(p.stop)
         self.reply = {"model": "jev-latest", "usage": {"input_tokens": 1, "output_tokens": 1}, "answers": {
             "done": {"type": "choice", "choice": "finished", "probabilities": {"finished": 0.9, "not_finished": 0.05, "unclear": 0.05}, "confidence": 0.9},
@@ -519,11 +519,11 @@ class Consider(unittest.TestCase):
         self.assertEqual(fc.fc_compact._request_bytes(state), len(sent[0]))
 
     def test_an_error_backs_off_and_a_second_turn_waits(self):
-        v, _ = self.consider(100000, ask=mock.Mock(side_effect=RuntimeError("typesafe: HTTP 500 boom")))
+        v, _ = self.consider(100000, ask=mock.Mock(side_effect=RuntimeError("openrouter jev: HTTP 500 boom")))
         self.assertEqual((v["decision"], v["reason"]), ("error", "server"))
         self.assertEqual(fc.fc_compactlog.pane_state("w1:p2")["failures"], 1)
         v, j = self.consider(106000, now=1003.0)
-        self.assertEqual((v["decision"], v["reason"], j.call_count), ("cooldown", "TypeSafe backoff", 0))
+        self.assertEqual((v["decision"], v["reason"], j.call_count), ("cooldown", "Jev backoff", 0))
 
     def test_an_oversized_request_is_never_sent(self):
         ROWS.clear()
@@ -538,7 +538,7 @@ class Consider(unittest.TestCase):
         self.assertEqual((v["decision"], v["reason"], j.call_count), ("cooldown", "Asked recently", 0))
 
     def test_failures_are_classified_and_a_success_clears_the_backoff(self):
-        v, _ = self.consider(100000, ask=mock.Mock(side_effect=fc.fc_models.PaymentRequired("typesafe", "no credit")))
+        v, _ = self.consider(100000, ask=mock.Mock(side_effect=fc.fc_models.PaymentRequired("openrouter", "no credit")))
         self.assertEqual(v["reason"], "billing")
         v, _ = self.consider(120000, now=2000.0, ask=mock.Mock(return_value={"nope": 1}))
         self.assertEqual((v["decision"], v["reason"]), ("error", "response"))
@@ -553,7 +553,7 @@ class Consider(unittest.TestCase):
             v, j = self.consider(100000)
         self.assertEqual((v["decision"], v["reason"], j.call_count), ("error", "configuration", 0))
         def nokey(env, what): raise RuntimeError("needs a key")
-        with mock.patch.object(fc.fc_config, "typesafe_key", nokey):
+        with mock.patch.object(fc.fc_config, "jev_key", nokey):
             v, j = self.consider(100000, now=5000.0)
         self.assertEqual((v["decision"], v["reason"], j.call_count), ("error", "configuration", 0))
 

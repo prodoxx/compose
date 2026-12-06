@@ -18,8 +18,7 @@ Claude Code is optional when another harness is set up: the claude, herdr skill,
 | pi | the default implementer harness | setup runs `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` and declares its `openrouter-fast` provider |
 | Claude Code | the team lead, every teammate session, model probes | [claude.com/claude-code](https://claude.com/claude-code); setup does not install it |
 | superpowers plugin | shaping a feature with you: compose runs its brainstorming skill as written (sections/0b.md) | setup runs `claude plugin install superpowers@claude-plugins-official` (needs Claude Code) |
-| OpenRouter key | implementers, fixers, the review unless `models.review` is a `claude:` id | see [Keys](#keys) |
-| TypeSafe key | Jev acceptance checks, every jev e2e step, and the decision screen (`reflect`) | see [Keys](#keys) |
+| OpenRouter key | implementers, fixers, the review unless `models.review` is a `claude:` id, and Jev (acceptance checks, every jev e2e step, and the decision screen, `reflect`), which OpenRouter serves | see [Keys](#keys) |
 | Linear | the plan, stories, tasks, and decisions | a Linear API key per [workspace](workspaces.md); required |
 | macOS userland | `lsof`, `ps`, `pgrep`, `kill`, `open`: cleanup and launching Frame0 | ships with macOS |
 
@@ -71,15 +70,16 @@ They are `lavish-axi` (the shaping and change-of-course pages) and `figma-develo
 Every key lives in `~/.compose/auth.json`, mode 600 in a directory of mode 700.
 Keys never go in git, on Linear issues, or on a command line.
 
-1. Enter the keys in `compose setup`, or set one later: `pbpaste | compose workspace key <name>` for a workspace's OpenRouter key, with `--linear` for its Linear key, and `pbpaste | compose workspace key default --typesafe` for the TypeSafe key, which every workspace shares ([workspaces.md](workspaces.md)).
+1. Enter the keys in `compose setup`, or set one later: `pbpaste | compose workspace key <name>` for a workspace's OpenRouter key, and with `--linear` for its Linear key ([workspaces.md](workspaces.md)).
+   Jev, TypeSafe's decision model, runs through OpenRouter's System One endpoint on the same OpenRouter key, so you need no TypeSafe account.
 2. Create the OpenRouter preset `glm-5-3-flash-fast` under Settings > Presets.
    Use model `z-ai/glm-5.3-flash`, provider order Together then CoreWeave, and fallbacks off.
    An OpenRouter account holds its presets, so setup can only print these steps.
 3. pi gets its key from the environment: setup declares the `openrouter-fast` provider in `~/.pi/agent/models.json` with `"apiKey": "$OPENROUTER_API_KEY"`, base `https://openrouter.ai/api/v1`, api `openai-completions`, and model `z-ai/glm-5.3-flash@preset/glm-5-3-flash-fast` priced 0.15/0.50 per million tokens.
    An `openrouter-fast` already there keeps its fields; setup adds the `apiKey` and that model when it lacks them, and `doctor` fails the provider until it has both.
-   `compose` exports the active workspace's key as `OPENROUTER_API_KEY` and `TEXT_MODEL_API_KEY`, and the TypeSafe key as `TYPESAFE_API_KEY`.
+   `compose` exports the active workspace's key as `OPENROUTER_API_KEY` and `TEXT_MODEL_API_KEY`; Jev's calls use `OPENROUTER_API_KEY`.
    pi reads its own `~/.pi/agent/auth.json` first, so an `openrouter` or `openrouter-fast` entry there overrides the workspace key; remove it (`doctor` and setup flag it).
-4. `~/.compose/.env` keeps only non-secret lines: `TEXT_MODEL`, `TEXT_MODEL_BASE_URL`, and the optional `TEXT_MODEL_REASONING` and `TYPESAFE_MODEL`.
+4. `~/.compose/.env` keeps only non-secret lines: `TEXT_MODEL`, `TEXT_MODEL_BASE_URL`, and the optional `TEXT_MODEL_REASONING` and `JEV_MODEL` (`jev-latest` by default; `typesafe/jev-1.14` pins a release).
 
 The first command after an upgrade moves any key still in `~/.compose/config.json` or `~/.compose/.env` into `auth.json` and prints one line per key.
 A key that differs from the one `auth.json` already holds stays where it is, and `doctor` warns until you remove the one you do not want.
@@ -98,7 +98,7 @@ You need the `gpt-oss-120b-cerebras` preset (model `openai/gpt-oss-120b`, provid
 | `~/.compose/config.json` | workspaces, model choices, `parallel`, extra env; no keys (`COMPOSE_CONFIG` moves it and the files below beside it) |
 | `~/.compose/src/` | the checkout the installer makes, unless `COMPOSE_INSTALL_DIR` or an existing skill link names another |
 | `~/.compose/skill-seen/` | the skill files each session last saw |
-| `~/.compose/.env` | verify's `TEXT_MODEL*` and `TYPESAFE_MODEL` lines, no keys |
+| `~/.compose/.env` | verify's `TEXT_MODEL*` and `JEV_MODEL` lines, no keys |
 | `~/.compose/model-probe.json` | the day's model availability probes, and the Figma sign-in check pass |
 | `~/.compose/tool-bugs.jsonl`, `~/.compose/history.jsonl` | every project's tool-bug reports with the issue URL once filed, and one line per run start, run end, task result and verify round (time, task, model, attempts, duration, cost, outcome; no prompts or secrets) |
 | `~/.claude.json` | read for folder trust and the user-scope `framelink-figma` MCP server; compose writes nothing here, and no session gets a `frame0` MCP server: `compose frame0` commands reach the app directly |

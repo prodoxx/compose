@@ -680,7 +680,7 @@ class Workspaces(unittest.TestCase):
 
     def test_keys_come_from_auth_json_with_the_default_fallback(self):
         self.same((fc.fc_config.apply_config(), *self.keys()), ("work", "sk-or-test-w1x2", "lin-test-def", "sk-or-test-w1x2", "sk-or-test-w1x2"))
-        self.same((os.environ.get("TYPESAFE_API_KEY"), "OPENCODE_CONFIG_CONTENT" in os.environ), ("ts-test", False))  # OpenCode reads its key from a file
+        self.same((os.environ.get("TYPESAFE_API_KEY"), "OPENCODE_CONFIG_CONTENT" in os.environ), (None, False))  # Jev bills to OpenRouter; OpenCode reads its key from a file
         self.assertEqual((fc.fc_config.DEFAULT_MODEL, fc.fc_models.fallback_for("pi:a/b")), ("pi:a/b", "pi:g/h"))
         self.assertEqual((fc.fc_config.FALLBACK_AFTER, fc.fc_config.TEST_READER, fc.fc_config.REVIEW_MODEL), (3, "claude:claude-haiku-x", "claude:claude-sonnet-x"))
         ws("personal")  # no auth.json entry of its own
@@ -690,7 +690,7 @@ class Workspaces(unittest.TestCase):
         fc_auth = fc.fc_config.fc_auth  # the module apply_config calls, also after another test file reloaded bin/
         def move(*paths):  # the move lands the old config.json key in auth.json
             self.auth.write_text(json.dumps({"workspaces": {"work": {"openrouter": "sk-or-test-mv01"}}}))
-            return ["moved workspaces.work.openrouter_api_key out of config.json", "moved TYPESAFE_API_KEY out of .env"]
+            return ["moved workspaces.work.openrouter_api_key out of config.json", "moved TEXT_MODEL_API_KEY out of .env"]
         out, err = io.StringIO(), io.StringIO()
         with mock.patch.object(fc_auth, "move_keys", side_effect=move) as moved, redirect_stdout(out), redirect_stderr(err):
             fc.fc_config.apply_config()
@@ -786,7 +786,7 @@ class KeepOldKeys(unittest.TestCase):
         self.same([p.read_bytes() for p in (self.path, self.env, self.auth)], before)
         self.assertEqual(printed, "")
         self.assertEqual(len(fc.fc_config.fc_auth.old_keys(self.path, self.env)), 2)
-        self.same(dry[:6], ("work", "sk-or-test-w1x2", "lin-test-def", "sk-or-test-w1x2", "ts-test", "1"))
+        self.same(dry[:6], ("work", "sk-or-test-w1x2", "lin-test-def", "sk-or-test-w1x2", None, "1"))
         self.assertEqual(dry[6:], ("work", "pi:a/b", "pi:g/h", 3, "claude:claude-haiku-x", 4))
         real, printed = self.apply()  # today's move still runs: both old keys leave, one stderr line each
         self.same(real, dry)
@@ -903,7 +903,7 @@ class PiCompaction(unittest.TestCase):
 class ProbeKey(unittest.TestCase):
     """A pi probe gets the process's OpenRouter key in its env, the way pi_turn does; a claude probe keeps headless_env()."""
     KEY, PI, CLAUDE = "sk-or-test-probe", ("pi:openrouter-fast/z-ai/glm@preset/p", "pi:openrouter/x/y", "pi:x/y"), "claude:opus"
-    OTHERS = {"TEXT_MODEL_API_KEY": "sk-tm-test", "TYPESAFE_API_KEY": "ts-test", "OPENCODE_CONFIG_CONTENT": "oc-test"}
+    OTHERS = {"TEXT_MODEL_API_KEY": "sk-tm-test", "OPENCODE_CONFIG_CONTENT": "oc-test"}
 
     def setUp(self):
         env = Path(tempfile.mkdtemp()) / ".env"
@@ -1107,8 +1107,8 @@ class HerdrPiTurn(unittest.TestCase):
         self.assertIn("provider refused the request: 404", str(cm.exception))
 
 
-class TypeSafeKey(unittest.TestCase):
-    """`compose workspace key <name> --typesafe` stores the one TypeSafe key at auth.json's top level; the other paths are unchanged."""
+class OldTypeSafeKey(unittest.TestCase):
+    """Jev runs on the workspace's OpenRouter key: `--typesafe` is gone, and an old auth.json's top-level TypeSafe key is left alone."""
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
         self.auth = self.root / "auth.json"
@@ -1127,29 +1127,13 @@ class TypeSafeKey(unittest.TestCase):
     def stored(self):
         return json.loads(self.auth.read_text())
 
-    def test_stores_the_top_level_key_keeping_every_other_entry(self):
-        for name in ("work", "default"):  # a named workspace still writes the one shared key, never workspaces.<name>.typesafe
-            with self.subTest(name=name):
-                p = self.key(name, "--typesafe", stdin=f"  ts-test-{name}\n")
-                self.assertEqual(p.returncode, 0)
-                self.assertIn("TypeSafe key set (every workspace uses it)", p.stdout.splitlines())
-                self.assertTrue(self.stored() == {"workspaces": {"default": {"openrouter": "sk-or-test-d0d0"}, "work": {"linear": "lin-test-w0"}},
-                                                  "typesafe": f"ts-test-{name}"}, "auth.json differs")
-        self.assertNotIn("test", (self.root / "config.json").read_text())
-
-    def test_an_empty_read_exits_and_names_the_command(self):
-        p = self.key("work", "--typesafe", stdin="\n")
-        self.assertNotEqual(p.returncode, 0)
-        self.assertIn("no key read; copy it, then: pbpaste | compose workspace key work --typesafe", p.stderr)
-        self.assertTrue(self.stored()["typesafe"] == "ts-test-old", "the old key changed")
-
-    def test_typesafe_with_linear_is_not_allowed(self):
-        p = self.key("work", "--typesafe", "--linear", stdin="ts-test-x\n")
+    def test_the_typesafe_flag_is_an_argparse_error(self):
+        p = self.key("work", "--typesafe", stdin="ts-test-x\n")
         self.assertEqual(p.returncode, 2)
-        self.assertRegex(p.stderr, r"argument --(typesafe|linear): not allowed with argument --(typesafe|linear)")
+        self.assertIn("unrecognized arguments: --typesafe", p.stderr)
         self.assertTrue(self.stored()["typesafe"] == "ts-test-old", "the old key changed")
 
-    def test_openrouter_and_linear_paths_leave_the_typesafe_key_alone(self):
+    def test_openrouter_and_linear_paths_leave_the_old_typesafe_key_alone(self):
         self.assertEqual(self.key("work", stdin="sk-or-test-w1\n").returncode, 0)
         self.assertEqual(self.key("work", "--linear", stdin="lin-test-w2\n").returncode, 0)
         self.assertTrue(self.stored() == {"workspaces": {"default": {"openrouter": "sk-or-test-d0d0"}, "work": {"openrouter": "sk-or-test-w1", "linear": "lin-test-w2"}},

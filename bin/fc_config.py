@@ -57,7 +57,7 @@ BUILTIN_PRICES = {"openrouter/openai/gpt-oss-120b": (0.35, 0.75), "openrouter-fa
                   "claude:claude-fable-5-2": (10, 50, 12.50, 0.25)}
 PRICES = dict(BUILTIN_PRICES)
 CONFIG_PATH = Path(os.environ.get("COMPOSE_CONFIG", Path.home() / ".compose" / "config.json"))
-ENV_FILE = CONFIG_PATH.parent / ".env"  # TEXT_MODEL* (the fast model: review unless models.review, jev's text helper) and TYPESAFE_MODEL; keys live in auth.json; the process env wins
+ENV_FILE = CONFIG_PATH.parent / ".env"  # TEXT_MODEL* (the fast model: review unless models.review, jev's text helper) and JEV_MODEL; keys live in auth.json; the process env wins
 AUTH_PATH = CONFIG_PATH.parent / "auth.json"  # every key: see fc_auth; mode 600 in a 700 directory
 OPENROUTER_KEY = None  # the active workspace's key; None leaves each harness on its own auth store
 MAX_DIFF_LINES = 350          # per task branch, added plus deleted, against its base; a reviewer reads one layer at a time
@@ -373,14 +373,12 @@ def apply_config(move=True, harness=None):
     fc_core.SECRET_VARS.update(k for k in st.get("env", {}) if k.endswith("_API_KEY"))
     if OPENROUTER_KEY:
         os.environ["OPENROUTER_API_KEY"] = os.environ["TEXT_MODEL_API_KEY"] = OPENROUTER_KEY
-    if auth.get("typesafe"):
-        os.environ["TYPESAFE_API_KEY"] = auth["typesafe"]
     for prov in PROVIDERS:
         if key := fc_auth.workspace_key(auth, WORKSPACE, f"provider:{prov}"):
             os.environ[provider_env(prov)] = key
             fc_core.SECRET_VARS.add(provider_env(prov))
     dotenv = fc_core.load_env(ENV_FILE)
-    fc_core.SECRET_VALUES.update(v for v in [OPENROUTER_KEY, LINEAR_KEY, auth.get("typesafe"), *(key for ws in held.values() for key in ws.values()),
+    fc_core.SECRET_VALUES.update(v for v in [OPENROUTER_KEY, LINEAR_KEY, *(key for ws in held.values() for key in ws.values()),
                                              *(dotenv[k].strip('"') for k in dotenv if k in fc_core.SECRET_VARS or k.endswith("_API_KEY"))] if v)
     return name
 
@@ -397,7 +395,7 @@ def needs_linear_key(what):
 # `timed`, or skip Linear and push on. None is every action; a tuple is the actions of a command that has harmless ones too.
 # Left out on purpose: status, projects, cost, show, tasks, watch, workspace, doctor and the like, which read local files and are
 # useful under `timed` in tests of compose itself; sync, linear, delivery, prd and factory, which already stop on a missing
-# Linear key with needs_linear_key; the Jev commands, which stop in typesafe_key.
+# Linear key with needs_linear_key; the Jev commands, which stop in jev_key.
 NEEDS_WORKSPACE = {"run": None, "resume": None, "verify": None, "review": None, "bench": None, "triage": None,
                    "stack": None, "land": None, "clean": None, "testcrews": None, "designcrews": None,
                    "crew": ("start", "restart")}
@@ -409,16 +407,17 @@ def refuse_scratch(cmd, action=None):
         sys.exit(f"compose {cmd}{f' {action}' if NEEDS_WORKSPACE[cmd] else ''} needs the active workspace, but runs on a scratch config with no "
                  f"workspace and no keys, as every command under `compose timed` does: run compose's own commands directly")
 
-def typesafe_key(env, what):
-    """The TypeSafe key in `env` (apply_config puts auth.json's there), for every Jev call. Missing, it raises the line saying
-    why: on a scratch config (a compose under `compose timed`) there are no keys by design, so the fix is to run the command
-    directly; otherwise the command that stores it in auth.json."""
-    if key := env.get("TYPESAFE_API_KEY"):
+def jev_key(env, what):
+    """The OpenRouter key in `env` (apply_config puts the workspace's there) that every Jev call goes through OpenRouter with.
+    Missing, it raises the line saying why: on a scratch config (a compose under `compose timed`) there are no keys by design,
+    so the fix is to run the command directly; otherwise the command that stores it in auth.json."""
+    if key := env.get("OPENROUTER_API_KEY"):
         return key
     if fc_core.is_scratch(CONFIG_PATH):
-        raise RuntimeError(f"{what} needs a TypeSafe key, but runs on a scratch config with no workspace and no keys, as every "
-                           f"command under `compose timed` does: run compose's own commands directly")
-    raise RuntimeError(f"{what} needs a TypeSafe key, and {AUTH_PATH} has none: pbpaste | compose workspace key {WORKSPACE} --typesafe")
+        raise RuntimeError(f"{what} needs an OpenRouter key, but runs on a scratch config with no workspace and no keys, as "
+                           f"every command under `compose timed` does: run compose's own commands directly")
+    raise RuntimeError(f"{what} needs an OpenRouter key, and {AUTH_PATH} has none for workspace {WORKSPACE!r}: "
+                       f"pbpaste | compose workspace key {WORKSPACE}")
 
 def openrouter_key():
     """The OpenRouter key a harness bills to: the workspace's from auth.json, else the shell's. None leaves the harness on its own auth store."""
@@ -485,12 +484,11 @@ def cmd_workspace(a):
         print(f"{name}: provider {prov} key set")
     elif action == "key":
         linear = getattr(a, "linear", False)
-        ts = getattr(a, "typesafe", False)
-        key = read_key(name, "TypeSafe" if ts else "Linear" if linear else "OpenRouter")
+        key = read_key(name, "Linear" if linear else "OpenRouter")
         if not key:
-            sys.exit("no key read; copy it, then: pbpaste | compose workspace key " + name + (" --typesafe" if ts else " --linear" if linear else ""))
-        fc_auth.set_key(AUTH_PATH, name, "typesafe" if ts else "linear" if linear else "openrouter", key)
-        print("TypeSafe key set (every workspace uses it)" if ts else f"{name}: {'Linear' if linear else 'OpenRouter'} key set")
+            sys.exit("no key read; copy it, then: pbpaste | compose workspace key " + name + (" --linear" if linear else ""))
+        fc_auth.set_key(AUTH_PATH, name, "linear" if linear else "openrouter", key)
+        print(f"{name}: {'Linear' if linear else 'OpenRouter'} key set")
     elif action == "remove":
         if name == "default":
             sys.exit("default always exists; clear its key in the config's top level instead")

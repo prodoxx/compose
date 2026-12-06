@@ -84,7 +84,7 @@ class Ask(unittest.TestCase):
         route, ask, more = self.decide(RuntimeError("no key"))
         self.assertEqual((route, ask.call_count, more.call_count), ({"workflow": "test-first", "depth": "STANDARD", "decided_by": "fallback", "confidence": None, "answers": {},
                                  "retry": None, "fallback": "Jev unavailable: no key", "fell_back": ["workflow", "depth"], "floor": [], "checks": []}, 1, 0))
-        self.assertRaises(fc.fc_models.PaymentRequired, self.decide, fc.fc_models.PaymentRequired("typesafe", "top up"))
+        self.assertRaises(fc.fc_models.PaymentRequired, self.decide, fc.fc_models.PaymentRequired("openrouter", "top up"))
 
 
 GATE = {"name": "Gate", "statement": "Verify decides what ships.", "globs": ["bin/x.py"], "checks": ["v"]}

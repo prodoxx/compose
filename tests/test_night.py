@@ -1268,7 +1268,7 @@ class Night(unittest.TestCase):
         self.assertIn("event factory=draining why=stop-when  (nothing new starts; running work finishes; the night ends when nothing is in flight)", lines)
 
     def test_stop_met_is_none_when_jev_cannot_say(self):
-        self.jev.side_effect = RuntimeError("typesafe down")
+        self.jev.side_effect = RuntimeError("jev down")
         self.assertIsNone(fn.stop_met("x", ["event factory=verified story=NEB-10"]))
         self.jev.side_effect = None; self.jev.return_value = {"answers": {}}
         self.assertIsNone(fn.stop_met("x", ["event factory=verified story=NEB-10"]))

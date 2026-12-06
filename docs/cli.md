@@ -139,7 +139,7 @@ One command lists, switches, and manages workspaces.
 
 | Command | Does |
 |---|---|
-| `workspace [<name>\|add\|key\|remove]` | Lists, switches, or manages workspaces ([workspaces.md](workspaces.md)). `key <name>` sets the OpenRouter key; `--linear` sets the Linear key and `--typesafe` the TypeSafe key. Keys go to `~/.compose/auth.json` |
+| `workspace [<name>\|add\|key\|remove]` | Lists, switches, or manages workspaces ([workspaces.md](workspaces.md)). `key <name>` sets the OpenRouter key, which Jev runs on too; `--linear` sets the Linear key. Keys go to `~/.compose/auth.json` |
 
 ### Tiers and budget
 

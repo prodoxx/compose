@@ -1014,11 +1014,11 @@ class JevImages(unittest.TestCase):
         def http(req, provider, timeout=90):
             sent.update(body=json.loads(req.data), headers=dict(req.header_items()), timeout=timeout)
             return {"answers": {}}
-        with mock.patch.object(fc.fc_models, "http_json", side_effect=http), mock.patch.object(fc.fc_config, "typesafe_key", return_value="k"):
+        with mock.patch.object(fc.fc_models, "http_json", side_effect=http), mock.patch.object(fc.fc_config, "jev_key", return_value="k"):
             fc.fc_models.jev_ask({}, {}, state, {"c0": {"type": "choice"}}, "t")
         return sent
 
-    def test_an_image_goes_once_as_an_asset_with_the_images_header(self):
+    def test_an_image_goes_once_as_an_asset(self):
         p = Path(tempfile.mkdtemp()) / "a.png"
         p.write_bytes(png(300, 300))
         image = fc.fc_models.Image(p)
@@ -1026,13 +1026,11 @@ class JevImages(unittest.TestCase):
         ref = sent["body"]["state"]["screens"]["1:2"]
         self.assertEqual(sent["body"]["state"]["screens"]["again"], ref)
         self.assertEqual(sent["body"]["assets"], {ref: {"type": "image", "format": "png", "data_base64": __import__("base64").b64encode(p.read_bytes()).decode()}})
-        self.assertEqual(sent["headers"].get("Typesafe-danger-zone-images"), "true")
         self.assertEqual(sent["timeout"], 180)
 
-    def test_a_text_state_sends_no_assets_and_no_images_header(self):
+    def test_a_text_state_sends_no_assets(self):
         sent = self.ask({"tree": "T"})
         self.assertNotIn("assets", sent["body"])
-        self.assertNotIn("Typesafe-danger-zone-images", sent["headers"])
 
 
 class VisionJson(unittest.TestCase):
@@ -1223,7 +1221,7 @@ class FigmaJudgeScreens(unittest.TestCase):
         self.assertEqual(res["status"], "unclear")
 
     def test_screens_that_cannot_be_judged_block_and_none_saved_judges_the_tree_alone(self):
-        res = self.judge(("MET", 0.0), RuntimeError("typesafe: HTTP 400"))
+        res = self.judge(("MET", 0.0), RuntimeError("openrouter jev: HTTP 400"))
         self.assertEqual(res["status"], "blocked")
         self.assertIn("HTTP 400", res["judge_errors"][0]["evidence"])
         (self.proj / "results" / "001.screens" / "screens.json").unlink()

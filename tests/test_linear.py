@@ -410,7 +410,7 @@ class DesignTasks(unittest.TestCase):
         self.assertEqual((res["criteria"][0]["choice"]), "NOT_MET")
 
     def test_acceptance_state_leaves_out_lockfiles_and_stays_under_the_judge_token_limit(self):
-        """TypeSafe answers HTTP 400 max_tokens_exceeded for a state of about 35k characters; a lockfile is noise, not code."""
+        """Jev refuses a state past its token limit (HTTP 400 max_tokens_exceeded); a lockfile is noise, not code."""
         repo = Path(tempfile.mkdtemp())
         (repo / "bun.lock").write_text("lock\n" * 20000)
         (repo / "a.go").write_text("package a\n" * 6000)
@@ -429,17 +429,30 @@ class DesignTasks(unittest.TestCase):
         self.addCleanup(err.close)
         with mock.patch.object(urllib.request, "urlopen", side_effect=err):
             with self.assertRaises(RuntimeError) as e:
-                fc.fc_models.http_json(mock.Mock(), "typesafe (Jev acceptance)")
-        self.assertEqual(str(e.exception), 'typesafe (Jev acceptance): HTTP 400 Bad Request: {"detail":{"error_type":"max_tokens_exceeded"}}')
+                fc.fc_models.http_json(mock.Mock(), "openrouter jev (Jev acceptance)")
+        self.assertEqual(str(e.exception), 'openrouter jev (Jev acceptance): HTTP 400 Bad Request: {"detail":{"error_type":"max_tokens_exceeded"}}')
         self.assertTrue(err.fp.closed)
 
     def test_jev_refusing_too_many_tokens_raises_too_big(self):
-        err = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b'{"detail":{"error_type":"max_tokens_exceeded"}}'))
+        body = b'{"error":{"message":"HTTP 400: {\\"detail\\":{\\"error_type\\":\\"max_tokens_exceeded\\"}}","code":400}}'  # OpenRouter's, as sent
+        err = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(body))
         self.addCleanup(err.close)
         with mock.patch.object(urllib.request, "urlopen", side_effect=err):
             with self.assertRaises(fc.fc_models.TooBig) as e:
-                fc.fc_models.jev_ask({"TYPESAFE_API_KEY": "k"}, {}, {"s": "x"}, {}, "Jev readiness")
+                fc.fc_models.jev_ask({"OPENROUTER_API_KEY": "k"}, {}, {"s": "x"}, {}, "Jev readiness")
         self.assertIn("max_tokens_exceeded", str(e.exception))
+
+    def test_jev_goes_on_the_ledger_at_the_dollars_openrouter_reports(self):
+        replies = [{"answers": {}, "usage": {"input_tokens": 476, "output_tokens": 31, "cost": 0.00002}}, {"answers": {}, "usage": {"input_tokens": 5}}]
+        ledger = fc.fc_core.Ledger()
+        with mock.patch.object(fc.fc_core, "LEDGER", ledger), mock.patch.object(fc.fc_models, "http_json", side_effect=replies) as http:
+            fc.fc_models.jev_ask({"OPENROUTER_API_KEY": "k"}, {}, {"s": "x"}, {}, "Jev readiness")
+            self.assertEqual(ledger.snapshot()["jev"], {"calls": 1, "tokens_in": 476, "tokens_out": 31, "cost": 0.00002, "priced": True})
+            fc.fc_models.jev_ask({"OPENROUTER_API_KEY": "k"}, {}, {"s": "x"}, {}, "Jev readiness")
+        self.assertFalse(ledger.snapshot()["jev"]["priced"])  # a reply without a cost leaves the row unpriced, never $0
+        req, provider = http.call_args.args[:2]
+        self.assertEqual((req.full_url, req.get_header("Authorization"), provider), (fc.fc_models.JEV_URL, "Bearer k", "openrouter jev (Jev readiness)"))
+        self.assertEqual(json.loads(req.data)["model"], "jev-latest")
 
     def test_a_refused_payment_closes_the_error_and_still_raises_payment_required(self):
         for code, reason, body in ((402, "Payment Required", b""), (403, "Forbidden", b"insufficient credits on this key")):

@@ -152,6 +152,7 @@ The figures in this README come from small benchmarks and one prototype, and the
    On a terminal it asks one question at a time: Quick start or Custom, a yes or no for each missing step under Custom, then each key with hidden input.
    With `--yes`, or when there is no terminal, it runs the same steps with every default, never prompts, and ends by listing what is still missing.
    It installs the tools `compose` needs, links the CLI and the skill, and saves your keys in `~/.compose/auth.json` (mode 600).
+   You need two keys, OpenRouter and Linear: Jev, the model that drives the browser and checks acceptance criteria, runs through OpenRouter on the same key.
    It sets up herdr with the notification settings `compose` needs, declares pi's OpenRouter provider, writes the default model choices, and ends with a model probe.
    Claude Code is not installed for you: setup runs the steps that do not need it, then prints the install line and asks you to run `compose setup` again.
    [docs/new-machine.md](docs/new-machine.md) lists every step.

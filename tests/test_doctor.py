@@ -96,8 +96,8 @@ class Doctor(unittest.TestCase):
              mock.patch.object(fc.fc_config, "ENV_FILE", auth.parent / ".env"), mock.patch.object(fc_steps, "FRAMELINK_ENV", self.home / SKILLS[-1]), \
              self.rows(*(r[0] for r in fc_steps.STEPS if r[5] == "key")), mock.patch("sys.stdout", out):
             bad = fc.fc_init.check_deps()
-        self.assertEqual(("TypeSafe key" in bad, "OpenRouter key" in bad, "framelink-figma token" in out.getvalue()), (True, False, False))
-        self.assertEqual(len([l for l in out.getvalue().splitlines() if l.startswith("MISSING: TypeSafe key") and "(install: " in l]), 1)
+        self.assertEqual(("Linear key" in bad, "OpenRouter key" in bad, "framelink-figma token" in out.getvalue()), (True, False, False))
+        self.assertEqual(len([l for l in out.getvalue().splitlines() if l.startswith("MISSING: Linear key") and "(install: " in l]), 1)
         self.assertFalse({"sk-or-test", "figd-test"} & set(re.findall(r"[\w-]+", out.getvalue())))
 
     def test_init_and_designer_start_stop_on_a_miss(self):
@@ -216,15 +216,15 @@ class DoctorNotes(unittest.TestCase):
     def test_old_keys_warn_once_by_name_and_file(self):
         cfg, env = self.home / "config.json", self.home / ".env"
         cfg.write_text(json.dumps({"openrouter_api_key": "sk-or-test", "workspaces": {"w": {"linear_api_key": "lin-test"}}}))
-        env.write_text("TYPESAFE_API_KEY=ts-test\n")
-        keys = [("openrouter_api_key", cfg), ("workspaces.w.linear_api_key", cfg), ("TYPESAFE_API_KEY", env)]
+        env.write_text("TEXT_MODEL_API_KEY=sk-tm-test\n")
+        keys = [("openrouter_api_key", cfg), ("workspaces.w.linear_api_key", cfg), ("TEXT_MODEL_API_KEY", env)]
         with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_config, "ENV_FILE", env):
             self.assertEqual(self.doctor(self.ROWS[:2]), (0, [Doctor.COMPACTION, Doctor.READY]))
             code, lines = self.doctor(self.ROWS[:2], keys)
             self.assertEqual((self.old.call_args, lines[-1]), (mock.call(cfg, env), Doctor.READY))
             warn = [l for l in lines if l.startswith("WARNING:")]
             self.assertEqual((code, warn), (0, [ClashLines.line(n, "~/" + f.name) for n, f in keys]), lines)
-            self.assertFalse({"sk-or-test", "lin-test", "ts-test"} & set(re.findall(r"[\w-]+", "\n".join(lines))))
+            self.assertFalse({"sk-or-test", "lin-test", "sk-tm-test"} & set(re.findall(r"[\w-]+", "\n".join(lines))))
             self.herdr_config('[ui.toast]\ndelivery = "system"\n')
             code, lines = self.doctor(self.ROWS[:2] + tuple(r for r in fc_steps.STEPS if r[0] == "herdr config"), keys)
             self.assertEqual(([l for l in lines if l.startswith("WARNING:")], [l for l in lines if l.startswith("MISSING: herdr config: ")]),
@@ -250,7 +250,7 @@ class ClashLines(unittest.TestCase):
         (self.home / ".compose").mkdir()
         cfg, env = self.home / ".compose" / "config.json", self.home / ".compose" / ".env"
         cfg.write_text(json.dumps({"openrouter_api_key": "sk-or-test", "workspaces": {"w": {"linear_api_key": "lin-test"}}}))
-        env.write_text("TEXT_MODEL_API_KEY=sk-tm-test\nTYPESAFE_API_KEY=ts-test\n")
+        env.write_text("TEXT_MODEL_API_KEY=sk-tm-test\n")
         with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_config, "ENV_FILE", env):
             for rows in (self.ROWS, self.ROWS + (DoctorWarnings.MISS[0],)):  # ready, and a required miss that exits 1
                 with self.subTest(rows=[r[0] for r in rows]):
@@ -258,12 +258,12 @@ class ClashLines(unittest.TestCase):
                     self.assertEqual(base[1], [])  # no kept key: no line about keys
                     self.assertEqual(self.clash([("TEXT_MODEL_API_KEY", env)], rows),
                                      (base[0], [self.line("TEXT_MODEL_API_KEY", "~/.compose/.env")], base[2]))
-                    keys = [("TYPESAFE_API_KEY", env), ("workspaces.w.linear_api_key", cfg), ("openrouter_api_key", cfg)]
+                    keys = [("TEXT_MODEL_API_KEY", env), ("workspaces.w.linear_api_key", cfg), ("openrouter_api_key", cfg)]
                     code, warn, rest = self.clash(keys, rows)
-                    self.assertEqual((code, warn, rest), (base[0], [self.line("TYPESAFE_API_KEY", "~/.compose/.env"),
+                    self.assertEqual((code, warn, rest), (base[0], [self.line("TEXT_MODEL_API_KEY", "~/.compose/.env"),
                         self.line("workspaces.w.linear_api_key", "~/.compose/config.json"), self.line("openrouter_api_key", "~/.compose/config.json")], base[2]))
                     words = set(re.findall(r"[\w-]+", "\n".join(warn + rest)))
-                    self.assertFalse({"sk-or-test", "lin-test", "sk-tm-test", "ts-test"} & words)
+                    self.assertFalse({"sk-or-test", "lin-test", "sk-tm-test"} & words)
 
 class DoctorWarnings(unittest.TestCase):
     """doctor prints every line (gh, old keys, herdr config) before a required miss exits 1, and ends with one summary;
@@ -305,7 +305,7 @@ class DoctorWarnings(unittest.TestCase):
 
     def test_a_required_miss_still_prints_every_line_then_exits_1(self):
         self.herdr_config('[ui.toast]\ndelivery = "system"\n')
-        keys = [("openrouter_api_key", self.home / "config.json"), ("TYPESAFE_API_KEY", self.home / ".env")]
+        keys = [("openrouter_api_key", self.home / "config.json"), ("TEXT_MODEL_API_KEY", self.home / ".env")]
         code, lines = self.doctor(self.OK + self.MISS, keys)
         self.assertEqual((code, lines[-1]), (1, "2 required steps missing: run compose setup"))
         for line in (Doctor.GH_WARNING, self.HERDR.format("ui.toast.delivery=system, ui.sound.enabled=true"),
@@ -313,7 +313,7 @@ class DoctorWarnings(unittest.TestCase):
             self.assertIn(line, lines)
         self.assertEqual([l for l in lines if l.startswith("WARNING: herdr") or "every tool" in l], [])
         self.assertEqual([l for l in lines if "_API_KEY" in l or "_api_key" in l],
-                         [ClashLines.line("openrouter_api_key", "~/config.json"), ClashLines.line("TYPESAFE_API_KEY", "~/.env")])
+                         [ClashLines.line("openrouter_api_key", "~/config.json"), ClashLines.line("TEXT_MODEL_API_KEY", "~/.env")])
 
     def test_herdr_config_row_quiet_absent_and_sound_only(self):
         self.assertEqual(self.doctor(self.OK), (0, [Doctor.GH_WARNING, Doctor.COMPACTION, self.READY]))  # quiet: no herdr line at all

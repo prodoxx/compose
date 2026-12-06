@@ -56,7 +56,7 @@ def _run_step(row, checkout, yes, claude, terminal, dry=False):
     if mode == "manual":
         return "manual", f"run by hand: {install}"
     if mode == "key":
-        kind = next((k for k in ("openrouter", "typesafe", "linear", "figma") if k in name.lower()), "")
+        kind = next((k for k in ("openrouter", "linear", "figma") if k in name.lower()), "")
         return "skipped", fc_keys.skipped_line(kind, fc_config.WORKSPACE) or install
     if level == "designer" and yes:
         return "skipped", "designer extra, skipped"

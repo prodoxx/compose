@@ -139,7 +139,7 @@ class DryFlow(unittest.TestCase):
              spy(fc_finish, "finish", ending), mock.patch.object(fc_prompt, "spin", lambda label: contextlib.nullcontext()), \
              mock.patch.object(fc_prompt, "confirm", side_effect=lambda question, default: answers[question]) as self.confirm, \
              mock.patch.object(fc_prompt, "select", return_value=1) as self.select, mock.patch.object(fc_prompt, "password", return_value=""), \
-             mock.patch.object(fc_keys, "key_status", return_value=dict.fromkeys(["openrouter", "typesafe", "linear", "figma"], True)), \
+             mock.patch.object(fc_keys, "key_status", return_value=dict.fromkeys(["openrouter", "linear", "figma"], True)), \
              mock.patch.object(fc_prompt, "intro") as intro, mock.patch.object(fc_prompt, "note") as note, mock.patch.object(fc_prompt, "outro") as outro, \
              mock.patch("shutil.which", lambda n, *a, **k: f"/bin/{n}"), mock.patch.dict(os.environ, {"NO_COLOR": "1"}), mock.patch("sys.stdout", out):
             code = fc_setup.run_setup(CHECKOUT, yes, dry=dry)
@@ -163,7 +163,7 @@ class DryFlow(unittest.TestCase):
         code, lines, intro, summary, outro = self.flow(False, True, rows, fc_keys.ask_keys, (["herdr config is current", "ready"], 0))
         self.assertEqual([l for l in lines if l.startswith("◇")], [f"◇  {r[0]}: ok" for r in rows if r[5] != "key"])
         self.assertEqual((code, outro, self.confirm.call_count, sum(l.endswith(" [set]") for l in lines)),
-                         (0, ("dry run: nothing changed; 0 changes listed above",), 0, 3))
+                         (0, ("dry run: nothing changed; 0 changes listed above",), 0, 2))
 
     def test_permission_rules_are_offered_after_the_steps_and_lead_the_summary(self):
         code, lines, intro, summary, outro = self.flow(False, True, offered=["would add 3 permission rule(s)"])

@@ -343,9 +343,8 @@ class ProviderKeyCommand(unittest.TestCase):
         r = self.ws("--provider", "fakelocal", top=False, elsewhere=True); self.assertEqual(r.returncode, 1); self.assertIn("no provider 'fakelocal' in", r.stderr)
         self.assertFalse((self.cfg.parent / "auth.json").exists())
 
-    def test_provider_with_linear_or_typesafe_is_an_argparse_error(self):
-        for flag in ("--linear", "--typesafe"):
-            r = self.ws("--provider", "fakelocal", flag); self.assertEqual(r.returncode, 2); self.assertIn("not allowed with", r.stderr)
+    def test_provider_with_linear_is_an_argparse_error(self):
+        r = self.ws("--provider", "fakelocal", "--linear"); self.assertEqual(r.returncode, 2); self.assertIn("not allowed with", r.stderr)
     def test_without_provider_the_key_command_sets_openrouter_and_keeps_the_provider_key(self):
         self.ws("--provider", "fakelocal"); r = self.ws(key="sk-or\n")
         self.assertEqual((r.returncode, r.stdout.splitlines()[:1]), (0, ["w: OpenRouter key set"]), r.stderr)

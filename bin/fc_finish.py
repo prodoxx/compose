@@ -48,7 +48,7 @@ def _finish(results, yes, dry=False):
         lines += fc_defaults.PRESET_STEPS
     ws, _ = fc_config.settings(cfg)
     status = fc_keys.key_status(fc_auth.read_auth(fc_config.AUTH_PATH), ws, fc_steps.FRAMELINK_ENV)
-    missing = [k for k in ("openrouter", "typesafe", "linear") if not status[k]]
+    missing = [k for k in ("openrouter", "linear") if not status[k]]
     if not yes:
         lines += [fc_keys.skipped_line(k, ws) for k in missing]
     ready = not missing
@@ -67,7 +67,7 @@ def _finish(results, yes, dry=False):
     if not ready and not yes:
         reasons = []
         if missing:
-            reasons.append("missing " + ", ".join({"openrouter": "OpenRouter", "typesafe": "TypeSafe", "linear": "Linear"}[k] for k in missing))
+            reasons.append("missing " + ", ".join({"openrouter": "OpenRouter", "linear": "Linear"}[k] for k in missing))
         if probe_ok is False:
             reasons.append("the model probe failed")
         lines.append("setup is not finished: " + "; ".join(reasons))

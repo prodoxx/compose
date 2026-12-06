@@ -92,7 +92,7 @@ class CatchUpWide(unittest.TestCase):
         self.assertEqual(list(got.items()), [("002", "Linear: down for 002"), ("009", "Linear: down for 009")])
 
     def test_a_payment_required_from_one_task_reaches_the_caller_once_the_others_have_ended(self):
-        mine, done = fc.fc_models.PaymentRequired("typesafe", "top up"), []
+        mine, done = fc.fc_models.PaymentRequired("openrouter", "top up"), []
         def reassess(repo, proj, meta, *a):
             if meta["id"] == "003":
                 raise mine

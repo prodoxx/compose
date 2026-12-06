@@ -941,7 +941,7 @@ class Timed(unittest.TestCase):
 
 class JevLeash(unittest.TestCase):
     def setUp(self):
-        k = mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "ts-test"}); k.start(); self.addCleanup(k.stop)  # what apply_config sets from auth.json
+        k = mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}); k.start(); self.addCleanup(k.stop)  # what apply_config sets from auth.json
 
     def test_a_jev_that_gives_up_is_a_tool_error_not_an_app_failure(self):
         self.assertTrue(fc.fc_jev.tool_error("JEV_GAVE_UP: jev ended blocked after 60 steps\n"))
@@ -956,7 +956,7 @@ class JevLeash(unittest.TestCase):
         self.assertIn("JEV_GAVE_UP", r["stderr"]); self.assertTrue(fc.fc_jev.tool_error(r["stderr"]))
         self.assertEqual((r["exit"], r["assert_exit"]), (124, 0)); self.assertNotIn("run", r)
 
-    USAGE = {"typesafe_calls": 0, "typesafe_in": 0, "typesafe_out": 0, "text_calls": 0, "text_in": 0, "text_out": 0}
+    USAGE = {"jev_calls": 0, "jev_in": 0, "jev_out": 0, "jev_cost": 0, "text_calls": 0, "text_in": 0, "text_out": 0}
 
     def jev(self, assert_code, status):
         """jev exits 0 only on a reached goal; verify runs the assert after it, whatever jev's status."""
@@ -987,6 +987,13 @@ class JevLeash(unittest.TestCase):
             r = self.jev(code, "done")
             self.assertEqual((r["exit"], r["assert_exit"]), (code, code))
             self.assertFalse(fc.fc_jev.tool_error(r["stderr"]))
+
+    def test_a_jev_run_goes_on_the_ledger_at_the_dollars_openrouter_reported(self):
+        ledger = fc.fc_core.Ledger()
+        with mock.patch.object(fc.fc_core, "LEDGER", ledger), \
+             mock.patch.object(self, "USAGE", {**self.USAGE, "jev_calls": 3, "jev_in": 900, "jev_out": 90, "jev_cost": 0.0004}):
+            self.jev(0, "done")
+        self.assertEqual(ledger.snapshot()["jev"], {"calls": 3, "tokens_in": 900, "tokens_out": 90, "cost": 0.0004, "priced": True})
 
     def test_a_driver_case_has_no_assert_exit(self):
         r = fc.fc_jev.jev_e2e({"name": "d", "driver": "true", "assert": "true"}, Path(tempfile.mkdtemp()))

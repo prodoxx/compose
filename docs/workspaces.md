@@ -14,7 +14,6 @@ compose workspace                         # list (* = active, keys as their last
 compose workspace personal                # switch; run and verify print `workspace <name>` first
 pbpaste | compose workspace add client-x  # create one with the key on the clipboard
 pbpaste | compose workspace key client-x  # set or rotate its key; add --linear for its Linear key
-pbpaste | compose workspace key default --typesafe  # the TypeSafe key, one for every workspace
 pbpaste | compose workspace key client-x --provider lmstudio  # the key of a local provider, see Local models
 compose workspace remove client-x         # delete; removing the active one switches to default
 ```
@@ -32,8 +31,10 @@ Type `! pbpaste | compose workspace key <name>` instead.
 ## Keys
 
 `~/.compose/auth.json` holds every key, at mode 600 in a directory of mode 700.
-Its shape is `{"workspaces": {"default": {"openrouter": ..., "linear": ..., "provider:<name>": ...}, "<name>": {...}}, "typesafe": ...}`.
+Its shape is `{"workspaces": {"default": {"openrouter": ..., "linear": ..., "provider:<name>": ...}, "<name>": {...}}}`.
 A workspace without its own OpenRouter key bills `default`'s, unless it was added with an empty key.
+Jev runs through OpenRouter, so its calls bill to the active workspace's OpenRouter key too; there is no separate TypeSafe key.
+A `typesafe` entry an older `auth.json` still holds is never read, and you can delete it.
 The first `compose` command after an upgrade moves any key still in `config.json` or `~/.compose/.env` into `auth.json` and prints one line per key.
 Keys reach pi and jev through the environment, and OpenCode through a key file `compose` writes from `auth.json`, never through a command line.
 
@@ -315,7 +316,7 @@ It appears in the cost line as a priced row under the provider's name, with its 
 ## Billing halts
 
 Any provider can answer "payment required".
-That includes OpenRouter, Cerebras or Groq through OpenCode, TypeSafe, and jev's own calls.
+That includes OpenRouter (with every Jev call), Cerebras or Groq through OpenCode, and jev's own calls.
 When one does, `run` and `verify` halt, and three things follow:
 
 - No attempt is consumed and nothing is retried.

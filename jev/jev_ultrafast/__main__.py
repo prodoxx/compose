@@ -36,12 +36,15 @@ def secret_values(spec, env):
 
 
 def usage(state):
-    """Calls and tokens per side: TypeSafe's decisions and the text helper's field values."""
+    """Calls and tokens per side: Jev's decisions and the text helper's field values. jev_cost is the dollars OpenRouter
+    reported for the decisions, None when any decision came back without a cost."""
     tok = lambda u, *keys: next((u[k] for k in keys if u.get(k)), 0)
     side = lambda calls, *keys: sum(tok(c.get("usage") or {}, *keys) for c in calls)
     dec, txt = state.get("decisions", []), state.get("text_calls", [])
-    return {"typesafe_calls": len(dec), "typesafe_in": side(dec, "input_tokens", "prompt_tokens"),
-            "typesafe_out": side(dec, "output_tokens", "completion_tokens"), "text_calls": len(txt),
+    costs = [(c.get("usage") or {}).get("cost") for c in dec]
+    cost = sum(costs) if all(type(c) in (int, float) for c in costs) else None
+    return {"jev_calls": len(dec), "jev_in": side(dec, "input_tokens", "prompt_tokens"),
+            "jev_out": side(dec, "output_tokens", "completion_tokens"), "jev_cost": cost, "text_calls": len(txt),
             "text_in": side(txt, "input_tokens", "prompt_tokens"), "text_out": side(txt, "output_tokens", "completion_tokens")}
 
 

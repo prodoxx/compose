@@ -234,7 +234,7 @@ def project():
         (crew / (name + ".brief.md")).write_text("brief")
     (crew / "stray.json").write_text(json.dumps({"x": 1}))
     run = {"pi:openrouter/x": {"calls": 3, "tokens_in": 1200, "tokens_out": 300, "cost": 0.01, "priced": True},
-           "typesafe": {"calls": 1, "tokens_in": 50, "tokens_out": 7, "cost": 0.0, "priced": False}, "total": 0.01}
+           "jev": {"calls": 1, "tokens_in": 50, "tokens_out": 7, "cost": 0.0, "priced": False}, "total": 0.01}
     (proj / "results" / "run-cost.json").write_text(json.dumps(run))
     return proj
 
@@ -263,7 +263,7 @@ class CostRows(unittest.TestCase):
         self.assertEqual(len(r), 4)
         self.assertEqual({k: run["pi:openrouter/x"][k] for k in ("role", "turns", "input", "cache_created", "cache_read", "output")},
                          {"role": "run", "turns": 3, "input": 1200, "cache_created": 0, "cache_read": 0, "output": 300})
-        self.assertEqual(run["typesafe"]["output"], 7)
+        self.assertEqual(run["jev"]["output"], 7)
 
     def test_total(self):
         t = fc_cost.total(self.rows)

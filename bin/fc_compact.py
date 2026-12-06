@@ -41,7 +41,7 @@ class JudgeError(Exception):
     """A judgment that could not be had. `kind` is one of timeout, network, authentication, billing, rate-limit,
     server, response, input, configuration, so a caller can tell a passing glitch from a setup problem."""
     def __init__(self, kind):
-        super().__init__(f"no usable judgment from TypeSafe ({kind})")
+        super().__init__(f"no usable judgment from Jev ({kind})")
         self.kind = kind
 
 
@@ -95,7 +95,7 @@ def _choice(value, options):
     return {"choice": value["choice"], "probabilities": dict(probabilities), "confidence": value["confidence"]}
 
 def parse_judgment(reply):
-    """The validated judgment from a TypeSafe reply, or JudgeError("response") for anything malformed."""
+    """The validated judgment from a Jev reply, or JudgeError("response") for anything malformed."""
     if not isinstance(reply, dict):
         raise JudgeError("response")
     usage, answers = reply.get("usage"), reply.get("answers")
@@ -140,7 +140,7 @@ def settling(state, tokens, exchanges):
 def cooldown_reason(state, tokens, exchanges, now):
     """Why not to ask the judge about this pane now, else None. A key missing from `state` means that check does not apply."""
     if now < (state.get("retry_after") or 0):
-        return "TypeSafe backoff"
+        return "Jev backoff"
     if settling(state, tokens, exchanges):
         return "Settling after a compaction"
     asked_at = state.get("last_asked_at")
@@ -166,7 +166,7 @@ def _live_messages(rows):
 
 def _request_bytes(state):
     """The size of the request jev_ask sends for this state, measured as it goes on the wire."""
-    return len(fc_models.wire({"model": os.environ.get("TYPESAFE_MODEL", "jev-latest"), "state": state, "questions": QUESTIONS}))
+    return len(fc_models.wire({"model": os.environ.get("JEV_MODEL", fc_models.JEV_MODEL), "state": state, "questions": QUESTIONS}))
 
 def consider(pane, role, transcript, now=None, rows=None):
     """Whether this pane's settled turn is a good moment to compact, asking the judge at most once. Appends the verdict to
@@ -184,7 +184,7 @@ def consider(pane, role, transcript, now=None, rows=None):
             pass  # the log is for measuring; it must not break a Stop hook
         return verdict
 
-    try:  # the Stop hook runs without compose.py's setup: the config, the TypeSafe key and the secret values come from here
+    try:  # the Stop hook runs without compose.py's setup: the config, the OpenRouter key and the secret values come from here
         fc_config.apply_config(move=False)
         bad_config = False
     except (Exception, SystemExit):
@@ -236,7 +236,7 @@ def consider(pane, role, transcript, now=None, rows=None):
     if bad_config:
         return fail("configuration", False)
     try:
-        fc_config.typesafe_key(os.environ, "compact judge")
+        fc_config.jev_key(os.environ, "compact judge")
     except Exception:
         return fail("configuration", False)
     if role not in PROFILES:

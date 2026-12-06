@@ -1,5 +1,5 @@
 """~/.compose/auth.json, the one secured store for every key: {"workspaces": {"default": {"openrouter": ..., "linear": ...},
-"<name>": {...}}, "typesafe": ...}. File mode 600 in a 700 directory. Paths are passed in; this module never imports fc_config."""
+"<name>": {...}}}. File mode 600 in a 700 directory. Paths are passed in; this module never imports fc_config."""
 import json, os
 from pathlib import Path
 import fc_core
@@ -19,19 +19,14 @@ def write_auth(path, data):
     os.chmod(path, 0o600)
 
 def workspace_key(auth, workspace, kind):
-    """The key of kind (openrouter, linear, typesafe) for workspace, else the default workspace's, else None; typesafe is top level."""
-    if kind == "typesafe":
-        return auth.get("typesafe")
+    """The key of kind (openrouter, linear, provider:<name>) for workspace, else the default workspace's, else None."""
     spaces = auth.get("workspaces", {})
     return spaces.get(workspace, {}).get(kind) or spaces.get("default", {}).get(kind)
 
 def set_key(path, workspace, kind, value):
-    """Store one key in the auth.json at path, keeping every other entry; typesafe goes to the top level."""
+    """Store one key in the auth.json at path, keeping every other entry."""
     auth = read_auth(path)
-    if kind == "typesafe":
-        auth["typesafe"] = value
-    else:
-        auth.setdefault("workspaces", {}).setdefault(workspace, {})[kind] = value
+    auth.setdefault("workspaces", {}).setdefault(workspace, {})[kind] = value
     write_auth(path, auth)
 
 def old_keys(config_path, env_path):
@@ -40,14 +35,12 @@ def old_keys(config_path, env_path):
     if config_path.exists():
         cfg = json.loads(config_path.read_text())
         found += [(k, config_path) for k in ("openrouter_api_key", "linear_api_key") if k in cfg]
-        if "TYPESAFE_API_KEY" in cfg.get("env", {}):
-            found.append(("env.TYPESAFE_API_KEY", config_path))
         for name, ws in cfg.get("workspaces", {}).items():
             found += [(f"workspaces.{name}.{k}", config_path) for k in ("openrouter_api_key", "linear_api_key") if k in ws]
     if env_path.exists():
         for line in env_path.read_text().splitlines():
             name = line.split("=", 1)[0].strip()
-            if name in ("TYPESAFE_API_KEY", "TEXT_MODEL_API_KEY"):
+            if name == "TEXT_MODEL_API_KEY":
                 found.append((name, env_path))
     return found
 
@@ -63,7 +56,7 @@ def move_keys(config_path, env_path, auth_path):
     def store(workspace, kind, value, name, path):
         """Claim the slot for value unless a different key already holds it; True when name is recorded as moved out."""
         nonlocal auth
-        held = auth.get("typesafe") if kind == "typesafe" else auth.get("workspaces", {}).get(workspace, {}).get(kind)
+        held = auth.get("workspaces", {}).get(workspace, {}).get(kind)
         if held and held != value:
             return False
         if not held:
@@ -76,9 +69,6 @@ def move_keys(config_path, env_path, auth_path):
         if k in cfg and store("default", kind, cfg[k], k, config_path):
             del cfg[k]
             dirty_cfg = True
-    if "TYPESAFE_API_KEY" in cfg.get("env", {}) and store(None, "typesafe", cfg["env"]["TYPESAFE_API_KEY"], "env.TYPESAFE_API_KEY", config_path):
-        del cfg["env"]["TYPESAFE_API_KEY"]
-        dirty_cfg = True
     for name, ws in cfg.get("workspaces", {}).items():
         for k, kind in (("openrouter_api_key", "openrouter"), ("linear_api_key", "linear")):
             if k in ws and store(name, kind, ws[k], f"workspaces.{name}.{k}", config_path):
@@ -87,9 +77,8 @@ def move_keys(config_path, env_path, auth_path):
     new_env, env_dirty = [], False
     for line in env_lines:
         name = line.split("=", 1)[0].strip()
-        if name in ("TYPESAFE_API_KEY", "TEXT_MODEL_API_KEY"):
-            ws, kind = ("default", "openrouter") if name == "TEXT_MODEL_API_KEY" else (None, "typesafe")
-            if store(ws, kind, line.partition("=")[2].strip(), name, env_path):
+        if name == "TEXT_MODEL_API_KEY":
+            if store("default", "openrouter", line.partition("=")[2].strip(), name, env_path):
                 env_dirty = True
                 continue
         new_env.append(line)

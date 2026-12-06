@@ -328,7 +328,7 @@ const cmds = {
   async close([sel]) { const b = await connect(); const { t } = await target(b, sel, { front: false }); await b.send('Target.closeTarget', { targetId: t.targetId }); console.log('closed', t.url.slice(0, 80)); b.close(); },
   async goal([url, ...goals], flags) {
     needPort();
-    // Run compose's jev (../../jev) against THIS bp Chromium: browser-harness attaches via BU_CDP_URL, jev picks actions with TypeSafe.
+    // Run compose's jev (../../jev) against THIS bp Chromium: browser-harness attaches via BU_CDP_URL, jev picks actions with Jev through OpenRouter.
     const jev = process.env.JEV_DIR || path.resolve(import.meta.dirname, '../../jev');
     if (!goals.length) throw new Error('usage: bp goal <url> "<goal>" ["<goal 2>" ...]');
     const envFile = `${process.env.HOME}/.compose/.env`;
@@ -336,14 +336,13 @@ const cmds = {
     const args = ['run', '--quiet', ...(existsSync(envFile) ? ['--env-file', envFile] : []), 'python', '-m', 'jev_ultrafast', '--progress',
       ...(flags.secrets ? ['--secrets', flags.secrets] : []), '--', url, ...goals];
     // Keys for the jev child come from the compose config dir ($COMPOSE_CONFIG's dir, else ~/.compose): the active workspace's
-    // OpenRouter key, else default's, plus the top-level TypeSafe key. Missing or unreadable config/auth: run as today, no keys.
+    // OpenRouter key, else default's, which both Jev and the text helper bill to. Missing or unreadable config/auth: run as today, no keys.
     const cfgDir = process.env.COMPOSE_CONFIG ? path.dirname(process.env.COMPOSE_CONFIG) : `${process.env.HOME}/.compose`;
     const keys = {};
     try {
       const ws = JSON.parse(readFileSync(path.join(cfgDir, 'config.json'), 'utf8')).workspace || 'default';
       const a = JSON.parse(readFileSync(path.join(cfgDir, 'auth.json'), 'utf8'));
       const or = a.workspaces?.[ws]?.openrouter ?? a.workspaces?.default?.openrouter;
-      if (a.typesafe) keys.TYPESAFE_API_KEY = a.typesafe;
       if (or) keys.OPENROUTER_API_KEY = keys.TEXT_MODEL_API_KEY = or;
     } catch {}
     // A caller's BU_NAME stays (a verify stage ends the daemons by its name); bp<port> otherwise.

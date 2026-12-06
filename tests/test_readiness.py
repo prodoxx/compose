@@ -103,7 +103,7 @@ class Judge(unittest.TestCase):
         def ask(env, cfg, state, questions, label):
             self.asked = list(questions)
             return {"answers": {k: {"choice": c, "probabilities": {c: p}} for k, (c, p) in self.jev.items() if k in questions}}
-        for p in (mock.patch.object(fc_models, "jev_ask", ask), mock.patch.object(fc_models, "fast_env", return_value={"TYPESAFE_API_KEY": "k"})):
+        for p in (mock.patch.object(fc_models, "jev_ask", ask), mock.patch.object(fc_models, "fast_env", return_value={"OPENROUTER_API_KEY": "k"})):
             p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc_claude, "claude_json"); self.strong = p.start(); self.addCleanup(p.stop)
 
@@ -186,7 +186,7 @@ class Judge(unittest.TestCase):
         def ask(env, cfg, state, questions, label):
             sizes.append(len(json.dumps(state)))
             if sizes[-1] > 40000:
-                raise fc_models.TooBig('typesafe (Jev readiness): HTTP 400 Bad Request: {"detail":{"error_type":"max_tokens_exceeded"}}')
+                raise fc_models.TooBig('openrouter jev (Jev readiness): HTTP 400 Bad Request: {"detail":{"error_type":"max_tokens_exceeded"}}')
             return {"answers": {k: {"choice": "READY", "probabilities": {"READY": 0.9}} for k in questions if k != "kind"}}
         with mock.patch.object(fc_models, "jev_ask", ask):
             out = fc_readiness.judge_chain(chain, "ENG-7", deep_dive=False)
@@ -312,9 +312,9 @@ class StoryReadiness(unittest.TestCase):
         self.assertEqual(self.judge.call_count, 2)
 
     def test_a_judge_error_is_not_ready_writes_nothing_and_caches_nothing(self):
-        self.judge.side_effect = RuntimeError("typesafe (Jev readiness): HTTP 503")
+        self.judge.side_effect = RuntimeError("openrouter jev (Jev readiness): HTTP 503")
         r = fc_readiness.story_readiness(self.repo, "ENG-7")
-        self.assertEqual((r["ready"], r["specced"], r["error"]), (False, None, "typesafe (Jev readiness): HTTP 503"))
+        self.assertEqual((r["ready"], r["specced"], r["error"]), (False, None, "openrouter jev (Jev readiness): HTTP 503"))
         self.assertEqual(self.updates, [])
         self.assertFalse(fc_readiness.cache_path(self.repo).exists())
 
@@ -418,7 +418,7 @@ class StoryReadiness(unittest.TestCase):
             return fc_readiness.story_readiness(self.repo, "ENG-7")["repos"]
         self.assertEqual((repos(state="In Progress"), repos(labels_=("needs-shaping",)), repos(), repos()), (["acme/web"],) * 4)
         self.assertEqual(self.judge.call_count, 1)  # the last one was the kept verdict
-        self.judge.side_effect = RuntimeError("typesafe (Jev readiness): HTTP 503")
+        self.judge.side_effect = RuntimeError("openrouter jev (Jev readiness): HTTP 503")
         self.assertEqual(repos(story=STORY + "\nnew\n"), ["acme/web"])
 
     def test_write_false_never_writes(self):

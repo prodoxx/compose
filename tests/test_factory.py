@@ -127,8 +127,8 @@ class Pick(unittest.TestCase):
 
     def test_a_failed_judge_is_reported_never_offered_and_judging_stops_at_the_limit(self):
         out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 2,
-                      judge({"NEB-10": rd("NEB-10", ready=False, specced=None, error="no TypeSafe key")}))
-        self.assertEqual((out["picks"], out["offer"], out["failed"]), ([], None, [("NEB-10", "no TypeSafe key")]))
+                      judge({"NEB-10": rd("NEB-10", ready=False, specced=None, error="no OpenRouter key")}))
+        self.assertEqual((out["picks"], out["offer"], out["failed"]), ([], None, [("NEB-10", "no OpenRouter key")]))
         calls, entries = [], [entry(f"NEB-{n}", "NEB-9") for n in range(30, 40)]
         ft.pick(entries, plan_of(NEB_9=[story(e["id"]) for e in entries]), {"dispatched": {}}, 2,
                 lambda s, **kw: calls.append(s) or rd(s, ready=False, specced=False))

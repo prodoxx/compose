@@ -11,7 +11,7 @@ ROWS = [("Homebrew", D, "interactive"), ("git", R, "manual"), ("npx", R, "run"),
         ("claude", R, "manual"), ("herdr", R, "run"), ("herdr skill", R, "run"), ("superpowers", R, "run", True), ("pi", R, "run"),
         ("pi openrouter-fast provider", R, "write"), ("compose CLI link", R, "write"), ("compose skill link", R, "write"),
         ("Codex skill link", D, "write"), ("Codex commands", D, "write"), ("Codex hooks", D, "write"), ("~/.local/bin on PATH", R, "manual"),
-        ("OpenRouter key", R, "key"), ("TypeSafe key", R, "key"), ("Linear key", R, "key"), ("uv", D, "run"), ("jev", D, "run"),
+        ("OpenRouter key", R, "key"), ("Linear key", R, "key"), ("uv", D, "run"), ("jev", D, "run"),
         ("treehouse", D, "run"), ("bp link", D, "write"), ("Chromium", D, "run"), ("herdr pi integration", D, "run"),
         ("herdr claude integration", D, "run", c), ("TEXT_MODEL lines", D, "write"), ("git rerere", D, "run"), ("pi auth.json override", D, "manual"),
         ("Claude Code permissions", D, "perms"),
@@ -66,9 +66,9 @@ class StepsTable(unittest.TestCase):
             self.auth.unlink(missing_ok=True); self.assertEqual(self.check("Linear key"), (False, "no linear key"), mark)
             self.auth.write_text(json.dumps({"workspaces": {"default": {"linear": "lin-test"}}})); self.assertEqual(self.check("Linear key"), (True, ""), mark)
         self.assertFalse(ran.exists(), "doctor ran claude mcp list")
-        self.auth.write_text(json.dumps({"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}, "typesafe": "ts-test"}))
+        self.auth.write_text(json.dumps({"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}}))
         for row in [r for r in fc_steps.STEPS if r[5] == "key"]:
-            ok, detail = fc_steps.check(row, self.co); self.assertTrue(ok, row[0]); self.assertFalse(re.search("sk-or|lin-test|ts-test|figd", detail), row[0])
+            ok, detail = fc_steps.check(row, self.co); self.assertTrue(ok, row[0]); self.assertFalse(re.search("sk-or|lin-test|figd", detail), row[0])
         self.auth.unlink(); self.assertFalse(self.check("OpenRouter key")[0])
 
 class TrailRow(unittest.TestCase):

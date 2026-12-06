@@ -113,7 +113,8 @@ const goalEnv = (files, extra = {}) => {
   return Object.fromEntries(KEYS.filter((k) => k in seen).map((k) => [k, seen[k]]));
 };
 const auth = { typesafe: 'ts-test', workspaces: { default: { openrouter: 'sk-or-default' }, acme: { openrouter: 'sk-or-acme' }, bare: { linear: 'lin-x' } } };
-const all = (or) => ({ TYPESAFE_API_KEY: 'ts-test', OPENROUTER_API_KEY: or, TEXT_MODEL_API_KEY: or });
+// auth.json's old top-level TypeSafe key stays out of the child: Jev bills to the workspace's OpenRouter key.
+const all = (or) => ({ OPENROUTER_API_KEY: or, TEXT_MODEL_API_KEY: or });
 
 test('goal gives the uv child the active workspace keys from auth.json', () => {
   assert.deepEqual(goalEnv({ '.compose/config.json': { workspace: 'acme' }, '.compose/auth.json': auth }), all('sk-or-acme'));

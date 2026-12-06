@@ -1,4 +1,4 @@
-"""TypeSafe makes choices; an optional small OpenAI-compatible model writes field values."""
+"""Jev (TypeSafe's decision model, served by OpenRouter) makes choices; an optional small OpenAI-compatible model writes field values."""
 
 import json
 import math
@@ -12,6 +12,10 @@ import httpx
 from .questions import NEXT_ACTION, TARGET, TEXT_RETRY, TEXT_VALUE
 
 CLIENT = httpx.Client(http2=True, timeout=25)
+
+# OpenRouter's System One endpoint takes TypeSafe's request and answer shapes, with the OpenRouter key; `jev-latest` routes to
+# OpenRouter's `~typesafe/jev-latest`, and usage carries `cost` in dollars.
+JEV_URL = "https://openrouter.ai/api/v1/systemone"
 
 BUSY = {429, 502, 503, 504, 529}  # a provider that is rate limiting, overloaded, or behind a gateway that is: it passes
 RETRY_BUDGET = 30.0  # seconds one call may wait on a busy provider in all; a jev e2e case has 150s for every call it makes
@@ -74,7 +78,7 @@ def validate_choice(answer, ids):
     except (KeyError, TypeError, ValueError):
         valid = False
     if not valid:
-        raise ValueError("Invalid TypeSafe response; no action executed.")
+        raise ValueError("Invalid Jev response; no action executed.")
     return answer
 
 
@@ -171,7 +175,7 @@ def choose(state, goal, history):
             "answer a visible unanswered item now, scroll only if none is visible, or choose BLOCKED."
         )
     body = {
-        "model": os.environ.get("TYPESAFE_MODEL", "jev-latest"),
+        "model": os.environ.get("JEV_MODEL", "jev-latest"),
         "state": {
             "page": page,
             "elements": elements,
@@ -182,7 +186,7 @@ def choose(state, goal, history):
         "questions": questions,
     }
     started = time.perf_counter()
-    result = post_json("https://api.typesafe.ai/v1/systemone", os.environ["TYPESAFE_API_KEY"], body)
+    result = post_json(JEV_URL, os.environ["OPENROUTER_API_KEY"], body)
     operation_answer = validate_choice(result["answers"].get("operation", {}), operations)
     operation = operation_answer["choice"]
     target = None
@@ -215,7 +219,7 @@ def choose(state, goal, history):
 
 
 def usage(result):
-    """TypeSafe reports input_tokens and output_tokens; add the total_tokens an OpenAI-style consumer sums."""
+    """Jev reports input_tokens, output_tokens and cost (dollars); add the total_tokens an OpenAI-style consumer sums."""
     counts = dict(result.get("usage") or {})
     if "total_tokens" not in counts and {"input_tokens", "output_tokens"} <= counts.keys():
         counts["total_tokens"] = counts["input_tokens"] + counts["output_tokens"]

@@ -61,7 +61,7 @@ def test_invalid_choice_is_rejected(mutation):
         a["choice"] = "b"
     else:
         a["confidence"] = 5
-    with pytest.raises(ValueError, match="Invalid TypeSafe"):
+    with pytest.raises(ValueError, match="Invalid Jev"):
         model.validate_choice(a, {"a", "b"})
 
 
@@ -89,7 +89,7 @@ def test_all_heads_are_one_request_and_only_matching_head_executes(monkeypatch):
             },
         }
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
     d = model.choose(page(), "Find a book", [])
     assert len(calls) == 1
@@ -108,9 +108,9 @@ def test_click_cannot_consume_a_text_target(monkeypatch):
             },
         }
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
-    with pytest.raises(ValueError, match="Invalid TypeSafe"):
+    with pytest.raises(ValueError, match="Invalid Jev"):
         model.choose(page(), "Find a book", [])
 
 
@@ -135,7 +135,7 @@ def test_target_head_receives_control_state_and_full_next_step_rules(monkeypatch
             },
         }
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
     d = model.choose(p, "Search with free cancellation", [])
     assert d["choice"] == "e3"
@@ -354,7 +354,7 @@ def test_model_is_told_where_the_page_continues_offscreen(monkeypatch, scrolls, 
         sent.append(body["state"]["page"])
         return {"model": "test", "answers": {"operation": choice(body["questions"]["operation"]["criteria"], "DONE")}}
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
     model.choose(p, "Answer every question and submit", [])
     if note:
@@ -368,14 +368,33 @@ def test_model_is_told_where_the_page_continues_offscreen(monkeypatch, scrolls, 
     ({"input_tokens": 5, "output_tokens": 1, "total_tokens": 9}, 9),
     ({}, None),
 ])
-def test_typesafe_usage_carries_a_total(monkeypatch, reported, total):
+def test_jev_usage_carries_a_total(monkeypatch, reported, total):
     def post(_url, _key, body):
         answers = {"operation": choice(body["questions"]["operation"]["criteria"], "DONE")}
         return {"model": "test", "answers": answers, "usage": reported}
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
     assert model.choose(page(), "Find a book", [])["usage"].get("total_tokens") == total
+
+
+def test_jev_is_asked_through_openrouter_with_the_openrouter_key(monkeypatch):
+    sent = []
+
+    def post(url, key, body):
+        sent.append((url, key, body["model"]))
+        return {"model": "typesafe/jev-1.14", "answers": {"operation": choice(body["questions"]["operation"]["criteria"], "DONE")},
+                "usage": {"input_tokens": 5, "output_tokens": 1, "cost": 0.0000002}}
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test")
+    monkeypatch.delenv("JEV_MODEL", raising=False)
+    monkeypatch.setattr(model, "post_json", post)
+    d = model.choose(page(), "Find a book", [])
+    assert sent == [("https://openrouter.ai/api/v1/systemone", "sk-or-test", "jev-latest")]
+    assert d["usage"]["cost"] == 0.0000002
+    monkeypatch.setenv("JEV_MODEL", "typesafe/jev-1.14")
+    model.choose(page(), "Find a book", [])
+    assert sent[-1][2] == "typesafe/jev-1.14"
 
 
 def fake_harness(monkeypatch, browser, *, endpoint, alive, fail=None):
@@ -439,7 +458,7 @@ def sent_state(monkeypatch, p, history=()):
         sent.append(body)
         return {"model": "test", "answers": {"operation": choice(body["questions"]["operation"]["criteria"], "DONE")}}
 
-    monkeypatch.setenv("TYPESAFE_API_KEY", "test")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
     monkeypatch.setattr(model, "post_json", post)
     model.choose(p, "Answer every question and submit", list(history))
     return sent[0]

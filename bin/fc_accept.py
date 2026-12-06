@@ -3,7 +3,8 @@ from concurrent.futures import ThreadPoolExecutor
 import fc_core, fc_config, fc_fanout, fc_tasks, fc_evidence, fc_ledger, fc_models, fc_worktree, fc_review
 
 
-# TypeSafe answers HTTP 400 max_tokens_exceeded for a state of about 35k characters of dense text (30k passes, 40k fails); the old 150k cap never fit.
+# Jev reads a state past about 32KB of text in TypeSafe's long-context mode, slower and less accurate; through TypeSafe's own API it
+# refused one of about 35k characters outright (HTTP 400 max_tokens_exceeded). Through OpenRouter the hard limit is 262k tokens.
 JEV_CODE_CAP = 30000
 CUT_MARK = "\n==== CUT HERE BY THE TOOL (not a finding) ===="
 NO_CODE = "none of its files is in the diff or the repo: no code to judge"
@@ -153,7 +154,7 @@ def no_change_note(acc, name):
             f"Dismiss each criterion that is met by its id (`compose review --project {name} --dismiss <id> --reason \"...\"`), or fix what it names")
 
 def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
-    """Ask Jev (TypeSafe) one choice question per acceptance criterion: MET, NOT_MET, or UNCLEAR, with probabilities.
+    """Ask Jev one choice question per acceptance criterion: MET, NOT_MET, or UNCLEAR, with probabilities.
     One request per task, whose state is that task's own files plus its test (task_code), so the judge sees exactly the code the
     criteria are about; `diff` is the whole project diff, never a pack cut for the reviewers, or a task late in path order loses
     its hunks. A task with no code at all is not asked: its criteria are UNCLEAR with NO_CODE as the note, and only its passing

@@ -21,7 +21,7 @@ class FakeAgent:
     def snapshot(self):
         return {"status": self.status, "stop_reason": self.reason if self.status == "blocked" else None,
                 "elapsed_ms": 10 * len(self.history), "history": list(self.history),
-                "page": {"url": self.url + "#after"}, "decisions": [{"usage": {"input_tokens": 7, "output_tokens": 2}}],
+                "page": {"url": self.url + "#after"}, "decisions": [{"usage": {"input_tokens": 7, "output_tokens": 2, "cost": 0.25}}],
                 "text_calls": []}
 
     def run(self):
@@ -53,7 +53,7 @@ def test_a_reached_goal_exits_0_with_its_result_and_a_compact_history(monkeypatc
     code, r, _, _ = run(monkeypatch, capsys, statuses=("ready", "done"))
     assert code == 0
     assert (r["status"], r["stop_reason"], r["steps"], r["url"]) == ("done", None, 2, "http://app.test/#after")
-    assert r["usage"]["typesafe_calls"] == 1 and r["usage"]["typesafe_in"] == 7
+    assert r["usage"]["jev_calls"] == 1 and r["usage"]["jev_in"] == 7 and r["usage"]["jev_cost"] == 0.25
     assert r["history"][0] == {"step": 1, "kind": "click", "label": ("Next " * 30)[:80], "page_changed": False}
 
 
@@ -89,3 +89,11 @@ def test_a_literal_or_unset_secret_stops_before_any_browser(monkeypatch, capsys,
     code, r, _, _ = run(monkeypatch, capsys, "--secrets", json.dumps({"Password": ref}))
     assert (code, r["status"], r["steps"]) == (1, "error", 0)
     assert said in r["stop_reason"] and not FakeAgent.made
+
+
+def test_jev_cost_is_unknown_when_a_decision_came_back_without_one():
+    priced = {"decisions": [{"usage": {"input_tokens": 3, "cost": 0.5}}, {"usage": {"input_tokens": 4, "cost": 0.25}}]}
+    assert runner.usage(priced)["jev_cost"] == 0.75
+    priced["decisions"].append({"usage": {"input_tokens": 5}})
+    assert runner.usage(priced)["jev_cost"] is None
+    assert runner.usage({})["jev_cost"] == 0

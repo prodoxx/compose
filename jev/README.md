@@ -1,7 +1,8 @@
 # jev
 
 jev is the browser agent compose's verify drives for its e2e cases, and the one `bp goal` runs.
-Jev, TypeSafe's model, chooses the next action from the ones jev observed on the page; jev's own code carries the action out, so the model never writes selectors or scripts.
+Jev, TypeSafe's decision model, chooses the next action from the ones jev observed on the page; jev's own code carries the action out, so the model never writes selectors or scripts.
+jev reaches the model through OpenRouter's System One endpoint (`https://openrouter.ai/api/v1/systemone`) with your OpenRouter key, so it needs no TypeSafe account.
 It came from [jev-ultrafast](https://github.com/browser-use/jev-ultrafast) at `05b841f` and keeps only the library (`jev_ultrafast/`) and its tests.
 
 ## Run it
@@ -39,8 +40,8 @@ Closed shadow roots and cross-origin iframes are out of reach; drive those with 
 
 | Variable | Use |
 |---|---|
-| `TYPESAFE_API_KEY` | Required: the Jev model's key. |
-| `TYPESAFE_MODEL` | The Jev model, `jev-latest` by default. |
+| `OPENROUTER_API_KEY` | Required: the OpenRouter key every Jev call is billed to. |
+| `JEV_MODEL` | The Jev model, `jev-latest` by default, which OpenRouter routes to `~typesafe/jev-latest`; pin a release with `typesafe/jev-1.14`. |
 | `TEXT_MODEL_API_KEY`, `TEXT_MODEL_BASE_URL`, `TEXT_MODEL` | The text helper that writes field values, an OpenAI-compatible API (`https://api.deepseek.com/v1`, `deepseek-chat` by default). |
 | `BU_CDP_URL` / `BU_CDP_WS` | The browser to attach to. |
 

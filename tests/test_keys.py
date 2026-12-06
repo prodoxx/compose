@@ -32,7 +32,7 @@ class KeyStatus(unittest.TestCase):
         with mock.patch.object(fc_auth, "workspace_key", lookup), redirect_stdout(out):
             got = fc_keys.key_status({"a": 1}, "acme", self.env)
         self.assertNotIn("sk-", out.getvalue() + repr(got))
-        self.assertEqual({c[2] for c in calls}, {"openrouter", "typesafe", "linear"})
+        self.assertEqual({c[2] for c in calls}, {"openrouter", "linear"})
         self.assertTrue(all(c[:2] == ({"a": 1}, "acme") for c in calls))
         return got
 
@@ -55,7 +55,7 @@ class KeySave(unittest.TestCase):
         return line
 
     def test_auth_kinds(self):
-        for kind, value in [("openrouter", "sk-or-test"), ("linear", "lin-test"), ("typesafe", "ts-test")]:
+        for kind, value in [("openrouter", "sk-or-test"), ("linear", "lin-test")]:
             self.calls.clear()
             self.assertIn(kind, self.save(kind, value).lower())
             self.assertEqual(self.calls, [(self.auth, "acme", kind, value)])
@@ -75,14 +75,14 @@ class KeySave(unittest.TestCase):
     def test_empty_saves_nothing(self):
         self.env.parent.mkdir(parents=True)
         self.env.write_text("FIGMA_API_KEY=fig-old\n")
-        for kind in ("openrouter", "linear", "typesafe", "figma"):
+        for kind in ("openrouter", "linear", "figma"):
             self.assertEqual(self.save(kind, ""), fc_keys.skipped_line(kind, "acme"))
         self.assertEqual((self.calls, self.env.read_text()), ([], "FIGMA_API_KEY=fig-old\n"))
         self.assertFalse(self.auth.exists())
 
     def test_skipped_lines(self):
         fix = "pbpaste | compose workspace key acme"
-        for kind, words in [("openrouter", ["run", "verify", fix]), ("typesafe", ["verify", "change", fix + " --typesafe"]),
+        for kind, words in [("openrouter", ["run", "verify", "jev", fix]),
                             ("linear", ["compose linear", "sync", fix + " --linear"]),
                             ("figma", ["designer", "compose setup"])]:
             line = fc_keys.skipped_line(kind, "acme")
@@ -117,8 +117,7 @@ class KeyLines(unittest.TestCase):
         for ws in ("acme", "team-b"):
             fix = f"  pbpaste | compose workspace key {ws}"
             for kind, word, tail in [("openrouter", "run", [fix]),
-                                     ("linear", "linear", [fix + " --linear"]),
-                                     ("typesafe", "verify", [fix + " --typesafe"]), ("figma", "designer", ["  compose setup"])]:
+                                     ("linear", "linear", [fix + " --linear"]), ("figma", "designer", ["  compose setup"])]:
                 lines = fc_keys.skipped_line(kind, ws).splitlines()
                 self.assertEqual(lines[-len(tail):], tail, kind)
                 if kind == "figma": self.assertTrue(lines[-2].endswith("Add one later, on a terminal:"), lines)
@@ -128,10 +127,11 @@ class KeyLines(unittest.TestCase):
                 self.assertNotIn("acme" if ws != "acme" else "team-b", "\n".join(lines))
 
 
-class TypeSafeLine(unittest.TestCase):
-    """A skipped TypeSafe key names compose workspace key --typesafe; the other kinds' lines stay as they are."""
+class SkippedLines(unittest.TestCase):
+    """Each kind's skipped line, whole: no TypeSafe line, since Jev runs on the OpenRouter key."""
     OTHERS = {
-        "openrouter": "No OpenRouter key: without it run and verify have no model. Add one later:\n  pbpaste | compose workspace key {}",
+        "openrouter": "No OpenRouter key: without it run and verify have no model, and Jev cannot check your code. Add one later:\n"
+                      "  pbpaste | compose workspace key {}",
         "linear": LINEAR,
         "figma": "No Figma token: without it the designer cannot build your designs. Add one later, on a terminal:\n  compose setup",
     }
@@ -140,7 +140,7 @@ class TypeSafeLine(unittest.TestCase):
         for ws in ("default", "team-b2"):
             for kind, text in self.OTHERS.items():
                 self.assertEqual(fc_keys.skipped_line(kind, ws), text.format(ws), kind)
-            self.assertNotIn("--typesafe", "".join(fc_keys.skipped_line(k, ws) for k in self.OTHERS))
+            self.assertIsNone(fc_keys.skipped_line("typesafe", ws))
 
 
 class AskKeys(unittest.TestCase):
@@ -172,33 +172,30 @@ class AskKeys(unittest.TestCase):
     def skipped(self, kind): return ["│  " + line for line in fc_keys.skipped_line(kind, "acme").splitlines()]
 
     def test_set_keys_kept_and_figma_typed(self):
-        self.assertEqual([k[0] for k in fc_keys.KEYS], ["openrouter", "typesafe", "linear", "figma"])
-        auth = {"typesafe": "ts-test-0", "workspaces": {"default": {"openrouter": "sk-or-test-0", "linear": "lin-test-0"}}}
-        got, asked, lines = self.ask(auth, ["", "", "", "fig-test-1"], [], True)
+        self.assertEqual([k[0] for k in fc_keys.KEYS], ["openrouter", "linear", "figma"])
+        auth = {"workspaces": {"default": {"openrouter": "sk-or-test-0", "linear": "lin-test-0"}}}
+        got, asked, lines = self.ask(auth, ["", "", "fig-test-1"], [], True)
         self.assertEqual(got, ["figma"])
-        self.assertEqual(asked, ["OpenRouter key (Enter keeps it)", "TypeSafe key (Enter keeps it)", "Linear key (Enter keeps it)",
-                                 "Figma token (Enter skips)"])
+        self.assertEqual(asked, ["OpenRouter key (Enter keeps it)", "Linear key (Enter keeps it)", "Figma token (Enter skips)"])
         self.assertEqual(lines, ["│  OpenRouter key (required), from openrouter.ai/keys [set]",
-                                 "│  TypeSafe key (required), from your TypeSafe account [set]",
                                  "│  Linear key (required), from linear.app/settings/api [set]",
                                  "│  Figma token (optional), from Figma settings, personal access tokens [not set]",
                                  "│  Figma token saved to the Framelink env file"])
         self.assertEqual(self.env.read_text(), "FIGMA_API_KEY=fig-test-1\n")
 
     def test_unset_keys_typed_or_skipped(self):
-        got, asked, lines = self.ask({}, ["sk-or-test-1", "", "ts-test-2", ""], [False, True], False)
-        self.assertEqual(got, ["openrouter", "typesafe"])
-        self.assertEqual(asked, ["OpenRouter key (Enter skips)", *["TypeSafe key (Enter skips)"] * 2, "Linear key (Enter skips)"])
-        self.assertEqual(lines[:2], ["│  OpenRouter key (required), from openrouter.ai/keys [not set]",
-                                     "│  openrouter key saved to auth.json for workspace acme"])
+        got, asked, lines = self.ask({}, ["", "sk-or-test-2", "", ""], [False, True], False)
+        self.assertEqual(got, ["openrouter"])
+        self.assertEqual(asked, [*["OpenRouter key (Enter skips)"] * 2, *["Linear key (Enter skips)"] * 1])
+        self.assertEqual(lines[:1], ["│  OpenRouter key (required), from openrouter.ai/keys [not set]"])
         self.assertEqual(lines[-3:], ["│  Linear key (required), from linear.app/settings/api [not set]", *self.skipped("linear")])
-        self.assertIn("│  typesafe key saved to auth.json for workspace acme", lines)
-        self.assertEqual(lines.count(self.skipped("typesafe")[0]), 1)
+        self.assertIn("│  openrouter key saved to auth.json for workspace acme", lines)
+        self.assertEqual(lines.count(self.skipped("openrouter")[0]), 1)
         self.assertNotIn("Figma", "\n".join(lines))
 
     def test_set_key_replaced_and_figma_enter_moves_on(self):
         auth = {"workspaces": {"acme": {"openrouter": "sk-or-test-0"}}}
-        got, asked, lines = self.ask(auth, ["sk-or-test-1", "", "", ""], [True, True], True)
+        got, asked, lines = self.ask(auth, ["sk-or-test-1", "", ""], [True], True)
         self.assertEqual((got, asked[0], asked[-1]), (["openrouter"], "OpenRouter key (Enter keeps it)", "Figma token (Enter skips)"))
         self.assertEqual(fc_auth.read_auth(self.auth)["workspaces"]["acme"]["openrouter"], "sk-or-test-1")
         self.assertIn("│  Figma token (optional), from Figma settings, personal access tokens [not set]", lines)
@@ -237,10 +234,10 @@ class DryKeys(unittest.TestCase):
 
     def test_each_kind_typed(self):
         saved = {f"│  {k} key saved to auth.json for workspace acme": f"│  would save {k} key to ~/k/auth.json"
-                 for k in ("openrouter", "typesafe", "linear")}
+                 for k in ("openrouter", "linear")}
         saved["│  Figma token saved to the Framelink env file"] = "│  would save the Figma token to ~/fl/.env"
-        got = self.both(["sk-or-test-1", "ts-test-2", "lin-test-3", "fig-test-4"], [], True, saved)
-        self.assertEqual(got, ["openrouter", "typesafe", "linear", "figma"])
+        got = self.both(["sk-or-test-1", "lin-test-3", "fig-test-4"], [], True, saved)
+        self.assertEqual(got, ["openrouter", "linear", "figma"])
         self.assertEqual(fc_auth.read_auth(self.auth)["workspaces"]["acme"]["linear"], "lin-test-3")  # dry False saves
 
     def test_enter_on_set_and_unset_keys(self):
@@ -249,14 +246,13 @@ class DryKeys(unittest.TestCase):
         self.env.write_text("FIGMA_API_KEY=fig-test-0\n")
         saved = {f"│  {k} key saved to auth.json for workspace acme": f"│  would save {k} key to ~/k/auth.json"
                  for k in ("openrouter", "linear")}
-        got = self.both(["sk-or-test-9", "", "", "lin-test-1", ""], [False, True], True, saved)
+        got = self.both(["sk-or-test-9", "", "lin-test-1", ""], [False], True, saved)
         self.assertEqual(got, ["openrouter", "linear"])
 
 
 class TildeKeys(unittest.TestCase):
     """A dry would line shows its path through fc_core.tilde: ~/ under the home, a path that only starts with its name whole."""
     STATUS = ["│  OpenRouter key (required), from openrouter.ai/keys [not set]",
-              "│  TypeSafe key (required), from your TypeSafe account [not set]",
               "│  Linear key (required), from linear.app/settings/api [not set]",
               "│  Figma token (optional), from Figma settings, personal access tokens [not set]"]
 
@@ -273,29 +269,26 @@ class TildeKeys(unittest.TestCase):
         return got, [c.args[0] for c in pw.call_args_list], ok.call_args_list, out.getvalue().splitlines()
 
     def test_home_shown_as_tilde(self):
-        got, _, _, lines = self.ask(Path.home(), ["sk-or-test-1", "ts-test-2", "lin-test-3", "fig-test-4"])
-        self.assertEqual(got, ["openrouter", "typesafe", "linear", "figma"])
+        got, _, _, lines = self.ask(Path.home(), ["sk-or-test-1", "lin-test-3", "fig-test-4"])
+        self.assertEqual(got, ["openrouter", "linear", "figma"])
         self.assertEqual(lines, [self.STATUS[0], "│  would save openrouter key to ~/k/auth.json",
-                                 self.STATUS[1], "│  would save typesafe key to ~/k/auth.json",
-                                 self.STATUS[2], "│  would save linear key to ~/k/auth.json",
-                                 self.STATUS[3], "│  would save the Figma token to ~/fl/.env"])
+                                 self.STATUS[1], "│  would save linear key to ~/k/auth.json",
+                                 self.STATUS[2], "│  would save the Figma token to ~/fl/.env"])
 
     def test_sibling_of_home_printed_whole(self):
         sib = Path(str(Path.home()) + "2") / "x"
-        got, asked, sure, lines = self.ask(sib, ["sk-or-test-1", "", "ts-test-2", "", "fig-test-4"], [False, True])
-        self.assertEqual(got, ["openrouter", "typesafe", "figma"])
-        self.assertEqual(asked, ["OpenRouter key (Enter skips)", *["TypeSafe key (Enter skips)"] * 2,
-                                 "Linear key (Enter skips)", "Figma token (Enter skips)"])
+        got, asked, sure, lines = self.ask(sib, ["", "sk-or-test-1", "", "fig-test-4"], [False, True])
+        self.assertEqual(got, ["openrouter", "figma"])
+        self.assertEqual(asked, [*["OpenRouter key (Enter skips)"] * 2, "Linear key (Enter skips)", "Figma token (Enter skips)"])
         self.assertEqual(sure, [mock.call("Continue without it?", False)] * 2)
         skipped = lambda kind: ["│  " + line for line in fc_keys.skipped_line(kind, "acme").splitlines()]
-        self.assertEqual(lines, [self.STATUS[0], f"│  would save openrouter key to {sib}/k/auth.json",
-                                 self.STATUS[1], *skipped("typesafe"), f"│  would save typesafe key to {sib}/k/auth.json",
-                                 self.STATUS[2], *skipped("linear"),
-                                 self.STATUS[3], f"│  would save the Figma token to {sib}/fl/.env"])
+        self.assertEqual(lines, [self.STATUS[0], *skipped("openrouter"), f"│  would save openrouter key to {sib}/k/auth.json",
+                                 self.STATUS[1], *skipped("linear"),
+                                 self.STATUS[2], f"│  would save the Figma token to {sib}/fl/.env"])
         self.assertNotIn("~", "\n".join(lines))
 
     def test_path_comes_from_tilde(self):
         home = Path.home()
-        _, _, _, lines = self.ask(home, ["", "", "lin-test-3", "fig-test-4"], [True, True], lambda t: f"<{t}>")
+        _, _, _, lines = self.ask(home, ["", "lin-test-3", "fig-test-4"], [True], lambda t: f"<{t}>")
         self.assertIn(f"│  would save linear key to <{home}/k/auth.json>", lines)
         self.assertEqual(lines[-1], f"│  would save the Figma token to <{home}/fl/.env>")

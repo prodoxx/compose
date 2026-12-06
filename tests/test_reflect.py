@@ -51,7 +51,7 @@ class Reflect(unittest.TestCase):
     def setUp(self):
         for mod, name, value in ((fc.fc_config, "ENV_FILE", Path(tempfile.mkdtemp()) / "none.env"), (fc.fc_core, "say", lambda m: None)):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
-        p = mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "ts-test"}); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}); p.start(); self.addCleanup(p.stop)
 
     def test_decision_lines_are_the_live_items_of_their_section(self):
         self.assertEqual(fc.fc_change.decision_lines(MAP), ["Store drafts in localStorage",
@@ -92,11 +92,11 @@ class Reflect(unittest.TestCase):
 
     def test_a_screen_that_cannot_run_records_why_and_never_raises(self):
         proj = project()
-        with mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": ""}):
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
             _, rec = fc.fc_change.reflect(proj, "verify", "x")
-        self.assertIn(f"Jev reflect needs a TypeSafe key, and {fc.fc_config.AUTH_PATH} has none", rec["error"])  # keys live in auth.json, not .env
-        self.assertIn("--typesafe", rec["error"])
-        with mock.patch.object(fc.fc_models, "jev_ask", side_effect=fc.fc_models.PaymentRequired("typesafe", "out of credits")):
+        self.assertIn(f"Jev reflect needs an OpenRouter key, and {fc.fc_config.AUTH_PATH} has none", rec["error"])  # keys live in auth.json, not .env
+        self.assertIn(f"pbpaste | compose workspace key {fc.fc_config.WORKSPACE}", rec["error"])
+        with mock.patch.object(fc.fc_models, "jev_ask", side_effect=fc.fc_models.PaymentRequired("openrouter", "out of credits")):
             _, rec = fc.fc_change.reflect(proj, "verify", "x")
         self.assertIn("out of credits", rec["error"])
         (proj / "results" / "tasks.json").write_text("{not json")
@@ -110,7 +110,7 @@ class Reflect(unittest.TestCase):
                 mock.patch("urllib.request.urlopen") as sent, self.assertRaises(RuntimeError) as e:
             fc.fc_models.jev_ask({}, {}, {}, {}, "Jev acceptance")
         sent.assert_not_called()
-        self.assertEqual(str(e.exception), "Jev acceptance needs a TypeSafe key, but runs on a scratch config with no workspace and no keys, "
+        self.assertEqual(str(e.exception), "Jev acceptance needs an OpenRouter key, but runs on a scratch config with no workspace and no keys, "
                                            "as every command under `compose timed` does: run compose's own commands directly")
 
     def test_parallel_screens_neither_wait_on_each_other_nor_share_a_file(self):
@@ -208,11 +208,11 @@ class WatchReflect(unittest.TestCase):
     def test_flagged_screens_and_errors_wake_the_team_lead_once(self):
         after = self.snap({"/p/r1.json": {"trigger": "task:003", "error": None, "counts": (1, 0)},
                            "/p/r2.json": {"trigger": "verify", "error": None, "counts": (0, 0)},
-                           "/p/r3.json": {"trigger": "task:004", "error": "no TYPESAFE_API_KEY", "counts": (0, 0)}})
+                           "/p/r3.json": {"trigger": "task:004", "error": "no OPENROUTER_API_KEY", "counts": (0, 0)}})
         ev = fc.fc_watch.watch_events(self.snap({}), after)
         self.assertEqual(len(ev), 2)
         self.assertEqual(ev[0], "event reflect=/p/r1.json broken=1 unclear=0 trigger=task:003")
-        self.assertTrue(ev[1].startswith("event reflect=/p/r3.json error='no TYPESAFE_API_KEY'"))
+        self.assertTrue(ev[1].startswith("event reflect=/p/r3.json error='no OPENROUTER_API_KEY'"))
         self.assertEqual(fc.fc_watch.watch_events(after, after), [])
 
     def test_a_pause_wakes_the_team_lead_and_counts_as_held(self):
@@ -232,7 +232,7 @@ class WatchReflect(unittest.TestCase):
     def test_the_snapshot_drops_screens_a_closed_change_answered(self):
         proj = project()
         with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers(d0=("BROKEN", 0.9))), mock.patch.object(fc.fc_core, "say", lambda m: None), \
-                mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "ts-test"}):
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}):
             path, _ = fc.fc_change.reflect(proj, "task:001", "x")
         with mock.patch.object(fc.fc_herdr, "herdr", return_value={}):
             self.assertEqual(fc.fc_watch.watch_snapshot(NO_REPO, proj)["reflects"][str(path)]["counts"], (1, 0))
@@ -243,7 +243,7 @@ class WatchReflect(unittest.TestCase):
     def test_the_snapshot_drops_screens_a_dismissal_answered(self):
         proj = project()
         with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers(d0=("BROKEN", 0.9))), mock.patch.object(fc.fc_core, "say", lambda m: None), \
-                mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "ts-test"}):
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}):
             fc.fc_change.reflect(proj, "task:001", "x")
         with open(proj / "results" / "evidence.jsonl", "a") as f:
             f.write(json.dumps({"at": "2999-01-01 00:00:00", "trigger": "dismissed", "text": "a false alarm", "cut": True}) + "\n")
@@ -263,7 +263,7 @@ class WatchReflect(unittest.TestCase):
             return out
         watch(now=True)
         with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers(d0=("BROKEN", 0.9))), mock.patch.object(fc.fc_core, "say", lambda m: None), \
-                mock.patch.dict(os.environ, {"TYPESAFE_API_KEY": "ts-test"}):
+                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}):
             path, _ = fc.fc_change.reflect(proj, "task:001", "x")  # while no watch runs
         out = watch(now=False)
         self.assertTrue(any(f"event reflect={path} broken=1" in line for line in out), out)

@@ -21,8 +21,8 @@ class AuthStore(unittest.TestCase):
     def test_read_missing_and_present(self):
         self.assertEqual(fc_auth.read_auth(self.path), {})
         self.path.parent.mkdir()
-        self.path.write_text(json.dumps({"typesafe": "ts-test"}))
-        self.assertEqual(fc_auth.read_auth(self.path), {"typesafe": "ts-test"})
+        self.path.write_text(json.dumps({"workspaces": {"default": {"linear": "lin-test"}}}))
+        self.assertEqual(fc_auth.read_auth(self.path), {"workspaces": {"default": {"linear": "lin-test"}}})
 
     def test_write_is_atomic_and_private(self):
         data = {"workspaces": {"default": {"openrouter": "sk-or-test"}}}
@@ -37,35 +37,35 @@ class AuthStore(unittest.TestCase):
         os.chmod(self.path.parent, 0o755)
         self.path.write_text("{}")
         os.chmod(self.path, 0o644)
-        fc_auth.write_auth(self.path, {"typesafe": "ts-test"})
+        fc_auth.write_auth(self.path, {"workspaces": {}})
         self.assertEqual((mode(self.path), mode(self.path.parent)), (0o600, 0o700))
 
     def test_workspace_key_falls_back_to_default(self):
         auth = {"workspaces": {"default": {"openrouter": "sk-or-default", "linear": "lin-default"},
-                               "acme": {"openrouter": "sk-or-acme"}}, "typesafe": "ts-test"}
+                               "acme": {"openrouter": "sk-or-acme"}}}
         key = fc_auth.workspace_key
         self.assertEqual(key(auth, "acme", "openrouter"), "sk-or-acme")
         self.assertEqual(key(auth, "acme", "linear"), "lin-default")
         self.assertEqual(key(auth, "other", "openrouter"), "sk-or-default")
-        self.assertEqual(key(auth, "acme", "typesafe"), "ts-test")
         self.assertIsNone(key({"workspaces": {"acme": {"openrouter": "sk-or-acme"}}}, "other", "openrouter"))
-        self.assertIsNone(key({}, "default", "typesafe"))
+        self.assertIsNone(key({}, "default", "linear"))
 
     def test_set_key_keeps_other_entries(self):
+        self.path.parent.mkdir()
+        self.path.write_text(json.dumps({"typesafe": "ts-test"}))  # an old auth.json's TypeSafe key: unused now, never dropped
         fc_auth.set_key(self.path, "default", "openrouter", "sk-or-old")
         self.assertEqual((mode(self.path), mode(self.path.parent)), (0o600, 0o700))
         fc_auth.set_key(self.path, "default", "linear", "lin-test")
         fc_auth.set_key(self.path, "acme", "openrouter", "sk-or-acme")
-        fc_auth.set_key(self.path, "acme", "typesafe", "ts-test")
         fc_auth.set_key(self.path, "default", "openrouter", "sk-or-new")
         self.assertEqual(json.loads(self.path.read_text()), {
             "workspaces": {"default": {"openrouter": "sk-or-new", "linear": "lin-test"}, "acme": {"openrouter": "sk-or-acme"}},
             "typesafe": "ts-test"})
 
 
-VALUES = ("sk-or-top", "lin-top", "sk-or-work", "ts-cfg", "sk-or-env", "sk-or-auth", "ts-env")
+VALUES = ("sk-or-top", "lin-top", "sk-or-work", "sk-or-env", "sk-or-auth")
 MODELS = {"implementer": "pi:x/y"}
-ENV = "# keys\nTYPESAFE_API_KEY=ts-env\nTEXT_MODEL=pi:x/y\nTEXT_MODEL_API_KEY=sk-or-env\nTAIL=1\n"
+ENV = "# keys\nTEXT_MODEL=pi:x/y\nTEXT_MODEL_API_KEY=sk-or-env\nTAIL=1\n"
 
 
 class KeyMove(unittest.TestCase):
@@ -81,18 +81,18 @@ class KeyMove(unittest.TestCase):
 
     def test_moves_every_old_place_once(self):
         self.write({"workspace": "work", "openrouter_api_key": "sk-or-top", "linear_api_key": "lin-top", "models": MODELS,
-                    "env": {"TYPESAFE_API_KEY": "ts-cfg", "OTHER": "x"},
+                    "env": {"OTHER": "x"},
                     "workspaces": {"work": {"openrouter_api_key": "sk-or-auth", "linear_api_key": "", "models": MODELS}}},
-                   ENV.replace("TYPESAFE_API_KEY=ts-env\n", "").replace("sk-or-env", "sk-or-top"), {"workspaces": {"work": {"openrouter": "sk-or-auth"}}})
+                   ENV.replace("sk-or-env", "sk-or-top"), {"workspaces": {"work": {"openrouter": "sk-or-auth"}}})
         before = fc_auth.old_keys(self.cfg, self.env)
-        self.assertEqual(sorted(before), sorted([(n, self.cfg) for n in ("openrouter_api_key", "linear_api_key", "env.TYPESAFE_API_KEY",
+        self.assertEqual(sorted(before), sorted([(n, self.cfg) for n in ("openrouter_api_key", "linear_api_key",
                          "workspaces.work.openrouter_api_key", "workspaces.work.linear_api_key")] + [("TEXT_MODEL_API_KEY", self.env)]))
         lines = fc_auth.move_keys(self.cfg, self.env, self.auth)
-        self.assertEqual(len(lines), 6)
-        self.assertEqual(sum("config.json" in l for l in lines), 5)
+        self.assertEqual(len(lines), 5)
+        self.assertEqual(sum("config.json" in l for l in lines), 4)
         self.assertEqual(sum(".env" in l for l in lines), 1)
         self.assertFalse([v for v in VALUES for l in lines if v in l])
-        self.assertEqual(json.loads(self.auth.read_text()), {"typesafe": "ts-cfg", "workspaces": {
+        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {
             "default": {"openrouter": "sk-or-top", "linear": "lin-top"}, "work": {"openrouter": "sk-or-auth", "linear": ""}}})
         self.assertEqual(json.loads(self.cfg.read_text()), {"workspace": "work", "models": MODELS, "env": {"OTHER": "x"},
                                                             "workspaces": {"work": {"models": MODELS}}})
@@ -108,9 +108,9 @@ class KeyMove(unittest.TestCase):
         self.assertEqual(fc_auth.move_keys(self.cfg, self.env, self.auth), [])
         self.write(env=ENV)
         lines = fc_auth.move_keys(self.cfg, self.env, self.auth)
-        self.assertEqual(len(lines), 2)
+        self.assertEqual(len(lines), 1)
         self.assertFalse([v for v in VALUES for l in lines if v in l])
-        self.assertEqual(json.loads(self.auth.read_text()), {"typesafe": "ts-env", "workspaces": {"default": {"openrouter": "sk-or-env"}}})
+        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {"default": {"openrouter": "sk-or-env"}}})
         self.assertEqual(self.env.read_text(), "# keys\nTEXT_MODEL=pi:x/y\nTAIL=1\n")
         self.assertFalse(self.cfg.exists())
 
@@ -133,33 +133,30 @@ class KeyClash(unittest.TestCase):
         return sorted(f"{n} out of {self.env if n.isupper() else self.cfg}" for n in names)
 
     def test_differing_keys_keep_the_first_and_leave_the_other(self):
-        env = "A=1\nTYPESAFE_API_KEY=ts-env\nTEXT_MODEL_API_KEY=sk-or-env\n"
-        lines = self.move({"openrouter_api_key": "sk-or-cfg", "env": {"TYPESAFE_API_KEY": "ts-cfg"}}, env)
-        self.assertEqual(lines, self.out("openrouter_api_key", "env.TYPESAFE_API_KEY"))
-        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {"default": {"openrouter": "sk-or-cfg"}}, "typesafe": "ts-cfg"})
+        env = "A=1\nTEXT_MODEL_API_KEY=sk-or-env\n"
+        lines = self.move({"openrouter_api_key": "sk-or-cfg"}, env)
+        self.assertEqual(lines, self.out("openrouter_api_key"))
+        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {"default": {"openrouter": "sk-or-cfg"}}})
         self.assertEqual(self.env.read_text(), env)
-        self.assertEqual(sorted(fc_auth.old_keys(self.cfg, self.env)), [("TEXT_MODEL_API_KEY", self.env), ("TYPESAFE_API_KEY", self.env)])
+        self.assertEqual(sorted(fc_auth.old_keys(self.cfg, self.env)), [("TEXT_MODEL_API_KEY", self.env)])
         snap = [p.read_bytes() for p in (self.cfg, self.env, self.auth)]
         self.assertEqual(fc_auth.move_keys(self.cfg, self.env, self.auth), [])
         self.assertEqual([p.read_bytes() for p in (self.cfg, self.env, self.auth)], snap)
 
     def test_old_key_against_auth_json_per_slot(self):
         auth = {"workspaces": {"default": {"openrouter": "sk-or-auth"}, "work": {"linear": "lin-auth"}}, "typesafe": "ts-auth"}
-        cfg = {"linear_api_key": "lin-top", "env": {"TYPESAFE_API_KEY": "ts-auth"},
-               "workspaces": {"work": {"openrouter_api_key": "sk-or-work", "linear_api_key": "lin-other"}}}
+        cfg = {"linear_api_key": "lin-top", "workspaces": {"work": {"openrouter_api_key": "sk-or-work", "linear_api_key": "lin-other"}}}
         lines = self.move(cfg, "TEXT_MODEL_API_KEY=sk-or-auth\nTYPESAFE_API_KEY=ts-other\n", auth)
-        self.assertEqual(lines, self.out("linear_api_key", "env.TYPESAFE_API_KEY", "workspaces.work.openrouter_api_key", "TEXT_MODEL_API_KEY"))
+        self.assertEqual(lines, self.out("linear_api_key", "workspaces.work.openrouter_api_key", "TEXT_MODEL_API_KEY"))
         self.assertEqual(json.loads(self.auth.read_text()), {"typesafe": "ts-auth", "workspaces": {
             "default": {"openrouter": "sk-or-auth", "linear": "lin-top"}, "work": {"linear": "lin-auth", "openrouter": "sk-or-work"}}})
         self.assertEqual(json.loads(self.cfg.read_text())["workspaces"], {"work": {"linear_api_key": "lin-other"}})
         self.assertEqual(self.env.read_text(), "TYPESAFE_API_KEY=ts-other\n")
-        self.assertEqual(sorted(fc_auth.old_keys(self.cfg, self.env)),
-                         sorted([("workspaces.work.linear_api_key", self.cfg), ("TYPESAFE_API_KEY", self.env)]))
+        self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [("workspaces.work.linear_api_key", self.cfg)])  # an old TypeSafe key is not moved
 
     def test_equal_keys_in_both_places_are_both_removed(self):
-        lines = self.move({"openrouter_api_key": "sk-or-same", "env": {"TYPESAFE_API_KEY": "ts-same"}},
-                          "TEXT_MODEL_API_KEY=sk-or-same\nTYPESAFE_API_KEY=ts-same\nTAIL=1\n")
-        self.assertEqual(lines, self.out("openrouter_api_key", "env.TYPESAFE_API_KEY", "TEXT_MODEL_API_KEY", "TYPESAFE_API_KEY"))
-        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {"default": {"openrouter": "sk-or-same"}}, "typesafe": "ts-same"})
+        lines = self.move({"openrouter_api_key": "sk-or-same"}, "TEXT_MODEL_API_KEY=sk-or-same\nTAIL=1\n")
+        self.assertEqual(lines, self.out("openrouter_api_key", "TEXT_MODEL_API_KEY"))
+        self.assertEqual(json.loads(self.auth.read_text()), {"workspaces": {"default": {"openrouter": "sk-or-same"}}})
         self.assertEqual(self.env.read_text(), "TAIL=1\n")
         self.assertEqual(fc_auth.old_keys(self.cfg, self.env), [])

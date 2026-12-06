@@ -241,7 +241,7 @@ class JevState(unittest.TestCase):
             self.reassess(policies=RuntimeError("policies unreadable: boom"))
         self.assertEqual(self.ask.call_count, 0)
         with self.assertRaises(fc.fc_models.PaymentRequired):
-            self.reassess(jev=fc.fc_models.PaymentRequired("typesafe", "top up"))
+            self.reassess(jev=fc.fc_models.PaymentRequired("openrouter", "top up"))
 
 
 class Floor(unittest.TestCase):
@@ -366,7 +366,7 @@ class Sweep(unittest.TestCase):
 
     def test_payment_required_propagates_and_stops_the_sweep(self):
         seen = []
-        def broke(repo, proj, meta, *a): seen.append(meta["id"]); raise fc.fc_models.PaymentRequired("typesafe", "top up")
+        def broke(repo, proj, meta, *a): seen.append(meta["id"]); raise fc.fc_models.PaymentRequired("openrouter", "top up")
         with self.assertRaises(fc.fc_models.PaymentRequired):
             self.sweep(reassess={"side_effect": broke})
         self.assertEqual(seen, ["001"])
@@ -419,7 +419,7 @@ class AfterRun(unittest.TestCase):
         self.assertEqual((got, [c.args[0] for c in say.call_args_list]), (None, ["linear XX-003: route not recorded (Linear: down)", "linear XX-001: route not recorded (policies unreadable: boom)"]))
 
     def test_a_payment_required_is_returned_not_raised_and_nothing_is_said(self):
-        err = fc.fc_models.PaymentRequired("typesafe", "top up")
+        err = fc.fc_models.PaymentRequired("openrouter", "top up")
         got, cu, say = self.run_after([("001", "passed")], side_effect=err)
         self.assertEqual((got, say.call_count), (err, 0))
 
@@ -449,7 +449,7 @@ class RunHook(unittest.TestCase):
         self.assertEqual((order.halt.call_count, code), (0, 0))
 
     def test_a_returned_payment_required_halts_the_run_with_it_after_triage(self):
-        err = fc.fc_models.PaymentRequired("typesafe", "top up")
+        err = fc.fc_models.PaymentRequired("openrouter", "top up")
         code, order, *_ = self.run_tasks(hook=err)
         self.assertEqual([c.args[-1] for c in order.halt.call_args_list], [err])
         self.assertEqual([c[0] for c in order.mock_calls if c[0] != "print"], ["after", "triage", "halt"])
@@ -459,7 +459,7 @@ class RunHook(unittest.TestCase):
         self.assertEqual((order.after.call_count, order.triage.call_count, order.halt.call_count, code), (1, 0, 0, 1))
 
     def test_a_providers_halt_is_kept_over_the_hooks(self):
-        mine = fc.fc_models.PaymentRequired("typesafe", "top up")
+        mine = fc.fc_models.PaymentRequired("openrouter", "top up")
         code, order, *_ = self.run_tasks(("001",), {"001": "payment_required"}, mine)
         halted = order.halt.call_args.args[-1]
         self.assertEqual((order.halt.call_count, halted.provider), (1, "glm"))
@@ -497,7 +497,7 @@ class VerifyCatchUp(unittest.TestCase):
         self.assertEqual((code, order.rounds.call_count), (1, 0))
 
     def test_a_payment_required_reaches_payment_halt_without_a_stage(self):
-        err = fc.fc_models.PaymentRequired("typesafe", "top up")
+        err = fc.fc_models.PaymentRequired("openrouter", "top up")
         code, order, *_ = self.verify(side_effect=err)
         self.assertEqual(([c.args[-1] for c in order.halt.call_args_list], order.rounds.call_count), ([err], 0))
 

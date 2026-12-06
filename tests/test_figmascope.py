@@ -106,11 +106,11 @@ class Judge(unittest.TestCase):
         self.assertEqual((len(res["criteria"]), res["skipped"], res["status"]), (1, [], "passed"))  # nothing is left to judge: judge it all
 
     def test_a_scope_call_that_fails_or_answers_oddly_judges_every_criterion(self):
-        for scope in (lambda c: RuntimeError("typesafe: HTTP 500"), lambda c: ("MET", 0.9)):
+        for scope in (lambda c: RuntimeError("openrouter jev: HTTP 500"), lambda c: ("MET", 0.9)):
             res = self.judge([OWN, BINDING], big_tree(), lambda c, t: ("MET", 0.0), scope=scope)
             self.assertEqual((len(res["criteria"]), res["skipped"], res["status"]), (2, [], "passed"))
-        res = self.judge([OWN, BINDING], big_tree(), lambda c, t: ("MET", 0.0), scope=lambda c: RuntimeError("typesafe: HTTP 500"))
-        self.assertIn("001: could not tell which criteria are this task's own, so it judges every one: typesafe: HTTP 500", self.out.getvalue())
+        res = self.judge([OWN, BINDING], big_tree(), lambda c, t: ("MET", 0.0), scope=lambda c: RuntimeError("openrouter jev: HTTP 500"))
+        self.assertIn("001: could not tell which criteria are this task's own, so it judges every one: openrouter jev: HTTP 500", self.out.getvalue())
 
     def test_a_node_without_a_screen_is_said_plainly_and_recorded(self):
         shots = self.proj / "results" / "001.screens"

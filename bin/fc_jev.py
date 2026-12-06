@@ -158,7 +158,7 @@ def driver_e2e(case, repo):
             a = fc_proc.run_limited(["/bin/sh", "-c", case["assert"]], cwd=repo, env=env, timeout=case.get("timeout", 600), keep=left)
             out, err, code = out + a.stdout, err + a.stderr, a.returncode
     if p.returncode and re.search(r"\b402\b|payment required|insufficient credits", p.stdout + p.stderr, re.I):
-        raise fc_models.PaymentRequired("jev e2e (TypeSafe or text model)", (p.stderr or p.stdout).strip()[-300:])
+        raise fc_models.PaymentRequired("openrouter (jev e2e)", (p.stderr or p.stdout).strip()[-300:])
     r = {"name": case.get("name"), "exit": code, "stdout": fc_core.scrub(out)[-4000:], "stderr": fc_core.scrub(err)[-2000:]}
     m = re.search(r"^E2E_RESULT (\{.*\})$", out, re.M)
     if m:
@@ -220,7 +220,7 @@ def jev_e2e(case, repo):
     # jev reads through --env-file too. The process env wins over the file, as it does for uv.
     dotenv = {**fc_core.load_env(fc_config.ENV_FILE), **env}
     try:  # jev itself would stop on a bare KeyError: say why there is no key, as a harness failure no fixer gets
-        fc_config.typesafe_key(dotenv, f"jev case {case.get('name')}")
+        fc_config.jev_key(dotenv, f"jev case {case.get('name')}")
     except RuntimeError as e:
         return {"name": case.get("name"), "exit": 1, "stdout": "", "stderr": f"JEV_GAVE_UP: {e}\n"}
     project_env = fc_core.clean_env(dotenv)
@@ -250,9 +250,7 @@ def jev_e2e(case, repo):
             why = r["run"].get("stop_reason")
             r["stderr"] = f"JEV_GAVE_UP: jev ended {r['run'].get('status')} after {r['run'].get('steps')} steps{': ' + why if why else ''}\n" + r["stderr"]
         u = r["run"]["usage"]
-        prices = case.get("prices") or {}
-        ts_cost = u["typesafe_calls"] * prices["typesafe_per_call"] if "typesafe_per_call" in prices else None
-        fc_core.LEDGER.add("typesafe", u["typesafe_in"], u["typesafe_out"], ts_cost, calls=u["typesafe_calls"])
+        fc_core.LEDGER.add("jev", u["jev_in"], u["jev_out"], u.get("jev_cost"), calls=u["jev_calls"])  # the dollars OpenRouter reported
         fc_core.LEDGER.add("openrouter", u["text_in"], u["text_out"], None, calls=u["text_calls"])  # jev's text helper does not return $
     if a is not None:
         r["assert_exit"] = a.returncode

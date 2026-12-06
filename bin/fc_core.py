@@ -242,7 +242,7 @@ def atomic_write(path, text, keep_secrets=False):
 # ---------- secrets: never in the env of project code, never in a text the CLI sends to a model or keeps ----------
 # apply_config exports keys for the CLI's own callers (pi, OpenCode, the text model, jev). A test that prints its env must not
 # find them, and nothing it prints may carry them to a model or into results/.
-SECRET_VARS = {"OPENROUTER_API_KEY", "TEXT_MODEL_API_KEY", "TYPESAFE_API_KEY", "OPENCODE_CONFIG_CONTENT"}  # apply_config adds the config env's *_API_KEY names
+SECRET_VARS = {"OPENROUTER_API_KEY", "TEXT_MODEL_API_KEY", "OPENCODE_CONFIG_CONTENT"}  # apply_config adds the config env's *_API_KEY names
 SECRET_VALUES = set()  # apply_config adds the workspace's keys and those in ~/.compose/.env
 REDACTED = "<redacted>"
 

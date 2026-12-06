@@ -150,7 +150,7 @@ def judge(state, story, deep_dive):
                  for k, (what, _) in items.items()}
     questions["kind"] = {"type": "choice", "criteria": KIND_CHOICES, "instructions": {"story": story, "rules": READINESS_RULES}}
     env = fc_models.fast_env()
-    fc_config.typesafe_key(env, "Jev readiness")
+    fc_config.jev_key(env, "Jev readiness")
     try:
         answers = fc_models.jev_ask(env, {}, state, questions, "Jev readiness").get("answers") or {}
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -206,7 +206,7 @@ def cache_key(state, deep_dive):
     norm = lambda v: re.sub(r"(?m)^([ \t]*)[*+] ", r"\1- ", v) if isinstance(v, str) else [norm(x) for x in v] if isinstance(v, list) \
         else {k: norm(x) for k, x in v.items()} if isinstance(v, dict) else v
     return hashlib.sha256(json.dumps({"v": CHECK_VERSION, "state": norm(state), "deep_dive": deep_dive, "model": fc_config.READINESS_MODEL,
-                                      "jev": os.environ.get("TYPESAFE_MODEL", "jev-latest")}, sort_keys=True).encode()).hexdigest()
+                                      "jev": os.environ.get("JEV_MODEL", fc_models.JEV_MODEL)}, sort_keys=True).encode()).hexdigest()
 
 
 def with_questions(description, missing, today):

@@ -8,7 +8,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 import fc_finish as F
 import fc_herdrconf, fc_links
-ALL = {"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}, "typesafe": "ts-test"}
+ALL = {"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}}
 READY, NOT_DONE = ["compose is ready", "next: run compose to open herdr"], "setup is not finished"
 SKIPS = lambda lines: [l for l in lines if l.startswith("skipped")]
 CLAUDE = "Claude Code is missing: install it with curl -fsSL https://claude.ai/install.sh | bash, log in, then run compose setup again"
@@ -55,13 +55,13 @@ class Finish(unittest.TestCase):
     def test_missing_keys_name_linear_without_its_key_even_with_the_connector(self):
         bare, ran = {"workspaces": {"default": {}}}, self.connector()
         lines, code = self.run_finish(bare)
-        skipped = ["skipped openrouter", "skipped typesafe", "skipped linear"]
-        self.assertEqual((code, lines[-1], SKIPS(lines)), (1, f"{NOT_DONE}: missing OpenRouter, TypeSafe, Linear", skipped)); self.assertNotIn(READY[0], lines)
+        skipped = ["skipped openrouter", "skipped linear"]
+        self.assertEqual((code, lines[-1], SKIPS(lines)), (1, f"{NOT_DONE}: missing OpenRouter, Linear", skipped)); self.assertNotIn(READY[0], lines)
         lines, code = self.run_finish(bare, yes=True)
         fix = next(r[2] for r in F.fc_steps.STEPS if r[0] == "OpenRouter key")
         self.assertEqual((code, lines[-1], SKIPS(lines)), (0, FOOT, [])); self.assertIn(HEAD, lines); self.assertIn(f"  OpenRouter key: {fix}", lines)
         self.probe.assert_not_called()  # no OpenRouter key, or yes
-        lines, code = self.run_finish({"workspaces": {"default": {"openrouter": "sk-or-test"}}, "typesafe": "ts-test"})
+        lines, code = self.run_finish({"workspaces": {"default": {"openrouter": "sk-or-test"}}})
         self.assertEqual((code, lines[-1], SKIPS(lines)), (1, NOT_DONE + ": missing Linear", ["skipped linear"]))
         self.assertEqual(self.run_finish(ALL)[0][-2:], READY)
         self.assertFalse(ran.exists(), "finish ran claude mcp list")
@@ -161,12 +161,12 @@ class Tidy(unittest.TestCase):
         lines, code = self.run_finish(ALL)
         self.assertEqual((lines[-1], code), (NOT_DONE + ": the model probe failed", 1))
         self.why = (True, "ok")
-        for auth, keys in (({"workspaces": {"default": {}}}, ["openrouter", "typesafe", "linear"]),
-                           ({"workspaces": {"default": {"openrouter": "sk-or-test"}}}, ["typesafe", "linear"])):
+        for auth, keys in (({"workspaces": {"default": {}}}, ["openrouter", "linear"]),
+                           ({"workspaces": {"default": {"openrouter": "sk-or-test"}}}, ["linear"])):
             lines, code = self.run_finish(auth); (line,) = NOT_DONE_LINE(lines)
             self.assertEqual((lines[-1], code), (line, 1))
             self.assertTrue(line.startswith(NOT_DONE + ": missing ") and ";" not in line, line)
-            self.assertEqual([k for k in ("openrouter", "typesafe", "linear") if k in line.lower()], keys)
+            self.assertEqual([k for k in ("openrouter", "linear") if k in line.lower()], keys)
         self.why = (False, WHY)
         (line,) = NOT_DONE_LINE(self.run_finish({"workspaces": {"default": {"openrouter": "sk-or-test"}}})[0])
         self.assertTrue(line.startswith(NOT_DONE + ": missing ") and line.endswith("; the model probe failed"), line)
@@ -264,8 +264,8 @@ class InsideHerdr(unittest.TestCase):
 
 
 KEY_ROWS = [(n, lambda c: (False, ""), f"fix-{n}", "required", False, m) for n, m in
-            [("gh", "run"), ("OpenRouter key", "key"), ("TypeSafe key", "key"), ("Linear key", "key")]]
-KEYS_OK = {"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}, "typesafe": "ts-test"}
+            [("gh", "run"), ("OpenRouter key", "key"), ("Linear key", "key")]]
+KEYS_OK = {"workspaces": {"default": {"openrouter": "sk-or-test", "linear": "lin-test"}}}
 
 class KeyTextOnce(unittest.TestCase):
     """Under yes or without a terminal, a missing key is named once: its row in the not-ready list, no skipped_line text."""
@@ -288,12 +288,12 @@ class KeyTextOnce(unittest.TestCase):
         self.assertEqual((lines, code), self.end(KEYS_OK, skipped, yes))  # every other line as with the keys saved
 
     def test_yes_names_a_missing_openrouter_key_once(self):
-        self.assert_once({"workspaces": {"default": {"linear": "lin-test"}}, "typesafe": "ts-test"}, ["OpenRouter key"], True)
+        self.assert_once({"workspaces": {"default": {"linear": "lin-test"}}}, ["OpenRouter key"], True)
 
     def test_linear_without_its_key_and_every_key_missing(self):
         self.connector()
-        self.assert_once({"workspaces": {"default": {"openrouter": "sk-or-test"}}, "typesafe": "ts-test"}, ["Linear key"], True)
-        self.assert_once({"workspaces": {"default": {}}}, ["OpenRouter key", "TypeSafe key", "Linear key"], True)
+        self.assert_once({"workspaces": {"default": {"openrouter": "sk-or-test"}}}, ["Linear key"], True)
+        self.assert_once({"workspaces": {"default": {}}}, ["OpenRouter key", "Linear key"], True)
 
 PI = """#!/bin/sh
 printf '%s\\n%s' "$OPENROUTER_API_KEY" "$*" > "$REC"
@@ -330,15 +330,15 @@ class SavedKey(unittest.TestCase):
         return key, lines, code
 
     def test_first_run_and_rerun_probe_with_the_saved_key(self):
-        key, first, code = self.run_setup(None, ALL)
+        key, first, code = self.run_setup(None, {**ALL, "typesafe": "ts-test"})  # an old auth.json's TypeSafe key is never exported
         self.assertEqual((key, code, first[-2:]), ("sk-or-test", 0, READY)); self.assertIn("implementer pi:mine: answered", first)
-        self.assertEqual(os.environ.get("TYPESAFE_API_KEY"), "ts-test")
+        self.assertIsNone(os.environ.get("TYPESAFE_API_KEY"))
         self.assertEqual(self.run_setup({"workspaces": {"default": {}}}, ALL)[0], "sk-or-test")  # an empty auth.json at start
         self.assertEqual(self.run_setup(ALL, ALL), ("sk-or-test", first, 0))  # rerun: exported at start, same ending
 
     def test_saved_key_wins_over_a_stale_shell_key_and_follows_the_active_workspace(self):
         self.assertEqual(self.run_setup(None, ALL, shell="sk-or-stale")[:3:2], ("sk-or-test", 0))
-        other = {"workspaces": {**ALL["workspaces"], "w": {"openrouter": "sk-or-w"}}, "typesafe": "ts-test"}
+        other = {"workspaces": {**ALL["workspaces"], "w": {"openrouter": "sk-or-w"}}}
         self.assertEqual(self.run_setup(None, other, {"workspace": "w"})[:3:2], ("sk-or-w", 0))
         self.assertEqual(self.run_setup(ALL, other, {"workspace": "w"})[:3:2], ("sk-or-w", 0))
 

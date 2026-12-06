@@ -5,8 +5,8 @@ import fc_core, fc_auth, fc_config, fc_prompt
 
 
 def key_status(auth, workspace, framelink_env):
-    """{"openrouter": bool, "typesafe": bool, "linear": bool, "figma": bool}: whether a non-empty key is set."""
-    keys = {k: bool(fc_auth.workspace_key(auth, workspace, k)) for k in ("openrouter", "typesafe", "linear")}
+    """{"openrouter": bool, "linear": bool, "figma": bool}: whether a non-empty key is set."""
+    keys = {k: bool(fc_auth.workspace_key(auth, workspace, k)) for k in ("openrouter", "linear")}
     try:
         lines = Path(framelink_env).read_text().splitlines()
     except OSError:
@@ -32,20 +32,16 @@ def skipped_line(kind, workspace):
     """What stops working without the key of kind, and the command to set it later."""
     later = f"pbpaste | compose workspace key {workspace}"
     if kind == "openrouter":
-        return (f"No OpenRouter key: without it run and verify have no model. Add one later:\n"
+        return (f"No OpenRouter key: without it run and verify have no model, and Jev cannot check your code. Add one later:\n"
                 f"  {later}")
     if kind == "linear":
         return (f"No Linear key: without it compose linear, sync, and the CLI's Linear moves cannot run. Add one later:\n"
                 f"  {later} --linear")
-    if kind == "typesafe":
-        return (f"No TypeSafe key: without it verify and change cannot check your code. Add one later:\n"
-                f"  {later} --typesafe")
     if kind == "figma":
         return ("No Figma token: without it the designer cannot build your designs. Add one later, on a terminal:\n"
                 "  compose setup")
 
 KEYS = (("openrouter", "OpenRouter key", "required", "openrouter.ai/keys"),
-        ("typesafe", "TypeSafe key", "required", "your TypeSafe account"),
         ("linear", "Linear key", "required", "linear.app/settings/api"),
         ("figma", "Figma token", "optional", "Figma settings, personal access tokens"))
 

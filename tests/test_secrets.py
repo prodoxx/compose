@@ -13,10 +13,9 @@ for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost"
 _spec.loader.exec_module(fc)
 
 KEY = "sk-or-v1-test" + "0" * 52  # the workspace's OpenRouter key
-TYPESAFE = "ts-test-" + "1" * 32  # TypeSafe's key in auth.json
 OTHER = "other-test-" + "2" * 32  # any *_API_KEY under `env`
 LINEAR = "lin-test-" + "3" * 32  # the Linear key in auth.json
-SECRET_NAMES = ("OPENROUTER_API_KEY", "TEXT_MODEL_API_KEY", "TYPESAFE_API_KEY", "OPENCODE_CONFIG_CONTENT", "OTHER_API_KEY")
+SECRET_NAMES = ("OPENROUTER_API_KEY", "TEXT_MODEL_API_KEY", "OPENCODE_CONFIG_CONTENT", "OTHER_API_KEY")
 USER_AUTH = json.dumps({"workspaces": {"default": {"openrouter": "sk-or-v1-user" + "4" * 52}}})  # the user's own ~/.compose/auth.json, under the test's HOME
 
 
@@ -27,7 +26,7 @@ class Secrets(unittest.TestCase):
         cfg = self.root / "home" / "config.json"
         cfg.parent.mkdir()
         cfg.write_text(json.dumps({"env": {"OTHER_API_KEY": OTHER, "PLAIN": "x"}}))
-        (cfg.parent / "auth.json").write_text(json.dumps({"workspaces": {"default": {"openrouter": KEY, "linear": LINEAR}}, "typesafe": TYPESAFE}))
+        (cfg.parent / "auth.json").write_text(json.dumps({"workspaces": {"default": {"openrouter": KEY, "linear": LINEAR}}}))
         (self.root / "user" / ".compose").mkdir(parents=True)
         (self.root / "user" / ".compose" / "auth.json").write_text(USER_AUTH)
         for p in (mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_config, "ENV_FILE", cfg.parent / ".env"),
@@ -46,7 +45,7 @@ class Secrets(unittest.TestCase):
         self.assertEqual(Path(config).name, "config.json")
 
     def assertClean(self, text, names=True):
-        for v in (KEY, TYPESAFE, OTHER, LINEAR):
+        for v in (KEY, OTHER, LINEAR):
             self.assertNotIn(v, text)
         for n in SECRET_NAMES if names else ():
             self.assertNotIn(n, text)
@@ -68,15 +67,13 @@ class Secrets(unittest.TestCase):
         self.assertScratch(next(l for l in out.splitlines() if l.startswith("COMPOSE_CONFIG=")).split("=", 1)[1])
 
     def test_compose_timed_passes_the_callers_own_keys_through_and_redacts_them_in_its_output(self):
-        env = {**os.environ, "OPENROUTER_API_KEY": KEY, "TYPESAFE_API_KEY": TYPESAFE}
+        env = {**os.environ, "OPENROUTER_API_KEY": KEY}
         env.pop("COMPOSE_CONFIG", None)
         p = subprocess.run([sys.executable, str(ROOT / "bin" / "compose.py"), "timed", "30", "--",
-                            f'test "$OPENROUTER_API_KEY" = {KEY} && test "$TYPESAFE_API_KEY" = {TYPESAFE} && env'], capture_output=True, text=True, env=env)
+                            f'test "$OPENROUTER_API_KEY" = {KEY} && env'], capture_output=True, text=True, env=env)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("OPENROUTER_API_KEY=<redacted>", p.stdout)
-        self.assertIn("TYPESAFE_API_KEY=<redacted>", p.stdout)
         self.assertNotIn(KEY, p.stdout)
-        self.assertNotIn(TYPESAFE, p.stdout)
 
     def test_compose_code_under_test_keeps_its_state_out_of_the_users_compose_home_and_a_write_there_is_flagged(self):
         env = {**os.environ}
@@ -254,7 +251,7 @@ class Secrets(unittest.TestCase):
     # ---------- the scrub half ----------
 
     def test_test_output_that_prints_a_key_is_scrubbed(self):
-        (self.root / "leak").write_text(f"{KEY} {TYPESAFE} {OTHER} {LINEAR}")
+        (self.root / "leak").write_text(f"{KEY} {OTHER} {LINEAR}")
         r = self.run_test(f"cat '{self.root / 'leak'}'")
         self.assertIn(fc.fc_core.REDACTED, r.stdout)
         self.assertClean(r.stdout, names=False)
@@ -266,9 +263,10 @@ class Secrets(unittest.TestCase):
             body = {"choices": [{"message": {"content": '{"summary": "x"}'}}], "usage": {}}
             return mock.MagicMock(__enter__=lambda s: io.StringIO(json.dumps(body)), __exit__=lambda *a: False)
         with mock.patch("urllib.request.urlopen", urlopen):
-            fc.fc_models.fast_json({"TEXT_MODEL_API_KEY": KEY}, f"system {KEY}", f"user {TYPESAFE}")
-            fc.fc_models.jev_ask({"TYPESAFE_API_KEY": TYPESAFE}, {}, {"evidence": f"saw {OTHER}"}, {"q": {"instructions": KEY}}, "t")
-        self.assertEqual([r.get_header("Authorization") for r in sent], [f"Bearer {KEY}", f"Bearer {TYPESAFE}"])
+            fc.fc_models.fast_json({"TEXT_MODEL_API_KEY": KEY}, f"system {KEY}", f"user {LINEAR}")
+            fc.fc_models.jev_ask({"OPENROUTER_API_KEY": KEY}, {}, {"evidence": f"saw {OTHER}"}, {"q": {"instructions": KEY}}, "t")
+        self.assertEqual([r.get_header("Authorization") for r in sent], [f"Bearer {KEY}", f"Bearer {KEY}"])
+        self.assertEqual(sent[1].full_url, "https://openrouter.ai/api/v1/systemone")  # Jev goes through OpenRouter on the workspace's key
         for r in sent:
             self.assertClean(r.data.decode(), names=False)
             self.assertIn(fc.fc_core.REDACTED, r.data.decode())
@@ -281,7 +279,7 @@ class Secrets(unittest.TestCase):
         proj = self.root / "proj"
         (proj / "results").mkdir(parents=True)
         fc.fc_core.atomic_write(proj / "results" / "001.json", json.dumps({"log": [{"test_output": KEY}]}))
-        fc.fc_change.write_change(proj, {"id": "C1", "results": {"001": {"log": [{"test_output": TYPESAFE}]}}})
+        fc.fc_change.write_change(proj, {"id": "C1", "results": {"001": {"log": [{"test_output": LINEAR}]}}})
         fc.fc_change.reflect(proj, "task:001", f"task 001 failed: {OTHER}")
         self.assertClean(self.results_text(proj), names=False)
         self.assertIn(fc.fc_core.REDACTED, (proj / "results" / "changes" / "C1.json").read_text())

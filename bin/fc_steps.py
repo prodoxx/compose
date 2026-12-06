@@ -112,7 +112,6 @@ STEPS = (  # the rows, in setup order
         *(((f"{r['name']} hooks", lambda co, k=k: fc_checks.hooks_ok(k, co), "compose setup", "default", False, "write"),) if r.get("hooks") else ()))],
     ("~/.local/bin on PATH", lambda co: (fc_checks.local_bin_on_path(), ""), 'put `export PATH="$HOME/.local/bin:$PATH"` in your shell profile', "required", False, "manual"),
     ("OpenRouter key", lambda co: key_ok("openrouter"), "get one at openrouter.ai/keys; compose setup stores it", "required", False, "key"),
-    ("TypeSafe key", lambda co: key_ok("typesafe"), "get one from TypeSafe; compose setup stores it", "required", False, "key"),
     ("Linear key", lambda co: key_ok("linear"), "get one at linear.app/settings/api; compose setup stores it", "required", False, "key"),
     ("uv", "uv", "curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh", "default", False, "run"),
     ("jev", lambda co: (fc_checks.jev_synced(co), ""), f"uv sync --locked --project {fc_config.JEV_DIR}", "default", False, "run"),

@@ -38,8 +38,8 @@ class NoteBars(unittest.TestCase):
     shown = Frame.shown
 
     def test_a_multi_line_note_entry_keeps_the_bar_on_every_line(self):
-        first = "No TypeSafe key: without it verify and change cannot check your code. Add one later:"
-        then = "  pbpaste | compose workspace key default --typesafe"
+        first = "No Linear key: without it compose linear, sync, and the CLI's Linear moves cannot run. Add one later:"
+        then = "  pbpaste | compose workspace key default --linear"
         for kw in ({"no_color": "1"}, {"tty": False}):
             with self.subTest(**kw):
                 self.assertEqual(self.shown(fc_prompt.note, "Summary", [f"{first}\n{then}"], **kw),

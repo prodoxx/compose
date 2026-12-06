@@ -46,7 +46,7 @@ Eight roles split the decisions.
 | Fast implementer (GLM 5.3 Flash in pi; any model id) | makes one test green in one session; never writes or runs tests |
 | Test reader (Claude Haiku) | reads a failed test run and the attempt's diff and writes the implementer's reflection (DID, WHY, NEXT); never edits or runs anything |
 | reviewer (`models.review`) | raises review findings, then confirms or drops them |
-| Jev (TypeSafe) | scores acceptance criteria, drives the browser, screens settled decisions against new evidence |
+| Jev (TypeSafe's decision model, through OpenRouter) | scores acceptance criteria, drives the browser, screens settled decisions against new evidence |
 | CLI | red check, every test run, protected-file guard, timing, cost ledger |
 
 A task that fails three attempts is re-split into smaller tasks and re-run, and the loop never falls back to typing its code by hand.

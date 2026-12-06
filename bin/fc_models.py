@@ -181,7 +181,7 @@ class PaymentRequired(Exception):
 PAY_RE = re.compile(r"payment required|insufficient[ _](credits?|quota|funds|balance)|credit balance|out of credits?|exceeded your current quota|"
                     r"billing|\b402\b|account (is )?(suspended|disabled|past due)|top up", re.I)
 TOP_UP = {"openrouter": "https://openrouter.ai/settings/credits", "cerebras": "https://cloud.cerebras.ai (Billing)",
-          "typesafe": "https://typesafe.ai dashboard (Billing)", "groq": "https://console.groq.com (Billing)"}
+          "groq": "https://console.groq.com (Billing)"}
 
 def payment_check(provider, text, status=None):
     """Raise PaymentRequired when an HTTP status or an error message says the account cannot pay."""
@@ -547,36 +547,37 @@ def with_assets(value, assets):
     return value
 
 class TooBig(RuntimeError):
-    """TypeSafe refused the request as more input tokens than Jev reads (HTTP 400 max_tokens_exceeded, at 32768 tokens): the same
-    request never passes, a smaller state can."""
+    """Jev refused the request as more input tokens than it reads (HTTP 400 max_tokens_exceeded, past its 262k-token context): the
+    same request never passes, a smaller state can."""
 
+
+JEV_URL = "https://openrouter.ai/api/v1/systemone"  # OpenRouter's System One: TypeSafe's request and answer shapes, usage.cost in dollars
+JEV_MODEL = "jev-latest"  # routed by OpenRouter to ~typesafe/jev-latest; JEV_MODEL in the env or ~/.compose/.env pins another
 
 def wire(body):
     """A JSON request body as the bytes that go on the wire: ASCII-escaped, so a non-ASCII character counts as its escape."""
     return json.dumps(body).encode()
 
 def jev_ask(env, cfg, state, questions, label, timeout=None):
-    """One TypeSafe (Jev) request: choice questions against one state, on the cost ledger. Returns Jev's whole reply.
-    An Image in the state or the questions goes as an image asset, with the header that turns images on."""
-    key = fc_config.typesafe_key(env, label)
+    """One Jev request through OpenRouter: choice questions against one state, on the cost ledger at the dollars OpenRouter
+    reports. Returns Jev's whole reply. An Image in the state or the questions goes as an image asset."""
+    key = fc_config.jev_key(env, label)
     assets = {}
-    body = json.loads(fc_core.scrub(json.dumps({"model": env.get("TYPESAFE_MODEL", "jev-latest"), "state": with_assets(state, assets),
+    body = json.loads(fc_core.scrub(json.dumps({"model": env.get("JEV_MODEL", JEV_MODEL), "state": with_assets(state, assets),
                                                 "questions": with_assets(questions, assets)})))
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json"}
     if assets:  # the image bytes are never scrubbed: a secret cannot be in them, and a replaced byte would break the file
         body["assets"] = {r: {k: v for k, v in a.items() if k != "path"} for r, a in assets.items()}
-        headers["TypeSafe-Danger-Zone-Images"] = "true"
-    req = urllib.request.Request("https://api.typesafe.ai/v1/systemone", data=wire(body), headers=headers)
+    req = urllib.request.Request(JEV_URL, data=wire(body), headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"})
     try:
-        out = http_json(req, f"typesafe ({label})", timeout=timeout or (180 if assets else 90))
+        out = http_json(req, f"openrouter jev ({label})", timeout=timeout or (180 if assets else 90))
     except RuntimeError as e:
         if "max_tokens_exceeded" in str(e):
             raise TooBig(str(e)) from e
         raise
     u = out.get("usage", {}) or {}
-    price = (cfg.get("prices") or {}).get("typesafe_per_call")
-    fc_core.LEDGER.add("typesafe", u.get("input_tokens") or u.get("prompt_tokens") or u.get("total_tokens") or 0, u.get("output_tokens") or 0,
-               price if price is not None else None)
+    cost = u.get("cost")
+    fc_core.LEDGER.add("jev", u.get("input_tokens") or u.get("prompt_tokens") or u.get("total_tokens") or 0, u.get("output_tokens") or 0,
+                       cost if type(cost) in (int, float) else None)
     return out
 
 def reask_criterion(env, cfg, state, choices, rules, row, label):
