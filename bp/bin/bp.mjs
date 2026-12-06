@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, sshCanTake, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -298,8 +298,10 @@ async function bringUp(tries, args, start, why) {
 }
 
 // Is the browser host's debug port free for this Mac? Throws HostError 4 when another browser holds it, or this Mac's own earlier session.
+// A session file this port still has names that session's directory, where its mark is; without one it is the directory of this Mac's id.
 async function needFreeHostPort(host) {
-  const owner = await portOwner(host, PORT);
+  const s = readSession(PORT);
+  const owner = await portOwner(host, PORT, s?.host === host ? s.dir : paths(PORT).dir);
   if (owner === 'mine') throw new HostError(`an earlier session of this Mac is still running on browser host ${host} at :${PORT}: bp kill ends it, then run the command again`, 4, 'own-session');
   if (owner === 'other') throw new HostError(`port ${PORT} is taken on browser host ${host} by a browser this Mac did not start, and bp never touches it: pick another BP_PORT, then run the command again`, 4, 'port-taken');
 }
@@ -309,15 +311,27 @@ async function needFreeHostPort(host) {
 // launch that fails, or is stopped by a signal, leaves nothing behind: once the port check has passed, no browser of this Mac was on the
 // port before, so whatever is there now is this launch's and is stopped by its mark, with the session's directory, before the
 // connection this launch opened is closed.
+// Where the profile of a browser on the host is. A relative --profile (or BP_PROFILE) lives in the session directory there and goes with
+// it at bp kill, so a throwaway run leaves nothing; an absolute path, or one under ~/ (the host's home), persists; with none it is the
+// default, which persists too. A relative path may not climb out of the session directory or take a name bp uses in it.
+function hostProfile(given, dir) {
+  if (!given) return paths(PORT).profile;
+  if (given.startsWith('/') || given.startsWith('~/')) return given;
+  const rel = path.posix.normalize(given);
+  if (rel === '.' || rel === '..' || rel.startsWith('../') || ['owner', 'ext', 'uploads'].includes(rel.split('/')[0])) throw new Error(`--profile ${JSON.stringify(given)} cannot be used with a browser host: a relative profile lives in the session's directory there, so it may not climb out of it ("..") or be named owner, ext or uploads. Give another name, or an absolute path or one under ~/ for a profile that stays on the browser host`);
+  return `${dir}/${rel}`;
+}
+
 async function launchRemote(host, url, flags, ext) {
   needPort();
   // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
   const vp = viewport(flags);
+  const dir = paths(PORT).dir; const profile = hostProfile(flags.profile || process.env.BP_PROFILE, dir);
   let opened = await openMaster(host, PORT, { keep: true }); let checked = false; let undone = null;
   const undo = () => (undone ??= (async () => {
-    if (checked) await stopRemote(host, PORT, { last: true }).catch(() => {});
+    if (checked) await stopRemote(host, PORT, dir, { last: true }).catch(() => {});
     if (opened) await closeMaster(host, PORT, { last: true });
   })());
   const settled = beforeClose(undo);
@@ -329,19 +343,18 @@ async function launchRemote(host, url, flags, ext) {
     // or one that still carries a dead session's two paths. The session gets a connection of its own.
     if (!opened) { await closeMaster(host, PORT); opened = await openMaster(host, PORT, { keep: true }); }
     const socks = await openPaths(host, PORT);
-    const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).profile;
     // The extension is copied into the session's directory on the host. stopRemote removes that directory when a build fails, so every
     // build after the first gets a fresh copy.
-    const extOnHost = ext ? await copyTo(host, PORT, ext, 'ext') : null; let first = true;
+    const extOnHost = ext ? await copyTo(host, PORT, ext, `${dir}/ext`) : null; let first = true;
     const tries = process.env.BP_CHROME ? [{ bin: process.env.BP_CHROME }] : facts.chromium.map((v) => ({ bin: `~/Library/Caches/ms-playwright/${v}/chrome-mac-${facts.arch}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing` }));
     const start = async (c, args) => {
-      if (ext && !first) await copyTo(host, PORT, ext, 'ext');
+      if (ext && !first) await copyTo(host, PORT, ext, `${dir}/ext`);
       first = false;
-      return { pid: await startRemote(host, PORT, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT) };
+      return { pid: await startRemote(host, PORT, dir, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT, dir) };
     };
     const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
-    writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir: paths(PORT).dir, profile, pid: up.pid });
+    writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir, profile, pid: up.pid });
     // From here the browser and its connection are the session's, for bp kill to end.
     settled(); keepMaster(PORT);
     console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + extOnHost : ''} browser ${up.product} host ${host}`);
@@ -358,7 +371,7 @@ const cmds = {
     // A headless browser takes no focus, so it gains nothing from the browser host and always runs here.
     const host = headless ? '' : hostName();
     if (host) return launchRemote(host, url, flags, ext);
-    const profile = flags.profile || process.env.BP_PROFILE || `/tmp/bp-profile-${PORT}`;
+    const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).local;
     const tries = candidates({ headless, ext });
     if (!tries.length || !existsSync(tries[0].bin)) throw new Error(`Chromium not found at ${tries[0]?.bin || `${pwDir()}/chromium-*`}; set BP_CHROME. Chrome 154+ ignores --load-extension, use Playwright's build.`);
     needPort();
@@ -409,9 +422,9 @@ const cmds = {
     const { root } = await b.send('DOM.getDocument', { depth: -1, pierce: true }, s); const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: flags.selector || 'input[type=file]' }, s); if (!nodeId) throw new Error('no file input');
     let f = path.resolve(file);
     if (existsSync(paths(PORT).session)) {
-      const host = readSession(PORT)?.host;
-      if (!sshCanTake(host)) { b.close(); throw lostSession(hostName() || 'the browser host', PORT, `its session file ${paths(PORT).session} cannot be read`); }
-      try { f = await copyTo(host, PORT, f, 'uploads'); } catch (e) { b.close(); throw e; }
+      let s;
+      try { s = loadSession(PORT); } catch (e) { b.close(); throw lostSession(hostName() || 'the browser host', PORT, e.message); }
+      try { f = await copyTo(s.host, PORT, f, `${s.dir}/uploads`); } catch (e) { b.close(); throw e; }
     }
     await b.send('DOM.setFileInputFiles', { files: [f], nodeId }, s); console.log('file set'); b.close();
   },
@@ -487,16 +500,17 @@ const cmds = {
     const killLocal = () => { spawnSync('pkill', ['-f', pattern]); console.log('killed Chromium on', PORT); };
     const hasFile = existsSync(paths(PORT).session);
     if (!hasFile && localUp()) return killLocal();
-    // A host a session file names is used only when ssh can take it; otherwise the setting decides, as with no session file. A setting
-    // bp cannot read still fails loudly, after the browser on this Mac is ended.
+    // The host and the directory a session file names are used only when the file is one bp can trust (readSession); otherwise the
+    // setting and this Mac's id decide, as with no session file. A setting bp cannot read still fails loudly, after the browser on this
+    // Mac is ended.
     const s = readSession(PORT);
     let host;
-    try { host = (sshCanTake(s?.host) && s.host) || hostName(); } catch (e) { if (localUp()) killLocal(); throw e; }
+    try { host = s?.host || hostName(); } catch (e) { if (localUp()) killLocal(); throw e; }
     if (!host) { dropSession(PORT); return killLocal(); }
     let r;
     try {
       await openMaster(host, PORT);
-      r = await stopRemote(host, PORT);
+      r = await stopRemote(host, PORT, s?.dir || paths(PORT).dir);
     } catch (e) {
       // An approval the product owner has not given yet: the session file stays, so the next kill still knows the host and the session.
       if (e.exitCode === 3) {
@@ -514,7 +528,9 @@ const cmds = {
     if (localUp()) killLocal();
   },
   async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
-  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, --ext is copied there from this Mac, --profile is a path there, and the line ends with host <name>)
+  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, --ext is copied there from this Mac, and the line ends with host <name>.
+                                               --profile is then a path on the browser host: a relative one lives in the session's directory there and is removed by bp kill,
+                                               an absolute one or one under ~/ stays, and with none the default /tmp/bp-profile-<id>-<port> stays too)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
   snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks open and closed shadow roots and iframes, cross-site ones too); --host limits to one shadow root

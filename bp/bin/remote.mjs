@@ -2,7 +2,8 @@
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
 import { spawn, spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, rmSync, statSync, readdirSync, existsSync } from 'node:fs';
-import { hostname } from 'node:os';
+import { hostname, userInfo } from 'node:os';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 
 // An error that stops bp because the browser host cannot be used. `exitCode` 3 means "needs an approval", 4 "cannot be used";
@@ -34,12 +35,39 @@ export function hostName() {
   return name;
 }
 
-// The working Mac's short name, as it appears in names on the browser host, which two working Macs may share.
-const macName = () => hostname().split('.')[0].toLowerCase().replace(/[^a-z0-9-]/g, '-');
-export const paths = (port) => {
-  const mac = macName();
-  return { session: `/tmp/bp-remote-${port}.json`, control: `/tmp/bp-ssh-${port}.sock`, mac, dir: `/tmp/bp-session-${mac}-${port}`, profile: `/tmp/bp-profile-${mac}-${port}` };
+// Where bp keeps what it names by port: on this Mac the session file, the control socket and the default profile of a browser here; on
+// the browser host the session directory and the default profile there. It is /tmp. BP_TMP names another directory for bp's own tests,
+// which give every test one of its own (on both "Macs", since the fake host is this machine); it is not in bp help.
+const root = () => process.env.BP_TMP || '/tmp';
+const clean = (s) => String(s).toLowerCase().replace(/[^a-z0-9-]/g, '-');
+
+// The id of the working Mac in names on the browser host, which several working Macs may share: the login name of the user, for a
+// person who reads those names, and the first 8 hex digits of the SHA-256 of the hardware UUID (IOPlatformUUID), which is what tells
+// two Macs apart. Neither follows the network. The Mac's own names are left out on purpose: the kernel host name follows DHCP and
+// reverse DNS, and LocalHostName and ComputerName are both renamed ("-2", " (2)") when Bonjour sees a name conflict, and an id that
+// changes between launch and kill leaves a browser on the host that kill cannot find. With no UUID to read (ioreg missing or failing),
+// it is the short host name alone, as it was before.
+export const macIdOf = ({ user, uuid, host }) => (uuid
+  ? `${clean(user || 'mac')}-${createHash('sha256').update(String(uuid).toUpperCase()).digest('hex').slice(0, 8)}`
+  : clean(String(host).split('.')[0]) || 'mac');
+let id = null;
+// BP_MAC_ID sets the id as it is (bp's tests use it, so none needs ioreg). Read once per run, and only by a command that needs it.
+const macId = () => {
+  if (id) return id;
+  if (process.env.BP_MAC_ID) return (id = clean(process.env.BP_MAC_ID));
+  const r = spawnSync('ioreg', ['-rd1', '-c', 'IOPlatformExpertDevice'], { encoding: 'utf8', timeout: 5000 });
+  const uuid = r.status === 0 ? (r.stdout.match(/"IOPlatformUUID" = "([0-9A-Fa-f-]+)"/) || [])[1] : '';
+  let user = ''; try { user = userInfo().username; } catch {}
+  return (id = macIdOf({ user, uuid, host: hostname() }));
 };
+// `mac`, `dir` and `profile` are read lazily, so a command that only needs this Mac's files never runs ioreg.
+export const paths = (port) => ({
+  session: `${root()}/bp-remote-${port}.json`, control: `${root()}/bp-ssh-${port}.sock`, local: `${root()}/bp-profile-${port}`,
+  get mac() { return macId(); }, get dir() { return `${root()}/bp-session-${macId()}-${port}`; }, get profile() { return `${root()}/bp-profile-${macId()}-${port}`; },
+});
+// Is `dir` exactly a session directory of this port, <root>/bp-session-<id>-<port>? A directory from a session file goes into commands on
+// the host (rm -rf among them), so nothing else is ever taken from one.
+const sessionDir = (dir, port) => typeof dir === 'string' && dir.startsWith(`${root()}/bp-session-`) && dir.endsWith(`-${port}`) && /^[a-z0-9-]+$/.test(dir.slice(`${root()}/bp-session-`.length, -`-${port}`.length));
 
 const sshBin = () => process.env.BP_SSH || 'ssh';
 const SSH_MS = () => Number(process.env.BP_SSH_TIMEOUT) || 15000;
@@ -300,8 +328,18 @@ export async function install(host, port, say = (line) => console.log(line)) {
   throw new HostError(`could not install Chromium ${version} on browser host ${host}: ${why}\n${next}`, 4, 'no-chromium');
 }
 
-// The session file on the working Mac: which host, connection, SOCKS port, directory, profile and pid this port's browser has.
-export const readSession = (port) => { try { return JSON.parse(readFileSync(paths(port).session, 'utf8')); } catch { return null; } };
+// The session file on the working Mac: which host, connection, SOCKS port, directory, profile and pid this port's browser has. The
+// session's commands (kill, upload, reconnect) work in the directory it records, not in one worked out again, so a session survives a
+// change of this Mac's id. `loadSession` throws an Error saying why when the file is not valid JSON, names no host ssh can take, or
+// records a directory that is not exactly a session directory of this port; `readSession` gives null for all of those.
+export function loadSession(port) {
+  const file = paths(port).session; let s;
+  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw new Error(`its session file ${file} cannot be read: ${e.message}`); }
+  if (!sshCanTake(s?.host)) throw new Error(`its session file ${file} names no host ssh can take: ${JSON.stringify(s?.host)}`);
+  if (!sessionDir(s.dir, port)) throw new Error(`its session file ${file} names a directory that is not a session directory of this port: ${JSON.stringify(s.dir)}`);
+  return s;
+}
+export const readSession = (port) => { try { return loadSession(port); } catch { return null; } };
 export const writeSession = (port, s) => writeFileSync(paths(port).session, JSON.stringify(s) + '\n');
 export const dropSession = (port) => rmSync(paths(port).session, { force: true });
 
@@ -327,6 +365,8 @@ const OWNED = `owned() {
 }`;
 // A path for the host's shell: quoted, with a leading ~/ left to the host's $HOME.
 const hostPath = (p) => (p.startsWith('~/') ? `"$HOME"/${shq(p.slice(2))}` : shq(p));
+// A browser argument for the host's shell. A profile under ~/ is the one argument that holds a path for the host's $HOME.
+const hostArg = (a) => (a.startsWith('--user-data-dir=~/') ? `--user-data-dir=${hostPath(a.slice('--user-data-dir='.length))}` : shq(a));
 
 // Ends $pid and everything it started, for the host's shell: its process group when it leads one (one signal reaches them all).
 // Otherwise it and its descendants by pid: each is stopped before its children are listed, so none can start another that the list
@@ -343,18 +383,18 @@ end() {
   i=0; while some && [ $i -lt 20 ]; do sleep 0.1; i=$((i+1)); done
 }`;
 
-// Starts `caffeinate -dims <bin> <args>` on the host so it outlives this ssh command (nohup, stdio closed) and leads its own process group
-// (set -m), and resolves its pid, which is caffeinate's: it ends when the browser does and keeps the display awake. The started process
+// Starts `caffeinate -dims <bin> <args>` on the host, in the session directory `dir`, so it outlives this ssh command (nohup, stdio
+// closed) and leads its own process group (set -m), and resolves its pid, which is caffeinate's: it ends when the browser does and keeps the display awake. The started process
 // writes <dir>/owner itself, before it becomes caffeinate, so the mark is there even when this ssh command is cut off right after the
 // start, and a later stopRemote finds the browser. A process that does not lead its own group (a sh without job control) is ended again
 // with its children, and the launch fails: its helpers could not be ended together later.
-export async function startRemote(host, port, { bin, args }) {
-  const { dir, mac } = paths(port);
+export async function startRemote(host, port, dir, { bin, args }) {
+  const { mac } = paths(port);
   const r = await remote(host, port, `d=${shq(dir)}
 ${END}
 mkdir -p "$d" && rm -f "$d/owner" || exit 1
 set -m
-nohup sh -c 'printf "{\\"mac\\":\\"%s\\",\\"port\\":%s,\\"pid\\":%s}\\n" "$1" "$2" "$$" > "$3/owner" || exit 1; shift 3; exec caffeinate -dims "$@"' sh ${shq(mac)} ${shq(port)} "$d" ${hostPath(bin)} ${args.map(shq).join(' ')} </dev/null >/dev/null 2>&1 &
+nohup sh -c 'printf "{\\"mac\\":\\"%s\\",\\"port\\":%s,\\"pid\\":%s}\\n" "$1" "$2" "$$" > "$3/owner" || exit 1; shift 3; exec caffeinate -dims "$@"' sh ${shq(mac)} ${shq(port)} "$d" ${hostPath(bin)} ${args.map(hostArg).join(' ')} </dev/null >/dev/null 2>&1 &
 pid=$!
 i=0; while [ ! -s "$d/owner" ] && live "$pid" && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 if [ ! -s "$d/owner" ]; then live "$pid" && end; echo "the browser's process did not write its mark $d/owner" >&2; exit 1; fi
@@ -366,11 +406,11 @@ echo "pid=$pid"`);
   return pid;
 }
 
-// Stops this session's browser on the host and removes <dir>. Only a process that passes the owner test is signalled, with everything it
+// Stops the browser of the session directory `dir` on the host and removes that directory. Only a process that passes the owner test is signalled, with everything it
 // started (see END). Resolves 'stopped', or 'none' when no browser of this session was there. `opts.last` marks a call of the cleanup
 // when bp gives up.
-export async function stopRemote(host, port, opts = {}) {
-  const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
+export async function stopRemote(host, port, dir, opts = {}) {
+  const r = await remote(host, port, `d=${shq(dir)}; port=${shq(port)}
 ${OWNED}
 ${END}
 if owned; then end; echo stopped; else echo none; fi
@@ -379,10 +419,10 @@ rm -rf "$d"`, { last: opts.last });
   return r.stdout.match(/^(stopped|none)$/m)[1];
 }
 
-// Who holds the debug port on the host: 'free', 'mine' (this Mac's own session for this port, by the owner test) or 'other'. A connection
+// Who holds the debug port on the host: 'free', 'mine' (the session of the directory `dir`, by the owner test) or 'other'. A connection
 // curl cannot make (exit 7) means nothing listens; any other outcome means something does.
-export async function portOwner(host, port) {
-  const r = await remote(host, port, `d=${shq(paths(port).dir)}; port=${shq(port)}
+export async function portOwner(host, port, dir) {
+  const r = await remote(host, port, `d=${shq(dir)}; port=${shq(port)}
 ${OWNED}
 curl -s -o /dev/null -m 3 "http://127.0.0.1:$port/json/version"; c=$?
 if owned; then echo mine; elif [ $c -eq 7 ]; then echo free; else echo other; fi`);
@@ -401,15 +441,14 @@ export const lostSession = (host, port, why) => new HostError(`the browser sessi
 export async function reconnect(port) {
   const file = paths(port).session; const now = hostName();
   let s;
-  try { s = JSON.parse(readFileSync(file, 'utf8')); } catch (e) { throw lostSession(now || 'the browser host', port, `its session file ${file} cannot be read: ${e.message}`); }
-  const host = s?.host;
-  if (!sshCanTake(host)) throw lostSession(now || 'the browser host', port, `its session file ${file} names no host ssh can take: ${JSON.stringify(host)}`);
+  try { s = loadSession(port); } catch (e) { throw lostSession(now || 'the browser host', port, e.message); }
+  const host = s.host;
   if (host !== now) throw lostSession(host, port, `the browser host is ${now ? `now ${now}` : 'turned off'}`);
   const socks = Number(s.socks);
   if (!Number.isInteger(socks) || socks <= 0) throw lostSession(host, port, `its session file ${file} holds no SOCKS port`);
   await closeMaster(host, port);
   try {
-    await openMaster(host, port);
+    await openMaster(host, port, { keep: true });
     await openPaths(host, port, socks);
   } catch (e) {
     if (e.exitCode === 3) throw e;
@@ -420,15 +459,15 @@ export async function reconnect(port) {
 
 const sizeOf = (p) => { const st = statSync(p); return st.isDirectory() ? readdirSync(p).reduce((n, f) => n + sizeOf(path.join(p, f)), 0) : st.size; };
 
-// Copies a file or a directory from this Mac into <dir>/<sub>/ on the host, in place of an earlier copy of the same name, and resolves its
-// path there. A tar of it streams through the shared connection into `tar -x`, so no name needs quoting and the host needs no rsync or scp.
+// Copies a file or a directory from this Mac into the directory `into` on the host, in place of an earlier copy of the same name, and
+// resolves its path there. A tar of it streams through the shared connection into `tar -x`, so no name needs quoting and the host needs no rsync or scp.
 // Links are followed, so a link copies what it points to. The copy may take 60 s plus 4 ms per KB (it must move at 256 KB/s or more),
 // so a large file over a slow tailnet path is not cut off and a stuck one still ends.
-export async function copyTo(host, port, localPath, sub) {
+export async function copyTo(host, port, localPath, into) {
   const src = path.resolve(localPath); const name = path.basename(src);
   let bytes;
   try { bytes = sizeOf(src); } catch (e) { throw new Error(`cannot copy ${src} to browser host ${host}: ${e.code === 'ENOENT' ? 'there is no file or directory there' : e.message}. Check the path, then run the command again`); }
-  const into = `${paths(port).dir}/${sub}`; const limit = 60000 + Math.ceil(bytes / 256);
+  const limit = 60000 + Math.ceil(bytes / 256);
   const tar = spawn('tar', ['-c', '-f', '-', '-L', '--no-xattrs', '--no-mac-metadata', '-C', path.dirname(src), `./${name}`], { stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, COPYFILE_DISABLE: '1' } });
   let tarErr = ''; tar.stderr.on('data', (d) => { tarErr += d; });
   const tarDone = new Promise((resolve) => { tar.on('exit', (code) => resolve(code)); tar.on('error', (e) => { tarErr += e.message; resolve(null); }); });
