@@ -416,6 +416,8 @@ const cmds = {
     // Run compose's jev (../../jev) against THIS bp Chromium: browser-harness attaches via BU_CDP_URL, jev picks actions with TypeSafe.
     const jev = process.env.JEV_DIR || path.resolve(import.meta.dirname, '../../jev');
     if (!goals.length) throw new Error('usage: bp goal <url> "<goal>" ["<goal 2>" ...]');
+    // jev attaches by itself, so a browser host session's lost connection is reopened here first, or reported as lost (exit 4).
+    if (existsSync(paths(PORT).session)) (await connect()).close();
     const envFile = `${process.env.HOME}/.compose/.env`;
     // jev's runner prints a line per step, then why it stopped and a JEV_RESULT line, and exits 0 only when the goal is done.
     const args = ['run', '--quiet', ...(existsSync(envFile) ? ['--env-file', envFile] : []), 'python', '-m', 'jev_ultrafast', '--progress',

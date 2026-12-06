@@ -474,6 +474,40 @@ test('a tab command reopens a lost connection once, on the same proxy port, and 
   assert.equal(sshCalls(w).length, calls, 'a command with a live browser ran ssh');
 });
 
+// goal hands the browser to jev, which attaches by itself; a stub `uv` stands in for it and leaves a mark that it was started.
+const jevStub = (w) => {
+  const dir = path.join(w.dir, 'jev-bin'); mkdirSync(dir); const mark = path.join(w.dir, 'jev-started');
+  writeFileSync(path.join(dir, 'uv'), `#!/bin/sh\necho "$BU_CDP_URL" > "${mark}"\necho 'JEV_RESULT {"status": "done"}'\n`); chmodSync(path.join(dir, 'uv'), 0o755);
+  return { env: { JEV_DIR: w.dir, PATH: `${dir}:${process.env.PATH}` }, mark };
+};
+
+test('goal reopens a lost connection before it starts jev, and does not start it when the session is lost', (t) => {
+  const w = world(); t.after(() => cleanup(w));
+  const jev = jevStub(w);
+  // No session file: jev starts at once, as before, with no browser and no ssh.
+  const plain = rbp(['goal', 'https://example.com', 'Read the heading.'], w, { BP_HOST: 'air', ...jev.env });
+  assert.equal(plain.status, 0, plain.stderr);
+  assert.ok(existsSync(jev.mark) && !existsSync(w.log), 'without a session file goal did not start jev at once, or ran ssh');
+  rmSync(jev.mark);
+  // A lost session that cannot be reopened: exit 4 with what to do, and jev is never started.
+  writeSessionFile(w);
+  const lost = rbp(['goal', 'https://example.com', 'Read the heading.'], w, { BP_HOST: 'air', FAKE_SSH_SOCKS_TAKEN: '1', ...jev.env });
+  assert.equal(lost.status, 4, lost.stderr);
+  assert.match(lost.stderr, /session on air was lost/);
+  assert.match(lost.stderr, /bp kill, then bp launch/);
+  assert.equal(lastLine(lost.stderr), 'reason: lost');
+  assert.ok(!existsSync(jev.mark), 'jev was started for a lost session');
+  // A lost connection that reopens: jev starts against the browser that answers again.
+  rmSync(w.log, { force: true });
+  const fwd = browserOnForward(w);
+  const r = rbp(['goal', 'https://example.com', 'Read the heading.'], w, { BP_HOST: 'air', FAKE_SSH_ON_FORWARD: fwd.script, ...jev.env });
+  if (fwd.pid()) w.pids.push(fwd.pid());
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /JEV_RESULT/);
+  assert.equal(readFileSync(jev.mark, 'utf8').trim(), `http://127.0.0.1:${w.port}`);
+  assert.equal(forwardsR(w, '50123').length, 1, 'goal did not reopen the SOCKS path on the stored port, exactly once');
+});
+
 test('a session that cannot be reopened ends with exit 4 and says how to start a new one', (t) => {
   const w = world(); t.after(() => cleanup(w));
   writeSessionFile(w);
