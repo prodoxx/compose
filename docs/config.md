@@ -95,6 +95,8 @@ Everything else you edit by hand.
 | `linear_states` | a map of compose's state to the team's name, or a list of names | none | The team's own names for the Linear states compose works by, see [Linear state names](workspaces.md#linear-state-names). |
 | `linear_skip_qa` | `{"label": <name>, "always": [<label names>]}`, both optional | `{"label": "Skip QA", "always": ["Task"]}` | The label for work manual testers skip, and the labels whose issues always take it, see [Skip QA](workspaces.md#skip-qa). |
 | `notify.ntfy` | an `http://` or `https://` topic URL | none (off) | Sends a phone notification for a gate only you can clear, see [Phone notifications](#phone-notifications). |
+| `fleet.background` | `"auto"`, `true` or `false` | `"auto"` | Whether agents run in the background, with no pane drawn: `"auto"` turns it on in the Herdr app only, see [Background agents](#background-agents). |
+| `fleet.foreground` | a list of role names | `["orchestrator"]` | The roles that always get a pane: teammate roles, `implementer`, or `verify`. |
 
 A command's own flag always wins over the config.
 `--parallel N` beats `parallel`, and `crew start --model` beats `models.crew`.
@@ -322,6 +324,22 @@ A name ending in `_API_KEY` is treated as a secret and kept out of logs, but key
   Task, test and layer branches are that branch plus `-NNN`, `-tests-NNN` and `-layer-NN`.
 - `max_stack_prs` caps the PRs one stack opens.
   The same key in a project's `verify.json` overrides it.
+
+## Background agents
+
+A project can run 50 agents at once, and a terminal host that draws every one of them keeps the machine's window server busy for no one.
+With `fleet.background` on, only the agents you talk to get a pane: the engineering manager (your own session) and the roles in `fleet.foreground`, the team lead by default.
+Every other teammate, every implementer, and the verify follower run with nothing drawn:
+
+```json
+{"fleet": {"background": "auto", "foreground": ["orchestrator"]}}
+```
+
+`"auto"` is on in the Herdr app and off in herdr and Rex.
+In the Herdr app a background agent is a terminal herdr-core runs with no pane, still named, so `compose crew prompt`, `crew read` and `crew keys` reach it as before.
+The compose panel lists it with its Linear issue, and `compose crew focus` gives it a tab when you want to watch it or answer it ([hosts.md](hosts.md#background-agents)).
+herdr and Rex draw every agent they hold, so there `true` only takes the implementers out of their tab: each turn then runs as a headless pi, which the team lead cannot steer mid-turn.
+`false` gives every agent a pane, as before.
 
 ## Phone notifications
 

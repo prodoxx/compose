@@ -78,6 +78,8 @@ FACTORY_DEFAULTS = {"day_tickets": 2, "turn_seconds": 120, "offer_snooze_minutes
 FACTORY = dict(FACTORY_DEFAULTS)  # `factory` from the config over FACTORY_DEFAULTS: the build loop's pace, turn length and offer snooze
 COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling": 150000, "idle_seconds": 180, "cooldown": 20000}
 COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAULTS: when a session is compacted at a task boundary
+FLEET_DEFAULTS = {"background": "auto", "foreground": ["orchestrator"]}
+FLEET = dict(FLEET_DEFAULTS)  # `fleet` from the config: which agents run in the background, with no pane drawn (fc_fleet.background)
 LINEAR_KEY = None  # the active workspace's Linear API key, set by apply_config; never printed or passed in argv
 LINEAR_SKIP_QA = {}  # `linear_skip_qa` from the config: the Skip QA label and the labels that always take it (fc_labels.skip_qa reads and checks it)
 EVIDENCE_TARGETS = ("linear", "github")
@@ -208,10 +210,26 @@ def compact_off():
     """Why compaction is off for this session (COMPOSE_NO_COMPACT is set and non-empty), else None."""
     return "COMPOSE_NO_COMPACT is set" if os.environ.get("COMPOSE_NO_COMPACT") else None
 
+def fleet_settings(fleet):
+    """`fleet` from the config over FLEET_DEFAULTS, checked: `background` is "auto" (on where the host can run an agent with no pane,
+    the Herdr app), true or false; `foreground` lists the roles that always get a pane (the team lead by default; `implementer` and
+    `verify` name those, any other entry a teammate's role)."""
+    if not isinstance(fleet, dict):
+        sys.exit(f"{CONFIG_PATH}: fleet must be an object of settings, not {fleet!r}")
+    for k in fleet:
+        if k not in FLEET_DEFAULTS:
+            sys.exit(f"{CONFIG_PATH}: fleet has no setting {k!r}: it takes {', '.join(FLEET_DEFAULTS)}")
+    out = {**FLEET_DEFAULTS, **fleet}
+    if out["background"] not in ("auto", True, False):
+        sys.exit(f'{CONFIG_PATH}: fleet.background must be "auto", true or false, not {out["background"]!r}')
+    if not isinstance(out["foreground"], list) or any(not isinstance(r, str) or not r for r in out["foreground"]):
+        sys.exit(f"{CONFIG_PATH}: fleet.foreground must be a list of role names, not {out['foreground']!r}")
+    return out
+
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -276,6 +294,7 @@ def apply_config(move=True, harness=None):
             sys.exit(f"{CONFIG_PATH}: compact.{k} must be a whole number of {least} or more, not {COMPACT[k]!r}")
     if COMPACT["ceiling"] < COMPACT["minimum"]:  # a ceiling below the minimum would compact before the judge is ever asked
         sys.exit(f"{CONFIG_PATH}: compact.ceiling must not be below compact.minimum")
+    FLEET = fleet_settings(st.get("fleet", {}))
     WORKSPACE = name
     HARNESS = harness
     auth = fc_auth.read_auth(AUTH_PATH)

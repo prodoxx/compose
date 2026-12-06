@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
+import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_layers, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -17,8 +17,8 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     if fc_claude.is_claude(model):
         return fc_claude.claude_once(cwd, prompt, model=fc_claude.claude_id(model), effort=effort)
     if model.startswith("pi:"):
-        if fc_fleet.inside() and task and task.get("space"):
-            return herdr_pi(cwd, model[3:], prompt, session, task, timeout, effort)
+        if fc_fleet.inside() and task and task.get("space") and (fc_fleet.hides() or not fc_fleet.background("implementer")):
+            return herdr_pi(cwd, model[3:], prompt, session, task, timeout, effort)  # a host that cannot hide a pane runs a background implementer headless
         return fc_models.pi_turn(cwd, model[3:], prompt, session, timeout, effort)
     return fc_models.opencode(cwd, model, prompt, session, effort=effort)
 
@@ -43,7 +43,8 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
         args = ["--tui-mode", "regular", "--no-extensions", *(["-e", str(fc_herdr.PI_HERDR_EXT)] if fc_herdr.PI_HERDR_EXT.exists() else []),
                 *(["-e", str(fc_readguard.PI_EXT)] if guard.exists() else []), *fc_providers.pi_args(model),
                 "--no-skills", "--no-prompt-templates", "--thinking", effort or "low", "--session-id", str(uuid.uuid4()), "--session-dir", str(sdir), "--model", model]
-        made = fc_fleet.start_implementer(proj, task["space"], cwd, env, name, title, args, model)
+        made = fc_fleet.start_implementer(proj, task["space"], cwd, env, name, title, args, model,
+                                          labels=fc_background.agent_labels(proj, "implementer", meta.get("linear"), meta.get("title")))
         pids = fc_fleet.agent_pids(made["pane"])
         if pids:
             fc_started.record(min(pids), "implementer", str(proj), waiter=os.getpid(), cwd=str(cwd))

@@ -84,6 +84,8 @@ fc_decide
 fc_hooks
 fc_pin
 fc_reports
+fc_background
+fc_fleetview
 fc_factorystate
 fc_manager
 fc_compactor

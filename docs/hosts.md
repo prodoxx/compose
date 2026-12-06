@@ -62,6 +62,21 @@ A teammate that compose did not start, such as a subagent a team lead's own sess
 herdr types a teammate's command into its tab's new shell, and until that shell has started its line editor the tty keeps only 1024 bytes of a line (herdr 0.9.5 answers `agent_start_input_failed`, which compose retries; 0.9.3 dropped the rest without a word).
 A Claude teammate's `--settings` and its MCP deny list grow with the machine, so they go in `.compose/<project>/results/crew/<name>.settings` (the deny list as `permissions.deny`, which Claude Code applies as it does `--disallowedTools`) and the typed command carries only the path.
 
+## Background agents
+
+With `fleet.background` on ([config.md](config.md#background-agents)), "auto" in the Herdr app, only the engineering manager and the roles in `fleet.foreground` (the team lead by default) get a pane.
+Every other agent compose starts runs in herdr-core with no pane: `hc run` without the `herdr.space` label, so the window draws nothing for it.
+It carries `compose.space` instead, and labels naming its project, role and Linear issue: `compose.project`, `compose.role`, `compose.issue`, `compose.issue_title`, `compose.issue_url`, and `compose.worktree`.
+`hc ls` leaves labels out, so compose lists the terminals through core's own API (`hc connect`, `terminal.list`), one call for every agent.
+It stays a named agent: `compose crew prompt`, `crew read` and `crew keys` reach it, the watch reads its screen, and its status is what it reports over OSC 7501.
+`compose crew focus` gives it a tab of its own in the project's space (`hc label <t> herdr.space=<space>`), and the window's `terminal.park` takes the tab away again with the agent still running.
+A teammate that stops at a dialog before its brief gets a tab at once, so there is somewhere to answer it.
+No tab holds a background agent, so `teardown` and `clean` end them by name: an implementer and the verify follower always, a teammate once it reported `done` (or with `clean --force`), and the team lead only on `clean`.
+A background agent still running keeps the project's space open on `clean`, as a teammate's open tab does.
+
+The compose panel in the Herdr app reads those labels live, and `compose fleet --json --live` for each project's stack: every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes.
+Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
+
 ## `compose stages`
 
 herdr draws every verify stage on a pane of its own.
@@ -76,7 +91,7 @@ When none is installed it prints herdr's install line and `or run compose setup`
 
 ## Limits
 
-- The Herdr app's agents list shows the terminal's title, not compose's state label; `hc get <name>` shows the labels.
+- The Herdr app's own agents list shows the terminal's title, not compose's state label, and leaves out background agents; the compose panel shows both, and `hc get <name>` shows the labels.
 - Rex's `rex wait` waits only for a program to exit, so compose polls a block's reported status while it waits for a turn, every 2 seconds.
 - A pane that has `REX_BLOCK` but no `REX_SESSION` is still a Rex pane.
   compose finds the session it runs in from the block (`rex block inspect`) to place the project's session under it, and names the project's session plainly when that fails.

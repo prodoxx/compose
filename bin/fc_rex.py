@@ -264,9 +264,10 @@ def shell_tab():
 def tabs(space):
     return {w.get("label"): {"tab_id": w.get("window_id"), "label": w.get("label")} for w in (rex("window", "ls", "-s", space) or {}).get("windows") or []}
 
-def start(space, label, cwd, env, name, argv, join=False, title=None):
+def start(space, label, cwd, env, name, argv, join=False, title=None, background=False, labels=None):
     """Start `argv` in `cwd` with `env` as a block labelled `<name> · <title>`: split into the window labelled `label` when `join` and it
-    exists (the implementers'), else in a new window named `label`. {"tab": window id, "pane": block id}. Raises RuntimeError when Rex refused."""
+    exists (the implementers'), else in a new window named `label`. {"tab": window id, "pane": block id}. Raises RuntimeError when Rex refused.
+    Rex draws every block it holds, so `background` and `labels` (the Herdr app's) change nothing here."""
     if not space:
         raise RuntimeError("rex: no session for the project")
     shown = SEP.join((name, title or label))

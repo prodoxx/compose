@@ -9,6 +9,18 @@ def reports_dir(proj):
     d.mkdir(parents=True, exist_ok=True)
     return d
 
+def crew_reports(proj, name):
+    """Every report `name` sent, oldest first."""
+    f = reports_dir(proj) / f"{name}.status"
+    return [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
+
+def crew_closed(proj, name, why):
+    """Mark the teammate's record closed, saying when and why."""
+    f = reports_dir(proj) / f"{name}.json"
+    c = json.loads(f.read_text())
+    c["closed"] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "why": why}
+    fc_core.atomic_write(f, json.dumps(c, indent=2))
+
 def write_refusal(proj, name, state, message, why):
     """The record of a report compose did not send: the watch turns it into an `event crew=<name> report=refused` so the team lead
     learns a teammate tried, and why it failed, instead of waiting on a report that never arrived. A needs-user line refused for its

@@ -69,8 +69,22 @@ class Agents(unittest.TestCase):
     def test_named_terminals_are_agents_placed_by_the_window(self):
         with run_with(Host(hc__ls=self.LS, **{"herdr-app__ls": json.dumps(APP_LS)})):
             got = fc_hc.agents()
-        self.assertEqual(got, [{"name": "shop-001", "pane_id": "t3", "workspace_id": SPACE, "tab_id": TAB, "agent_status": "working"},
-                               {"name": "shop-orchestrator", "pane_id": "t5", "workspace_id": None, "tab_id": None, "agent_status": "blocked"}])
+        self.assertEqual(got, [{"name": "shop-001", "pane_id": "t3", "workspace_id": SPACE, "tab_id": TAB, "agent_status": "working", "labels": {}, "background": False},
+                               {"name": "shop-orchestrator", "pane_id": "t5", "workspace_id": None, "tab_id": None, "agent_status": "blocked", "labels": {}, "background": False}])
+
+    def test_the_api_list_gives_the_labels_so_a_background_agent_keeps_its_space(self):
+        listed = {"jsonrpc": "2.0", "id": 1, "result": {"terminals": [
+            {"address": "t3", "name": "shop-001", "state": "live", "status": {"app": "pi", "state": "working"}, "labels": {"compose.space": SPACE, "compose.project": "shop"}},
+            {"address": "t5", "name": "shop-orchestrator", "state": "live", "status": {"app": "claude-code", "state": "idle"}, "labels": {"herdr.space": SPACE, "herdr.tab": "tbL"}},
+            {"address": "t6", "name": "shop-002", "state": "finished", "status": None, "labels": {}}]}}
+        host = Host(hc__connect=json.dumps(listed) + "\n", **{"herdr-app__ls": ("", 1, "no window")})
+        with run_with(host):
+            got = fc_hc.agents()
+        self.assertEqual(got, [{"name": "shop-001", "pane_id": "t3", "workspace_id": SPACE, "tab_id": None, "agent_status": "working",
+                                "labels": {"compose.space": SPACE, "compose.project": "shop"}, "background": True},
+                               {"name": "shop-orchestrator", "pane_id": "t5", "workspace_id": SPACE, "tab_id": "tbL", "agent_status": "idle",
+                                "labels": {"herdr.space": SPACE, "herdr.tab": "tbL"}, "background": False}])
+        self.assertEqual(host.argv("hc", "ls"), [])  # one API call, no `hc ls`
 
     def test_hc_not_answering_is_none_not_nobody(self):
         with run_with(Host(hc__ls=("", 1, '{"error": {"kind": "unreachable"}}'))):
@@ -135,7 +149,7 @@ class Start(unittest.TestCase):
         host, made = self.start(join=False, **{"herdr-app__ls": placed})
         self.assertEqual(made, {"tab": "tbNEW", "pane": "t9"})
         self.assertEqual(host.argv("hc", "run")[0], ["hc", "run", "--json", "--bg", "--no-parent", "--no-notify", "--name", "shop-001", "--cwd", "/w/shop",
-                                                      "--label", f"herdr.space={SPACE}", "--label", "compose.tab=architect", "--label", "compose.title=001 Parse",
+                                                      "--label", f"herdr.space={SPACE}", "--label", f"compose.space={SPACE}", "--label", "compose.tab=architect", "--label", "compose.title=001 Parse",
                                                       "--", "env", "HOME=/s/home", "COMPOSE_ROLE=crew", "pi", "--model", "m"])
         self.assertIn(["herdr-app", "do", "tab.rename", "--id", "tbNEW", "--name", "architect"], host.calls)
         self.assertIn(["hc", "label", "--json", "t9", "herdr.tab=tbNEW"], host.calls)
@@ -146,7 +160,8 @@ class Start(unittest.TestCase):
         host, made = self.start(join=True, **{"herdr-app__ls": json.dumps(placed)})
         self.assertEqual(made, {"tab": TAB, "pane": "t9"})
         run = host.argv("hc", "run")[0]
-        self.assertEqual(run[run.index("--label") : run.index("--")], ["--label", f"herdr.space={SPACE}", "--label", f"herdr.tab={TAB}", "--label", "compose.tab=implementers", "--label", "compose.title=001 Parse"])
+        self.assertEqual(run[run.index("--label") : run.index("--")], ["--label", f"herdr.space={SPACE}", "--label", f"herdr.tab={TAB}", "--label", f"compose.space={SPACE}",
+                                                                        "--label", "compose.tab=implementers", "--label", "compose.title=001 Parse"])
         self.assertEqual(host.argv("herdr-app", "do", "tab.rename"), [])
 
     def test_without_a_window_the_terminal_runs_with_no_tab(self):
@@ -154,6 +169,34 @@ class Start(unittest.TestCase):
         with run_with(host), mock.patch.object(fc_host, "pane_env", return_value={}), mock.patch.object(fc_hc.time, "sleep"):
             self.assertEqual(fc_hc.start(None, "architect", "/w", {}, "shop-a", ["claude"]), {"tab": None, "pane": "t9"})
         self.assertNotIn("--label", host.argv("hc", "run")[0][:8])
+
+    def test_a_background_agent_has_no_pane_its_space_and_issue_only_in_compose_labels(self):
+        host = Host(hc__run='{"address": "t9"}', **{"herdr-app__ls": json.dumps(APP_LS)})
+        with run_with(host), mock.patch.object(fc_host, "pane_env", return_value={}), mock.patch.object(fc_hc.time, "sleep") as sl:
+            made = fc_hc.start(SPACE, "architect", "/w", {}, "shop-architect", ["claude"], title="architect", background=True,
+                               labels={"project": "shop", "role": "architect", "issue": "JOB-7", "issue_title": "Parse", "issue_url": ""})
+        self.assertEqual(made, {"tab": None, "pane": "t9"})
+        run = host.argv("hc", "run")[0]
+        self.assertEqual(run[run.index("--label") : run.index("--")], ["--label", f"compose.space={SPACE}", "--label", "compose.tab=architect", "--label", "compose.title=architect",
+                                                                        "--label", "compose.project=shop", "--label", "compose.role=architect", "--label", "compose.issue=JOB-7",
+                                                                        "--label", "compose.issue_title=Parse"])  # an empty label is left out
+        self.assertEqual((host.argv("herdr-app", "do"), host.argv("hc", "label"), sl.call_count), ([], [], 0))  # nothing placed, nothing waited for
+
+    def test_show_gives_a_background_agent_a_tab_in_its_space_and_hide_parks_it(self):
+        placed = json.dumps({"spaces": [{"id": SPACE, "name": "shop", "folder": "/w/shop", "tabs": [{"id": "tbNEW", "name": "4", "terminals": [{"terminal": "t9", "name": "shop-architect"}]}]}]})
+        got = json.dumps({"address": "t9", "name": "shop-architect", "state": "live", "labels": {"compose.space": SPACE, "compose.tab": "architect"}})
+        host = Host(hc__get=got, **{"herdr-app__ls": placed})
+        with run_with(host), mock.patch.object(fc_hc.time, "sleep"):
+            self.assertEqual(fc_hc.show("shop-architect"), "tbNEW")
+            self.assertTrue(fc_hc.hide("shop-architect"))
+        self.assertEqual(host.argv("hc", "label"), [["hc", "label", "--json", "shop-architect", f"herdr.space={SPACE}"], ["hc", "label", "--json", "t9", "herdr.tab=tbNEW"]])
+        self.assertIn(["herdr-app", "do", "tab.rename", "--id", "tbNEW", "--name", "architect"], host.calls)
+        self.assertIn(["herdr-app", "do", "terminal.park", "--terminal", "t9"], host.calls)
+        shown = json.dumps({"address": "t9", "state": "live", "labels": {"herdr.space": SPACE, "herdr.tab": "tbOLD"}})
+        with run_with(Host(hc__get=shown)) as _:
+            self.assertEqual(fc_hc.show("t9"), "tbOLD")  # already shown: its tab, nothing labelled
+        with run_with(Host(hc__get=json.dumps({"address": "t9", "state": "live", "labels": {}}))):
+            self.assertIsNone(fc_hc.show("t9"))  # no space to show it in
 
     def test_a_refusal_raises(self):
         with run_with(Host(hc__run=("", 1, '{"error": {"kind": "name_taken"}}'))), mock.patch.object(fc_host, "pane_env", return_value={}):

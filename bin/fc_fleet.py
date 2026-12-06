@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, signal, subprocess, sys, threading, time
 from pathlib import Path
-import fc_core, fc_tasks, fc_harness, fc_proc, fc_compactlog, fc_models, fc_host, fc_hc, fc_rex, fc_herdr
+import fc_core, fc_config, fc_tasks, fc_harness, fc_proc, fc_compactlog, fc_models, fc_host, fc_hc, fc_rex, fc_herdr
 
 # ---------- the fleet, whichever terminal host shows it ----------
 # Every command that starts, steers, reads or closes an agent goes through here. Inside herdr (fc_herdr) the calls are the herdr CLI's;
@@ -45,6 +45,18 @@ def session_var():
 
 def backend():
     return BACKENDS.get(kind())
+
+def hides():
+    """Whether the host can run an agent with no pane: the Herdr app (core runs it, the window draws nothing). herdr and Rex cannot."""
+    return hasattr(backend(), "show")
+
+def background(role):
+    """Whether an agent of `role` (a teammate's role, `implementer`, or `verify`) runs in the background, with no pane drawn: the
+    config's `fleet.background` ("auto": where the host hides() agents; true; false), never for a role in `fleet.foreground` (the
+    team lead by default). In the Herdr app a background agent is a terminal core runs with no pane; in herdr and Rex only the
+    implementers can go without one (each turn a headless pi), so teammates and verify keep their tabs there."""
+    bg = fc_config.FLEET.get("background", "auto")
+    return (hides() if bg == "auto" else bool(bg)) and role not in fc_config.FLEET.get("foreground", ())
 
 def teammate_rule():
     """A line the host adds to every teammate's system prompt ("" when it adds none)."""
@@ -164,12 +176,14 @@ def project_tabs(proj, space):
         return list(tabs(space).values())
     return fc_herdr.herdr_project_tabs(proj, space) if space else []
 
-def start_teammate(proj, space, label, cwd, env, agent, kind_, program, argv):
+def start_teammate(proj, space, label, cwd, env, agent, kind_, program, argv, role=None, labels=None):
     """A teammate's session: a tab labelled `label` in the project's space, running `program argv` (herdr: `agent start --kind kind_`
-    in the tab's shell) as the agent named `agent`, with `env` in its environment. {"tab", "pane"}; raises StartFailed naming what was made."""
+    in the tab's shell) as the agent named `agent`, with `env` in its environment; with no tab where background(role) holds and
+    the host hides() agents ({"tab": None}). `labels` describe it to the host's panels (project, role, issue). {"tab", "pane"};
+    raises StartFailed naming what was made."""
     if (b := backend()):
         try:
-            made = b.start(space, label, cwd, env, agent, [program, *argv], title=label)
+            made = b.start(space, label, cwd, env, agent, [program, *argv], title=label, background=hides() and background(role), labels=labels)
         except RuntimeError as e:
             raise StartFailed(str(e)) from e
         b.wait(agent, timeout=60)  # until its first idle: the brief goes in only once the session can take it
@@ -184,7 +198,7 @@ def start_teammate(proj, space, label, cwd, env, agent, kind_, program, argv):
 
 PLACING = threading.Lock()  # `run` starts its tasks on threads: the first makes the implementers tab, the rest split it, never one tab each
 
-def start_implementer(proj, space, cwd, env, name, title, argv, model):
+def start_implementer(proj, space, cwd, env, name, title, argv, model, labels=None):
     """One task's interactive pi as the agent `name` in a pane of the project's `implementers` tab, labelled `title`, with `env`.
     A previous run's agent of that name is closed first. {"pane", "tab", "sfile"}: the pi session file when the host reports it."""
     if old := agent(name):
@@ -192,7 +206,8 @@ def start_implementer(proj, space, cwd, env, name, title, argv, model):
     if (b := backend()):
         rule = teammate_rule().strip()  # an implementer is a teammate of the project's session too: told, as a crew teammate is
         with PLACING:
-            made = b.start(space, IMPLEMENTERS_TAB, cwd, env, name, ["pi", *argv, *(["--append-system-prompt", rule] if rule else [])], join=True, title=title)
+            made = b.start(space, IMPLEMENTERS_TAB, cwd, env, name, ["pi", *argv, *(["--append-system-prompt", rule] if rule else [])], join=True, title=title,
+                           background=hides() and background("implementer"), labels=labels)
         b.wait(name, timeout=60)
         b.pane_label(made["pane"], tokens={"model": model.split("/")[-1].split("@")[0]})
         return {**made, "sfile": None}
@@ -248,8 +263,12 @@ def verify_panes(proj, space, wt, names, label_="verify"):
         if not space or not names:
             return {}
         close_tabs(space, label_)
+        name = agent_name(Path(proj).name, "verify")
+        if old := agent(name):  # a background one has no tab to close with the old ones, and hc names are unique among live terminals
+            close_pane(old.get("pane_id"))
         try:
-            b.start(space, label_, wt, {}, agent_name(Path(proj).name, "verify"), ["compose", "stages", "--repo", str(wt), "--project", Path(proj).name], title=label_)
+            b.start(space, label_, wt, {}, name, ["compose", "stages", "--repo", str(wt), "--project", Path(proj).name], title=label_,
+                    background=hides() and background("verify"), labels={"project": Path(proj).name, "role": "verify"})
         except RuntimeError:
             pass
         return {}
@@ -334,8 +353,10 @@ def space_is(space, name):
     return fc_herdr.herdr_space_is(space, name)
 
 def focus(space=None, tab=None, pane=None):
-    """Take the person to the space, tab and pane. None when done, else a line saying what the host did not show."""
+    """Take the person to the space, tab and pane. None when done, else a line saying what the host did not show. A background
+    agent is given a pane first, in a tab of its own."""
     if (b := backend()):
+        tab = (b.show(pane) if pane and hides() else None) or tab
         return b.focus(space=space, tab=tab, pane=pane)
     if space:
         fc_herdr.herdr("workspace", "focus", space)

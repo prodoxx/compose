@@ -99,7 +99,7 @@ class FakeBackend:
     def __init__(self):
         self.argv = None
 
-    def start(self, space, label, cwd, env, name, argv, join=False, title=None):
+    def start(self, space, label, cwd, env, name, argv, join=False, title=None, background=False, labels=None):
         self.argv = argv
         return {"tab": "window:1", "pane": "block:1"}
 

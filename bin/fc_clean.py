@@ -1,6 +1,6 @@
 import json, shutil, subprocess, sys
 from pathlib import Path
-import fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew
+import fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_background, fc_crew
 
 # ---------- clean: remove a finished or abandoned project's worktrees, branches, tabs, and results ----------
 
@@ -153,8 +153,9 @@ def close_space(proj, name, force=False):
     space = fc_fleet.project_space(proj)
     if not space:
         return
+    fc_background.close_background(proj, space, force=force, keep_lead=False, verb="clean")  # no tab holds them, so closing the space would not end them
     crew = {c["tab"]: c for c in (json.loads(f.read_text()) for f in sorted(fc_crew.crew_dir(proj).glob("*.json"))) if c.get("tab")}
-    kept, closed = [], []
+    kept, closed = ["background"] if fc_background.background_agents(space) else [], []  # one left running keeps the space, as a kept tab does
     for t in fc_fleet.project_tabs(proj, space):
         c = crew.get(t["tab_id"])
         if c:

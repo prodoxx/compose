@@ -67,7 +67,7 @@ class InHc(unittest.TestCase):
         with mock.patch.object(fc_hc, "start", return_value={"tab": "tbN", "pane": "t9"}) as st, mock.patch.object(fc_hc, "wait") as w:
             made = fc_fleet.start_teammate(self.proj, "sp9", "architect", "/w/shop", {"COMPOSE_ROLE": "crew"}, "shop-architect", "claude", "claude", ["--model", "m"])
         self.assertEqual(made, {"tab": "tbN", "pane": "t9"})
-        st.assert_called_once_with("sp9", "architect", "/w/shop", {"COMPOSE_ROLE": "crew"}, "shop-architect", ["claude", "--model", "m"], title="architect")
+        st.assert_called_once_with("sp9", "architect", "/w/shop", {"COMPOSE_ROLE": "crew"}, "shop-architect", ["claude", "--model", "m"], title="architect", background=True, labels=None)
         w.assert_called_once_with("shop-architect", timeout=60)
         with mock.patch.object(fc_hc, "start", side_effect=RuntimeError("hc run: name_taken")):
             with self.assertRaises(fc_fleet.StartFailed) as e:
@@ -80,7 +80,7 @@ class InHc(unittest.TestCase):
             made = fc_fleet.start_implementer(self.proj, "sp9", "/w/shop", {"K": "v"}, "shop-001", "001 Parse", ["--session-id", "sid"], "openrouter/z-ai/glm-5.3-flash@preset/fast")
         self.assertEqual(made, {"tab": "tbI", "pane": "t9", "sfile": None})
         cp.assert_called_once_with("t2")
-        st.assert_called_once_with("sp9", "implementers", "/w/shop", {"K": "v"}, "shop-001", ["pi", "--session-id", "sid"], join=True, title="001 Parse")
+        st.assert_called_once_with("sp9", "implementers", "/w/shop", {"K": "v"}, "shop-001", ["pi", "--session-id", "sid"], join=True, title="001 Parse", background=True, labels=None)
         pl.assert_called_once_with("t9", tokens={"model": "fast"})  # the last path piece, as herdr's token shows it
 
     def test_the_pi_session_file_is_found_from_the_session_id_once_pi_wrote_it(self):
@@ -100,16 +100,19 @@ class InHc(unittest.TestCase):
         self.assertEqual(pl.call_args_list, [mock.call("t9", title="x", state="attempt 2/3", tokens={"cost": "$0.01"}, clear=("load",)),
                                              mock.call("t9", title=None, state="passed", tokens={"cost": "$0.5000"}, clear=())])
         with mock.patch.object(fc_hc, "tabs", return_value={"verify 10:02": {"tab_id": "tbOld", "label": "verify 10:02"}, "shell": {"tab_id": "tb0", "label": "shell"}}), \
-                mock.patch.object(fc_hc, "close_tab") as ct, mock.patch.object(fc_hc, "start", return_value={"tab": "tbV", "pane": "t7"}) as st:
+                mock.patch.object(fc_hc, "close_tab") as ct, mock.patch.object(fc_hc, "start", return_value={"tab": "tbV", "pane": "t7"}) as st, \
+                mock.patch.object(fc_hc, "agent", return_value=None):
             self.assertEqual(fc_fleet.verify_panes(self.proj, "sp9", Path("/w/shop"), ["checks", "review"]), {})
             self.assertEqual(fc_fleet.verify_panes(self.proj, None, Path("/w/shop"), ["checks"]), {})
         ct.assert_called_once_with("tbOld")
-        st.assert_called_once_with("sp9", "verify", Path("/w/shop"), {}, "shop-verify", ["compose", "stages", "--repo", "/w/shop", "--project", "shop"], title="verify")
+        st.assert_called_once_with("sp9", "verify", Path("/w/shop"), {}, "shop-verify", ["compose", "stages", "--repo", "/w/shop", "--project", "shop"], title="verify",
+                                   background=True, labels={"project": "shop", "role": "verify"})
 
     def test_closing_focus_and_liveness(self):
         with mock.patch.object(fc_hc, "close_pane") as cp, mock.patch.object(fc_hc, "close_tab") as ct, mock.patch.object(fc_hc, "tab_gone", return_value=True) as tg, \
                 mock.patch.object(fc_hc, "close_space") as cs, mock.patch.object(fc_hc, "space_is", return_value=True), mock.patch.object(fc_hc, "focus") as f, \
-                mock.patch.object(fc_hc, "live", return_value=False), mock.patch.object(fc_hc, "agent", return_value={"pane_id": "t3"}):
+                mock.patch.object(fc_hc, "live", return_value=False), mock.patch.object(fc_hc, "agent", return_value={"pane_id": "t3"}), \
+                mock.patch.object(fc_hc, "show", return_value=None) as sh:
             fc_fleet.close_pane("t3"); fc_fleet.close_pane(None); fc_fleet.close_tab("tb1"); fc_fleet.close_tab(None)
             self.assertTrue(fc_fleet.tab_gone("tb1")); self.assertFalse(fc_fleet.tab_gone(None))
             fc_fleet.close_space("sp1"); self.assertTrue(fc_fleet.space_is("sp1", "shop")); fc_fleet.focus(space="sp1", tab="tb1", pane="t3")

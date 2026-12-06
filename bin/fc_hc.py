@@ -69,19 +69,43 @@ def _terminals(spaces):
             for term in t.get("terminals") or []:
                 yield s.get("id"), t.get("id"), term
 
+def listed():
+    """Every live terminal with its labels, from core's own API (`hc connect`, `terminal.list`): `hc ls` leaves the labels out, and
+    a background agent's space is only in them. Falls back to `hc ls` (no labels) when the API call fails; None when hc did not answer."""
+    call = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "terminal.list", "params": {}})
+    try:
+        p = subprocess.run(["hc", "connect"], input=call + "\n", capture_output=True, text=True, timeout=30)
+        for line in p.stdout.splitlines():
+            got = json.loads(line) if line.strip().startswith("{") else {}
+            if got.get("id") == 1 and isinstance((got.get("result") or {}).get("terminals"), list):
+                return got["result"]["terminals"]
+    except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+        pass
+    got = hc("ls")
+    return None if got is None else got.get("terminals") or []
+
+def space_of(labels):
+    """The space a terminal belongs to by its labels: `herdr.space` while the window shows it, `compose.space` for a background
+    agent, which has no pane and so no `herdr.space`."""
+    return (labels or {}).get("herdr.space") or (labels or {}).get("compose.space")
+
 def agents():
-    """Every named live terminal as a compose agent record: name, pane_id (the terminal), workspace_id and tab_id (from the window,
-    when open), agent_status. None when hc did not answer."""
-    listed = hc("ls")
-    if listed is None:
+    """Every named live terminal as a compose agent record: name, pane_id (the terminal), workspace_id and tab_id (from the window
+    when it shows the terminal, else its labels: a background agent has its space and no tab), agent_status, labels. None when hc did not answer."""
+    terms = listed()
+    if terms is None:
         return None
     placed = {term.get("terminal"): (s, t) for s, t, term in _terminals(app_ls())}
     out = []
-    for term in listed.get("terminals") or []:
-        if not term.get("name"):
+    for term in terms:
+        if not term.get("name") or term.get("state", "live") != "live":
             continue
+        labels = term.get("labels") or {}
         s, t = placed.get(term.get("address"), (None, None))
-        out.append({"name": term["name"], "pane_id": term.get("address"), "workspace_id": s, "tab_id": t, "agent_status": STATUS.get(term.get("status"))})
+        status = term.get("status")
+        status = status.get("state") if isinstance(status, dict) else status
+        out.append({"name": term["name"], "pane_id": term.get("address"), "workspace_id": s or space_of(labels), "tab_id": t or labels.get("herdr.tab"),
+                    "agent_status": STATUS.get(status), "labels": labels, "background": bool(labels.get("compose.space")) and not s and not labels.get("herdr.space")})
     return out
 
 def agent(ref):
@@ -90,7 +114,7 @@ def agent(ref):
     if not got or got.get("state") != "live":
         return None
     labels, fg = got.get("labels") or {}, got.get("foreground") or {}
-    return {"name": got.get("name"), "pane_id": got.get("address"), "workspace_id": labels.get("herdr.space"), "tab_id": labels.get("herdr.tab"),
+    return {"name": got.get("name"), "pane_id": got.get("address"), "workspace_id": space_of(labels), "tab_id": labels.get("herdr.tab"),
             "agent_status": STATUS.get((got.get("status") or {}).get("state")), "pids": [fg["pid"]] if fg.get("pid") else [], "cwd": (fg.get("cwd") or got.get("cwd")),
             "labels": labels}
 
@@ -181,34 +205,57 @@ def tab_of(terminal):
             return s, t
     return None, None
 
-def start(space, label, cwd, env, name, argv, join=False, title=None):
+def start(space, label, cwd, env, name, argv, join=False, title=None, background=False, labels=None):
     """Start `argv` as the named terminal `name` in `cwd` with `env`, shown in the space's tab labelled `label`: joined to that tab when
     `join` and it exists (the implementers' tab), else in a tab of its own, named `label`. {"tab": id or None, "pane": the terminal}.
+    With `background` it gets no pane at all: core runs it and the window draws nothing for it (no `herdr.space` label, only
+    `compose.space`), until show() gives it one. `labels` are more compose.* labels (project, role, issue) for the window's panels.
     No parent: compose's own process is no terminal of hc's, and a teammate must outlive the session that started it.
     Raises RuntimeError when hc refused."""
-    labels = []
-    if space:
-        labels += ["--label", f"herdr.space={space}"]
+    tags = []
+    if space and not background:
+        tags += ["--label", f"herdr.space={space}"]
         if join and (tab := tabs(space).get(label)):
-            labels += ["--label", f"herdr.tab={tab['tab_id']}"]
-    labels += ["--label", f"compose.tab={label}"] + (["--label", f"compose.title={title}"] if title else [])
-    got, err = hc_err("run", "--bg", "--no-parent", "--no-notify", "--name", name, "--cwd", str(cwd), *labels, "--",
+            tags += ["--label", f"herdr.tab={tab['tab_id']}"]
+    tags += [*(["--label", f"compose.space={space}"] if space else []), "--label", f"compose.tab={label}"] + (["--label", f"compose.title={title}"] if title else [])
+    tags += [x for k, v in (labels or {}).items() if v for x in ("--label", f"compose.{k}={v}")]
+    got, err = hc_err("run", "--bg", "--no-parent", "--no-notify", "--name", name, "--cwd", str(cwd), *tags, "--",
                       *fc_host.with_env({**fc_host.pane_env(), **env}, argv), timeout=90)
     if err or not (got or {}).get("address"):
         raise RuntimeError(f"hc run: {err or 'no terminal'}")
     pane = got["address"]
-    tab = None
-    if space:
-        for _ in range(10):  # the window places it in a moment
-            _, tab = tab_of(pane)
-            if tab:
-                break
-            time.sleep(0.5)
-        if tab and (not join or label not in tabs(space)):
-            app("tab.rename", id=tab, name=label)
-        if tab:
-            hc("label", pane, f"herdr.tab={tab}")  # so `hc get` names its tab from now on, window open or not
+    tab = place(pane, space, label, join) if space and not background else None
     return {"tab": tab, "pane": pane}
+
+def place(pane, space, label, join=False):
+    """The tab the window put `pane` in, named `label` unless it joined an existing one; None when the window did not place it."""
+    tab = None
+    for _ in range(10):  # the window places it in a moment
+        _, tab = tab_of(pane)
+        if tab:
+            break
+        time.sleep(0.5)
+    if tab and (not join or label not in tabs(space)):
+        app("tab.rename", id=tab, name=label)
+    if tab:
+        hc("label", pane, f"herdr.tab={tab}")  # so `hc get` names its tab from now on, window open or not
+    return tab
+
+def show(pane):
+    """Give a background agent a pane: a tab of its own in its space, named as it was started (`compose.tab`). The tab id, or None
+    when it has no space or the window did not place it. An agent the window already shows keeps its tab."""
+    got = hc("get", pane) or {}
+    labels = got.get("labels") or {}
+    if labels.get("herdr.space"):
+        return labels.get("herdr.tab") or tab_of(got.get("address") or pane)[1]
+    if not labels.get("compose.space"):
+        return None
+    hc("label", pane, f"herdr.space={labels['compose.space']}")
+    return place(got.get("address") or pane, labels["compose.space"], labels.get("compose.tab") or got.get("name") or pane)
+
+def hide(pane):
+    """Take an agent's pane away and keep it running in the background (`terminal.park`); its labels keep its space for show()."""
+    return app("terminal.park", terminal=(hc("get", pane) or {}).get("address") or pane) is not None
 
 def pane_label(pane, title=None, state=None, tokens=None, clear=None):
     """Display labels on the terminal (`hc get` shows them): compose.title, compose.state, and one compose.<token> per token."""

@@ -1,6 +1,6 @@
 import ast, json, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_manager
+import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager
 
 
 # ---------- `crew`: teammates, the Claude sessions in the project's space, reporting upward ----------
@@ -14,9 +14,7 @@ TOOL_BUGS = fc_config.CONFIG_PATH.parent / "tool-bugs.jsonl"  # every project's 
 def crew_dir(proj):
     return fc_reports.reports_dir(proj)
 
-def crew_reports(proj, name):
-    f = crew_dir(proj) / f"{name}.status"
-    return [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
+crew_reports = fc_reports.crew_reports
 
 def scratch_dir(proj, name=None):
     proj = Path(proj)
@@ -299,7 +297,7 @@ def cmd_crew(a):
               "Bash(compose frame0:*)"]  # `compose frame0 up|draw|export|pages|lint` runs with no prompt in the session that draws; the flag swallows what follows, so it stays last
     argv = fc_claude.spill_settings(argv, crew_dir(proj) / f"{name}.settings") if kind == "claude" else argv  # 50 MCP servers make the command 2.5 KB: past a starting shell's tty line (#461)
     try:
-        made = fc_fleet.start_teammate(proj, space, title, cwd, env, agent, kind, program, argv)
+        made = fc_fleet.start_teammate(proj, space, title, cwd, env, agent, kind, program, argv, role=a.role, labels=fc_background.teammate_labels(proj, a.role, title))
     except fc_fleet.StartFailed as e:
         made = {"tab": e.tab, "pane": e.pane}
         if len(crew_reports(proj, name)) > seen or (e.pane and fc_fleet.pane_launching(agent, e.pane)):  # a short task can report done and close its tab before the start gives up
@@ -320,6 +318,8 @@ def cmd_crew(a):
         fc_fleet.prompt(agent, first, check=True)
     except RuntimeError as e:
         if "agent_blocked" in str(e):  # a dialog before the first prompt (an MCP server, trust) is the product owner's to answer: keep the tab for it
+            if not tab and (tab := fc_background.show(pane)):  # a background teammate gets a tab now, so there is somewhere to answer it
+                fc_core.atomic_write(rec, json.dumps({**record, "tab": tab, "pane": pane}, indent=2))
             dialog = fc_fleet.dialog(agent)
             crew_up(proj, name)
             write_report(proj, name, "blocked", f"waiting at a Claude Code dialog before its brief: {dialog}")
@@ -540,11 +540,7 @@ def close_collected(proj, name):
         fc_fleet.close_tab(c["tab"])
         crew_closed(proj, name, "its work was collected")
 
-def crew_closed(proj, name, why):
-    f = crew_dir(proj) / f"{name}.json"
-    c = json.loads(f.read_text())
-    c["closed"] = {"at": time.strftime("%Y-%m-%d %H:%M:%S"), "why": why}
-    fc_core.atomic_write(f, json.dumps(c, indent=2))
+crew_closed = fc_reports.crew_closed
 
 TASK_TAB = re.compile(r"(\d{3}) ")  # the per-task tabs runs made before implementers shared one tab: `NNN <title>`
 VERIFY_TAB = re.compile(r"verify( \d\d:\d\d)?")
@@ -566,6 +562,7 @@ def teardown(proj):
     space = fc_fleet.inside() and fc_fleet.project_space(proj)
     if not space:
         return []
+    closed = fc_background.close_background(proj, space)
     slug, orch, prefix = proj.name, fc_herdr.agent_name(proj.name, "orchestrator"), fc_herdr.tab_label(proj, "")
     tabs = fc_fleet.project_tabs(proj, space)  # in a shared space, never another project's or the caller's own
     hosted = {}  # tab id -> live agent names in it
@@ -573,7 +570,6 @@ def teardown(proj):
         if ag.get("workspace_id") == space and ag.get("name"):
             hosted.setdefault(ag.get("tab_id"), []).append(ag["name"])
     crew = {c["tab"]: c for c in (json.loads(f.read_text()) for f in sorted(crew_dir(proj).glob("*.json"))) if c.get("tab")}
-    closed = []
     for t in tabs:
         tid, label, names = t["tab_id"], (t.get("label") or "")[len(prefix):], hosted.get(t["tab_id"], [])
         c = crew.get(tid)
@@ -596,4 +592,4 @@ def teardown(proj):
 def cmd_teardown(a):
     """Close every tab the project's runs, verifies, and finished teammates left in its herdr space."""
     closed = teardown(fc_core.project_dir(a))
-    print(f"teardown: {len(closed)} tab(s) closed" if closed else "teardown: nothing to close")
+    print(f"teardown: {len(closed)} tab(s) or background agent(s) closed" if closed else "teardown: nothing to close")
