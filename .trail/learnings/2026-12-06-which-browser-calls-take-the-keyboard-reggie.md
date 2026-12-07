@@ -3,7 +3,7 @@ title: "Which browser calls take the keyboard focus on macOS when bp runs with a
 author: Reggie
 date: 2026-12-06
 branch: headed-without-focus
-cost: { minutes: 40, tokens: 189122 }
+cost: { minutes: 156, tokens: 1201970 }
 id: l-70aafec2
 scope: repo
 status: active
@@ -12,6 +12,13 @@ touches:
   - jev/jev_ultrafast/browser.py
   - bp/README.md
   - bp/bin/bp.mjs
+  - bp/bin/remote.mjs
+  - bp/test/bp.test.mjs
+  - bp/test/remote.test.mjs
+  - bp/fixtures/fake-ssh.mjs
+  - bin/fc_browser.py
+  - bin/fc_claude.py
+  - bin/fc_config.py
 ---
 
 ## Decided
@@ -48,6 +55,8 @@ Measured on a MacBook Air (Apple M5, macOS 26.6.2, Chrome for Testing 159 from P
 - `navigator.platform` MacIntel, WebGPU present, WebGL renderer `ANGLE (Apple, ANGLE Metal Renderer: Apple M5, Unspecified Version)`
 - bot.sannysoft.com: 31 checks passed, 0 failed
 - the frontmost app on the working Mac did not change during the run
+A test helper that signals a process group (`process.kill(-pid, ...)` in Node, `kill -- -$pid` in sh) only ever signals a whole number above 1.
+The guard lives at the one place that sends the signal, not at the places that collect pids, because pids reach it from many sources: a spawn result, a line a command printed, a file a test wrote by hand.
 
 ## Tried and ruled out
 - `open -g -n -a <app> --args ...`: the browser still came to the front at launch.
@@ -90,3 +99,20 @@ In the code:
 - spawn: `ssh <host> 'nohup "<Chrome for Testing binary>" --user-data-dir=/tmp/bp-air-profile-9781 --no-first-run --use-mock-keychain --password-store=basic --remote-debugging-port=9781 --window-size=1280,800 <url> &'`
 - one shared connection: `ssh -o ControlMaster=auto -o ControlPath=<sock> -o ControlPersist=4h <host>`, then `ssh -o ControlPath=<sock> -O forward -L 127.0.0.1:9781:127.0.0.1:9781 <host>` and `-O forward -R 127.0.0.1:8731:127.0.0.1:8731 <host>`
 - stop: `ssh <host> 'pkill -f "remote-debugging-port=9781"'`
+- A placeholder pid in a fixture is never 1 or 0. Use a number no process can have (macOS pids stay below 100000).
+- The same guard is in the script bp runs on the browser host (`end()` in `bp/bin/remote.mjs`): a wrong pid there would close every app on the other Mac.
+- When every app on a Mac restarts in the same second and the kernel log shows no memory kill, look for a `kill -1` before anything else: `ps -Ao lstart,pid,comm` shows the shared start time.
+
+In the code: `cleanup`, `NO_PID` and `launched` in `bp/test/remote.test.mjs`; `stopFake` in `bp/test/bp.test.mjs`; `END` in `bp/bin/remote.mjs`.
+
+## Why
+`kill(-1, sig)` is not "the group of process 1": as a normal user it sends the signal to every process that user owns.
+`kill(0, sig)` and `kill(-0, sig)` hit the caller's own process group, which for a test run includes the shell and the agent that started it.
+In sh, `ps -o pgid= -p 1` prints 1, so "is it a group leader, then signal the group" turns pid 1 into `kill -- -1` as well, and the children of pid 1 are every app the user has open.
+
+## What happened
+On 2026-12-06 and again on 2026-12-07, every application on the product owner's Mac closed at once (Dock, Finder and all apps restarted in the same second; memory was 95% free, so it was not memory pressure).
+The cause was `cleanup` in `bp/test/remote.test.mjs`: it sent SIGKILL to `-pid` for every pid in `w.pids`.
+`launched()` pushes the pid found in the session file, and `writeSessionFile()` wrote a hand-made session file with `pid: 1`.
+A new test called both, so cleanup ran `process.kill(-1, 'SIGKILL')`.
+It also killed the agent that ran the test, twice, which looked like "the session ended" and hid the cause.
