@@ -53,10 +53,11 @@ Setup does not install these for you by default.
 |---|---|---|
 | Framelink (`framelink-figma` MCP server) | every Figma read: the designer, its builders and reviewer, `figma check`, `figma tree` (its token also renders the screens the figma judge shows Jev) | pick the designer rows in `compose setup`; they need Claude Code. By hand: a Figma personal access token in `~/.config/figma-context-mcp/.env` as one line `FIGMA_API_KEY=<token>` (mode 600), then `claude mcp add framelink-figma --scope user -- npx -y figma-developer-mcp --stdio --env ~/.config/figma-context-mcp/.env --no-telemetry` |
 | Frame0 1.7.0+ | wireframes for prototype questions (macOS) | [frame0.app](https://frame0.app); compose talks to the app's own API, no MCP server |
+| A second Mac on your tailnet, or reachable over SSH, logged in at its desktop and awake, with a Playwright Chromium (`compose browser <machine> --install` puts one there) | hand-test browsers in a headed Chrome that takes no focus on your Mac, set by `compose browser <machine>` | [new-machine.md](new-machine.md#a-second-mac-for-hand-tests); compose and Node are not needed there |
 | OpenCode | an alternative implementer per task, a `bench` column | `curl -fsSL https://opencode.ai/install \| bash` |
 
 Without Framelink, `doctor` prints one line, `designer extras not set up`, and the designer's start stops.
-Setup has no step for Frame0 or OpenCode.
+Setup has no step for Frame0, OpenCode or the second Mac.
 
 `compose` also uses gofmt and the target repo's own prettier when they are present.
 They format a task's files.

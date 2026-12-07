@@ -37,6 +37,8 @@ const answer = (sock, m) => {
     'Target.attachToTarget': { sessionId: `S${m.params?.targetId}` },
     'Browser.getVersion': { product },
     'Page.captureScreenshot': { data: PNG },
+    'DOM.getDocument': { root: { nodeId: 1 } },  // enough for bp upload to find a file input and set it
+    'DOM.querySelector': { nodeId: 2 },
   }[m.method] ?? {};
   if (process.env.FAKE_LOG) appendFileSync(process.env.FAKE_LOG, JSON.stringify({ method: m.method, params: m.params }) + '\n');
   if (hung.includes(m.method) || hung.includes(`${m.method}:${m.params?.type}`)) return;

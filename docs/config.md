@@ -71,6 +71,7 @@ Everything else you edit by hand.
 |---|---|---|---|
 | `workspace` | a workspace name | `default` | The active workspace. |
 | `workspaces` | a map of name to settings | none | Per-workspace overrides, see [Workspaces](#workspaces). |
+| `browser_host` | a machine name `ssh` accepts: a tailnet name, a host name, or `user@host` | none (off) | The Mac that shows the browser of `bp launch` without `--headless`, see [Browser host](cli.md#browser-host). Top level only, never per workspace. Written by `compose browser <machine>` and removed by `compose browser off`. `BP_HOST` in the environment beats it, and an empty `BP_HOST` means none. compose passes it to every implementer it starts as `BP_HOST`, since an implementer runs with a config of its own; verify's e2e stage never uses it. A relative `bp launch --profile` on the browser host is removed with the session; an absolute or `~/` one stays. |
 | `models.implementer` | a model id, or `{ "model", "effort" }` | GLM 5.3 Flash on OpenRouter | The model that implements each task, see [Implementer effort](#implementer-effort). |
 | `models.fallback` | a model id, `{ "model", "effort" }`, or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
 | `models.fallback_after` | a whole number | `2` | Failed attempts on the task's own model before the fallback takes over. |

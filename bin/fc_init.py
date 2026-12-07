@@ -1,6 +1,6 @@
 import json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
-import fc_auth, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos
+import fc_auth, fc_browser, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos
 
 
 TRAIL_INIT = ["trail", "init", "--no-agents", "--no-global", "--no-build"]  # Claude Code wiring only, nothing outside the repo
@@ -228,6 +228,7 @@ def cmd_doctor(a):
     Drops the repos of the path map (fc_repos) whose folder is gone and says so, one `repos: dropped <name> (its folder is gone)` line each.
     Warns, never stops, when a key still sits in config.json or .env: it differs from the key auth.json holds, so it was left
     there - remove the one you do not want. herdr's loud toasts or sounds are one optional row of check_deps, fixed by `compose setup`.
+    An optional `browser host:` line says which Mac shows the hand-test browsers and whether it answers (fc_browser.doctor_line); it never changes the exit code.
     Then the preflight run and verify repeat at their start (start_problems): a `PROBLEM:` line with its fix for each key its
     service rejects, a fast text model its provider no longer serves and, in the work tree of --project, for changes of the user's that run refuses;
     WARNING lines for a Mac on battery, a loaded machine and docker containers in a crash loop. A problem exits 1 as well."""
@@ -250,6 +251,7 @@ def cmd_doctor(a):
     problems += missing
     for line in warnings:
         print(line)
+    print(fc_browser.doctor_line())  # optional: never counted in bad or problems
     for line in problems:
         print("PROBLEM: " + line)
     if bad:

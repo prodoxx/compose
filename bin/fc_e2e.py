@@ -57,6 +57,8 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
     # pass, fail, exception, Ctrl-C, SIGTERM or SIGHUP, so no server or browser outlives a round to answer the next one.
     env = {k: str(v) for k, v in (cfg.get("e2e_env") or {}).items()}
     env.update(E2E_PORT=str(fresh_port()), E2E_CLIENT_PORT=str(fresh_port()))
+    # Verify never uses the browser host: an empty BP_HOST is none, for the stage's browser, its setup, and every case, driver and assert.
+    env["BP_HOST"] = ""
     env = fc_jev.expand_ports(env, env)
     # Never the product owner's Chrome: without BU_CDP_URL, browser-harness attaches to the running Chrome and waits for approval.
     # So the stage launches its own Chromium on a fresh port and profile, unless e2e_env names one or e2e_browser is false.
@@ -92,7 +94,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
             if not headless:  # a watched window needs the display awake (cmd_verify already holds this for its whole run)
                 fc_proc.keep_awake()
             p = fc_core.sh(["bp", "launch", "about:blank", "--profile", profile, *(["--headless"] if headless else [])], repo, timeout=30, check=False,
-                   env={**os.environ, "BP_PORT": env["BP_PORT"]})
+                   env={**os.environ, "BP_PORT": env["BP_PORT"], "BP_HOST": env["BP_HOST"]})
             if p.returncode:  # the cases then fail on the dead CDP port, which reads as a tool error, not the app's
                 fc_core.say(f"e2e    browser launch failed: {(p.stderr or p.stdout).strip()[-300:]}")
         if cfg.get("e2e_setup"):
@@ -106,7 +108,7 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
             fc_fleet.stage(panes, stage, "working", *([note.strip(" ()")] if note else []))
             record = {"record_dir": str(shots / f"{i + 1:02d}-{re.sub(r'[^A-Za-z0-9._-]+', '-', str(case.get('name', 'case')))[:60]}"), "keep_record": keep} \
                 if shots and not case.get("driver") else {}
-            run_case = lambda: fc_jev.jev_e2e({**case, **record, "env": {**env, **(case.get("env") or {})}}, repo)
+            run_case = lambda: fc_jev.jev_e2e({**case, **record, "env": {**env, **(case.get("env") or {}), "BP_HOST": env["BP_HOST"]}}, repo)
             r = run_case()
             if retry and r["exit"] and fc_jev.tool_error(r["stdout"] + r["stderr"]):
                 fc_core.say(f"e2e    tool error in {case.get('name')}; retrying once")

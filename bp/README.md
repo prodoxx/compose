@@ -1,7 +1,7 @@
 # bp
 
 `bp` drives a Chromium over raw CDP, so an agent can explore or test a web app the way a user would.
-It is one Node file with no dependencies.
+It is two Node files in `bp/bin/` (`bp.mjs` and `remote.mjs`) with no dependencies.
 It opens pages, reads what they show, clicks, types, uploads, takes screenshots and records flows.
 Verify's e2e stage uses it to launch its own browser (see [docs/verify.md](../docs/verify.md)).
 
@@ -55,6 +55,92 @@ There is no separate `activate` command, because a command that has to be rememb
 `click` moves the pointer with no button down, presses, and always sends the release, even when the press got no answer, so a page is never left holding a pressed button.
 A click that opens a tab prints the new tab's id and url and brings the clicked tab back to the front; use that id as `<sel>` to work in the new tab.
 
+## A browser host
+
+A headed browser takes the keyboard focus on the Mac where it opens.
+A browser host is a second Mac that shows the browser instead, so no window opens on the working Mac, the Mac where you and `bp` run.
+The browser on a browser host is a headed Chromium on a real machine, so a site treats it as a person's browser.
+
+It is off by default.
+With nothing set, `bp` behaves as it did before and runs no SSH.
+The product owner sets it with compose:
+
+```sh
+compose browser                 # the browser host and its state, then the list
+compose browser list            # every machine you could pick, by the name to type
+compose browser <machine> [--install]   # set that machine up, check it, then make it the browser host
+compose browser off             # no browser host: hand tests run on this Mac again
+```
+
+The setting is the key `browser_host` in `~/.compose/config.json`.
+`BP_HOST` overrides it for one command, and an empty `BP_HOST` (`BP_HOST= bp launch`) means no browser host.
+
+With a browser host set:
+
+- `bp launch` without `--headless` opens the browser on the browser host and never opens a window on the working Mac.
+  `bp launch --headless` always runs on the working Mac.
+- Every other command, `list`, `snap`, `click`, `shot`, `record`, `goal` and the rest, is used as before.
+  `bp` stays on the working Mac, so screenshots and recordings land there.
+- All of the remote browser's traffic goes through the working Mac.
+  So every `localhost` port there works, with the `localhost` origin, and so do outside sites, over the working Mac's network.
+- The debug port has the same number on both Macs, so `BP_PORT` has to be free on the browser host too.
+- `--profile <dir>` (or `BP_PROFILE`) and `BP_CHROME` mean paths on the browser host.
+  A relative `--profile` lives in the session directory on the browser host and is removed with it by `bp kill`, so a throwaway run leaves nothing there.
+  It may not be the session directory itself (`.` or `./`), climb out of it (`..`), or be named `owner`, `ext`, `uploads` or `start.log`.
+  An absolute path, or one starting with `~/` (the browser host's home), persists.
+  With no `--profile`, the profile persists at `/tmp/bp-profile-<mac>-<port>`.
+  `<mac>` is a stable id of the working Mac: its login name plus a short hash of its hardware UUID, not its short host name, which changes with the network.
+- `--ext <dir>` (or `BP_EXT`) is a directory on the working Mac.
+  A path that does not exist or is not a directory fails before any SSH runs.
+  It is copied to the browser host at `launch`, and an extension that is rebuilt later needs `bp kill` and `bp launch` to be copied again.
+- `bp upload` takes one regular file, never a directory or a path such as `/`.
+  It copies the file to the browser host first, then sets the file input to that copy.
+  A copy that fails exits 4 with reason `lost`: run the command again, and if it keeps failing, `bp kill` then `bp launch` starts a new session.
+- `bp kill` ends only the browser its own session started, closes the connection and removes the session's files on both Macs.
+  It never stops, reuses or attaches to a browser on the browser host that it did not start.
+  It works too when the session file is gone.
+- `bp host [--install]` checks the browser host without starting a browser and prints its state, one fact per line.
+  `--install` also downloads Chromium onto a browser host that has none.
+  `BP_HOST_TIMEOUT` is how many ms the whole check may take (default 45000, and 870000 with `--install`).
+  When that passes, it exits 4 with reason `unreachable`, says the check did not finish in time, and closes the connection it opened.
+  With `BP_PORT` set, it also checks that port on the browser host.
+  This Mac's own live session on that port is reported on the port line and the check still ends `ok` with exit 0; `bp launch` on that port fails with `own-session`.
+- A launch on the working Mac (`--headless`, `BP_HEADLESS=1`, or no browser host) refuses a port that still has a browser host session file and says to run `bp kill` first.
+- When a browser stops answering, bp reopens the connection once, on the same port.
+  If that fails, the command exits 4 with reason `lost`.
+  The page state is gone with the session: `bp kill` then `bp launch` starts a new one.
+
+`bp` never falls back to headless or to a window on the working Mac when the browser host cannot be used.
+It stops with one of two exit codes and a last line `reason: <code>` on stderr.
+A launch whose first screenshot fails is exit 1, as on the working Mac.
+
+| Exit | Reason | What happened |
+|---|---|---|
+| 3 | `approval` | Tailscale wants the product owner to approve the login. `bp` prints the link. |
+| 4 | `unreachable` | The browser host does not answer. |
+| 4 | `no-desktop` | The SSH user is not logged in at the browser host's desktop. |
+| 4 | `no-chromium` | No Playwright Chromium on the browser host. |
+| 4 | `port-taken` | `BP_PORT` is held by a browser that is not this session's. |
+| 4 | `own-session` | An earlier session of this Mac is still running on that port. `bp kill` ends it. |
+| 4 | `lost` | The session's connection could not be reopened, or a copy into the session (an upload, an extension) failed. |
+
+`BP_SSH_TIMEOUT` is how many ms `bp` waits for the connection (default 15000).
+After exit 3, `bp` leaves one background connection waiting for the approval for `BP_APPROVAL_WAIT` seconds (default 1800, `0` leaves none).
+It starts no second one for the same browser host while the first is still waiting.
+`BP_SSH` names the ssh program (default `ssh`).
+
+Files on the working Mac, per port:
+
+- `/tmp/bp-remote-<port>.json` is the session file: the host, the connection, the proxy and the session's directory.
+- `/tmp/bp-ssh-<port>.sock` is the shared SSH connection.
+
+Files on the browser host:
+
+- `/tmp/bp-session-<mac>-<port>/` holds the mark that says which Mac and port started the browser, what the browser printed when it started (`start.log`), the copies of `--ext` directories and uploads, and a relative `--profile`.
+- `/tmp/bp-profile-<mac>-<port>` is the default profile.
+
+Verify's e2e stage never uses the browser host: it launches its own browser on the working Mac.
+
 ## bp goal
 
 `bp goal <url> "<goal>"` runs compose's [jev](../jev/README.md) against the same Chromium, the same agent verify's e2e cases use.
@@ -79,9 +165,22 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 - Screenshots and notes go next to the work (`shots/`, `notes/`), with an `index.md` line per screenshot. `bp record` writes that index for you.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.
 - `bp goal` hands control to jev's model. State the stopping point in the goal text, and verify the result with `bp form` and a screenshot; a DONE from the model is not proof.
+- With a browser host, exit 3 means Tailscale wants the product owner's approval.
+  Pass the link `bp` printed to the product owner, ask them to open it, and run the same command again after they have.
+- With a browser host, exit 4 means it cannot be used or the session was lost.
+  Pass the message and its `reason:` line to the product owner and ask what to do.
+  Do not run headless or on the working Mac on your own: `bp launch --headless` or `BP_HOST= bp launch` only on their word for that test.
+  Under away or yolo the recommendation stands in for their word, and the report says "ran headless, browser host not available".
 - If a command fails twice, stop and report what you saw instead of retrying.
 
 ## Tests
 
 Run `cd bp && npm test`.
-The browser test is skipped when Playwright's Chromium is not installed.
+One file: `npm test -- test/bp.test.mjs`.
+No test ends a process: not the test, not a stand-in, and not bp while it is under test.
+So nothing that needs a process to be stopped is tested here: `bp kill`, a launch, a tab command against a browser, a time limit that makes bp end its ssh.
+Those are checked by hand, with a browser host on the real machines.
+Do not add a test that sends a signal or leaves a process behind.
+On top of that, `npm test` starts the tests inside a macOS sandbox that lets a process signal the test run's own processes and nothing else (`fixtures/sealed.mjs`).
+Run directly with `node --test`, they refuse.
+They need macOS, and they cannot run inside another tool's sandbox, because a sandbox cannot be opened inside another.

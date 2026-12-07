@@ -1,6 +1,6 @@
 import json, os, tempfile
 from pathlib import Path
-import fc_mcp, fc_core, fc_proc, fc_readguard, fc_figmaauth
+import fc_mcp, fc_core, fc_config, fc_proc, fc_readguard, fc_figmaauth
 
 
 def is_claude(model):
@@ -84,7 +84,8 @@ def claude_once(cwd, prompt, timeout=900, model=None, tools="Read,Edit,Write,Bas
         cmd += ["--effort", effort]
     if own := repo_instructions(cwd):
         cmd += ["--append-system-prompt", own]
-    p = fc_proc.run(cmd, cwd=cwd, env=headless_env(), timeout=timeout)
+    # One that can run a command (an implementer) gets the browser host as BP_HOST: its config is a scratch one, where bp finds none.
+    p = fc_proc.run(cmd, cwd=cwd, env={**headless_env(), **(fc_config.browser_host_env() if "Bash" in tools.split(",") else {})}, timeout=timeout)
     try:
         out = json.loads(p.stdout)
     except json.JSONDecodeError:
