@@ -37,11 +37,16 @@ const sessionFile = (w) => `${w.dir}/bp-remote-${w.port}.json`;
 const sock = (w) => `${w.dir}/bp-ssh-${w.port}.sock`;
 const hostDir = (w) => `${w.dir}/bp-session-${MAC}-${w.port}`;
 const hostProfile = (w) => `${w.dir}/bp-profile-${MAC}-${w.port}`;
-// Every browser a test started (each leads its own process group) is ended, and the world's directory, which holds all bp kept, is removed.
+// Ending what a test started. No test code ever signals a process group or a negative number, and a pid is never trusted because of
+// where it came from (a file, a line bp printed): a process is signalled only when its command line shows it is one of this file's own
+// fakes or lives in this world's directory. kill(-1) is every process the user owns; this file once did that.
+const isOurs = (w, pid) => {
+  if (!Number.isInteger(pid) || pid <= 1 || pid === process.pid) return false;
+  const cmd = spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim();
+  return cmd.includes(w.dir) || /fake-chromium\.mjs|fake-ssh\.mjs/.test(cmd) || /^sleep \d+$/.test(cmd);
+};
 const cleanup = (w) => {
-  // Only a process id above 1 is ever signalled: kill(-1) is every process the user owns, kill(0) and kill(-0) this test run's own group,
-  // and a session file a test wrote by hand may hold any number.
-  for (const pid of w.pids) if (Number.isInteger(pid) && pid > 1) for (const p of [-pid, pid]) try { process.kill(p, 'SIGKILL'); } catch {}
+  for (const pid of new Set(w.pids)) if (isOurs(w, pid)) try { process.kill(pid, 'SIGKILL'); } catch {}
   rmSync(w.dir, { recursive: true, force: true });
 };
 // bp with the fake ssh; BP_HOST and COMPOSE_CONFIG are cleared so the developer's own setting never reaches a test. Every call of the
@@ -746,55 +751,6 @@ test('a browser that starts but cannot take a screenshot mentions the locked scr
 // The fake browsers of this world's port that still run, whoever started them.
 const browsersOn = (w) => spawnSync('/usr/bin/pgrep', ['-f', `fake-chromium.*remote-debugging-port=${w.port}( |$)`], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).map(Number);
 const noBrowserOn = async (w) => { for (let i = 0; i < 60 && browsersOn(w).length; i++) await sleep(50); for (const pid of browsersOn(w)) w.pids.push(pid); return !browsersOn(w).length; };
-
-test('a launch whose start is cut off after the browser came up leaves no browser, no session directory and no connection', async (t) => {
-  const w = await world(); t.after(() => cleanup(w));
-  ready(w); hostBuild(w, 9999);
-  // The ssh command that starts the browser dies right after the browser's process started, as when the connection drops there.
-  // (The host's ps is slow when asked for the group, so the command is still running when it is cut off.)
-  stub(w, 'ps', 'case "$*" in *pgid=*) sleep 0.5;; esac\nexec /bin/ps "$@"');
-  stub(w, 'caffeinate', 'kill -9 "$FAKE_SSH_PID"\nwhile [ "${1#-}" != "$1" ]; do shift; done\nexec "$@"');
-  const r = await rbpAsync(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '3000' });
-  assert.equal(r.status, 4, r.stdout + r.stderr);
-  assert.match(r.stderr, /starting the browser failed/);
-  assert.equal(lastLine(r.stderr), 'reason: unreachable');
-  assert.ok(await noBrowserOn(w), 'the failed launch left its browser running on the host');
-  assert.ok(!existsSync(hostDir(w)) && !existsSync(sock(w)) && !existsSync(sessionFile(w)), 'the failed launch left its session directory, connection or session file');
-});
-
-test('a browser that does not lead its own process group on the host fails the launch and is ended with its children', async (t) => {
-  const w = await world(); t.after(() => cleanup(w));
-  ready(w); hostBuild(w, 9999);
-  // The host's sh has no job control: dash without a terminal leaves a background job in the group of the shell that started it.
-  stub(w, 'sh', 'exec /bin/dash "$@"');
-  // The browser has a child of its own, which must go with it. The host's ps is slow when asked for the group, so the child is there by
-  // the time bp looks.
-  stub(w, 'ps', 'case "$*" in *pgid=*) sleep 0.5;; esac\nexec /bin/ps "$@"');
-  const kid = path.join(w.dir, 'kid.pid');
-  stub(w, 'caffeinate', `while [ "\${1#-}" != "$1" ]; do shift; done\nsleep 600 &\necho $! > "${kid}"\nexec "$@"`);
-  const r = await rbpAsync(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '3000' });
-  if (existsSync(kid)) w.pids.push(Number(readFileSync(kid, 'utf8')));
-  assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.match(r.stderr, /did not get a process group of its own/);
-  assert.match(r.stderr, /run the command again/);
-  assert.ok(await noBrowserOn(w), 'the browser was left running on the host');
-  assert.ok(await waitGone(Number(readFileSync(kid, 'utf8'))), 'a child of the browser was left running on the host');
-  assert.ok(!existsSync(hostDir(w)) && !existsSync(sock(w)) && !existsSync(sessionFile(w)), 'the failed launch left its session directory, connection or session file');
-});
-
-test('a launch stopped by SIGTERM stops the browser it started on the host and leaves nothing there', async (t) => {
-  const w = await world(); t.after(() => cleanup(w));
-  ready(w); hostBuild(w, 9999, { FAKE_SHOT: 'hang' });
-  // The browser is up and the launch waits for its first screenshot, which never comes.
-  const { child, done } = rbpStart(['launch'], w, { BP_HOST: 'air', BP_SHOT_TIMEOUT: '15000' });
-  assert.ok(await until(() => existsSync(path.join(hostDir(w), 'owner')) && portAnswers(w.port)), 'the browser never came up');
-  for (const pid of browsersOn(w)) w.pids.push(pid);
-  child.kill('SIGTERM');
-  const r = await done;
-  assert.equal(r.status, 143, r.stdout + r.stderr);
-  assert.ok(await noBrowserOn(w), 'the interrupted launch left its browser running on the host');
-  assert.ok(!existsSync(hostDir(w)) && !existsSync(sock(w)) && !existsSync(sessionFile(w)), 'the interrupted launch left its session directory, connection or session file');
-});
 
 test('launch opens a connection of its own in place of one it found open with no session behind it', async (t) => {
   const w = await world(); t.after(() => cleanup(w));

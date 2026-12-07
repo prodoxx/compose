@@ -187,7 +187,7 @@ const fakeBrowser = (file, shot, product) => {
   writeFileSync(file, `#!/bin/sh\nFAKE_SHOT=${shot} FAKE_PRODUCT=${product} exec "${process.execPath}" "${FAKE}" "$@"\n`); chmodSync(file, 0o755);
 };
 const portAnswers = (port) => fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false);
-const stopFake = async (port, out = '') => { const pid = Number(out.match(/pid (\d+)/)?.[1]); if (pid > 1) try { process.kill(-pid, 'SIGKILL'); } catch {} for (let i = 0; i < 40 && await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50)); };
+const stopFake = async (port, out = '') => { const pid = Number(out.match(/pid (\d+)/)?.[1]); if (pid > 1) try { process.kill(pid, 'SIGKILL'); } catch {} for (let i = 0; i < 40 && await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50)); };
 const bpAsync = (args, env, cwd = tmpdir()) => new Promise((resolve) => {
   const c = spawn(process.execPath, [BP, ...args], { cwd, env: { ...base(), ...env } }); let stdout = '', stderr = '';
   c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; }); c.on('exit', (status) => resolve({ status, stdout, stderr }));
