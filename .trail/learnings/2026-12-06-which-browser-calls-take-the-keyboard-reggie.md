@@ -3,7 +3,7 @@ title: "Which browser calls take the keyboard focus on macOS when bp runs with a
 author: Reggie
 date: 2026-12-06
 branch: headed-without-focus
-cost: { minutes: 156, tokens: 1201970 }
+cost: { minutes: 193, tokens: 1515514 }
 id: l-70aafec2
 scope: repo
 status: active
@@ -57,6 +57,10 @@ Measured on a MacBook Air (Apple M5, macOS 26.6.2, Chrome for Testing 159 from P
 - the frontmost app on the working Mac did not change during the run
 A test helper that signals a process group (`process.kill(-pid, ...)` in Node, `kill -- -$pid` in sh) only ever signals a whole number above 1.
 The guard lives at the one place that sends the signal, not at the places that collect pids, because pids reach it from many sources: a spawn result, a line a command printed, a file a test wrote by hand.
+- After a bp test sent SIGKILL to every process the product owner had open (twice), the product owner's words were: "We DO NOT need those kind of destructive tests" and "u don't need to write a test for everything buddy".
+- So the tests whose subject is ending processes are gone: the tests of `bp kill`, of a launch cut off half way, of a browser that is ended with its children. `bp kill` and the cleanup of a failed launch are checked by hand on the real machines.
+- The tests that remain still start fake browsers and let bp's own stop scripts end them (the fake ssh runs the host's scripts on this machine). Guards on pids are promises, so the operating system enforces it: `npm test` in `bp/` starts `node --test` under `sandbox-exec` with a profile that allows a signal only to a process of the same sandbox. Each test file first proves it cannot signal the process outside (signal 0 must be refused) and exits otherwise, so `node --test` run directly refuses.
+- Do not add a test that signals a process group, a negative number, or a pid taken from a file or from output without checking that process's command line first. Do not add a test just because a behaviour exists; ask whether a hand check on the real machines is the better proof.
 
 ## Tried and ruled out
 - `open -g -n -a <app> --args ...`: the browser still came to the front at launch.
@@ -68,6 +72,8 @@ The guard lives at the one place that sends the signal, not at the places that c
 - A Linux guest with the GPU shared (`limactl start --vm-type=krunkit template:fedora-44`, Mesa from the `slp/mesa-libkrun-vulkan` COPR). `vulkaninfo` showed `Virtio-GPU Venus (Apple M4 Max)`, but Chrome gave a page no WebGL in five setups: on Xvfb ANGLE's Vulkan backend stopped on a missing `VK_KHR_swapchain`, on a headless weston Chrome said the Wayland platform is not compatible with Vulkan, and OpenGL over Vulkan (zink) stopped on a missing `nullDescriptor` feature. That GPU path is built for compute, not for a browser's drawing.
 - `sysadminctl -autologin set` in the guest: error 22. Automatic login worked by writing `/etc/kcpassword` and `autoLoginUser` in `/Library/Preferences/com.apple.loginwindow`.
 - A macOS VM on the working Mac: it worked, but its WebGL renderer reads "Apple Paravirtual device", and the VM cost CPU and battery. The VMs were deleted at the product owner's request.
+- Only guarding the pid (an integer above 1): it stops the one bug that happened, not the next one, and the product owner had lost trust in the suite.
+- A marker variable to say "this run is sealed": anyone can set a variable. The proof is the refused signal itself.
 
 ## Watch out
 - Focus emulation lasts only as long as the session that set it, and every bp command is its own session. Between commands the page is hidden again (frames 0, timers once a second) unless the browser was started with `--disable-backgrounding-occluded-windows --disable-renderer-backgrounding --disable-background-timer-throttling`, which Playwright also passes; with them frames and timers ran at full rate between commands.
@@ -104,6 +110,12 @@ In the code:
 - When every app on a Mac restarts in the same second and the kernel log shows no memory kill, look for a `kill -1` before anything else: `ps -Ao lstart,pid,comm` shows the shared start time.
 
 In the code: `cleanup`, `NO_PID` and `launched` in `bp/test/remote.test.mjs`; `stopFake` in `bp/test/bp.test.mjs`; `END` in `bp/bin/remote.mjs`.
+- `/bin/ps` is set-uid, and a sandbox refuses to start a set-uid program. The profile lets `/bin/ps` run outside the sandbox (`with no-sandbox`); without that line bp's stop scripts and the tests' own checks fail with "Operation not permitted".
+- Chromium cannot open its own sandbox inside another one ("sandbox initialization failed"), so a test that starts a real Chromium passes `--no-sandbox`.
+- A sandbox cannot be opened inside another, so bp's tests do not run inside a tool that already sandboxes its commands, and they need macOS.
+- When checking bp by hand on the working Mac: every `bp launch` carries `--headless` or an explicit `BP_HOST=<the browser host>`. `COMPOSE_CONFIG` names a file, but bp reads `config.json` in that file's directory, so a test config under another file name is silently not the one bp reads, and a launch then opens a window on the working Mac.
+
+In the code: `bp/fixtures/sealed.mjs` (`PROFILE`, `sealed`, `requireSeal`), `bp/package.json` (`test`), the first lines of `bp/test/bp.test.mjs` and `bp/test/remote.test.mjs`, `isOurs` and `cleanup` in `bp/test/remote.test.mjs`, `hostName` in `bp/bin/remote.mjs`.
 
 ## Why
 `kill(-1, sig)` is not "the group of process 1": as a normal user it sends the signal to every process that user owns.
