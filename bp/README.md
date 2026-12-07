@@ -176,4 +176,8 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 ## Tests
 
 Run `cd bp && npm test`.
+One file: `npm test -- test/bp.test.mjs`.
+The tests start and end processes, so `npm test` starts them inside a macOS sandbox that lets them signal the test run's own processes and nothing else (`fixtures/sealed.mjs`).
+Run directly with `node --test`, they refuse.
+They need macOS, and they cannot run inside another tool's sandbox, because a sandbox cannot be opened inside another.
 The browser test is skipped when Playwright's Chromium is not installed.

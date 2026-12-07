@@ -701,8 +701,10 @@ test('launch refuses a port another browser holds on the host, and tells its own
   assert.equal(lastLine(again.stderr), 'reason: own-session');
   assert.ok(alive(pid), 'a refused launch touched the browser already there');
   const h = await rbpAsync(['host'], w, { BP_HOST: 'air' });
-  assert.equal(h.status, 4, h.stderr);
-  assert.equal(lastLine(h.stderr), 'reason: own-session');
+  // The health check does not fail because this Mac's own session holds the port: it says so and ends ok.
+  assert.equal(h.status, 0, h.stderr);
+  assert.match(h.stdout, new RegExp(`^port ${w.port} in use by this Mac's own session \\(bp kill ends it\\)$`, 'm'));
+  assert.equal(lastLine(h.stdout), 'ok');
 });
 
 test('launch falls back to the next build on the host when the newest cannot take a screenshot', async (t) => {
@@ -884,8 +886,10 @@ test('an upload to a host that does not answer ends with exit 4, not a crash', a
   const u = rbp(['upload', 'about:blank', file], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'down' });
   assert.equal(u.status, 4, u.stderr);
   assert.doesNotMatch(u.stderr, /EPIPE|node:internal|at .*\.mjs:\d+/);
-  assert.match(u.stderr, /could not copy .*big\.bin to browser host air/);
-  assert.equal(lastLine(u.stderr), 'reason: unreachable');
+  assert.match(u.stderr, /the copy failed: could not copy .*big\.bin to browser host air/);
+  assert.match(u.stderr, /bp kill, then bp launch starts a new session/);
+  assert.doesNotMatch(u.stderr, /do not run headless/);
+  assert.equal(lastLine(u.stderr), 'reason: lost');
 });
 
 test('launch --ext copies the extension to the host and loads the copy, for every build it tries', async (t) => {
