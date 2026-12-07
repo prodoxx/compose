@@ -177,7 +177,10 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 
 Run `cd bp && npm test`.
 One file: `npm test -- test/bp.test.mjs`.
-The tests start and end processes, so `npm test` starts them inside a macOS sandbox that lets them signal the test run's own processes and nothing else (`fixtures/sealed.mjs`).
+No test ends a process: not the test, not a stand-in, and not bp while it is under test.
+So nothing that needs a process to be stopped is tested here: `bp kill`, a launch, a tab command against a browser, a time limit that makes bp end its ssh.
+Those are checked by hand, with a browser host on the real machines.
+Do not add a test that sends a signal or leaves a process behind.
+On top of that, `npm test` starts the tests inside a macOS sandbox that lets a process signal the test run's own processes and nothing else (`fixtures/sealed.mjs`).
 Run directly with `node --test`, they refuse.
 They need macOS, and they cannot run inside another tool's sandbox, because a sandbox cannot be opened inside another.
-The browser test is skipped when Playwright's Chromium is not installed.

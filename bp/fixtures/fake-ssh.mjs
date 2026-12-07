@@ -5,10 +5,8 @@
 // Env:
 //   FAKE_SSH_HOME=<dir>    HOME and working directory of the remote command;
 //   FAKE_SSH_PATH=<dir>    put first on the remote command's PATH, for stubs such as `stat` or `caffeinate`;
-//   FAKE_SSH_MODE=ok|check|down
+//   FAKE_SSH_MODE=ok|down
 //                          ok (default): connections work;
-//                          check: a connection that does not go through an open master prints Tailscale's two approval lines on stderr
-//                            and waits until killed (one through an open master runs, it is already logged in);
 //                          down: every connection prints `ssh: connect to host <host> port 22: Operation timed out` and exits 255,
 //                            and every -O request but `exit` fails as if the master were gone;
 //   FAKE_SSH_LOG=<file>    every invocation is appended there as a json line {"pid": <this process>, "argv": [...]};
@@ -21,11 +19,6 @@
 // A control file whose content is `dead` is a socket left by a master that was killed: every -O request fails with 255 and leaves it,
 // and a new `-fN` with ControlMaster=yes, like real ssh, says "already exists, disabling multiplexing", exits 0 and writes no master
 // (a real one would go on as a plain connection in the background that -O exit can never end; this one ends at once).
-// A control file whose content is `stuck` is a master whose connection carries nothing any more (the Mac slept, the network changed):
-// -O requests work, and a command through it never returns and keeps the caller's output pipes open for 15 s after this process is
-// killed (a real shared connection holds them itself). One whose content is `slow` is a master that does not answer at all:
-// every -O request waits until killed.
-//   FAKE_SSH_MODE=check-split is `check` with the link cut in two writes, 300 ms apart, as a pipe may deliver it;
 //   FAKE_SSH_MODE=nokey makes every connection that logs in fail with ssh's "Host key verification failed.";
 //   FAKE_SSH_FORWARD_TAKEN=1 makes `-O forward -L ...` fail, as when the port is held on this Mac.
 import { spawn, spawnSync } from 'node:child_process';
@@ -58,11 +51,9 @@ const control = opts.controlpath;
 const socket = !!control && existsSync(control);
 const content = socket ? readFileSync(control, 'utf8') : '';
 const master = socket && content !== 'dead';
-const hang = () => setInterval(() => {}, 1 << 30);
 const fail = (msg) => { process.stderr.write(msg + '\n'); process.exit(255); };
 
-if (request && content === 'slow') hang();
-else if (request) {
+if (request) {
   if (socket && !master) fail(`Control socket connect(${control}): Connection refused`);
   if (request === 'exit') { if (!master) fail(`Control socket connect(${control}): No such file or directory`); rmSync(control); process.stderr.write('Exit request sent.\n'); process.exit(0); }
   if (mode === 'down' || !master) fail(`Control socket connect(${control}): No such file or directory`);
@@ -78,21 +69,10 @@ else if (request) {
   process.exit(0);
 }
 
-if (request) { /* answered above, or waiting */ }
+if (request) { /* answered above */ }
 else if (mode === 'down') fail(`ssh: connect to host ${host} port 22: Operation timed out`);
 else if (mode === 'nokey' && !master) fail('No ED25519 host key is known for ' + host + ' and you have requested strict checking.\nHost key verification failed.');
-else if (mode === 'check' && !master) {
-  process.stderr.write('# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/fake0123456789\n');
-  hang();
-} else if (mode === 'check-split' && !master) {
-  process.stderr.write('# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/fake0123');
-  setTimeout(() => process.stderr.write('456789\n'), 300);
-  hang();
-} else if (master && content === 'stuck' && command) {
-  // A real shared connection holds the caller's output pipes itself for as long as the command runs, also after the caller's ssh is killed.
-  spawn('sleep', ['15'], { stdio: 'inherit', detached: true }).unref();
-  hang();
-} else if (opts.controlmaster === 'yes' && flags.has('f') && flags.has('N')) {
+else if (opts.controlmaster === 'yes' && flags.has('f') && flags.has('N')) {
   if (socket) { process.stderr.write(`ControlSocket ${control} already exists, disabling multiplexing\n`); process.exit(0); }
   writeFileSync(control, `fake ssh master for ${host}\n`);
   process.exit(0);

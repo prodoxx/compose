@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// bp's tests start and end processes: fake browsers, fake ssh connections, and bp's own stop scripts, which the fake ssh runs on this
-// machine. A wrong number in one of them once sent SIGKILL to every process the developer owned. So the tests run only where the
-// operating system itself keeps their signals in: inside a macOS sandbox that lets a process signal the processes of its own sandbox
-// and nothing else. A mistake in a test or in bp can then end the test run's own processes at most.
+// bp's tests run bp, and bp can end processes: its stop scripts, which the fake ssh would run on this machine, and its kill by port.
+// A wrong number in a test once sent SIGKILL to every process the developer owned. No test ends a process any more (see the first
+// lines of each test file), and the tests still run only where the operating system itself keeps their signals in: inside a macOS
+// sandbox that lets a process signal the processes of its own sandbox and nothing else. A mistake in a test or in bp can then end the
+// test run's own processes at most.
 //
 //   npm test                       runs every test, sealed (this file is what `npm test` starts)
 //   npm test -- test/bp.test.mjs   one file, sealed
@@ -28,7 +29,7 @@ export const sealed = () => {
 
 export const requireSeal = () => {
   if (sealed()) return;
-  console.error(`bp's tests do not run unsealed, because they start and end processes: ${HOW}`);
+  console.error(`bp's tests do not run unsealed, because they run bp, which can end processes: ${HOW}`);
   process.exit(1);
 };
 
