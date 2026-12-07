@@ -226,6 +226,9 @@ Run the CLI tests with `python3 -m tests.run test_x.py ...` for the files you ch
 Test behavior, not wording: no test pins a sentence of a doc, a brief, or a message the code does not act on, and a doc change needs no test.
 Compose has no end-to-end tests: no test runs git or builds a repository, and the git the suite puts on PATH fails any test that calls it.
 A test mocks the function that asks git, and mocks it there rather than matching git's argument lists.
+No test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (`tests/hermetic.py`).
+A test of code that ends a process stands in for the call that sends the signal and checks what it was asked to send.
+A test that needs the pid of something running takes `hermetic.live_process`, which ends by itself.
 Type-check the CLI with `npx -y pyright@1.1.414 --pythonpath /usr/bin/python3` (strict; the error count is reported, nothing is gated on it).
 Run the jev tests with `cd jev && uv run pytest`, and the bp tests with `cd bp && npm test`.
 The CLI core is stdlib; `jev/` is a uv project, and `bp/` is one Node file with no dependencies.

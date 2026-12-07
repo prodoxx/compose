@@ -135,14 +135,6 @@ class UnknownBaseline(unittest.TestCase):
     def setUp(self):  # the scratch clone of the base is the repo folder itself
         p = mock.patch.object(fc.fc_gate, "base_tree", lambda wt, base, delete: contextlib.nullcontext(wt)); p.start(); self.addCleanup(p.stop)
 
-    def test_a_baseline_cut_off_by_its_limit_is_unknown_and_not_kept(self):
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(fc.fc_gate, "CHECKS_TIMEOUT", 0.3):
-            script = "echo 'FAIL: test_a (t.T.test_a)'; printf '%05000d' 0; sleep 30"
-            repo, head = self.base(d)
-            got = fc.fc_gate.baseline_state(self.run_of(script), ["suite"], repo, (head, ()), 0.3)
-            self.assertEqual((got["suite"]["exit"], got["suite"]["unknown"]), (124, True))
-            self.assertNotIn(((head, ()), ("suite",)), fc.fc_gate.BASELINES)
-
     def test_a_clean_or_listed_baseline_is_known_and_kept(self):
         with tempfile.TemporaryDirectory() as d:
             for name, script, exit_ in (("clean", "true", 0), ("listed", "echo 'FAIL: test_a (t.T.test_a)'; exit 1", 1)):

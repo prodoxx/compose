@@ -4,13 +4,35 @@ On import the process gets a temp HOME and COMPOSE_CONFIG and loses the key vari
 the bin modules compute at import land there; each test then runs with its own fresh temp HOME (see temp_home) and COMPOSE_CONFIG, and its environment is restored after.
 A test that still changes the real ~/.compose files that hold keys or config (created, written, moved or deleted, from the test
 process or any subprocess) fails, naming the files, never their content.
-Nor does a test reach the real machine: `lsof`, `herdr` and `git` on PATH are fakes (see guard_dir). The fake lsof answers only for the
-listeners a test registers with listen() and, for a port the call names, the machine's socket table (netstat), so it never walks the machine's processes; the fake herdr answers its version and integration status and fails
+Nor does a test reach the real machine: `lsof`, `herdr` and `git` on PATH are fakes (see guard_dir). The fake lsof answers only for
+a port the call names, from the machine's socket table (netstat), so it never walks the machine's processes; the fake herdr answers its version and integration status and fails
 the test that ran any other call, naming it. Compose has no end-to-end tests: the fake git answers only its version and fails the test
-that ran any other call, so a test mocks the function that asks git instead of building a repository. Every process a test registers is killed when the test ends."""
-import atexit, hashlib, json, os, pwd, shutil, signal, sys, tempfile, time, unittest
+that ran any other call, so a test mocks the function that asks git instead of building a repository.
+And no test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (see _no_signal)."""
+import atexit, hashlib, json, os, pwd, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
+
+# No test ends a process. A pid a test made up, read from a file or found by a pattern can belong to anything the developer runs, and
+# a wrong one has ended their applications. So os.kill and os.killpg refuse here: signal 0 only asks whether a process is there, and
+# subprocess.run's own end of a child that outlived its timeout is the one sender left. A test of code that ends a process stands
+# in for the call (mock.patch.object(os, "kill")) and checks what it was asked to send; live_process is a process that needs no signal.
+_signals = {"kill": os.kill, "killpg": os.killpg}
+
+
+def _no_signal(name):
+    def refuse(pid, sig):
+        f = sys._getframe(1)
+        while f and not (f.f_code.co_filename == subprocess.__file__ and f.f_code.co_name == "run"):
+            f = f.f_back
+        if sig == 0 or f:
+            return _signals[name](pid, sig)
+        raise AssertionError(f"this test would send signal {int(sig)} to {'group' if name == 'killpg' else 'pid'} {pid}: no test ends a process, "
+                             "so stand in for the call that does (tests/hermetic.py)")
+    return refuse
+
+
+os.kill, os.killpg = _no_signal("kill"), _no_signal("killpg")
 
 REAL = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".compose"  # the account's home, whatever HOME says
 GUARDED = ("config.json", "auth.json", ".env", "openrouter.key")
@@ -158,20 +180,10 @@ args = sys.argv[1:]
 if data:
     with open(os.path.join(data, "calls"), "a") as f:
         f.write("lsof " + " ".join(args) + "\\n")
-rows = []
-try:
-    rows = [l.split(None, 2) for l in open(os.path.join(data, "listeners")).read().splitlines() if l.strip()]
-except (OSError, TypeError):
-    pass
-if "-p" in args:  # cwd of the named pids: `-Fpn`
-    wanted = args[args.index("-p") + 1].split(",")
-    for pid, port, cwd in rows:
-        if pid in wanted:
-            print("p" + pid + "\\nn" + cwd)
-else:  # listeners, all or on the named ports: `-t`
+if "-p" not in args:  # listeners on the named ports: `-t`. The cwd of named pids (`-p ... -Fpn`) is never known here
     ports = [a.rsplit(":", 1)[1] for a in args if a.startswith("-iTCP:") or a.startswith("tcp:")]
-    found = [pid for pid, port, cwd in rows if not ports or port in ports]
-    if ports and not found:  # a port the test owns but did not register (a server its code under test started): the socket table, never the processes
+    found = []
+    if ports:  # a port the test owns (a server its code under test started): the socket table, never the processes
         import subprocess
         for l in subprocess.run(["netstat", "-anv", "-p", "tcp"], capture_output=True, text=True).stdout.splitlines():
             f = l.split()
@@ -220,10 +232,12 @@ def guarded_path():
     return os.pathsep.join([str(guard_dir())] + [p for p in os.environ.get("PATH", "").split(os.pathsep) if p != str(guard_dir())])
 
 
-def listen(pid, port, cwd):
-    """Tell the fake lsof that process `pid`, started by the test, listens on `port` with working directory `cwd`. The process is killed when the test ends."""
-    with open(Path(os.environ["COMPOSE_TEST_GUARD"]) / "listeners", "a") as f:
-        f.write(f"{pid} {port} {cwd}\n")
+def live_process(test):
+    """A process of the test's own that stays alive until the test ends, for a test that needs the pid of something running. It
+    reads its stdin and ends by itself when the test closes that, so nothing has to end it."""
+    p = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE)
+    test.addCleanup(p.wait, 30); test.addCleanup(p.stdin.close)
+    return p
 
 
 def guard_calls(tool=None, clear=False):
@@ -236,13 +250,7 @@ def guard_calls(tool=None, clear=False):
 
 
 def guarded(data):
-    """Kill every process the test registered with listen(), then fail the test if it ran the fake herdr or git."""
-    f = Path(data) / "listeners"
-    for l in f.read_text().splitlines() if f.exists() else []:
-        try:
-            os.kill(int(l.split()[0]), signal.SIGKILL)
-        except (ProcessLookupError, PermissionError, ValueError):
-            pass
+    """Fail the test if it ran the fake herdr or git."""
     calls = Path(data) / "calls"
     lines = calls.read_text().splitlines() if calls.exists() else []
     if herdr := [l for l in lines if l.startswith("herdr ")]:

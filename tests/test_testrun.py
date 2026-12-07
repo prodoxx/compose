@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, importlib.util, io, os, signal, subprocess, sys, tempfile, textwrap, time, unittest
+import contextlib, importlib.util, io, os, sys, tempfile, textwrap, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -94,31 +94,6 @@ class TestRun(unittest.TestCase):
         self.assertEqual(code, 0)
         marks = [l.split()[0] for l in sorted(times.read_text().splitlines(), key=lambda l: float(l.split()[1]))]
         self.assertEqual(marks, ["start", "start", "end", "end"])
-
-    def test_a_killed_runner_takes_its_test_processes_with_it(self):
-        pids = Path(tempfile.mkdtemp()) / "pid"
-        d = self.make_dir(hang=textwrap.dedent("""\
-            import os, time, unittest
-            class H(unittest.TestCase):
-                def test_h(self):
-                    open(os.environ["PIDS"], "w").write(str(os.getpid()))
-                    time.sleep(60)
-            """))
-        code = ("import importlib.util, pathlib, sys\n"
-                f"s = importlib.util.spec_from_file_location('r', {str(RUN)!r}); m = importlib.util.module_from_spec(s); s.loader.exec_module(m)\n"
-                "m.TESTS = pathlib.Path(sys.argv[1]); sys.exit(m.main(['-j', '1', '--all']))\n")
-        p = subprocess.Popen([sys.executable, "-c", code, str(d)], env={**os.environ, "PIDS": str(pids)}, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: p.poll() is None and p.kill())
-        t0 = time.time()
-        while not (pids.exists() and pids.read_text()) and time.time() - t0 < 30:
-            time.sleep(0.05)
-        child = int(pids.read_text())
-        self.addCleanup(lambda: os.path.exists(f"/proc/{child}") and os.kill(child, signal.SIGKILL))
-        p.send_signal(signal.SIGTERM)
-        self.assertEqual(p.wait(timeout=30), 128 + signal.SIGTERM)
-        time.sleep(0.5)
-        with self.assertRaises(ProcessLookupError):
-            os.kill(child, 0)
 
 
 if __name__ == "__main__":

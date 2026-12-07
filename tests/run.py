@@ -6,8 +6,9 @@ unittest's own failure blocks and its summary for the whole run (`Ran N tests in
 stderr like unittest, so the FAIL:/ERROR: lines are the ones fc_gate.FAILING_RE reads. A file whose process dies or prints no
 summary is one error named after it. It exits 1 on any failure. With no files it runs every file only given --all or under a
 compose check (COMPOSE_CHECK, set by fc_implement.timed), so an agent's habit of re-running the whole suite stops at the first try. `python3 -m unittest discover -s tests` still runs the same
-tests, serially."""
-import argparse, os, re, signal, subprocess, sys, time
+tests, serially. The test files run in the runner's own process group, so a Ctrl-C or a stop of that group reaches them directly:
+the runner ends no process itself."""
+import argparse, os, re, subprocess, sys, time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -17,17 +18,14 @@ RAN_RE = re.compile(r"^Ran (\d+) tests? in [\d.]+s$", re.M)
 RESULT_RE = re.compile(r"^(?:OK|FAILED)(?: \((.*)\))?$", re.M)
 BLOCKS_RE = re.compile(r"^={70}$.*?(?=^-{70}\nRan \d+ tests? in )", re.M | re.S)
 COUNTS = ("failures", "errors", "skipped", "expected failures", "unexpected successes")
-LIVE = set()
 
 
 def run_file(path):
     """(file name, tests run, counts by kind, failure blocks, seconds) of one test file run on its own."""
     t0 = time.time()
     p = subprocess.Popen([sys.executable, "-m", "unittest", "discover", "-s", str(TESTS), "-p", path.name], cwd=ROOT, text=True,
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    LIVE.add(p)
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     out = p.communicate()[0]
-    LIVE.discard(p)
     ran, result = RAN_RE.search(out), list(RESULT_RE.finditer(out))
     counts = {k: int(v) for k, v in re.findall(r"([a-z]+(?: [a-z]+)?)=(\d+)", result[-1].group(1) or "")} if result else {}
     blocks = BLOCKS_RE.search(out)
@@ -41,16 +39,6 @@ def run_file(path):
 def default_jobs():
     """COMPOSE_TEST_JOBS, else a quarter of the cores (at least 1)."""
     return max(1, int(os.environ.get("COMPOSE_TEST_JOBS") or (os.cpu_count() or 4) // 4))
-
-
-def stop(signum, _frame):
-    """End every test process, each in its own session, with the runner."""
-    for p in list(LIVE):
-        try:
-            os.killpg(p.pid, signal.SIGKILL)
-        except OSError:
-            pass
-    os._exit(128 + signum)
 
 
 def main(argv=None):
@@ -69,8 +57,6 @@ def main(argv=None):
         paths = [p for p in paths if p.stem.removeprefix("test_") in want]
         if len(paths) != len(want):
             sys.exit(f"no such test file: {', '.join(sorted(want - {p.stem.removeprefix('test_') for p in paths}))}")
-    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, stop)
     t0, total, counts, blocks = time.time(), 0, {}, []
     print(f"running {len(paths)} test files, {a.jobs} at a time", file=sys.stderr)
     with ThreadPoolExecutor(max(1, a.jobs)) as pool:

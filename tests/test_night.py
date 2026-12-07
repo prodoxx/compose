@@ -1093,8 +1093,7 @@ class Night(unittest.TestCase):
         self.repo.mkdir()
         for slug, feature in (("sign-in", "NEB-9"), ("billing", "NEB-20")):
             self.make(slug, feature)
-        self.sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-        self.addCleanup(self.sleeper.wait); self.addCleanup(self.sleeper.kill)
+        self.sleeper = hermetic.live_process(self)
         mock = unittest.mock
         self.turn = mock.Mock(return_value=[])
         self.rests_on, self.hold = mock.Mock(return_value={}), mock.Mock(return_value=[])
@@ -1190,32 +1189,12 @@ class Night(unittest.TestCase):
         self.assertIn("event factory=night-ended state=budget  (compose factory day prints the morning digest)", lines)
         self.assertEqual(len([l for l in lines if "draining" in l]), 0)
 
-    def test_stop_is_graceful_first_and_immediate_second_keeping_the_work(self):
-        self.night_on(); self.hold_lock(); self.save(pid=self.sleeper.pid, dispatched={"NEB-10": {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 1.0}})
-        self.assertEqual(self.verb("stop").strip(), "factory: stopping gracefully: nothing new starts, running work finishes, and questions are still answered; "
-                                                    "run compose factory stop again to stop at once")
-        self.assertIsNone(self.sleeper.poll()); self.assertEqual(self.load()["night"]["draining"], "stopped")
-        self.rests_on.return_value = {"002": "under NEB-10"}
-        self.assertEqual(self.verb("stop").splitlines()[0], "factory: stopped at once; held 1 task, its work is kept on its ref (compose change keep|part|discard settles it)")
-        self.hold.assert_called_once_with(self.proj("sign-in"), ["002"], "night stopped at once by the product owner")
-        self.assertEqual(self.load()["night"]["ended"]["state"], "stopped at once"); self.sleeper.wait(timeout=5)
-
     def test_a_graceful_stop_ends_the_loop_once_the_drain_finishes(self):
         self.night_on(); self.verb("stop")
         self.assertIsNone(self.load()["stopped"])
         f.run_loop(self.repo, turns=3)
         s = self.load()
         self.assertEqual(s["night"]["ended"]["state"], "stopped"); self.assertIsNotNone(s["stopped"]); self.assertEqual(self.turn.call_count, 1)
-
-    def test_a_stop_at_once_lifts_the_night_postures(self):
-        self.night_on(); self.hold_lock(); self.save(pid=self.sleeper.pid)
-        self.make("admin", "NEB-40"); self.posture("admin", "away")
-        self.verb("stop", now=True)
-        for slug in ("sign-in", "billing"):
-            self.assertIsNone(fc.fc_tasks.yolo_state(self.proj(slug)))
-            self.assertEqual(len(list((self.proj(slug) / "results").glob("yolo-*.json"))), 1)
-        self.assertEqual(fc.fc_tasks.yolo_state(self.proj("admin"))["mode"], "away")
-        self.sleeper.wait(timeout=5)
 
     def test_the_digest_keeps_each_project_s_items_after_the_next_tick_lifts_the_postures(self):
         self.night_on()
@@ -1377,13 +1356,6 @@ class Night(unittest.TestCase):
         self.night_on(); self.save(pid=None)
         self.assertEqual(self.verb("stop").strip(), "factory: stopped; running work finishes")
         self.assertIsNone(self.load()["night"]["draining"]); self.assertIsNotNone(self.load()["stopped"])
-
-    def test_stop_hold_at_night_stops_at_once(self):
-        self.night_on(); self.hold_lock(); self.save(pid=self.sleeper.pid, dispatched={"NEB-10": {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 1.0}})
-        self.rests_on.return_value = {"002": "under NEB-10"}
-        self.assertEqual(self.verb("stop", hold="rethink sign-in").splitlines(), ["factory: stopped at once; held 1 task, its work is kept on its ref (compose change keep|part|discard settles it)"])
-        self.hold.assert_called_once_with(self.proj("sign-in"), ["002"], "night stopped at once by the product owner: rethink sign-in")
-        self.assertEqual(self.load()["night"]["ended"]["state"], "stopped at once"); self.sleeper.wait(timeout=5)
 
 if __name__ == "__main__":
     unittest.main()

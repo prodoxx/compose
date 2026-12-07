@@ -106,7 +106,7 @@ class Freeze(Fixture):
     """A run or verify live anywhere on this machine freezes the CLI: `compose update` names it and changes nothing, `--force` overrides."""
     def setUp(self):
         super().setUp()
-        self.proc = subprocess.Popen(["sleep", "60"]); self.addCleanup(self.proc.wait); self.addCleanup(self.proc.kill)
+        self.proc = hermetic.live_process(self)
     def register(self, pid, kind="run", project="shop", name=None):
         self.live.mkdir(exist_ok=True)
         (self.live / f"{name or pid}.json").write_text(json.dumps({"pid": pid, "kind": kind, "project": project, "repo": "/work/shop", "since": "10:02"}))
@@ -169,7 +169,7 @@ class Overlap(unittest.TestCase):
         p = mock.patch.object(fc_update, "live_dir", return_value=self.cfg / "live"); p.start(); self.addCleanup(p.stop)
         c = fc_core.Checkout((self.repo, self.repo / ".git", self.repo / ".git"))
         p = mock.patch.object(fc_core, "checkout", return_value=c); p.start(); self.addCleanup(p.stop)  # every path is in the one repository
-        self.proc = subprocess.Popen(["sleep", "60"]); self.addCleanup(self.proc.wait); self.addCleanup(self.proc.kill)
+        self.proc = hermetic.live_process(self)
     def hold(self, kind, pid=None):
         (self.cfg / "live").mkdir(parents=True, exist_ok=True)
         pid = pid or self.proc.pid

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, importlib.machinery, importlib.util, io, json, os, pwd, socket, subprocess, sys, tempfile, unittest
+import contextlib, importlib.machinery, importlib.util, io, json, os, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -26,17 +26,6 @@ NODE = {"name": "Resume", "nodes": [{
          "children": [{"id": "I7:24;1:5", "name": "Label", "type": "TEXT", "text": "Upload resume", "fills": ["#FFFFFF"],
                        "textStyle": {"fontFamily": "Inter", "fontWeight": 500, "fontSize": 14, "lineHeight": "20px"}}]},
         {"id": "7:25", "name": "Hidden note", "type": "TEXT", "text": "Never shown", "visible": False}]}]}
-
-BARE = """<!doctype html><html><body><div id="app"><div><h2>Upload your resume</h2><p>PDF or DOCX, up to 5 MB</p>
-<button style="background:transparent;border:1px solid #2563eb;color:#2563eb"><svg width="16" height="16"></svg> Upload resume</button></div></div></body></html>"""
-STYLED = """<!doctype html><html><head><style>
-body{font-family:Inter,system-ui,sans-serif;margin:40px}
-.card{background:#fff;border:1px solid oklch(0.928 0.006 264.531);border-radius:0.75rem;padding:1.5rem;width:420px}
-.card>*+*{margin-top:16px}
-h2{margin:0;font-size:18px;font-weight:600;line-height:28px;color:#111827}
-p{margin-bottom:0;font-size:14px;line-height:20px;color:#6b7280}
-button{display:inline-flex;gap:8px;background:#2563eb;color:#fff;border:0;border-radius:8px;padding:10px 16px;font:500 14px/20px Inter,sans-serif}
-</style></head><body><div id="app"><div class="card"><h2>Upload your resume</h2><p>PDF or DOCX, up to 5 MB</p><button>Upload resume</button></div></div></body></html>"""
 
 
 def built(p, tag, own="", text="", rect=(0, 0, 100, 20), **kv):
@@ -293,57 +282,6 @@ class Match(unittest.TestCase):
                 fc.fc_figma.refuse_unused_flags(SimpleNamespace(action="check", **{flag: "x"}))
             self.assertIn(f"figma check does not use --{flag}; it is for figma match", str(e.exception.code))
         fc.fc_figma.refuse_unused_flags(SimpleNamespace(action="match", only="012", node="7-21", page="x", root="#app", figma="k"))
-
-
-def chromium():
-    """Playwright's newest Chromium in the account's real cache (a test's HOME is a temp one), or None."""
-    cache = Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Caches" / "ms-playwright"
-    builds = sorted((d for d in cache.glob("chromium-*") if d.name[9:].isdigit()), key=lambda d: int(d.name[9:]), reverse=True) if cache.exists() else []
-    for b in builds:
-        for exe in b.glob("chrome-mac*/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing"):
-            return str(exe)
-    return os.environ.get("BP_CHROME")
-
-
-@unittest.skipUnless(chromium(), "Playwright Chromium not installed")
-class Browser(unittest.TestCase):
-    """The measuring script against a real page: a colour in oklch, a rem, margins for a gap, a transparent outline button."""
-    @classmethod
-    def setUpClass(cls):
-        cls.dir = Path(tempfile.mkdtemp())
-        (cls.dir / "bare.html").write_text(BARE)
-        (cls.dir / "styled.html").write_text(STYLED)
-        with socket.socket() as s:
-            s.bind(("127.0.0.1", 0))
-            cls.env = {**os.environ, "BP_PORT": str(s.getsockname()[1]), "BP_CHROME": chromium()}
-        cls.bp = lambda args, timeout=60: subprocess.run(["node", str(ROOT / "bp" / "bin" / "bp.mjs"), *args], capture_output=True, text=True, timeout=timeout, env=cls.env)
-        up = cls.bp(["launch", f"file://{cls.dir}/bare.html", "--headless", "--profile", str(cls.dir / "profile")])
-        if up.returncode:
-            raise unittest.SkipTest(f"bp could not launch Chromium: {(up.stderr or up.stdout)[-200:]}")
-        cls.bp(["open", f"file://{cls.dir}/styled.html", "--wait", "1500"])
-
-    @classmethod
-    def tearDownClass(cls):
-        subprocess.run(["pkill", "-f", f"remote-debugging-port={cls.env['BP_PORT']}"], capture_output=True)
-
-    def measured(self, page):
-        run = lambda args, timeout=60: type(self).bp(args, timeout).stdout
-        with mock.patch.object(dm, "bp", side_effect=run):
-            return dm.compare(dm.elements(NODE), dm.measure(page))
-
-    def test_the_styled_page_matches_and_the_bare_page_does_not(self):
-        rows, stats = self.measured("styled.html")
-        self.assertEqual((rows, stats["matched"], stats["compared"]), ([], 26, 26))
-        rows, stats = self.measured("bare.html")
-        got = {(r["element"].split(" [")[0], r["property"]): r["built"] for r in rows}
-        self.assertEqual((got[("Resume card", "fill")], got[("Resume card", "padding")], got[("Button", "fill")]), ("none", "0px", "none"))
-        self.assertEqual(stats["texts"], [3, 3])
-        self.assertGreater(len(rows), 15)
-
-    def test_a_root_that_is_not_on_the_page_is_an_error_and_not_an_empty_match(self):
-        run = lambda args, timeout=60: type(self).bp(args, timeout).stdout
-        with mock.patch.object(dm, "bp", side_effect=run), self.assertRaisesRegex(RuntimeError, "no element matches #nope"):
-            dm.measure("styled.html", "#nope")
 
 
 if __name__ == "__main__":

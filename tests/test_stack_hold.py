@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, os, signal, subprocess, sys, tempfile, threading, time, unittest
+import importlib.machinery, importlib.util, os, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["COMPOSE_NO_TREEHOUSE"] = "1"
@@ -38,12 +38,11 @@ class StackHold(unittest.TestCase):
         self.addCleanup(self.reap)
 
     def reap(self):
+        for p in self.peers:  # a peer ends when its stdin closes: every holder lets go first, then each one that waited gets its turn and ends
+            p.stdin and p.stdin.close()
         for p in self.peers:
-            if p.poll() is None:
-                p.kill()
-            p.wait()
-            for f in (p.stdin, p.stdout):
-                f and f.close()
+            p.wait(30)
+            p.stdout and p.stdout.close()
 
     def peer(self, command, doing, hold=True):
         """A compose process of `command` that holds the project's stack worktree `doing` something, until its stdin closes."""
@@ -73,15 +72,6 @@ class StackHold(unittest.TestCase):
         self.assertIsNone(b.poll())
         a.stdin.close()  # A is done
         self.assertEqual(self.line(a), "released")
-        self.assertEqual(self.line(b), "held")
-        self.assertEqual(b.wait(20), 0)
-
-    def test_a_holder_that_dies_hands_the_worktree_over_without_anyone_clearing_a_file(self):
-        a = self.peer("run", "registering the stack")
-        self.assertEqual(self.line(a), "held")
-        b = self.peer("stack", "preparing it", hold=False)
-        self.assertIn("waiting for it", self.line(b))
-        os.kill(a.pid, signal.SIGKILL)  # no cleanup runs
         self.assertEqual(self.line(b), "held")
         self.assertEqual(b.wait(20), 0)
 

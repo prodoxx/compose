@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, os, shutil, subprocess, sys, tempfile, time, types, unittest
+import io, os, shutil, subprocess, sys, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
 from cleanup_kit import fc
@@ -41,19 +41,16 @@ class HermeticCleanup(unittest.TestCase):
 
 
 class HermeticMachine(unittest.TestCase):
-    """No test touches the real machine: lsof and herdr on PATH are fakes, and a process a test registers dies with it."""
+    """No test touches the real machine: lsof and herdr on PATH are fakes, and a signal a test would send is refused."""
 
-    def process(self, cwd):
-        p = subprocess.Popen(["sleep", "300"], cwd=cwd)
-        p.cwd = cwd
-        self.addCleanup(lambda: (p.kill(), p.wait()))
-        return p
-
-    def alive(self, p):
-        deadline = time.time() + 5
-        while p.poll() is None and time.time() < deadline:
-            time.sleep(0.05)
-        return p.poll() is None
+    def test_a_signal_from_a_test_is_refused_and_asking_whether_a_process_is_there_is_not(self):
+        mine = hermetic.live_process(self)  # the target is the test's own, should the refusal ever fail
+        for send in (os.kill, os.killpg):
+            with self.assertRaises(AssertionError) as e:
+                send(mine.pid, 15)
+            self.assertIn("no test ends a process", str(e.exception))
+        os.kill(mine.pid, 0)
+        self.assertIsNone(mine.poll())
 
     def test_lsof_and_herdr_on_the_path_are_the_fakes(self):
         self.assertEqual(Path(shutil.which("lsof")).parent, hermetic.guard_dir())
@@ -76,15 +73,6 @@ class HermeticMachine(unittest.TestCase):
         self.assertEqual(len(result.failures), 1, result.errors)
         self.assertIn("real herdr", result.failures[0][1])
         self.assertIn("herdr agent start p-tester", result.failures[0][1])
-
-    def test_a_process_a_test_registers_is_killed_when_the_test_ends(self):
-        made = {}
-        def body(case):
-            made["p"] = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"])
-            hermetic.listen(made["p"].pid, 9300, Path.cwd())
-        self.run_case(body)
-        self.addCleanup(lambda: (made["p"].kill(), made["p"].wait()))
-        self.assertFalse(self.alive(made["p"]))
 
 
 class HermeticModules(unittest.TestCase):

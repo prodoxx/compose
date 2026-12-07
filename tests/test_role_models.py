@@ -404,7 +404,7 @@ class ClaudeReadGuard(unittest.TestCase):
         event = json.dumps({"tool_name": "Read", "tool_input": {"file_path": "x"}})
         deny = '{"hookSpecificOutput": {"permissionDecision": "deny"}}'
         for body, code, out, err in (("echo bad guard >&2; exit 1", 2, "", "bad guard\n"), ("exit 2", 2, "", ""),
-                                     ("kill -9 $$", 2, "", None), ("exec no-such-python-x -I", 2, "", None),
+                                     ("exec no-such-python-x -I", 2, "", None),
                                      ("cat > /dev/null", 0, "", ""), (f"echo '{deny}'", 0, deny + "\n", "")):
             script.write_text(body + "\n")
             p = subprocess.run(["sh", "-c", hook], input=event, capture_output=True, text=True, cwd=d)

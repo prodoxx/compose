@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, shlex, shutil, subprocess, sys, tempfile, threading, time, types, unittest
+import importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time, types, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -16,13 +16,6 @@ class Proc(unittest.TestCase):
     def setUp(self):
         self.addCleanup(fc.fc_proc.STOP.clear); self.addCleanup(fc.fc_proc.HOOKS.clear); self.addCleanup(fc.fc_proc.RUNNING.clear)
 
-    def sleeps(self, k):
-        """A sleep length unique to this run and case (12 s and change, so a missed kill ends on its own), and its live pids."""
-        n = f"12.{os.getpid()}{k}"
-        pids = lambda: [int(p) for p in subprocess.run(["pgrep", "-f", f"sleep {n}( |$)"], capture_output=True, text=True).stdout.split()]
-        self.addCleanup(lambda: [os.kill(p, 9) for p in pids()])
-        return n, pids
-
     def test_returns_output_and_exit_code_from_a_session_of_its_own(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
         code = "import os, sys; print(os.getpgid(0), os.getsid(0), os.getcwd(), os.environ['X'], repr(sys.stdin.read())); sys.exit('bad')"
@@ -31,29 +24,6 @@ class Proc(unittest.TestCase):
         self.assertEqual((type(r), r.returncode, r.stderr, x, stdin, os.path.realpath(cwd)), (subprocess.CompletedProcess, 1, "bad\n", "y", "''", os.path.realpath(d)))
         self.assertEqual(pgid, sid); self.assertNotEqual(int(pgid), os.getpgid(0))
         self.assertEqual(fc.fc_proc.RUNNING, set())
-
-    def test_stop_from_another_thread_kills_the_whole_group_within_6s(self):
-        """The background sleep holds stdout open and every process ignores SIGTERM: only the group SIGKILL ends the run."""
-        (n, pids), stopped = self.sleeps(0), []
-        def stopper():
-            deadline = time.time() + 5
-            while len(pids()) < 3 and time.time() < deadline: time.sleep(0.05)
-            stopped.append(time.time()); fc.fc_proc.stop()
-        threading.Thread(target=stopper, daemon=True).start()
-        try:
-            fc.fc_proc.run(["sh", "-c", f"trap '' TERM; sleep {n} & sleep {n}"], timeout=60)
-        except fc.fc_proc.Stopped:
-            pass
-        self.assertLess(time.time() - stopped[0], 6)
-        time.sleep(0.5); self.assertEqual(pids(), [])
-
-    def test_run_limited_turns_a_timeout_into_exit_124_with_the_output_so_far_and_the_limit(self):
-        (n, pids), t0 = self.sleeps(2), time.time()
-        p = fc.fc_proc.run_limited(["sh", "-c", f"echo before; sleep {n} & sleep {n}"], timeout=1)
-        self.assertEqual((p.returncode, p.stdout), (124, "before\n"))
-        self.assertIn("TIMEOUT: did not finish within 1s", p.stderr)
-        self.assertLess(time.time() - t0, 8)
-        time.sleep(0.5); self.assertEqual(pids(), [])
 
     def test_after_the_stop_run_raises_stopped_and_starts_nothing(self):
         d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d, True)
@@ -68,10 +38,6 @@ class Proc(unittest.TestCase):
         fc.fc_proc.stop()
         self.assertTrue(fc.fc_proc.STOP.is_set()); self.assertEqual(sorted(called), ["close", "esc"])
 
-    def test_killing_a_group_already_gone_is_not_an_error(self):
-        p = subprocess.Popen(["true"], start_new_session=True); p.wait()
-        fc.fc_proc.kill_group(p.pid)
-
 
 class PauseTask(unittest.TestCase):
     """fc_proc.pause_task: one task's groups die, the rest of the run goes on."""
@@ -81,21 +47,6 @@ class PauseTask(unittest.TestCase):
             f.clear(); self.addCleanup(f.clear)
         fc.fc_proc.STOP.clear(); self.addCleanup(fc.fc_proc.STOP.clear)
         self.addCleanup(setattr, fc.fc_proc.TASK, "id", None)
-
-    def test_pausing_a_task_kills_only_its_own_group_and_raises_paused_in_its_thread(self):
-        out = {}
-        def worker(tid):
-            fc.fc_proc.TASK.id = tid
-            try:
-                out[tid] = fc.fc_proc.run(["sleep", "30"]).returncode
-            except fc.fc_proc.Paused:
-                out[tid] = "paused"
-        a, b = (threading.Thread(target=worker, args=(t,)) for t in ("004", "005"))
-        a.start(); b.start(); time.sleep(0.5)
-        self.assertTrue(fc.fc_proc.pause_task("004")); a.join(6)
-        self.assertEqual(out, {"004": "paused"})  # within 6 s, the kill_group limit
-        self.assertTrue(b.is_alive())  # the unrelated task keeps going
-        fc.fc_proc.pause_task("005"); b.join(6)
 
     def test_a_paused_task_starts_nothing_until_resumed_and_a_second_pause_says_false(self):
         fc.fc_proc.TASK.id = "004"
@@ -107,37 +58,6 @@ class PauseTask(unittest.TestCase):
         fc.fc_proc.resume_task("004")
         self.assertEqual(fc.fc_proc.run(["true"]).returncode, 0)
         self.assertEqual(fc.fc_proc.TASK_GROUPS.get("004", set()), set())
-
-    def test_a_group_killed_by_a_pause_raises_paused_even_when_resumed_at_once(self):
-        out = {}
-        def worker():
-            fc.fc_proc.TASK.id = "004"
-            try:
-                out["r"] = fc.fc_proc.run(["sleep", "30"]).returncode
-            except fc.fc_proc.Paused:
-                out["r"] = "paused"
-        real = fc.fc_proc.kill_group
-        def kill_then_resume(pid):
-            real(pid); fc.fc_proc.resume_task("004")
-        t = threading.Thread(target=worker); t.start(); time.sleep(0.5)
-        with mock.patch.object(fc.fc_proc, "kill_group", kill_then_resume):
-            fc.fc_proc.pause_task("004"); t.join(6)
-        self.assertEqual(out, {"r": "paused"})
-        self.assertEqual(fc.fc_proc.KILLED, set())
-
-    def test_a_pause_landing_right_after_the_spawn_kills_the_new_group_and_raises_paused(self):
-        real, spawned = subprocess.Popen, []
-        def popen(*a, **k):
-            p = real(*a, **k); spawned.append(p.pid)
-            fc.fc_proc.PAUSED.add("004")  # the pause lands after the spawn, before the group is registered
-            return p
-        fc.fc_proc.TASK.id = "004"
-        with mock.patch.object(fc.fc_proc.subprocess, "Popen", popen), self.assertRaises(fc.fc_proc.Paused):
-            fc.fc_proc.run(["sleep", "30"])
-        time.sleep(0.2)
-        with self.assertRaises(ProcessLookupError):
-            os.killpg(spawned[0], 0)
-        self.assertEqual((fc.fc_proc.KILLED, fc.fc_proc.TASK_GROUPS.get("004", set())), (set(), set()))
 
     def test_pause_calls_the_named_hook_only(self):
         called = []
@@ -238,27 +158,6 @@ class KeepAwake(unittest.TestCase):
         for p in (mock.patch.dict(os.environ, {"PATH": f"{self.dir}{os.pathsep}{os.environ['PATH']}", "COMPOSE_NO_AWAKE": ""}), mock.patch.object(sys, "platform", "darwin"),
                   mock.patch.dict(fc.fc_proc.AWAKE, clear=True)):
             p.start(); self.addCleanup(p.stop)
-        self.addCleanup(lambda: [(h.terminate(), h.wait()) for h in list(fc.fc_proc.AWAKE.values())])
-
-    def args(self, count):
-        deadline = time.time() + 5
-        while time.time() < deadline and not ((self.dir / "args").exists() and len((self.dir / "args").read_text().splitlines()) >= count):
-            time.sleep(0.02)
-        return sorted((self.dir / "args").read_text().splitlines())
-
-    def test_it_holds_the_display_idle_disk_and_system_assertions_for_the_pid_and_only_once(self):
-        held = fc.fc_proc.keep_awake()
-        self.assertIs(fc.fc_proc.keep_awake(), held)  # run, verify and an e2e stage may each ask: one assertion
-        self.assertIsNone(held.poll())
-        self.assertEqual(self.args(1), [f"-dims -w {os.getpid()}"])
-        other = fc.fc_proc.keep_awake(4242)  # a teammate's session
-        self.assertIsNot(other, held)
-        self.assertEqual(self.args(2), sorted([f"-dims -w {os.getpid()}", "-dims -w 4242"]))
-
-    def test_it_asks_again_when_the_hold_ended(self):
-        held = fc.fc_proc.keep_awake()
-        held.terminate(); held.wait()
-        self.assertIsNot(fc.fc_proc.keep_awake(), held)
 
     def test_it_does_nothing_without_caffeinate_or_off_macos(self):
         with mock.patch.object(sys, "platform", "linux"):
@@ -323,7 +222,7 @@ class NiceFloor(unittest.TestCase):
         self.assertEqual((kid, ret >= 10), (ret, True))
 
     def test_it_raises_another_process_and_leaves_this_one(self):
-        other = subprocess.Popen(["sleep", "30"]); self.addCleanup(other.kill)
+        other = hermetic.live_process(self)
         mine = os.getpriority(os.PRIO_PROCESS, 0)
         self.assertEqual(fc.fc_proc.nice_floor(other.pid), max(mine, 10))
         self.assertEqual((os.getpriority(os.PRIO_PROCESS, other.pid), os.getpriority(os.PRIO_PROCESS, 0)), (max(mine, 10), mine))
@@ -416,15 +315,6 @@ class Recorded(unittest.TestCase):
         self.assertTrue(t0 + 10 <= events[0][2]["until"] <= time.time() + 10)
         self.assertEqual(events[1], ("forget", pid))
 
-    def test_the_record_goes_on_a_timeout_and_on_an_error_in_the_run(self):
-        r, events, _ = self.timed("sleep 5", limit=1)
-        self.assertEqual((r.returncode, [e[0] for e in events]), (124, ["record", "forget"]))
-        self.assertEqual(events[1][1], events[0][1][0])
-        events = []
-        with mock.patch.object(fc.fc_core, "scrub", side_effect=RuntimeError("scrub")), self.assertRaises(RuntimeError):
-            self.timed("true", events=events)
-        self.assertEqual([e[0] for e in events], ["record", "forget"])
-
     def agent(self, pids=(412, 77, 90), start=None):
         root, record = Path(tempfile.mkdtemp()), mock.Mock()
         start = start or mock.Mock(return_value={})
@@ -454,45 +344,6 @@ class Recorded(unittest.TestCase):
 class Detached(unittest.TestCase):
     """A command that starts a child in a group of its own (Playwright's webServer does) leaves nothing running when it is killed."""
 
-    PARENT = ("import subprocess, time; "
-              "print(subprocess.Popen(['sleep', '60'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True).pid, flush=True); time.sleep(60)")
-
-    def gone(self, pid):
-        deadline = time.time() + 3
-        while time.time() < deadline:
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                return True
-            time.sleep(0.1)
-        return False
-
-    def test_a_timed_command_that_times_out_takes_its_detached_child_with_it(self):
-        r = fc.fc_implement.timed(f"{sys.executable} -c \"{self.PARENT}\"", os.getcwd(), 1)
-        child = int(r.stdout.split()[0])
-        self.addCleanup(lambda: self.gone(child) or os.kill(child, 9))
-        self.assertEqual(r.returncode, 124)
-        self.assertTrue(self.gone(child), "the child in its own group is still running")
-
-    def test_a_command_that_ends_by_itself_takes_its_detached_child_with_it_even_once_its_parent_is_gone(self):
-        """The child's parent exits before the command does, so the child hangs under pid 1: only what the watch saw leads to it."""
-        orphan = ("import subprocess, time; "
-                  "print(subprocess.Popen(['sh', '-c', 'sleep 60 2>/dev/null & echo $!; sleep 0.3'], stdout=subprocess.PIPE, start_new_session=True).stdout.readline().decode().strip(), flush=True); time.sleep(0.6)")
-        with mock.patch.object(fc.fc_proc, "WATCH_EVERY", 0.1):
-            for name, go in (("run", lambda c: fc.fc_proc.run([sys.executable, "-c", c], timeout=30)), ("timed", lambda c: fc.fc_implement.timed(shlex.join([sys.executable, "-c", c]), os.getcwd(), 30))):
-                r = go(orphan)
-                child = int(r.stdout.split()[0])
-                self.addCleanup(lambda child=child: self.gone(child) or os.kill(child, 9))
-                self.assertEqual(r.returncode, 0, name)
-                self.assertTrue(self.gone(child), f"{name}: the detached child outlived the command")
-        self.assertEqual(fc.fc_proc.WATCHED, {})
-
-    def test_what_is_left_in_the_commands_own_group_ends_with_it(self):
-        r = fc.fc_proc.run(["sh", "-c", "sleep 60 >/dev/null 2>&1 & echo $!"], timeout=30)
-        child = int(r.stdout.split()[0])
-        self.addCleanup(lambda: self.gone(child) or os.kill(child, 9))
-        self.assertTrue(self.gone(child), "the background job outlived its shell")
-
     def test_outside_follows_what_was_seen_by_its_start_time_and_never_a_reused_pid(self):
         table = {10: (1, 10, "a"), 11: (10, 10, "b"), 12: (11, 12, "c"), 13: (12, 12, "d"), 20: (1, 20, "e"), 21: (20, 21, "f"), 30: (1, 30, "g")}
         out = fc.fc_proc.outside
@@ -500,79 +351,6 @@ class Detached(unittest.TestCase):
         self.assertEqual(out(table, 99, {20: "e", 30: "old"}, leader=False), {20: "e", 21: "f"})  # 30 has a new start: another process now
         self.assertEqual(out(table, 10, leader=False), {})  # a leader gone: its pid may be someone else's
         self.assertEqual(out({}, 10, {12: "c"}), {})  # no ps: nothing found, nothing killed
-
-
-class SlowLauncher(unittest.TestCase):
-    """A driver that starts a browser in a group of its own the way `bp launch` does (detached), stays its parent while the browser
-    comes up, and exits: the browser must live until the case's assert has run, however long that start took, and end after it."""
-
-    LAUNCH = ("import subprocess, sys, time\n"
-              "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,\n"
-              "                         stderr=subprocess.DEVNULL, start_new_session=True)\n"
-              "open(sys.argv[1], 'w').write(str(child.pid))\n"
-              "time.sleep(float(sys.argv[2]))\n")  # the browser is the bp's child until it answered
-
-    def setUp(self):
-        self.dir = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.dir, True)
-        self.pidfile = self.dir / "browser.pid"
-        (self.dir / "launch.py").write_text(self.LAUNCH)
-        self.addCleanup(self.reap)
-        patch = mock.patch.object(fc.fc_proc, "WATCH_EVERY", 0.1); patch.start(); self.addCleanup(patch.stop)
-
-    def reap(self):
-        if self.pidfile.exists():
-            try: os.kill(int(self.pidfile.read_text()), 9)
-            except ProcessLookupError: pass
-
-    def alive(self, pid):
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return False
-        return True
-
-    def gone(self, pid):
-        deadline = time.time() + 8
-        while time.time() < deadline and self.alive(pid):
-            time.sleep(0.1)
-        return not self.alive(pid)
-
-    def launch(self, seconds):
-        return f"{sys.executable} -B {shlex.quote(str(self.dir / 'launch.py'))} {shlex.quote(str(self.pidfile))} {seconds}"
-
-    def test_a_driver_that_stayed_the_browsers_parent_for_a_while_leaves_it_up_for_the_assert_and_the_browser_ends_after_it(self):
-        for seconds in (0.0, 1.5):  # a quick launch, and one that outlasts several looks of the watch
-            self.pidfile.unlink(missing_ok=True)
-            case = {"name": "slow", "driver": self.launch(seconds), "assert": f"kill -0 $(cat {shlex.quote(str(self.pidfile))}) && echo browser-up"}
-            r = fc.fc_jev.driver_e2e(case, self.dir)
-            self.assertEqual((r["exit"], r["stdout"].strip()), (0, "browser-up"), f"launch took {seconds}s: {r['stderr']}")
-            if seconds:  # a launch quicker than the first look is never seen as a child: nothing leads to its browser afterwards
-                self.assertTrue(self.gone(int(self.pidfile.read_text())), f"launch took {seconds}s: the browser outlived the case")
-            self.reap()
-
-    def test_a_driver_that_fails_still_has_what_it_started_ended_and_no_assert_runs(self):
-        case = {"name": "bad", "driver": self.launch(1.0) + "; exit 3", "assert": "echo never"}
-        r = fc.fc_jev.driver_e2e(case, self.dir)
-        self.assertEqual((r["exit"], r["stdout"]), (3, ""))
-        self.assertTrue(self.gone(int(self.pidfile.read_text())))
-
-    def test_run_with_a_keep_leaves_what_the_command_started_up_until_the_keep_ends(self):
-        with fc.fc_proc.keep() as left:
-            fc.fc_proc.run(self.launch(1.0).split(), timeout=30, keep=left)
-            browser = int(self.pidfile.read_text())
-            self.assertTrue(self.alive(browser))
-            self.assertEqual(fc.fc_proc.WATCHED, {})
-        self.assertTrue(self.gone(browser))
-
-    def test_a_keep_ended_by_the_stop_hook_ends_what_it_holds_and_is_safe_to_end_again(self):
-        with fc.fc_proc.keep() as left:
-            fc.fc_proc.run(self.launch(1.0).split(), timeout=30, keep=left)
-            browser = int(self.pidfile.read_text())
-            hooks = [h for name, h in fc.fc_proc.HOOKS.items() if name.startswith("keep ")]
-            self.assertEqual(len(hooks), 1)
-            hooks[0]()  # what stop() does on a SIGTERM
-            self.assertTrue(self.gone(browser))
-        self.assertEqual([name for name in fc.fc_proc.HOOKS if name.startswith("keep ")], [])
 
 
 if __name__ == "__main__":

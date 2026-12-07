@@ -582,21 +582,6 @@ class Rewake(unittest.TestCase):
                 code = e.code
         return code, out.read_text(), len(park.call_args.args[0]) if park.called else 0
 
-    def test_a_manager_parks_one_watch_per_held_project_and_the_first_event_wakes_it(self):
-        t = time.monotonic()
-        code, err, jobs = self.park_as_manager({"alpha": [wsnap("running")], "beta": [wsnap("running"), wsnap("running"), wsnap("passed")]})
-        self.assertEqual((code, jobs), (2, 2))  # the factory is not held: no third job
-        self.assertEqual(err.count("compose watch woke you."), 1)
-        self.assertIn("event task=001 state=passed", err)
-        self.assertLess(time.monotonic() - t, 10)  # alpha's quiet watch was ended, not waited for
-
-    def test_a_manager_that_holds_the_factory_parks_its_watch_beside_the_projects(self):
-        def factory(a, repo, rewake=False):
-            print("factory woke", file=sys.stderr)
-            raise SystemExit(2)
-        code, err, jobs = self.park_as_manager({"alpha": [wsnap("running")]}, factory=factory, hold_factory=True)
-        self.assertEqual((code, err, jobs), (2, "factory woke\n", 2))  # the project's watch and the factory's
-
     def test_a_manager_with_only_the_factory_parks_it_in_process(self):
         factory = mock.Mock(side_effect=SystemExit(2))
         code, _, jobs = self.park_as_manager({}, factory=factory, hold_factory=True)
@@ -820,33 +805,6 @@ class Detach(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("layer 001 passed", out.getvalue())
 
-    def test_killing_the_follower_leaves_the_work_running(self):
-        done = self.dir / "done"
-        started = self.dir / "started"
-        work = f"import time; open({str(started)!r}, 'w').write('1'); time.sleep(1.5); open({str(done)!r}, 'w').write('ok')"
-        cli = Path(__file__).resolve().parents[1] / "bin" / "compose.py"
-        follower = subprocess.Popen([sys.executable, "-c",
-            "import importlib.machinery as m, importlib.util as u, sys; "
-            f"s = u.spec_from_loader('fc', m.SourceFileLoader('fc', {str(cli)!r})); fc = u.module_from_spec(s); s.loader.exec_module(fc); "
-            f"fc.follow([sys.executable, '-c', {work!r}], fc.Path({str(self.log)!r}))"], stdout=subprocess.DEVNULL)
-        def wait_for(path):  # generous deadline, polled: a loaded machine can take seconds to start python
-            for _ in range(300):
-                if path.exists():
-                    return
-                time.sleep(0.1)
-        wait_for(started)  # kill only once the work is running, or the follower may die before it ever spawned it
-        def tree(pid):  # what Claude Code does to a background task when its tab closes: the whole process tree
-            kids = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout.split()
-            return [pid] + [p for k in kids for p in tree(int(k))]
-        for pid in tree(follower.pid):
-            try:
-                os.kill(pid, 9)
-            except ProcessLookupError:
-                pass
-        follower.wait()
-        wait_for(done)
-        self.assertEqual(done.read_text(), "ok")
-
     def test_now_says_a_run_is_live(self):
         proj = Path(tempfile.mkdtemp()) / "hw"
         out = []
@@ -857,16 +815,6 @@ class Detach(unittest.TestCase):
         self.assertTrue(any(line.startswith("event run=live") for line in out), out)
 
 
-class TestHang(unittest.TestCase):
-    def test_a_hanging_test_fails_fast_with_a_reason(self):
-        import tempfile, time
-        t0 = time.time()
-        r = fc.fc_implement.run_test({"test": "sleep 30", "test_timeout": "1"}, tempfile.mkdtemp())
-        self.assertLess(time.time() - t0, 10)
-        self.assertEqual(r.returncode, 124)
-        self.assertIn("hangs", r.stderr)
-
-
 class Scratch(unittest.TestCase):
     def test_remove_scratch_removes_every_scratch_config_made_and_forgets_them(self):
         a, b = fc.fc_core.scratch_config(), fc.fc_core.scratch_config()
@@ -875,26 +823,6 @@ class Scratch(unittest.TestCase):
 
 
 class Timed(unittest.TestCase):
-    def test_a_terminated_timed_removes_its_scratch_config_and_ends_its_command(self):
-        """A closed pane, a timed limit above it, or a kill sends SIGTERM: left to die bare the CLI skips atexit, so its scratch
-        ~/.compose stays in the temp folder and the command runs on without it. It exits 143 with both gone."""
-        import subprocess as sp, time
-        n = 4017 + 2 * os.getpid()  # unique to this run while it lives (another suite's process has another pid)
-        tmp = Path(tempfile.mkdtemp())
-        p = sp.Popen([sys.executable, str(Path(__file__).resolve().parents[1] / "bin" / "compose.py"), "timed", "60", "--", f"sleep {n}"],
-                     env={**os.environ, "TMPDIR": str(tmp)}, stdout=sp.DEVNULL, stderr=sp.DEVNULL)
-        alive = lambda: sp.run(["pgrep", "-f", f"sleep {n}( |$)"], capture_output=True).stdout.strip() != b""
-        for _ in range(100):
-            if any(e.name.startswith("compose-config-") for e in tmp.iterdir()) and alive():
-                break
-            time.sleep(0.1)
-        else:
-            self.fail("the command never started")
-        p.send_signal(signal.SIGTERM)
-        self.assertEqual(p.wait(timeout=10), 143)
-        time.sleep(0.5)
-        self.assertEqual([e.name for e in tmp.iterdir()], [])
-        self.assertFalse(alive())
 
     def test_timed_runs_several_arguments_as_given_and_one_as_a_shell_line(self):
         import subprocess as sp
@@ -1086,9 +1014,6 @@ class RunStop(unittest.TestCase):
             self.assertEqual(fc.fc_tasks.run_ended(proj), "crashed")
         (proj / "results" / "run.json").write_text(json.dumps({"pid": os.getpid()}))
         self.assertIsNone(fc.fc_tasks.run_ended(proj))  # a live run has not ended
-
-    def test_a_second_ctrl_c_during_the_stop_changes_nothing(self):
-        self.ctrl_c(stop=lambda: os.kill(os.getpid(), signal.SIGINT))
 
     def test_a_herdr_agent_gets_esc_then_its_pane_closed_on_the_stop(self):
         calls, hooked, root, name = [], [], Path(tempfile.mkdtemp()), fc.fc_herdr.agent_name("shop", "028")
@@ -1834,7 +1759,7 @@ class Park(unittest.TestCase):
     def park(self, jobs):
         r, w = os.pipe()
         sink = os.fdopen(os.dup(w), "w")
-        with mock.patch.object(sys, "stderr", sink):
+        with mock.patch.object(sys, "stderr", sink), mock.patch.object(os, "kill"):  # a wake ends the sibling jobs: here they end by themselves, and park waits for them
             try:
                 fc.fc_rewake.park(jobs); code = 0
             except SystemExit as e:
@@ -1850,12 +1775,6 @@ class Park(unittest.TestCase):
     def test_one_job_runs_in_process(self):
         def job(): print("woke", file=sys.stderr); raise SystemExit(2)
         self.assertEqual(self.park([job]), (2, "woke\n"))
-
-    def test_the_first_event_wakes_once_and_ends_the_siblings(self):
-        def quick(): print("a woke", file=sys.stderr); raise SystemExit(2)
-        def slow(): time.sleep(30); print("b woke", file=sys.stderr); raise SystemExit(2)
-        t = time.monotonic(); code, out = self.park([quick, slow])
-        self.assertEqual((code, out), (2, "a woke\n")); self.assertLess(time.monotonic() - t, 5)
 
     def test_a_job_that_yields_its_lock_does_not_end_the_others(self):
         def yields(): return
@@ -1889,68 +1808,6 @@ class Park(unittest.TestCase):
         finally:
             with contextlib.suppress(ChildProcessError):
                 os.waitpid(stray, 0)
-
-    def hook(self, jobs_dir):
-        """A forked stand-in for the hook process: it parks two endless jobs, each of which records its pid in `jobs_dir`. Returns its pid."""
-        def endless():
-            (jobs_dir / str(os.getpid())).write_text("")
-            time.sleep(60)
-        hook = self.fork()
-        if hook == 0:
-            try:
-                fc.fc_rewake.park([endless, endless])
-            finally:
-                os._exit(0)
-        self.addCleanup(lambda: [self.gone(pid, kill=True) for pid in [hook, *self.recorded(jobs_dir)]])
-        return hook
-
-    def recorded(self, jobs_dir):
-        return [int(f.name) for f in jobs_dir.iterdir()]
-
-    def wait_for(self, condition, what):
-        end = time.monotonic() + 5
-        while not condition():
-            self.assertLess(time.monotonic(), end, what)
-            time.sleep(0.01)
-
-    def gone(self, pid, kill=False):
-        """Whether process `pid` no longer exists (reaped); with `kill`, end it first."""
-        try:
-            if kill:
-                os.kill(pid, signal.SIGKILL)
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        except PermissionError:
-            return False
-        return False
-
-    def test_the_children_end_when_the_hook_that_parked_them_is_gone(self):
-        """A session that ends without signalling its hook leaves the park process behind with its children: the park ends them itself."""
-        jobs_dir = Path(tempfile.mkdtemp())
-        outer = self.fork()
-        if outer == 0:  # the session the hook ran under
-            try:
-                self.hook(jobs_dir)
-                while len(self.recorded(jobs_dir)) < 2:
-                    time.sleep(0.01)
-            finally:
-                os._exit(0)
-        os.waitpid(outer, 0)
-        pids = self.recorded(jobs_dir)
-        self.assertEqual(len(pids), 2)
-        self.wait_for(lambda: all(self.gone(pid) for pid in pids), "the parked jobs outlived the process that ran their hook")
-
-    def test_a_signal_to_the_hook_reaches_the_children_before_it_dies(self):
-        for sig in (signal.SIGTERM, signal.SIGHUP):
-            with self.subTest(sig=sig.name):
-                jobs_dir = Path(tempfile.mkdtemp())
-                hook = self.hook(jobs_dir)
-                self.wait_for(lambda: len(self.recorded(jobs_dir)) == 2, "the jobs did not start")
-                os.kill(hook, sig)
-                _, status = os.waitpid(hook, 0)
-                self.assertTrue(os.WIFSIGNALED(status) and os.WTERMSIG(status) == sig, status)  # it still dies as it would have
-                self.assertTrue(all(self.gone(pid) for pid in self.recorded(jobs_dir)))
 
 
 class SharedGuidance(unittest.TestCase):

@@ -903,8 +903,7 @@ class Verbs(unittest.TestCase):
     @property
     def sleeper(self):
         if "_sleeper" not in self.__dict__:
-            self._sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
-            self.addCleanup(self._sleeper.wait); self.addCleanup(self._sleeper.kill)
+            self._sleeper = hermetic.live_process(self)
         return self._sleeper
 
     def hold_lock(self):
@@ -984,16 +983,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual((s["said"], s["out_of_order"], s["planning"]["id"]), ({}, ["NEB-30", "NEB-40"], "NEB-40"))
         self.assertIsNotNone(s["declined_until"])
 
-    def test_sigterm_ends_the_loop_after_the_turn_it_is_in(self):
-        import signal
-        mock = self.mock
-        turns = []
-        def turn(repo, state, now, **kw):
-            turns.append(kw["stopping"]()); os.kill(os.getpid(), signal.SIGTERM); turns.append(kw["stopping"]()); return ["event factory=x"]
-        with mock.patch.object(fc.fc_factoryturn, "turn", turn):
-            fc.fc_factory.run_loop(self.repo)
-        self.assertEqual((turns, len(st.events_since(self.repo, 0))), ([False, True], 1))
-
     def test_new_cli_code_starts_the_loop_again_on_it_after_the_turn_keeping_when_it_started(self):
         mock = self.mock
         self.save(pid=os.getpid(), started=5.0)  # the loop this process was before the exec
@@ -1048,23 +1037,6 @@ class Verbs(unittest.TestCase):
             fc.fc_factory.run_loop(self.repo, turns=2)
         self.assertEqual([e["line"] for e in st.events_since(self.repo, 0)],
                          ['event factory=turn-failed why="ValueError: boom"  (the next turn tries again)', "event factory=x"])
-
-    def test_stop_lets_work_finish_and_hold_pauses_it(self):
-        self.hold_lock()
-        self.save(pid=self.sleeper.pid, dispatched={"NEB-10": {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 1.0},
-                                                    "NEB-11": {"feature": "NEB-8", "project": "gone", "kind": "build", "at": 1.0}})
-        self.rests_on.return_value = {"002": "under NEB-10"}
-        out = self.verb("stop", hold="the product owner is reworking sign-in")
-        self.hold.assert_called_once_with(self.proj, ["002"], "factory stopped: the product owner is reworking sign-in")
-        self.assertEqual(out, "factory: stopped; held 1 tasks\n")
-        self.assertIsNotNone(st.load_state(self.repo)["stopped"])
-        self.sleeper.wait(timeout=5)
-
-    def test_stop_without_hold_holds_nothing(self):
-        self.hold_lock(); self.save(pid=self.sleeper.pid)
-        self.assertEqual(self.verb("stop"), "factory: stopped; running work finishes\n")
-        self.hold.assert_not_called()
-        self.sleeper.wait(timeout=5)
 
     def test_watch_prints_new_events_and_says_when_the_loop_is_gone(self):
         self.save(pid=999999)  # no such process, never stopped

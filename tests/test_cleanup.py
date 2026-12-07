@@ -1,49 +1,10 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, subprocess, sys, tempfile, time, unittest
+import io, json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 from cleanup_kit import fc
 os.environ["COMPOSE_NO_TREEHOUSE"] = "1"  # these cover the plain-worktree path, not the treehouse pool
 os.environ["HERDR_ENV"] = ""
-
-
-def server(cwd, port):
-    """A process standing in for a server with working directory `cwd`: the fake lsof reports it listening on `port`, and the test's end kills it."""
-    p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(300)"], cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    hermetic.listen(p.pid, port, Path(cwd).resolve())
-    return p
-
-
-class Leftovers(unittest.TestCase):
-    """Servers a teammate or run leaves in the project end with teardown; anything else is left alone."""
-    def test_teardown_stops_servers_in_the_project_only(self):
-        proj_wt = Path(tempfile.mkdtemp()).resolve()
-        proj = proj_wt / ".compose" / "p"
-        scratch = fc.fc_crew.scratch_dir(proj, "p-groundwork"); scratch.mkdir(parents=True)
-        mine, other = server(scratch, 8001), server(tempfile.mkdtemp(), 8002)
-        self.addCleanup(lambda: [(p.kill(), p.wait()) for p in (mine, other)])
-        with mock.patch.object(fc.fc_herdr, "project_worktree", return_value=proj_wt), mock.patch.dict(os.environ, {"HERDR_ENV": ""}), \
-                mock.patch("sys.stdout", io.StringIO()):
-            fc.fc_crew.teardown(proj)
-        self.assertIsNotNone(mine.wait(timeout=5))
-        self.assertIsNone(other.poll())
-        self.assertTrue(fc.fc_crew.scratch_dir(proj).exists())
-
-    def test_a_stage_ends_only_its_own_new_daemons(self):
-        def spawn(name):
-            p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)", "browser_harness.daemon"], env={**os.environ, "BU_NAME": name})
-            self.addCleanup(lambda: (p.kill(), p.wait()))
-            return p
-        mine_name, other_name = f"fc-test-{os.getpid()}-a", f"fc-test-{os.getpid()}-b"  # unique: suites may run at once
-        shared = spawn(mine_name)  # running before the stage under its name (shared through e2e_env): kept
-        time.sleep(0.2)
-        before = fc.fc_jev.harness_daemons(mine_name)
-        mine, other = spawn(mine_name), spawn(other_name)  # another project's stage starts one meanwhile: kept
-        time.sleep(0.2)
-        self.assertEqual(fc.fc_jev.end_new_daemons(mine_name, before), {str(mine.pid)})
-        self.assertIsNotNone(mine.wait(timeout=5))
-        self.assertIsNone(shared.poll())
-        self.assertIsNone(other.poll())
 
 
 class CleanDecisions(unittest.TestCase):

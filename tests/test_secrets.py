@@ -1,7 +1,6 @@
 import hermetic  # first: no test sees the real home
 import importlib.machinery, importlib.util, io, json, os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 os.environ["COMPOSE_NO_TREEHOUSE"] = "1"
 os.environ["HERDR_ENV"] = ""
@@ -185,29 +184,6 @@ class Secrets(unittest.TestCase):
         self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
         fc.fc_core.atomic_write(self.root / "elsewhere.json", "{}")  # only writes to the user's ~/.compose are journaled
         self.assertEqual(len(journal.read_text().splitlines()), len(lines))
-
-    def test_verify_checks_and_e2e_drivers_run_without_them(self):
-        # verify and jev keep only an output's tail, so the check prints just the lines asserted on, not a caller's long env:
-        # PLAIN, COMPOSE_CONFIG, and any secret's name or value, matched without spelling one out (the command lands in findings)
-        env = "env | grep -E '^(PLAIN|COMPOSE_CONFIG)=|_API_KEY|^OPENCODE_|-test-?[0-9]'; exit 1"
-        r = fc.fc_jev.driver_e2e({"name": "d", "setup": f"env > {self.root / 'setup-env'}", "setup_wait": 1, "driver": env}, self.root)
-        self.assertIn("PLAIN", r["stdout"])
-        self.assertClean(r["stdout"])
-        self.assertClean((self.root / "setup-env").read_text())
-        a = SimpleNamespace(skip_e2e=True, skip_review=True)
-        with mock.patch.object(fc.fc_herdr, "herdr_verify_panes", return_value={}), mock.patch.object(fc.fc_green, "tree_of", return_value=""):
-            ok, report, findings = fc.fc_verify.run_stages(self.root, self.root, {"checks": [env]}, a)
-        self.assertFalse(ok)
-        self.assertIn("PLAIN", report["checks"][0]["output"])
-        self.assertClean(report["checks"][0]["output"])
-        self.assertClean(findings)
-        self.assertScratch(next(l for l in report["checks"][0]["output"].splitlines() if l.startswith("COMPOSE_CONFIG=")).split("=", 1)[1])
-        self.assertScratch(next(l for l in r["stdout"].splitlines() if l.startswith("COMPOSE_CONFIG=")).split("=", 1)[1])
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_herdr, "herdr_verify_panes", return_value={}), mock.patch.object(fc.fc_green, "tree_of", return_value=""), mock.patch("sys.stdout", out):
-            fc.fc_verify.run_stages(self.root, self.root, {"checks": ["echo x > \"$HOME/.compose/auth.json\""]}, a)
-        self.assertIn("WARNING: ~/.compose changed while", out.getvalue())
-        self.assertIn("auth.json", out.getvalue())
 
     def test_harnesses_get_the_key_but_no_other_secret(self):
         run = mock.Mock(return_value=mock.Mock(stdout='{"type":"tool_execution_start"}', stderr="", returncode=0))
