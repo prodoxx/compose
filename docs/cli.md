@@ -171,6 +171,10 @@ Verify's e2e stage never uses the browser host: its browser, setup, cases, drive
 On a browser host, a relative `bp launch --profile <path>` lives inside that session's directory there and is removed with it by `bp kill`.
 An absolute path, or one that starts with `~/`, stays on the browser host, so use one for a login that must outlast the session.
 
+While a hand-test browser is open on the browser host, the pane it was launched from says so in the Herdr app, Rex and herdr ([hosts.md](hosts.md#what-each-host-shows)).
+`bp` asks compose for that: `browser --mark <host>` marks the pane the command runs in and prints its id, and `browser --unmark <pane>` takes the mark off.
+Both are for `bp`; `--unmark` is also how you take off a mark that a session left behind.
+
 ### Tiers and budget
 
 Model tiers and the frontier spend limit ([config.md](config.md#model-tiers-prices-and-the-frontier-budget)).

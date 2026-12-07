@@ -295,6 +295,37 @@ class Sessions(unittest.TestCase):
         fc_rex.pane_label(B, title="shop-001: 001 Parse")  # crew start titles a herdr pane `<name>: <title>`; the label has the name already
         self.assertEqual(self.rex.argv("block", "rename")[-1], ["block", "rename", B, "shop-001 · 001 Parse · attempt 2/3"])
 
+    def test_a_hand_test_mark_ends_the_label_and_every_reader_and_writer_of_the_label_leaves_it_there(self):
+        block = lambda bid, label: {"block_id": bid, "label": label, "flavor": "com.superlogical.terminal.shell", "window_id": W}
+        listed = lambda *blocks: self.rex.answers.__setitem__(("block", "ls"), json.dumps({"blocks": list(blocks)}))
+        last = lambda: self.rex.argv("block", "rename")[-1][2:]
+        self.assertEqual(fc_rex.split_browser("shop-001 · 001 Parse · hand test on air"), ("shop-001 · 001 Parse", "air"))
+        self.assertEqual(fc_rex.split_browser("hand test on air"), ("", "air"))
+        self.assertEqual(fc_rex.split_browser("shell"), ("shell", None))
+        self.assertIsNone(fc_rex.name_of("shell · hand test on air"))  # a plain shell with a mark is no agent named shell
+        self.assertEqual(fc_rex.name_of("shop-001 · 001 Parse · hand test on air"), "shop-001")
+
+        fc_rex.show_browser(B, "air")
+        self.assertEqual(last(), [B, "shop-001 · 001 Parse · hand test on air"])
+        listed(block(B, "shop-001 · 001 Parse · hand test on air"))
+        fc_rex.pane_label(B, state="attempt 2/3")  # the mark is no title, state or token, and stays last
+        self.assertEqual(last(), [B, "shop-001 · 001 Parse · attempt 2/3 · hand test on air"])
+        fc_rex.show_browser(B, "mini")  # another host replaces the mark
+        self.assertEqual(last(), [B, "shop-001 · 001 Parse · hand test on mini"])
+        fc_rex.show_browser(B, None)
+        self.assertEqual(last(), [B, "shop-001 · 001 Parse"])
+
+        listed(block("block:m", "manager: shop · hand test on air"))
+        self.assertEqual(fc_rex.manager_label("block:m"), "manager: shop")
+        self.assertEqual(fc_rex.manager_panes(), {"block:m": "manager: shop"})
+        fc_rex.set_manager_label("block:m", "manager: shop, blog")
+        self.assertEqual(last(), ["block:m", "manager: shop, blog · hand test on air"])
+        fc_rex.set_manager_label("block:m", None)
+        self.assertEqual(last(), ["block:m", "hand test on air"])
+        listed(block("block:m", "hand test on air"))
+        fc_rex.show_browser("block:m", None)  # a block left with no label gets Rex's own word back
+        self.assertEqual(last(), ["block:m", "shell"])
+
 
 class ParallelStarts(unittest.TestCase):
     def test_tasks_starting_at_once_share_one_implementers_window(self):

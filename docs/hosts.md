@@ -46,6 +46,11 @@ The layout is the same idea in each: a space per project, a tab per teammate, on
 | state and cost on a pane | herdr's pane metadata (`attempt 2/3`, `cost=$0.01`) | labels on the terminal (`hc get <name>`: `compose.state`, `compose.cost`) | the block's label |
 | the verify stages | one pane per stage, each reported by compose | one pane running `compose stages`, the stages read from the verify's hold file | the same |
 | the engineering manager's pane | labelled `manager: <slug>, ...` | the terminal's `compose.manager` label | the block's label |
+| a hand test on the browser host | the pane's token `browser=<host>` (source `compose-browser`) | the terminal's `compose.browser` label, which a panel can draw | the block's label ends ` · hand test on <host>` |
+
+The hand-test mark is on the pane a `bp launch` ran in, from the moment its browser opens on the browser host ([cli.md](cli.md#browser-host)) until `bp kill` ends that pane's last session there.
+Any pane gets it, also one of an agent compose did not start.
+A session that is never killed keeps its mark; `compose browser --unmark <pane>` takes one off by hand.
 
 Claude Code, pi (1.3 and later) and Codex report their status over OSC 7501, so the Herdr app and Rex show a teammate `working`, `idle`, `blocked` or `done` as herdr does.
 A program that reports nothing (a plain shell) has no status; compose then judges by its reports and its process.

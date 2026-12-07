@@ -366,6 +366,8 @@ export function loadSession(port) {
 export const readSession = (port) => { try { return loadSession(port); } catch { return null; } };
 export const writeSession = (port, s) => writeFileSync(paths(port).session, JSON.stringify(s) + '\n');
 export const dropSession = (port) => rmSync(paths(port).session, { force: true });
+// Does a session of any port still record `pane`, the terminal pane its browser was launched from? The pane's mark stays while one does.
+export const paneInUse = (pane) => readdirSync(root()).some((f) => { const m = /^bp-remote-(\d+)\.json$/.exec(f); return m && readSession(m[1])?.pane === pane; });
 
 // Opens the two paths of a session on the shared connection: the debug port with the same number on both Macs, and a SOCKS proxy on the
 // host that sends the browser's traffic out through this Mac. `socks` asks for that port again (a reconnect); without it ssh picks one.

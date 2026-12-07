@@ -1,11 +1,14 @@
 """`compose browser`: the Mac that shows the hand-test browsers (`browser_host` in config.json), and the doctor's line about it.
 
 The command lists the Macs Tailscale knows, sets one up and proves it with a real headed browser, or turns it off. `bp` does the work
-on the machine: `bp host` is the check, `bp launch`, `eval`, `shot` and `kill` are the proof."""
+on the machine: `bp host` is the check, `bp launch`, `eval`, `shot` and `kill` are the proof.
+
+While a hand-test browser is open on the browser host, the pane it was launched from says so (`show`): bp calls `compose browser
+--mark <host>` when its launch opened there and `--unmark <pane>` when `bp kill` ended that pane's last session."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import datetime, http.server, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
-import fc_config, fc_core
+import fc_config, fc_core, fc_hc, fc_herdr, fc_host, fc_rex
 
 TITLE = "compose browser check"
 PAGE = f"<!doctype html><title>{TITLE}</title><body style='font:48px sans-serif;background:#e8f0fe;padding:40px'><h1>{TITLE}</h1><p>This window closes by itself.</p></body>"
@@ -187,9 +190,36 @@ def failure(host, code, reason, text, install=False):
     return f"{text}\n{advice}"
 
 
+PANE = re.compile(r"[\w:][\w:.-]{0,79}")  # a herdr pane, an hc terminal or a Rex block id: never an option of the host's CLI
+
+def show(pane, host):
+    """Show on `pane` that a hand-test browser of its agent is open on browser host `host`; None takes the mark off. The pane's id
+    says which host draws it (`bp kill` may run in a pane of another host than the launch did): the Herdr app's `compose.browser`
+    label, the end of the Rex block's label, herdr's pane token `browser`."""
+    kind = fc_host.kind_of(pane)
+    if kind == fc_host.HC:
+        fc_hc.show_browser(pane, host)
+    elif kind == fc_host.REX:
+        fc_rex.show_browser(pane, host)
+    else:
+        fc_herdr.herdr("pane", "report-metadata", pane, "--source", "compose-browser", *(("--token", f"browser={host}") if host else ("--clear-token", "browser")))
+
+def cmd_mark(a):
+    """bp's two calls. `--mark <host>` marks the pane this command runs in and prints its id, for bp to keep with the session; outside
+    a terminal host it prints nothing. `--unmark <pane>` takes the mark off that pane."""
+    pane = a.unmark or fc_core.session_id()
+    if a.mark and not fc_config.browser_host_ok(a.mark) or pane and not PANE.fullmatch(pane):
+        sys.exit(f"not a machine or a pane compose can mark: {a.mark or pane!r}")
+    if pane:
+        show(pane, a.mark)
+        if a.mark:
+            print(pane)
+
 def cmd_browser(a):
     """`browser` shows the browser host and its state, then the list; `browser list` lists the Macs on the tailnet; `browser <machine>`
     checks and sets that machine up, proves it with a real headed browser and saves it; `browser off` removes the setting."""
+    if a.mark or a.unmark:
+        return cmd_mark(a)
     cfg = fc_config.read_config()
     host, machine = cfg.get("browser_host"), a.machine
     if machine == "list":

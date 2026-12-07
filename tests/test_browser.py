@@ -44,7 +44,7 @@ class Browser(unittest.TestCase):
         code = None
         with contextlib.redirect_stdout(out):
             try:
-                fc_browser.cmd_browser(SimpleNamespace(machine=machine, install=install))
+                fc_browser.cmd_browser(SimpleNamespace(machine=machine, install=install, mark=None, unmark=None))
             except SystemExit as e:
                 code = e.code
         return code, out.getvalue()
@@ -229,6 +229,33 @@ class Browser(unittest.TestCase):
             self.assertIn("error: x", out)
             self.cfg.write_text(json.dumps({"browser_host": "air"}))
             self.assertIsNone(self.run_cmd()[0])
+
+
+class Mark(unittest.TestCase):
+    """bp's two calls: `--mark <host>` on the pane the command runs in, `--unmark <pane>` on the pane a session recorded."""
+    def mark(self, mark=None, unmark=None, pane=None):
+        out = io.StringIO()
+        with mock.patch.object(fc_browser.fc_core, "session_id", return_value=pane), mock.patch.object(fc_browser.fc_hc, "show_browser") as hc, \
+                mock.patch.object(fc_browser.fc_rex, "show_browser") as rex, mock.patch.object(fc_browser.fc_herdr, "herdr") as herdr, contextlib.redirect_stdout(out):
+            fc_browser.cmd_browser(SimpleNamespace(machine=None, install=False, mark=mark, unmark=unmark))
+        return out.getvalue(), hc.call_args_list, rex.call_args_list, herdr.call_args_list
+
+    def test_the_mark_goes_on_this_pane_in_its_own_host_and_its_id_is_printed_for_bp_to_keep(self):
+        self.assertEqual(self.mark(mark="air", pane="t1f"), ("t1f\n", [mock.call("t1f", "air")], [], []))
+        self.assertEqual(self.mark(mark="air", pane="block:01a"), ("block:01a\n", [], [mock.call("block:01a", "air")], []))
+        out, _, _, herdr = self.mark(mark="air", pane="w1:p2")
+        self.assertEqual((out, herdr), ("w1:p2\n", [mock.call("pane", "report-metadata", "w1:p2", "--source", "compose-browser", "--token", "browser=air")]))
+        self.assertEqual(self.mark(mark="air", pane=None), ("", [], [], []))  # outside a terminal host: nothing to mark, nothing printed
+
+    def test_the_mark_comes_off_the_pane_bp_names_whichever_host_the_call_runs_in(self):
+        self.assertEqual(self.mark(unmark="block:01a", pane="t1f"), ("", [], [mock.call("block:01a", None)], []))
+        self.assertEqual(self.mark(unmark="t1f"), ("", [mock.call("t1f", None)], [], []))
+        self.assertEqual(self.mark(unmark="w1:p2")[3], [mock.call("pane", "report-metadata", "w1:p2", "--source", "compose-browser", "--clear-token", "browser")])
+
+    def test_a_host_or_a_pane_a_command_line_would_read_as_an_option_is_refused(self):
+        for bad in ({"mark": "-oProxyCommand=x", "pane": "t1f"}, {"unmark": "--help"}, {"unmark": "t1 f"}):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.mark(**bad)
 
 
 class Names(unittest.TestCase):

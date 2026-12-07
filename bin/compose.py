@@ -454,6 +454,8 @@ def main():
         if name == "browser":
             s.add_argument("machine", nargs="?", help="list | off | a machine to set up and make the browser host (a tailnet name, a host name, or user@host)")
             s.add_argument("--install", action="store_true", help="download Chromium onto that machine when it has none")
+            s.add_argument("--mark", metavar="HOST", help="Internal, bp calls it: show on this pane that its hand-test browser is open on HOST, and print the pane's id")
+            s.add_argument("--unmark", metavar="PANE", help="Internal, bp calls it: take that mark off PANE (by hand: a mark left behind by a session that was never killed)")
         if name == "update":
             s.add_argument("--force", action="store_true", help="update although a run or verify is live on this machine")
         if name == "clean":

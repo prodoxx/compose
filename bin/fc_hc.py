@@ -271,6 +271,10 @@ def pane_label(pane, title=None, state=None, tokens=None, clear=None):
     if kv:
         hc("label", pane, *kv)
 
+def show_browser(pane, host):
+    """The terminal's `compose.browser` label: the browser host a hand-test browser of its agent is open on; None takes it off."""
+    hc("label", pane, f"compose.browser={host or ''}")
+
 def close_pane(pane):
     hc("kill", pane)
     hc("rm", pane)

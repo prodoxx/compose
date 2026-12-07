@@ -5,13 +5,23 @@ import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, read
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
 // A port from 1 to 65535, written plainly: 0 (or 00) would be no port at all, and kill's pattern for it would match other tools' processes.
 const portOk = (p) => /^[1-9]\d{0,4}$/.test(p || '') && Number(p) <= 65535;
 const needPort = () => { if (!portOk(PORT)) throw new Error(`set BP_PORT to a debugging port only you use, from 1 to 65535 (a browser you did not launch on it is not yours to attach to)${PORT ? `; ${JSON.stringify(PORT)} is not one` : ''}`); };
+// While a browser is open on the browser host, compose marks the terminal pane it was launched from (the Herdr app, Rex, herdr), so
+// the product owner sees where a hand test runs: `compose browser --mark <host>` marks the pane this command runs in and prints its id,
+// `--unmark <pane>` takes the mark off. bp works the same without it: no compose beside bp, no terminal host, or a call that fails.
+const tellCompose = (...args) => {
+  const compose = path.resolve(import.meta.dirname, '../../bin/compose');
+  if (!existsSync(compose)) return '';
+  const r = spawnSync(compose, ['browser', ...args], { encoding: 'utf8', timeout: 15000, stdio: ['ignore', 'pipe', 'ignore'] });
+  return r.status === 0 && /^[\w:][\w:.-]{0,79}$/.test(r.stdout.trim()) ? r.stdout.trim() : '';
+};
+const unmark = (pane) => { if (pane && !paneInUse(pane)) tellCompose('--unmark', pane); };
 // Playwright's builds on macOS, newest first. Chrome 154+ ignores --load-extension, so the branded browser cannot be used for extension runs.
 const pwDir = () => `${process.env.HOME}/Library/Caches/ms-playwright`;
 const pwBuilds = (prefix) => (existsSync(pwDir()) ? readdirSync(pwDir()).filter((d) => d.startsWith(`${prefix}-`) && /^\d+$/.test(d.slice(prefix.length + 1))).sort((a, b) => b.slice(prefix.length + 1) - a.slice(prefix.length + 1)) : []);
@@ -334,6 +344,7 @@ async function launchRemote(host, url, flags, ext) {
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
   const vp = viewport(flags);
   const dir = paths(PORT).dir; const profile = hostProfile(flags.profile || process.env.BP_PROFILE, dir);
+  const before = readSession(PORT)?.pane;  // an earlier session of this port, never killed, may have marked another pane
   let opened = await openMaster(host, PORT, { keep: true }); let checked = false; let undone = null;
   const undo = () => (undone ??= (async () => {
     if (checked) await stopRemote(host, PORT, dir, { last: true }).catch(() => {});
@@ -359,9 +370,13 @@ async function launchRemote(host, url, flags, ext) {
     };
     const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
-    writeSession(PORT, { host, port: PORT, control: paths(PORT).control, socks, dir, profile, pid: up.pid });
+    const session = { host, port: PORT, control: paths(PORT).control, socks, dir, profile, pid: up.pid };
+    writeSession(PORT, session);
     // From here the browser and its connection are the session's, for bp kill to end.
     settled(); keepMaster(PORT);
+    const pane = tellCompose('--mark', host);
+    if (pane) writeSession(PORT, { ...session, pane });
+    if (before && before !== pane) unmark(before);
     console.log(`up on :${PORT} pid ${up.pid} profile ${profile}${ext ? ' ext ' + extOnHost : ''} browser ${up.product} host ${host}`);
   } catch (e) {
     await undo(); settled();
@@ -544,13 +559,13 @@ const cmds = {
         if (localUp()) killLocal();
         throw hasFile ? new HostError(`${e.message}\nthe session on this Mac is kept: run bp kill again once the link is opened`, 3, e.reason) : e;
       }
-      await closeMaster(host, PORT); dropSession(PORT);
+      await closeMaster(host, PORT); dropSession(PORT); unmark(s?.pane);
       if (localUp()) killLocal();
       const left = hasFile ? `the session file on this Mac is removed, but the browser of this session may still be running on ${host}: run bp kill again once the host answers`
         : `this Mac has no session file for port ${PORT}, and bp could not ask ${host} whether an earlier session left a browser there: run bp kill again once the host answers`;
       throw new HostError(`${e.message}\n${left}`, e.exitCode || 4, e.reason || 'unreachable');
     }
-    await closeMaster(host, PORT); dropSession(PORT);
+    await closeMaster(host, PORT); dropSession(PORT); unmark(s?.pane);
     console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
     if (localUp()) killLocal();
   },

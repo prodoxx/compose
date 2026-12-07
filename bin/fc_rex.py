@@ -72,11 +72,31 @@ def blocks(session):
     """The session's terminal blocks: block_id, label, window_id."""
     return [b for b in (rex("block", "ls", "-s", session) or {}).get("blocks") or [] if (b.get("flavor") or "").startswith("com.superlogical.terminal")]
 
+BROWSER = "hand test on "  # the last part of a block's label while a hand-test browser of its agent is open on the browser host
+
+def split_browser(label):
+    """(the label without its hand-test mark, the browser host the mark names or None). Every reader of a label takes the mark off
+    first, so `shell · hand test on air` names no agent and `manager: shop · hand test on air` still lists one project."""
+    label = label or ""
+    if (i := label.rfind(SEP + BROWSER)) >= 0:
+        return label[:i], label[i + len(SEP + BROWSER):]
+    return ("", label[len(BROWSER):]) if label.startswith(BROWSER) else (label, None)
+
+def with_browser(label, host):
+    return SEP.join(x for x in (label, BROWSER + host if host else "") if x)
+
+def show_browser(pane, host):
+    """Mark the block's label ` · hand test on <host>` while a hand-test browser of its agent is open there; None takes the mark off."""
+    _, b = find(pane)
+    if b:
+        rex("block", "rename", b["block_id"], with_browser(split_browser(b.get("label"))[0], host) or "shell")
+
 def name_of(label):
     """The agent name a block label carries (`<name> · ...`, as compose labels every block it starts), else None: a plain `shell`
     or a label the person gave carries no separator."""
-    head = (label or "").split(SEP)[0]
-    return head if SEP in (label or "") and NAME.fullmatch(head) else None
+    label = split_browser(label)[0]
+    head = label.split(SEP)[0]
+    return head if SEP in label and NAME.fullmatch(head) else None
 
 def status(block):
     """The program's reported status in `block`, in compose's words; None when nothing reported."""
@@ -332,14 +352,15 @@ def pane_label(pane, title=None, state=None, tokens=None, clear=None):
     _, b = find(pane)
     if not b:
         return
-    parts = (b.get("label") or "").split(SEP)
+    label, browser = split_browser(b.get("label"))
+    parts = label.split(SEP)
     name = parts[0] if parts and NAME.fullmatch(parts[0]) else None
     old = {"title": parts[1] if len(parts) > 1 else "", "state": parts[2] if len(parts) > 2 else "", "tokens": SEP.join(parts[3:])}
     if title and name and title.startswith(name + ": "):  # crew start titles a pane `<name>: <title>` for herdr; the label carries the name already
         title = title[len(name) + 2:]
     new = {"title": old["title"] if title is None else title, "state": old["state"] if state is None else state,
            "tokens": old["tokens"] if tokens is None else " ".join(f"{k}={v}" for k, v in tokens.items())}
-    rex("block", "rename", pane, SEP.join(x for x in (name, new["title"], new["state"], new["tokens"]) if x))
+    rex("block", "rename", pane, with_browser(SEP.join(x for x in (name, new["title"], new["state"], new["tokens"]) if x), browser))
 
 def close_pane(pane):
     rex("block", "close", pane)
@@ -404,17 +425,18 @@ MANAGER = "manager"
 def manager_label(pane):
     """The block's label when it is compose's manager label, "" when the block has none or a label of its own."""
     _, b = find(pane)
-    label = (b or {}).get("label") or ""
+    label = split_browser((b or {}).get("label"))[0]
     return label if label == MANAGER or label.startswith(MANAGER + ": ") else ""
 
 def set_manager_label(pane, text):
-    rex("block", "rename", pane, text or "shell")
+    _, b = find(pane)
+    rex("block", "rename", pane, with_browser(text or "", split_browser((b or {}).get("label"))[1]) or "shell")
 
 def manager_panes():
     out = {}
     for s in sessions():
         for b in blocks(s["session_id"]):
-            if (label := b.get("label") or "") == MANAGER or label.startswith(MANAGER + ": "):
+            if (label := split_browser(b.get("label"))[0]) == MANAGER or label.startswith(MANAGER + ": "):
                 out[b["block_id"]] = label
     return out
 

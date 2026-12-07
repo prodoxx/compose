@@ -99,6 +99,9 @@ With a browser host set:
 - `bp kill` ends only the browser its own session started, closes the connection and removes the session's files on both Macs.
   It never stops, reuses or attaches to a browser on the browser host that it did not start.
   It works too when the session file is gone.
+- While a session's browser is open on the browser host, the terminal pane `bp launch` ran in is marked in the Herdr app, Rex and herdr, so the product owner sees that a hand test runs on the other Mac.
+  bp asks compose for the mark (`compose browser --mark <host>`), keeps the pane's id in the session file, and has it taken off when `bp kill` ends the last session of that pane.
+  Without compose beside bp, outside those terminals, or when that call fails, bp works the same and nothing is marked.
 - `bp host [--install]` checks the browser host without starting a browser and prints its state, one fact per line.
   `--install` also downloads Chromium onto a browser host that has none.
   `BP_HOST_TIMEOUT` is how many ms the whole check may take (default 45000, and 870000 with `--install`).
