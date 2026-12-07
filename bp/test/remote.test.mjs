@@ -39,7 +39,9 @@ const hostDir = (w) => `${w.dir}/bp-session-${MAC}-${w.port}`;
 const hostProfile = (w) => `${w.dir}/bp-profile-${MAC}-${w.port}`;
 // Every browser a test started (each leads its own process group) is ended, and the world's directory, which holds all bp kept, is removed.
 const cleanup = (w) => {
-  for (const pid of w.pids) for (const p of [-pid, pid]) try { process.kill(p, 'SIGKILL'); } catch {}
+  // Only a process id above 1 is ever signalled: kill(-1) is every process the user owns, kill(0) and kill(-0) this test run's own group,
+  // and a session file a test wrote by hand may hold any number.
+  for (const pid of w.pids) if (Number.isInteger(pid) && pid > 1) for (const p of [-pid, pid]) try { process.kill(p, 'SIGKILL'); } catch {}
   rmSync(w.dir, { recursive: true, force: true });
 };
 // bp with the fake ssh; BP_HOST and COMPOSE_CONFIG are cleared so the developer's own setting never reaches a test. Every call of the
@@ -96,8 +98,10 @@ const ready = (w) => { atDesktop(w); stub(w, 'caffeinate', 'while [ "${1#-}" != 
 const readSession = (w) => JSON.parse(readFileSync(sessionFile(w), 'utf8'));
 // A launch's browser is ended by cleanup, also when the test fails before it would stop it.
 const launched = (w, r) => { if (existsSync(sessionFile(w))) w.pids.push(readSession(w).pid); const m = r.stdout.match(/ pid (\d+)/); if (m) w.pids.push(Number(m[1])); return r; };
+// A process id no process can have (macOS stops below 100000), for a session file whose browser does not exist. Never 1: see cleanup.
+const NO_PID = 2147480000;
 // A session file as launch writes it, for a browser that is not answering on this port yet.
-const writeSessionFile = (w, s = {}) => writeFileSync(sessionFile(w), JSON.stringify({ host: 'air', port: w.port, control: sock(w), socks: 50123, dir: hostDir(w), profile: hostProfile(w), pid: 1, ...s }) + '\n');
+const writeSessionFile = (w, s = {}) => writeFileSync(sessionFile(w), JSON.stringify({ host: 'air', port: w.port, control: sock(w), socks: 50123, dir: hostDir(w), profile: hostProfile(w), pid: NO_PID, ...s }) + '\n');
 const pgid = (pid) => Number(spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], { encoding: 'utf8' }).stdout.trim());
 const portAnswers = (port) => fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false);
 const waitGone = async (pid) => { for (let i = 0; i < 40 && alive(pid); i++) await sleep(50); return !alive(pid); };

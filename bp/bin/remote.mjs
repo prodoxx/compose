@@ -371,11 +371,13 @@ const hostArg = (a) => (a.startsWith('--user-data-dir=~/') ? `--user-data-dir=${
 // Ends $pid and everything it started, for the host's shell: its process group when it leads one (one signal reaches them all).
 // Otherwise it and its descendants by pid: each is stopped before its children are listed, so none can start another that the list
 // would miss, then all get TERM and go on. KILL after 3 s either way. A process that has ended but was not collected by its parent yet
-// (state Z) counts as gone. Needs $pid; only ps, awk and kill.
+// (state Z) counts as gone. Needs $pid; only ps, awk and kill. It refuses a $pid that is not a number above 1, whatever its caller checked:
+// `kill -- -1` is every process the user owns, and the children of 1 are every app they have open.
 const END = `kin() { kill -s STOP "$1" 2>/dev/null; for c in $(ps -Ao pid=,ppid= | awk -v p="$1" '$2 == p { print $1 }'); do kin "$c"; done; echo "$1"; }
 live() { case "$(ps -o stat= -p "$1" 2>/dev/null)" in ''|Z*) return 1 ;; esac; }
 some() { for p in $t; do case "$p" in -*) kill -0 -- "$p" 2>/dev/null && return 0 ;; *) live "$p" && return 0 ;; esac; done; return 1; }
 end() {
+  case "$pid" in ''|0|1|*[!0-9]*) return 1 ;; esac
   if [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" = "$pid" ]; then t=-$pid; kill -s TERM -- $t 2>/dev/null
   else t=$(kin "$pid"); kill -s TERM -- $t 2>/dev/null; kill -s CONT -- $t 2>/dev/null; fi
   i=0; while some && [ $i -lt 30 ]; do sleep 0.1; i=$((i+1)); done
