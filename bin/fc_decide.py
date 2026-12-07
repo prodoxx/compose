@@ -30,6 +30,15 @@ IRREVERSIBLE = re.compile("|".join((
     r"(?:send|post|mail)(?:s|ed|ing)?\s+(?:an?\s+|the\s+)?(?:e-?mail|mail|message|notification|comment to|tweet|announcement)",
     r"\b(?:pay|pays|paid|paying|charge|charges|charged|buy|buys|bought|purchase[sd]?)\b",
     r"(?:drop|cancel|remove|add|cut)(?:s|ped|led|ed|ting|ling|ing)?\s+(?:the\s+|a\s+)?(?:story|stories|scope|epic)\b")), re.I)
+# New infrastructure the team would run or pay for after compose is gone: a hosted datastore, queue, or cloud service, and the
+# infra-as-code that creates one. It is the product owner's call even before anything is deployed (JOB-749 D19 and D29 were ruled a
+# DynamoDB table and its CloudFormation stack, and nobody was asked). Names, plus `new <kind>`; SQLite, memory, and browser storage stay rulable.
+INFRA = re.compile("|".join((
+    r"\b(?:dynamo\s?db|redis|valkey|elasticache|memcached|mongo\s?db|cassandra|scylla|couchbase|elasticsearch|opensearch|firestore|"
+    r"bigtable|bigquery|snowflake|redshift|clickhouse|pinecone|supabase|planetscale|cockroach\s?db|aurora|rds|cloud\s?sql)\b",
+    r"\b(?:sqs|sns|kinesis|kafka|rabbitmq|eventbridge|(?:google |cloud )pub/?sub|step functions|aws lambda|cloud functions|cloudfront|api gateway)\b",
+    r"\b(?:cloudformation|terraform|pulumi|aws cdk|cdk stack|helm chart|iam (?:role|policy|user)|s3 bucket|gcs bucket|vpc|subnet|security group)\b",
+    r"\bnew\s+(?:\w+\s+)?(?:database|datastore|data store|queue|bucket|cluster|microservice|cron job|aws account|cloud account)s?\b")), re.I)
 
 def never_hits(*texts) -> list[str]:
     """The never-set words `texts` carry, lowercased and sorted; empty when none."""
@@ -37,7 +46,7 @@ def never_hits(*texts) -> list[str]:
 
 def irreversible(*texts) -> list[str]:
     """The words in `texts` that name an act a ruling never covers: the never-set, and anything that leaves the worktrees and Linear."""
-    hits = set(never_hits(*texts)) | {m.group(0).lower() for t in texts for m in IRREVERSIBLE.finditer(t)}
+    hits = set(never_hits(*texts)) | {m.group(0).lower() for t in texts for r in (IRREVERSIBLE, INFRA) for m in r.finditer(t)}
     return sorted(h for h in hits if not any(h != o and h in o for o in hits))  # `pay` inside `pay for` is the one hit
 ANSWER = re.compile(rf"^\s*({fc_ask.CARD_ID}|D\d+)(?:\s*[:=.]\s*(.+?))?\s*$")  # a bare `D7` or `Q3` confirms a recorded line; the old `Q1: A` answers a card
 TAG = re.compile(r"\s*\([^()]*\)\s*$")  # the tag a decision line ends with
@@ -329,8 +338,10 @@ def cmd_decide(a):
     if gos:
         fc_buildgos.refuse_unless_ready(proj, ident, body, news, gos)
     if ruling and (hits := irreversible(*news, *(qs[cid]["recommendation"] for cid in accepted), *(a.answers or []))):
-        sys.exit(f"not recorded: a ruling covers only an easily reversible decision, and this one names {', '.join(hits)}: "
-                 "it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
+        infra = any(INFRA.search(h) for h in hits)
+        sys.exit(f"not recorded: a ruling covers only an easily reversible decision, and this one names {', '.join(hits)}"
+                 + (" (new infrastructure the team would run or pay for, the product owner's call even before anything is deployed)" if infra else "")
+                 + ": it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
     date = time.strftime("%Y-%m-%d")
     tag = (CONFIRMED.format(date=date, quote=quote.replace('"', "'")) if quote else RULING.format(date=date) if ruling
            else UNCONFIRMED.format(mode=posture["mode"], date=date))

@@ -618,6 +618,32 @@ class Decide(unittest.TestCase):
         self.decide(new=["push notifications stay off by default"], closes=["Q1"], ruling=True)
         self.assertIn("- D5: push notifications stay off by default (closes Q1) (compose ruling", self.linear.body)
 
+    # The bug: a planning session ruled a new DynamoDB table (JOB-749 D19) and its CloudFormation stack (D29) as compose's own calls,
+    # so the product owner never saw them. New infrastructure the team runs or pays for is theirs, deployed or not.
+    D19 = ("The selector cache lives in one DynamoDB table per AWS account named autofill-job-selectors (env JOB_SELECTORS_TABLE overrides it), "
+           "partition key host, sort key pattern, with DynamoDB TTL on expires_at for the 90-day expiry; tests run against DynamoDB Local in Docker.")
+    D29 = ("Infra is a JSON CloudFormation template beside the task definition: the table with TTL on expires_at and the autofill-engine-task "
+           "role with five item actions on the table only; the task definition names that role.")
+
+    def test_a_ruling_on_new_infrastructure_is_refused_and_goes_to_the_product_owner(self):
+        for text in (self.D19, self.D29):
+            out = self.refuses("new infrastructure the team would run or pay for", new=[text], closes=["Q1"], ruling=True)
+        self.assertNotIn("compose ruling", self.linear.body)
+        for text in ("cache job reads in Redis", "a new SQS queue for the imports", "add a new database for audit logs", "an S3 bucket for the exports",
+                     "a new IAM role for the worker", "define it in Terraform", "store events in Kafka", "a new Postgres database for reports",
+                     "index the jobs in Elasticsearch", "an AWS Lambda that expires old entries", "a new CDK stack for the cache"):
+            self.assertNotEqual(fc.fc_decide.irreversible(text), [], text)
+
+    def test_a_ruling_on_new_infrastructure_named_only_in_a_recommendation_is_refused(self):
+        self.linear.body = MAP.replace("Recommendation: SQLite", "Recommendation: a DynamoDB table keyed by host")
+        self.refuses("dynamodb", accept_all=True, ruling=True)
+
+    def test_everyday_storage_words_stay_rulable(self):
+        for text in ("use SQLite", "the cache lives in memory for the session", "a new table component on the settings page",
+                     "the store keeps the last 20 reads", "a new service class wraps the client", "keep the selectors in chrome.storage.local",
+                     "a new stack for the fix", "a new server action saves the form", "sort with a lambda", "neon green badge"):
+            self.assertEqual(fc.fc_decide.irreversible(text), [], text)
+
     def test_a_ruling_and_a_quote_together_are_refused(self):
         self.refuses("one or the other", new=["Clerk"], closes=["Q1"], quote="clerk", ruling=True)
 

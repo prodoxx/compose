@@ -378,7 +378,7 @@ def main():
             s.add_argument("--quote", help="the product owner's words, verbatim: the decision is recorded only with them")
             s.add_argument("--accept-all", action="store_true", help="record every open question's recommendation as its own unconfirmed D<n> line (decisions given win)")
             s.add_argument("--ruling", action="store_true", help="compose's own call on an easily reversible decision (SKILL.md: rule, do not stall): recorded without --quote, "
-                           "tagged (compose ruling, unconfirmed, <date>); refused when the decision names a push, merge, land, deploy, delete, message sent, money, scope, or the never-set")
+                           "tagged (compose ruling, unconfirmed, <date>); refused when the decision names a push, merge, land, deploy, delete, message sent, money, scope, new infrastructure, or the never-set")
             s.add_argument("--change", help="the open change of course these decisions belong to, e.g. C2: a --replaces line is struck through with (C2)")
         if name == "change":
             s.add_argument("action", choices=("start", "done", "undo", "keep", "part", "discard"))
