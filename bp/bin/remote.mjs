@@ -26,7 +26,13 @@ export function hostName() {
     let text = null;
     try { text = readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw broken(e.message); }
     let v = null;
-    if (text !== null) { try { v = JSON.parse(text)?.browser_host ?? null; } catch (e) { throw broken(`it is not valid JSON (${e.message})`); } }
+    if (text !== null) {
+      let doc;
+      try { doc = JSON.parse(text); } catch (e) { throw broken(`it is not valid JSON (${e.message})`); }
+      // A file that parses to a number, a string, a list or null holds no settings at all; that is a broken file, not "no browser host".
+      if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw broken(`it holds ${doc === null ? 'null' : Array.isArray(doc) ? 'a list' : `a ${typeof doc}`}, not a JSON object`);
+      v = doc.browser_host ?? null;
+    }
     if (v !== null && typeof v !== 'string') throw broken(`browser_host is ${JSON.stringify(v)}, not a machine name`);
     name = v || '';
     from = `browser_host in ${file}`;
@@ -162,8 +168,26 @@ const unreachable = (host, why) => new HostError(`browser host ${host} is not re
 // since bp itself exits at once to put the link in front of the agent. The connection is of no shared kind, whatever the user's ssh
 // config says, so it never takes a shared connection's place.
 const WATCH = 'const c=require("child_process").spawn(process.argv[1],process.argv.slice(3),{stdio:"ignore"});const t=setTimeout(()=>c.kill(),process.argv[2]*1000);c.on("exit",()=>clearTimeout(t));c.on("error",()=>clearTimeout(t))';
+// One waiter per host: its pid is kept in a small file under bp's temp root, named by the host (readable part plus a hash, so two
+// names that clean() makes alike never share one). A run that meets the approval again starts no second waiter while the first is
+// alive. Alive means signal 0 reaches the pid AND its command line is a waiter's for this host, so a pid the system gave to another
+// process since never counts. Nothing here sends a real signal.
+const waiterFile = (host) => `${root()}/bp-approval-${clean(host).slice(0, 40)}-${createHash('sha256').update(host).digest('hex').slice(0, 8)}.pid`;
+const waiterAlive = (host) => {
+  let pid;
+  try { pid = Number(readFileSync(waiterFile(host), 'utf8').trim()); } catch { return false; }
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try { process.kill(pid, 0); } catch (e) { if (e.code !== 'EPERM') return false; }
+  const r = spawnSync('ps', ['-ww', '-o', 'command=', '-p', String(pid)], { encoding: 'utf8', timeout: 5000 });
+  const cmd = r.status === 0 ? r.stdout.trim() : '';
+  return cmd.includes('ControlPath=none') && cmd.includes('ServerAliveInterval=0') && cmd.endsWith(` ${host} true`);
+};
 const waitForApproval = (host, seconds) => {
-  spawn(process.execPath, ['-e', WATCH, sshBin(), String(seconds), '-o', 'ServerAliveInterval=0', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', ...connectOpt(), host, 'true'], { detached: true, stdio: 'ignore' }).unref();
+  if (waiterAlive(host)) return;
+  const child = spawn(process.execPath, ['-e', WATCH, sshBin(), String(seconds), '-o', 'ServerAliveInterval=0', '-o', 'BatchMode=yes', '-o', 'ControlMaster=no', '-o', 'ControlPath=none', ...connectOpt(), host, 'true'], { detached: true, stdio: 'ignore' });
+  child.on('error', () => {});
+  child.unref();
+  if (child.pid) { try { writeFileSync(waiterFile(host), `${child.pid}\n`); } catch {} }
 };
 // The error for a login Tailscale holds until the product owner approves it, after one connection is left waiting for that.
 const approval = (host, link) => {
@@ -324,7 +348,7 @@ export async function install(host, port, say = (line) => console.log(line)) {
   if (r.code === 0 && r.stdout.includes(`installed=chromium-${revision}`)) return `chromium-${revision}`;
   const why = r.timedOut ? `it did not finish in ${INSTALL_MS / 1000}s` : r.code === 255 ? `ssh failed: ${r.stderr.trim() || 'exit 255'}` : r.stderr.trim() || `the install exited ${r.code}`;
   const next = r.code === 3 ? 'remove that directory at that Mac, or run npx playwright install chromium there, then run the command again'
-    : `check that browser host ${host} is awake, can reach cdn.playwright.dev and has 500 MB free, then run bp host --install again (or run npx playwright install chromium at that Mac)`;
+    : `check that browser host ${host} is awake, can reach cdn.playwright.dev and has 1 GB free, then run bp host --install again (or run npx playwright install chromium at that Mac)`;
   throw new HostError(`could not install Chromium ${version} on browser host ${host}: ${why}\n${next}`, 4, 'no-chromium');
 }
 
@@ -396,13 +420,21 @@ export async function startRemote(host, port, dir, { bin, args }) {
 ${END}
 mkdir -p "$d" && rm -f "$d/owner" || exit 1
 set -m
-nohup sh -c 'printf "{\\"mac\\":\\"%s\\",\\"port\\":%s,\\"pid\\":%s}\\n" "$1" "$2" "$$" > "$3/owner" || exit 1; shift 3; exec caffeinate -dims "$@"' sh ${shq(mac)} ${shq(port)} "$d" ${hostPath(bin)} ${args.map(hostArg).join(' ')} </dev/null >/dev/null 2>&1 &
+nohup sh -c 'printf "{\\"mac\\":\\"%s\\",\\"port\\":%s,\\"pid\\":%s}\\n" "$1" "$2" "$$" > "$3/owner" || exit 1; shift 3; exec caffeinate -dims "$@"' sh ${shq(mac)} ${shq(port)} "$d" ${hostPath(bin)} ${args.map(hostArg).join(' ')} </dev/null >"$d/start.log" 2>&1 &
 pid=$!
 i=0; while [ ! -s "$d/owner" ] && live "$pid" && [ $i -lt 50 ]; do sleep 0.1; i=$((i+1)); done
 if [ ! -s "$d/owner" ]; then live "$pid" && end; echo "the browser's process did not write its mark $d/owner" >&2; exit 1; fi
+if ! live "$pid"; then echo gone; tail -c 2000 "$d/start.log" 2>/dev/null; exit 0; fi
 if [ "$(ps -o pgid= -p "$pid" | tr -d ' ')" != "$pid" ]; then end; rm -rf "$d"; echo nogroup; exit 0; fi
 echo "pid=$pid"`);
-  if (r.code === 0 && /^nogroup$/m.test(r.stdout)) throw new Error(`the browser bp started on browser host ${host} did not get a process group of its own, so bp could not have ended it together with its helpers later, and bp ended it again. The sh that ssh runs on that Mac has no job control (set -m does nothing there): make /bin/sh on that Mac bash, as macOS ships it, then run the command again`);
+  // The started process is gone before bp could look at it: the browser did not start (a BP_CHROME that is no browser on that Mac, a
+  // build that crashes at once). What it printed is in <dir>/start.log there, and its tail comes back after the line "gone".
+  const gone = r.code === 0 && r.stdout.match(/^gone$\n?([\s\S]*)/m);
+  if (gone) {
+    const said = gone[1].trim();
+    throw new Error(`the browser did not start on browser host ${host}: ${bin} ended at once${said ? `, and printed:\n${said}` : ' and printed nothing'}\nCheck that path on that Mac${process.env.BP_CHROME ? ' (it comes from BP_CHROME)' : ''}, then run the command again`);
+  }
+  if (r.code === 0 && /^nogroup$/m.test(r.stdout)) throw new Error(`the browser bp started on browser host ${host} is alive but did not get a process group of its own, so bp could not have ended it together with its helpers later, and bp ended it again. The sh that ssh runs on that Mac has no job control (set -m does nothing there): make /bin/sh on that Mac bash, as macOS ships it, then run the command again`);
   const pid = Number((r.stdout.match(/^pid=(\d+)$/m) || [])[1]);
   if (r.code !== 0 || !pid) throw unreachable(host, `starting the browser failed: ${r.timedOut ? 'no answer in 30s' : r.stderr.trim() || `ssh exited ${r.code ?? `on ${r.signal}`}`}`);
   return pid;
@@ -452,6 +484,8 @@ export async function reconnect(port) {
   try {
     await openMaster(host, port, { keep: true });
     await openPaths(host, port, socks);
+    // The connection is the session's again: a signal later in this command must not close it.
+    keepMaster(port);
   } catch (e) {
     if (e.exitCode === 3) throw e;
     await closeMaster(host, port);
@@ -467,6 +501,8 @@ const sizeOf = (p) => { const st = statSync(p); return st.isDirectory() ? readdi
 // so a large file over a slow tailnet path is not cut off and a stuck one still ends.
 export async function copyTo(host, port, localPath, into) {
   const src = path.resolve(localPath); const name = path.basename(src);
+  // A path with no name of its own (`/`) would tar the whole disk and, on the host, empty `into` itself.
+  if (!name || name === '.' || name === '..') throw new Error(`cannot copy ${src} to browser host ${host}: it names no single file or directory`);
   let bytes;
   try { bytes = sizeOf(src); } catch (e) { throw new Error(`cannot copy ${src} to browser host ${host}: ${e.code === 'ENOENT' ? 'there is no file or directory there' : e.message}. Check the path, then run the command again`); }
   const limit = 60000 + Math.ceil(bytes / 256);
@@ -478,7 +514,9 @@ mkdir -p "$t" && rm -rf "$t"/${shq(name)} && tar -x -f - -C "$t"`, { input: tar.
   if (r.code !== 0) {
     // A tar that ssh stopped reading from would wait on a full pipe for ever.
     tar.kill(); await tarDone;
-    throw new HostError(`could not copy ${src} to browser host ${host} (${r.timedOut ? `the copy took over ${Math.round(limit / 1000)}s` : r.stderr.trim() || `ssh exited ${r.code}`})\nask the product owner what to do; do not run headless or on this Mac unless they say so`, 4, 'unreachable');
+    // The copy belongs to a session (an upload, or the extension of a launch), so the way on is that session's, not a choice between
+    // hosts: try again, and a new session if it keeps failing.
+    throw new HostError(`the copy failed: could not copy ${src} to browser host ${host} (${r.timedOut ? `the copy took over ${Math.round(limit / 1000)}s` : r.stderr.trim() || `ssh exited ${r.code}`})\nrun the command again; if it keeps failing, bp kill, then bp launch starts a new session`, 4, 'lost');
   }
   const tarCode = await tarDone;
   if (tarCode !== 0) throw new Error(`could not read ${src} to copy it to browser host ${host}: ${tarErr.trim() || `tar exited ${tarCode}`}`);

@@ -84,22 +84,35 @@ With a browser host set:
 - All of the remote browser's traffic goes through the working Mac.
   So every `localhost` port there works, with the `localhost` origin, and so do outside sites, over the working Mac's network.
 - The debug port has the same number on both Macs, so `BP_PORT` has to be free on the browser host too.
-- `--profile <dir>` and `BP_CHROME` mean paths on the browser host.
-  The profile persists on the browser host, by default at `/tmp/bp-profile-<mac>-<port>`, where `<mac>` is the working Mac's short name.
-- `--ext <dir>` is a directory on the working Mac.
+- `--profile <dir>` (or `BP_PROFILE`) and `BP_CHROME` mean paths on the browser host.
+  A relative `--profile` lives in the session directory on the browser host and is removed with it by `bp kill`, so a throwaway run leaves nothing there.
+  It may not be the session directory itself (`.` or `./`), climb out of it (`..`), or be named `owner`, `ext`, `uploads` or `start.log`.
+  An absolute path, or one starting with `~/` (the browser host's home), persists.
+  With no `--profile`, the profile persists at `/tmp/bp-profile-<mac>-<port>`.
+  `<mac>` is a stable id of the working Mac: its login name plus a short hash of its hardware UUID, not its short host name, which changes with the network.
+- `--ext <dir>` (or `BP_EXT`) is a directory on the working Mac.
+  A path that does not exist or is not a directory fails before any SSH runs.
   It is copied to the browser host at `launch`, and an extension that is rebuilt later needs `bp kill` and `bp launch` to be copied again.
-- `bp upload` copies the file to the browser host first, then sets the file input to that copy.
+- `bp upload` takes one regular file, never a directory or a path such as `/`.
+  It copies the file to the browser host first, then sets the file input to that copy.
+  A copy that fails exits 4 with reason `lost`: run the command again, and if it keeps failing, `bp kill` then `bp launch` starts a new session.
 - `bp kill` ends only the browser its own session started, closes the connection and removes the session's files on both Macs.
   It never stops, reuses or attaches to a browser on the browser host that it did not start.
   It works too when the session file is gone.
 - `bp host [--install]` checks the browser host without starting a browser and prints its state, one fact per line.
   `--install` also downloads Chromium onto a browser host that has none.
-- A browser that stops answering is reconnected once, on the same port.
+  `BP_HOST_TIMEOUT` is how many ms the whole check may take (default 45000, and 870000 with `--install`).
+  When that passes, it exits 4 with reason `unreachable`, says the check did not finish in time, and closes the connection it opened.
+  With `BP_PORT` set, it also checks that port on the browser host.
+  This Mac's own live session on that port is reported on the port line and the check still ends `ok` with exit 0; `bp launch` on that port fails with `own-session`.
+- A launch on the working Mac (`--headless`, `BP_HEADLESS=1`, or no browser host) refuses a port that still has a browser host session file and says to run `bp kill` first.
+- When a browser stops answering, bp reopens the connection once, on the same port.
   If that fails, the command exits 4 with reason `lost`.
   The page state is gone with the session: `bp kill` then `bp launch` starts a new one.
 
 `bp` never falls back to headless or to a window on the working Mac when the browser host cannot be used.
-It stops with one of two exit codes and a last line `reason: <code>` on stderr:
+It stops with one of two exit codes and a last line `reason: <code>` on stderr.
+A launch whose first screenshot fails is exit 1, as on the working Mac.
 
 | Exit | Reason | What happened |
 |---|---|---|
@@ -109,10 +122,11 @@ It stops with one of two exit codes and a last line `reason: <code>` on stderr:
 | 4 | `no-chromium` | No Playwright Chromium on the browser host. |
 | 4 | `port-taken` | `BP_PORT` is held by a browser that is not this session's. |
 | 4 | `own-session` | An earlier session of this Mac is still running on that port. `bp kill` ends it. |
-| 4 | `lost` | The session's connection could not be reopened. |
+| 4 | `lost` | The session's connection could not be reopened, or a copy into the session (an upload, an extension) failed. |
 
 `BP_SSH_TIMEOUT` is how many ms `bp` waits for the connection (default 15000).
 After exit 3, `bp` leaves one background connection waiting for the approval for `BP_APPROVAL_WAIT` seconds (default 1800, `0` leaves none).
+It starts no second one for the same browser host while the first is still waiting.
 `BP_SSH` names the ssh program (default `ssh`).
 
 Files on the working Mac, per port:
@@ -122,7 +136,7 @@ Files on the working Mac, per port:
 
 Files on the browser host:
 
-- `/tmp/bp-session-<mac>-<port>/` holds the mark that says which Mac and port started the browser, and the copies of `--ext` directories and uploads.
+- `/tmp/bp-session-<mac>-<port>/` holds the mark that says which Mac and port started the browser, what the browser printed when it started (`start.log`), the copies of `--ext` directories and uploads, and a relative `--profile`.
 - `/tmp/bp-profile-<mac>-<port>` is the default profile.
 
 Verify's e2e stage never uses the browser host: it launches its own browser on the working Mac.
@@ -156,7 +170,7 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 - With a browser host, exit 4 means it cannot be used or the session was lost.
   Pass the message and its `reason:` line to the product owner and ask what to do.
   Do not run headless or on the working Mac on your own: `bp launch --headless` or `BP_HOST= bp launch` only on their word for that test.
-  Under away or yolo the recommendation stands in for their word, and the report says the test ran headless because the browser host was not available.
+  Under away or yolo the recommendation stands in for their word, and the report says "ran headless, browser host not available".
 - If a command fails twice, stop and report what you saw instead of retrying.
 
 ## Tests

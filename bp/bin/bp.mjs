@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // bp: drive a Chromium over raw CDP. No dependencies. Node 22+.
 // Usage: bp <command> [args]   (bp help)
-import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, readFileSync } from 'node:fs';
+import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -9,7 +9,9 @@ import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, op
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
-const needPort = () => { if (!/^\d+$/.test(PORT || '')) throw new Error('set BP_PORT to a debugging port only you use (a browser you did not launch on it is not yours to attach to)'); };
+// A port from 1 to 65535, written plainly: 0 (or 00) would be no port at all, and kill's pattern for it would match other tools' processes.
+const portOk = (p) => /^[1-9]\d{0,4}$/.test(p || '') && Number(p) <= 65535;
+const needPort = () => { if (!portOk(PORT)) throw new Error(`set BP_PORT to a debugging port only you use, from 1 to 65535 (a browser you did not launch on it is not yours to attach to)${PORT ? `; ${JSON.stringify(PORT)} is not one` : ''}`); };
 // Playwright's builds on macOS, newest first. Chrome 154+ ignores --load-extension, so the branded browser cannot be used for extension runs.
 const pwDir = () => `${process.env.HOME}/Library/Caches/ms-playwright`;
 const pwBuilds = (prefix) => (existsSync(pwDir()) ? readdirSync(pwDir()).filter((d) => d.startsWith(`${prefix}-`) && /^\d+$/.test(d.slice(prefix.length + 1))).sort((a, b) => b.slice(prefix.length + 1) - a.slice(prefix.length + 1)) : []);
@@ -42,7 +44,9 @@ async function connect({ again = true } = {}) {
   const version = async () => (await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) })).json();
   let v;
   try { v = await version(); } catch (e) {
-    if (!again || !existsSync(paths(PORT).session)) throw e;
+    if (!again) throw e;
+    // No browser and no session to bring back: say so, not just "fetch failed".
+    if (!existsSync(paths(PORT).session)) throw new Error(`no browser answers on :${PORT} (${e.cause?.code || e.message}): bp launch starts one`);
     await reconnect(PORT);
     try { v = await version(); } catch (e2) { throw lostSession(readSession(PORT)?.host, PORT, `the connection is open again, but the browser does not answer (${e2.cause?.code || e2.message}); it may have been closed on the host`); }
   }
@@ -317,8 +321,9 @@ async function needFreeHostPort(host) {
 function hostProfile(given, dir) {
   if (!given) return paths(PORT).profile;
   if (given.startsWith('/') || given.startsWith('~/')) return given;
-  const rel = path.posix.normalize(given);
-  if (rel === '.' || rel === '..' || rel.startsWith('../') || ['owner', 'ext', 'uploads'].includes(rel.split('/')[0])) throw new Error(`--profile ${JSON.stringify(given)} cannot be used with a browser host: a relative profile lives in the session's directory there, so it may not climb out of it ("..") or be named owner, ext or uploads. Give another name, or an absolute path or one under ~/ for a profile that stays on the browser host`);
+  // A trailing slash is dropped first, so `./` or `a/../` (the session directory itself) is refused like `.`.
+  const rel = path.posix.normalize(given).replace(/\/+$/, '');
+  if (rel === '' || rel === '.' || rel === '..' || rel.startsWith('../') || ['owner', 'ext', 'uploads', 'start.log'].includes(rel.split('/')[0])) throw new Error(`--profile ${JSON.stringify(given)} cannot be used with a browser host: a relative profile lives in the session's directory there, so it may not be that directory itself, climb out of it ("..") or be named owner, ext, uploads or start.log. Give another name, or an absolute path or one under ~/ for a profile that stays on the browser host`);
   return `${dir}/${rel}`;
 }
 
@@ -367,10 +372,19 @@ async function launchRemote(host, url, flags, ext) {
 const cmds = {
   async launch([url], flags) {
     const ext = flags.ext || process.env.BP_EXT;
+    // An extension is an unpacked directory on this Mac. Anything else fails here, before any ssh runs or any browser starts: Chromium
+    // would start without it and say nothing, and a copy to the browser host would fail half way.
+    if (ext !== undefined) {
+      let st = null; try { st = statSync(String(ext)); } catch {}
+      if (!st?.isDirectory()) throw new Error(`--ext (or BP_EXT) ${JSON.stringify(String(ext))} is not a directory on this Mac${st ? '' : ' (nothing is there)'}: give the directory of the unpacked extension`);
+    }
     const headless = !!(flags.headless || process.env.BP_HEADLESS === '1');
     // A headless browser takes no focus, so it gains nothing from the browser host and always runs here.
     const host = headless ? '' : hostName();
     if (host) return launchRemote(host, url, flags, ext);
+    needPort();
+    // A browser host session still on this port would send later commands (upload copies files to the host) to the wrong browser.
+    if (existsSync(paths(PORT).session)) throw new Error(`port ${PORT} still has a browser host session (its session file is ${paths(PORT).session}), so a browser on this Mac cannot use it: run bp kill first, then bp launch again`);
     const profile = flags.profile || process.env.BP_PROFILE || paths(PORT).local;
     const tries = candidates({ headless, ext });
     if (!tries.length || !existsSync(tries[0].bin)) throw new Error(`Chromium not found at ${tries[0]?.bin || `${pwDir()}/chromium-*`}; set BP_CHROME. Chrome 154+ ignores --load-extension, use Playwright's build.`);
@@ -418,9 +432,14 @@ const cmds = {
   async eval([sel, expr]) { const b = await connect(); const { s } = await target(b, sel); const v = await evalIn(b, s, expr); console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 1)); b.close(); },
   // With a browser host the browser reads files there, so the file is copied into the session's directory first and the input gets the copy.
   async upload([sel, file], flags) {
+    // One regular file (a link to one is fine), checked before the browser or the host is touched: a directory, or a path with no name
+    // of its own such as `/`, would be copied whole to the browser host.
+    if (!file) throw new Error('usage: bp upload <sel> <file> [--selector css]');
+    let f = path.resolve(file);
+    let st = null; try { st = statSync(f); } catch {}
+    if (!path.basename(f) || !st?.isFile()) throw new Error(`bp upload takes one regular file: ${f} ${!st ? 'does not exist' : st.isDirectory() ? 'is a directory' : 'is not a regular file'}`);
     const b = await connect(); const { s } = await target(b, sel);
     const { root } = await b.send('DOM.getDocument', { depth: -1, pierce: true }, s); const { nodeId } = await b.send('DOM.querySelector', { nodeId: root.nodeId, selector: flags.selector || 'input[type=file]' }, s); if (!nodeId) throw new Error('no file input');
-    let f = path.resolve(file);
     if (existsSync(paths(PORT).session)) {
       let s;
       try { s = loadSession(PORT); } catch (e) { b.close(); throw lostSession(hostName() || 'the browser host', PORT, e.message); }
@@ -473,7 +492,9 @@ const cmds = {
   async host(_, flags) {
     const host = hostName();
     if (!host) { console.log('no browser host: bp runs its browser on this Mac. Set one with compose browser <machine>, or BP_HOST=<machine> for one command'); return; }
-    const port = /^\d+$/.test(PORT || '') ? PORT : `host-${process.pid}`;
+    // A BP_PORT that is set must be a real port; an empty or unset one means "no port line".
+    if (PORT) needPort();
+    const port = PORT || `host-${process.pid}`;
     // The whole check has a time limit of its own, so a caller with a limit (compose, the doctor) never has to kill bp in the middle of
     // it and leave its connection behind.
     await within(Number(process.env.BP_HOST_TIMEOUT) || (flags.install ? 870000 : 45000), host, async () => {
@@ -485,8 +506,15 @@ const cmds = {
           console.log(`installed ${await install(host, port)} on browser host ${host}`);
           f = await checkHost(host, port);
         }
-        if (port === PORT) await needFreeHostPort(host);
-        console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...(port === PORT ? [`port ${PORT} free`] : []), 'ok'].join('\n'));
+        // This Mac's own live session on the port is no fault of the host: a health check says so and still ends ok. (launch refuses it.)
+        let portLine = [];
+        if (port === PORT) {
+          try { await needFreeHostPort(host); portLine = [`port ${PORT} free`]; } catch (e) {
+            if (e.reason !== 'own-session') throw e;
+            portLine = [`port ${PORT} in use by this Mac's own session (bp kill ends it)`];
+          }
+        }
+        console.log([`host ${host}`, `user ${f.user}`, 'desktop yes', `chromium ${f.chromium.join(' ')}`, ...portLine, 'ok'].join('\n'));
       } finally { if (opened) await closeMaster(host, port); }
     });
   },
@@ -527,10 +555,11 @@ const cmds = {
     console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
     if (localUp()) killLocal();
   },
-  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
-  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; with a browser host and no --headless it opens there, --ext is copied there from this Mac, and the line ends with host <name>.
+  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port from 1 to 65535 only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
+  launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; --ext and BP_EXT must be a directory on this Mac; with a browser host and no --headless it opens there, --ext is copied there from this Mac, and the line ends with host <name>.
                                                --profile is then a path on the browser host: a relative one lives in the session's directory there and is removed by bp kill,
-                                               an absolute one or one under ~/ stays, and with none the default /tmp/bp-profile-<id>-<port> stays too)
+                                               an absolute one or one under ~/ stays, and with none the default /tmp/bp-profile-<id>-<port> stays too.
+                                               A launch on this Mac refuses a port that still has a browser host session: bp kill first)
   list                                         targets (pages, workers, iframes); page ids are the <sel> below
   open <url> [--wait ms] [--out shot.png]      new tab
   snap <sel> [--host <css>] [--out png]        interactive elements + coords (walks open and closed shadow roots and iframes, cross-site ones too); --host limits to one shadow root
@@ -539,7 +568,7 @@ const cmds = {
   form <sel>                                   every form field and whether it is filled (no values)
   click <sel> <x> <y> | clicktext <sel> <regex> (finds the label in any shadow root or iframe; both click with a real mouse press) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
   eval <sel> <js>                              run JS in the page, prints the value
-  upload <sel> <file> [--selector css]         set a file input (with a browser host the file is copied there first)
+  upload <sel> <file> [--selector css]         set a file input to one regular file (with a browser host the file is copied there first)
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>
   cookies <sel> [clear] [--urls a,b]           list or clear cookies (logs the user out of that site)
   record <url-substr> <dir> [--interval ms] [--exclude regex]   screenshot on every change + index.md
@@ -549,7 +578,8 @@ const cmds = {
   kill                                         stop the Chromium on this port (on the browser host: only the one this Mac started for this port)
   host [--install]                             check the browser host over ssh: user, desktop, Chromium builds, port (--install: put Playwright's Chromium there); exit 3 = ask the product owner to open
                                                the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>.
-                                               BP_HOST_TIMEOUT: ms the whole check may take (default 45000, and 870000 with --install), then exit 4 with its connection closed
+                                               BP_HOST_TIMEOUT: ms the whole check may take (default 45000, and 870000 with --install), then exit 4 with its connection closed.
+                                               This Mac's own live session on BP_PORT is reported on the port line and still ends ok
 A browser host (BP_HOST, or browser_host set by compose browser) changes only where launch runs the browser: a headed launch opens it on
 that Mac, every other command talks to 127.0.0.1:BP_PORT through an ssh forward as before, and a lost connection is reopened once
 (exit 4 with reason: lost when it cannot be: bp kill, then bp launch).
