@@ -6,6 +6,10 @@ import { createServer as createTcpServer } from 'node:net';
 import { createServer } from 'node:http';
 import { tmpdir, hostname, userInfo } from 'node:os';
 import path from 'node:path';
+import { requireSeal } from '../fixtures/sealed.mjs';
+
+// No test here runs unless the operating system keeps this run's signals in (see fixtures/sealed.mjs).
+requireSeal();
 
 const BP = path.resolve(import.meta.dirname, '../bin/bp.mjs');
 const FAKE_SSH = path.resolve(import.meta.dirname, '../fixtures/fake-ssh.mjs');
@@ -24,10 +28,11 @@ const world = async () => {
   const w = { dir, home: path.join(dir, 'mac'), remoteHome: path.join(dir, 'host'), bin: path.join(dir, 'stubs'), macBin: path.join(dir, 'mac-bin'), log: path.join(dir, 'ssh.log'), port: await freePort(), pids: [] };
   for (const d of [w.home, w.remoteHome, w.bin, w.macBin]) mkdirSync(d);
   // In the fake world the browser host's processes run on this machine. The working Mac's pgrep and pkill, which `bp kill` uses for a
-  // browser on this Mac, must not see them, as on two real Macs: a process of the fake host carries --fake-host. Each use is logged.
+  // browser on this Mac, must not see them, as on two real Macs: a process of the fake host carries --fake-host.
+  // Without a pattern they do nothing, since an empty pattern is every process.
   const mine = `/usr/bin/pgrep -fl "$2" | grep -v -- '--fake-host'`;
   for (const [name, body] of [['pgrep', `${mine} | grep -q .`], ['pkill', `for p in $(${mine} | cut -d' ' -f1); do kill "$p"; done; exit 0`]]) {
-    writeFileSync(path.join(w.macBin, name), `#!/bin/sh\necho "${name} $*" >> "${path.join(dir, 'pkill.log')}"\n${body}\n`); chmodSync(path.join(w.macBin, name), 0o755);
+    writeFileSync(path.join(w.macBin, name), `#!/bin/sh\n[ "$#" -eq 2 ] && [ "$1" = -f ] && [ -n "$2" ] || { echo "${name}: this stand-in takes -f <pattern> only" >&2; exit 2; }\n${body}\n`); chmodSync(path.join(w.macBin, name), 0o755);
   }
   return w;
 };
@@ -87,13 +92,6 @@ const fakeBuild = (home, rev, env = {}, mark = '') => {
 };
 // The same on the browser host, where every process carries --fake-host (see world).
 const hostBuild = (w, rev, env = {}) => fakeBuild(w.remoteHome, rev, env, ' --fake-host');
-const pkills = (w) => (existsSync(path.join(w.dir, 'pkill.log')) ? readFileSync(path.join(w.dir, 'pkill.log'), 'utf8').trim().split('\n') : []);
-// A browser on this Mac on the world's port, as a --headless launch leaves one.
-const localBrowser = async (w) => {
-  const b = spawn(process.execPath, [FAKE_CHROMIUM, `--remote-debugging-port=${w.port}`], { stdio: 'ignore', detached: true }); w.pids.push(b.pid);
-  for (let i = 0; i < 100 && !await portAnswers(w.port); i++) await sleep(50);
-  return b;
-};
 const stub = (w, name, script) => { const f = path.join(w.bin, name); writeFileSync(f, `#!/bin/sh\n${script}\n`); chmodSync(f, 0o755); };
 // The desktop belongs to the ssh user, whoever sits at this machine's console.
 const atDesktop = (w) => stub(w, 'stat', 'id -un');
@@ -330,7 +328,7 @@ test('an approval request leaves one background connection waiting unless BP_APP
     const first = sshCalls(w).find((c) => c.argv.includes('-fN'));
     assert.ok(!alive(first.pid), 'the attempt that met the approval request is still running');
   } finally {
-    for (const c of waiting) try { process.kill(c.pid, 'SIGTERM'); } catch {}
+    for (const c of waiting) if (isOurs(w, c.pid)) try { process.kill(c.pid, 'SIGTERM'); } catch {}
     cleanup(w);
   }
 });
@@ -344,7 +342,7 @@ test('the background approval connection ends by itself after BP_APPROVAL_WAIT s
     for (let i = 0; i < 40 && alive(waiting[0].pid); i++) await sleep(100);
     assert.ok(!alive(waiting[0].pid), 'the background connection outlived BP_APPROVAL_WAIT');
   } finally {
-    for (const c of waiting) try { process.kill(c.pid, 'SIGTERM'); } catch {}
+    for (const c of waiting) if (isOurs(w, c.pid)) try { process.kill(c.pid, 'SIGTERM'); } catch {}
     cleanup(w);
   }
 });
@@ -729,9 +727,6 @@ test('a browser that starts but cannot take a screenshot mentions the locked scr
   assert.ok(!existsSync(sessionFile(w)) && !existsSync(hostDir(w)) && !existsSync(sock(w)), 'a failed launch left its session behind');
 });
 
-// The fake browsers of this world's port that still run, whoever started them.
-const browsersOn = (w) => spawnSync('/usr/bin/pgrep', ['-f', `fake-chromium.*remote-debugging-port=${w.port}( |$)`], { encoding: 'utf8' }).stdout.trim().split('\n').filter(Boolean).map(Number);
-const noBrowserOn = async (w) => { for (let i = 0; i < 60 && browsersOn(w).length; i++) await sleep(50); for (const pid of browsersOn(w)) w.pids.push(pid); return !browsersOn(w).length; };
 
 test('launch opens a connection of its own in place of one it found open with no session behind it', async (t) => {
   const w = await world(); t.after(() => cleanup(w));

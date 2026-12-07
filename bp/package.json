@@ -1,1 +1,1 @@
-{ "name": "bp", "private": true, "type": "module", "scripts": { "test": "node --test" }, "bin": { "bp": "bin/bp.mjs" }, "engines": { "node": ">=22" } }
+{ "name": "bp", "private": true, "type": "module", "scripts": { "test": "node fixtures/sealed.mjs" }, "bin": { "bp": "bin/bp.mjs" }, "engines": { "node": ">=22" } }

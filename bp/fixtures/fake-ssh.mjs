@@ -1,8 +1,7 @@
 #!/usr/bin/env node
 // A stand-in for ssh: the "remote" side is this machine, under another HOME, so bp's remote code can be tested with no second Mac.
 // It reads ssh's own options (-o Key=Value, -S, -O, -L, -R, -f, -N, ...), then the host, then the command, which it runs as
-// `/bin/sh -c <command>` in FAKE_SSH_HOME with the caller's environment otherwise kept (so a fake Chromium's FAKE_* settings reach it),
-// plus FAKE_SSH_PID, this process's pid, so a stub on the host can cut the connection that carries it (kill -9 "$FAKE_SSH_PID").
+// `/bin/sh -c <command>` in FAKE_SSH_HOME with the caller's environment otherwise kept (so a fake Chromium's FAKE_* settings reach it).
 // Env:
 //   FAKE_SSH_HOME=<dir>    HOME and working directory of the remote command;
 //   FAKE_SSH_PATH=<dir>    put first on the remote command's PATH, for stubs such as `stat` or `caffeinate`;
@@ -102,7 +101,7 @@ else if (mode === 'check' && !master) {
 } else {
   const home = process.env.FAKE_SSH_HOME || process.env.HOME;
   const PATH = [process.env.FAKE_SSH_PATH, process.env.PATH].filter(Boolean).join(':');
-  const child = spawn('/bin/sh', ['-c', command], { cwd: home, env: { ...process.env, HOME: home, PATH, FAKE_SSH_PID: String(process.pid) }, stdio: 'inherit' });
+  const child = spawn('/bin/sh', ['-c', command], { cwd: home, env: { ...process.env, HOME: home, PATH }, stdio: 'inherit' });
   child.on('error', (e) => fail(`fake ssh: cannot run the command in ${home}: ${e.message}`));
   child.on('exit', (code, signal) => process.exit(signal ? 255 : code));
 }

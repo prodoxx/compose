@@ -5,13 +5,18 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsS
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import path from 'node:path';
+import { requireSeal } from '../fixtures/sealed.mjs';
+
+// No test here runs unless the operating system keeps this run's signals in (see fixtures/sealed.mjs).
+requireSeal();
 
 const BP = path.resolve(import.meta.dirname, '../bin/bp.mjs');
 const pw = `${process.env.HOME}/Library/Caches/ms-playwright`;
 const v = existsSync(pw) && readdirSync(pw).filter((d) => /^chromium-\d+$/.test(d)).sort((a, b) => b.slice(9) - a.slice(9))[0];
 const CHROME = process.env.BP_CHROME || `${pw}/${v}/chrome-mac-${process.arch === 'arm64' ? 'arm64' : 'x64'}/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing`;
-// A test that starts Chromium itself passes what `bp launch` passes, so no test run puts a Keychain dialog on the screen either.
-const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic'];
+// A test that starts Chromium itself passes what `bp launch` passes, so no test run puts a Keychain dialog on the screen either, and
+// --no-sandbox: the tests run inside a sandbox already (fixtures/sealed.mjs), and Chromium cannot open its own inside another.
+const NO_KEYCHAIN = ['--use-mock-keychain', '--password-store=basic', '--no-sandbox'];
 // What every bp of this file runs with: no browser host, whatever the developer's shell or config says (an empty BP_HOST is read before
 // config.json), and a directory of this file's own for what bp keeps by port (BP_TMP, /tmp outside the tests), so a session file someone
 // left in /tmp for a port the OS hands out here never reaches a test.
@@ -187,7 +192,9 @@ const fakeBrowser = (file, shot, product) => {
   writeFileSync(file, `#!/bin/sh\nFAKE_SHOT=${shot} FAKE_PRODUCT=${product} exec "${process.execPath}" "${FAKE}" "$@"\n`); chmodSync(file, 0o755);
 };
 const portAnswers = (port) => fetch(`http://127.0.0.1:${port}/json/version`).then(() => true, () => false);
-const stopFake = async (port, out = '') => { const pid = Number(out.match(/pid (\d+)/)?.[1]); if (pid > 1) try { process.kill(pid, 'SIGKILL'); } catch {} for (let i = 0; i < 40 && await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50)); };
+// A pid bp printed is signalled only when that process is the fake browser, by its command line.
+const isFake = (pid) => /fake-chromium\.mjs/.test(spawnSync('/bin/ps', ['-o', 'command=', '-p', String(pid)], { encoding: 'utf8' }).stdout);
+const stopFake = async (port, out = '') => { const pid = Number(out.match(/pid (\d+)/)?.[1]); if (pid > 1 && isFake(pid)) try { process.kill(pid, 'SIGKILL'); } catch {} for (let i = 0; i < 40 && await portAnswers(port); i++) await new Promise((r) => setTimeout(r, 50)); };
 const bpAsync = (args, env, cwd = tmpdir()) => new Promise((resolve) => {
   const c = spawn(process.execPath, [BP, ...args], { cwd, env: { ...base(), ...env } }); let stdout = '', stderr = '';
   c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; }); c.on('exit', (status) => resolve({ status, stdout, stderr }));
