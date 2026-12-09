@@ -221,10 +221,20 @@ def blocker_finished(status, labels=()):
     s = (status or "").lower()
     return s in ("done", *CANCELED) or (s == "in review" and any(l.lower() == "design" for l in labels))
 
-def waiting(tasks, released=()):
+def wait_releases(proj):
+    """{task id: {"blockers": [ids], "reason", "at"}}: the outside blockers the team lead started a task ahead of on purpose
+    (`compose hold --release <task> --reason`), kept in results/wait-releases.json while the blocked-by link stays in Linear."""
+    try:
+        return json.loads((proj / "results" / "wait-releases.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+def waiting(tasks, released=(), freed=None):
     """{task id: {"reason"}} for each task a blocker outside the feature's tasks holds back, as of the last sync. `released`: blocker
-    ids git shows are in the trunk already (fc_blockers.released), which hold nothing."""
-    out = {m["id"]: [w for w in m.get("waits_on") or [] if no_blocker(w) or w.split()[0] not in released] for m in tasks}
+    ids git shows are in the trunk already (fc_blockers.released), which hold nothing; `freed`: wait_releases, the ones a task was released from."""
+    freed = freed or {}
+    out = {m["id"]: [w for w in m.get("waits_on") or [] if no_blocker(w)
+                     or w.split()[0] not in released and w.split()[0] not in (freed.get(m["id"]) or {}).get("blockers", ())] for m in tasks}
     return {tid: {"reason": "waits on " + ", ".join(w)} for tid, w in out.items() if w}
 
 def linear_done(meta):

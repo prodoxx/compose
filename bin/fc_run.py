@@ -288,7 +288,6 @@ def run_tasks(repo, proj, tasks, a):
     deps = {p: [d for d in (x.strip() for x in str(m.get("after") or "").split(",")) if d in ids] for p, m in metas.items()}
     results, pending, failed_ids, halt, reflecting, capped = [], dict(deps), set(), None, [], set()
     unproven = set()
-    waits = fc_tasks.waiting(tasks, released)  # an outside blocker git does not place in the trunk holds its task like a hold
     from concurrent.futures import wait, FIRST_COMPLETED
     queue = proj / "results" / QUEUE
     with ThreadPoolExecutor(max_workers=a.parallel) as ex:
@@ -312,7 +311,6 @@ def run_tasks(repo, proj, tasks, a):
                 absent = unfinished_outside(proj, after, ids)  # an `after` task that has not joined yet, and has not passed: it may be queued next
                 deps[m["id"]] = [d for d in after if d in ids or d in absent]
                 pending[m["id"]] = [d for d in deps[m["id"]] if d in absent or d not in settled or d in failed_ids or d in unproven]
-                waits.update(fc_tasks.waiting([m], released))
                 write_marker()
                 fc_core.say(f"{m['id']} joined  added to the run while it goes on" + (f"; waits for {','.join(absent)}, not in the run yet" if absent else ""))
                 joined = True
@@ -323,6 +321,7 @@ def run_tasks(repo, proj, tasks, a):
                 live["open"] = sorted(set(pending) | set(running.values()))
                 write_marker()
             held = fc_tasks.held(proj)  # one read per pass: a release landing mid-pass cannot split it
+            waits = fc_tasks.waiting(tasks, released, fc_tasks.wait_releases(proj))  # an outside blocker git does not place in the trunk holds its task like a hold, unless the team lead released it
             hold = {**waits, **held}  # re-read every pass: a hold or a release lands while the run goes on
             # a hold on a task that runs: pause it, keep its work. Not a regression writer's proof round (no turn to cut) nor one already ended.
             for p in [p for f, p in running.items() if p in held and f not in proving and not f.done() and not fc_proc.task_paused(p)]:

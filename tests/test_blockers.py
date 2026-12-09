@@ -1,5 +1,6 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, tempfile, unittest
+import contextlib, importlib.machinery, importlib.util, io, json, os, tempfile, unittest
+from types import SimpleNamespace
 from pathlib import Path
 from unittest import mock
 import sys
@@ -116,6 +117,52 @@ class OutsideBlockers(unittest.TestCase):
         self.assertEqual(fc.fc_status.task_state(self.repo, self.app, meta, "", facts)["state"], "held")
         row = fc.fc_status.task_state(self.repo, self.app, meta, "", {**facts, "released": {"NEB-10": "proof"}})
         self.assertEqual(row["state"], "pending")
+
+    def release(self, tid="010", reason=None):
+        """`compose hold --project app --release <tid> [--reason ...]`, with Linear's comment recorded in `self.notes`."""
+        out, self.notes = io.StringIO(), []
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.app), mock.patch.object(fc.fc_linear, "linear_note", lambda m, b: self.notes.append(b)), \
+                contextlib.redirect_stdout(out):
+            fc.fc_change.cmd_hold(SimpleNamespace(only=None, rests_on=None, reason=reason, release=tid))
+        return out.getvalue().strip()
+
+    def test_a_task_waiting_on_an_in_review_blocker_names_the_command_that_starts_it_ahead(self):
+        """#529: `hold --release` said `was not held` for a task only a blocker wait held, and nothing could start it."""
+        said = self.release()
+        self.assertIn('compose hold --project app --release 010 --reason "<why it may go ahead>"', said)
+        self.assertIn("NEB-10 (In Review)", said)
+        self.assertNotIn("was not held", said)
+        self.assertFalse((self.app / "results" / "wait-releases.json").exists())
+        self.assertIn("NEB-10", fc.fc_tasks.waiting(fc.fc_tasks.load_tasks(self.app))["010"]["reason"])
+
+    def test_a_release_with_a_reason_starts_the_task_ahead_of_its_blocker_and_says_why_in_linear(self):
+        said = self.release(reason="the review is a day off and 010 does not touch its files")
+        self.assertEqual(said, "010 released ahead of NEB-10 (In Review): the review is a day off and 010 does not touch its files")
+        self.assertEqual(self.notes, ["Released ahead of NEB-10 (In Review): the review is a day off and 010 does not touch its files"])
+        freed = fc.fc_tasks.wait_releases(self.app)
+        self.assertEqual((freed["010"]["blockers"], freed["010"]["reason"][:10]), (["NEB-10"], "the review"))
+        self.assertEqual(fc.fc_tasks.waiting(fc.fc_tasks.load_tasks(self.app), (), freed), {})
+        self.assertEqual(fc.fc_tasks.load_tasks(self.app)[0]["waits_on"], ["NEB-10 (In Review)"])  # the blocked-by link stays as synced
+
+    def test_a_release_frees_only_that_task_and_only_the_blockers_it_named(self):
+        (self.app / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "NEB-2"}, "issues": {}, "tasks": [
+            {"id": "010", "kind": "code", "linear": "NEB-20", "waits_on": ["NEB-10 (In Review)"]},
+            {"id": "011", "kind": "code", "linear": "NEB-21", "waits_on": ["NEB-10 (In Review)"]}]}))
+        self.release(reason="ahead")
+        tasks = fc.fc_tasks.load_tasks(self.app)
+        self.assertEqual(list(fc.fc_tasks.waiting(tasks, (), fc.fc_tasks.wait_releases(self.app))), ["011"])
+        tasks[0]["waits_on"].append("NEB-12 (In Review)")  # a blocker added by a later sync holds the task again
+        self.assertEqual(list(fc.fc_tasks.waiting(tasks, (), fc.fc_tasks.wait_releases(self.app))), ["010", "011"])
+
+    def test_a_route_or_repo_hold_is_not_released_by_a_blocker_release_and_a_task_with_no_wait_was_not_held(self):
+        (self.app / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "NEB-2"}, "issues": {}, "tasks": [
+            {"id": "010", "kind": "code", "linear": "NEB-20", "waits_on": [fc.fc_tasks.REPO_HOLD]}, {"id": "011", "kind": "code", "linear": "NEB-21", "waits_on": []}]}))
+        self.assertEqual((self.release("010", "x"), self.release("011", "x")), ("010 was not held", "011 was not held"))
+
+    def test_status_shows_the_released_task_as_pending(self):
+        self.release(reason="ahead")
+        meta, facts = fc.fc_tasks.load_tasks(self.app)[0], {"prefix": "app-", "have": set(), "merged": set()}
+        self.assertEqual(fc.fc_status.task_state(self.repo, self.app, meta, "", facts)["state"], "pending")
 
 
 if __name__ == "__main__":

@@ -52,7 +52,7 @@ def task_state(repo, proj, meta, trunk_head, facts=None):
     deps = [d.strip() for d in str(meta.get("after") or "").split(",") if d.strip()]
     if state == "pending" and deps:
         note = "after " + ", ".join(deps)
-    hold = fc_tasks.held(proj).get(tid) or fc_tasks.waiting([meta], (facts or {}).get("released", ())).get(tid)
+    hold = fc_tasks.held(proj).get(tid) or fc_tasks.waiting([meta], (facts or {}).get("released", ()), fc_tasks.wait_releases(proj)).get(tid)
     if state == "pending" and hold:
         state, note = "held", hold["reason"]
     if state == "paused" and r.get("paused"):

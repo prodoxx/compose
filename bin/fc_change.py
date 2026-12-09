@@ -221,6 +221,21 @@ def false_alarm(proj, tid):
         data["paused"]["released"] = time.strftime("%Y-%m-%d %H:%M:%S")
         fc_core.atomic_write(res, json.dumps(data, indent=2))
 
+def release_wait(proj, meta, tid, reason):
+    """`compose hold --release <task>` on a task no hold holds: when an outside blocker (a Linear issue not finished) holds it, start it
+    ahead of that blocker on the team lead's say, with their reason, and keep the blocked-by link in Linear. Returns the line to print."""
+    waits = [w for w in (meta or {}).get("waits_on") or [] if not fc_tasks.no_blocker(w)]
+    if not waits:
+        return f"{tid} was not held"
+    if not reason:
+        return (f'{tid} is not held, it waits on {", ".join(waits)}: to start it ahead of {"it" if len(waits) == 1 else "them"} on purpose run '
+                f'compose hold --project {proj.name} --release {tid} --reason "<why it may go ahead>"; the blocked-by link stays in Linear')
+    freed = fc_tasks.wait_releases(proj)
+    freed[tid] = {"blockers": [w.split()[0] for w in waits], "reason": reason, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    fc_core.atomic_write(proj / "results" / "wait-releases.json", json.dumps(freed, indent=2))
+    fc_linear.linear_note(meta, f"Released ahead of {', '.join(waits)}: {reason}")
+    return f"{tid} released ahead of {', '.join(waits)}: {reason}"
+
 def cmd_hold(a):
     """Hold tasks back from dispatch while the plan they rest on is in question, or release them. A running task is paused
     (its work kept on a ref) and goes back to pending; one the run is still preparing goes back to pending before its first turn (fc_implement.run_task).
@@ -232,7 +247,7 @@ def cmd_hold(a):
         for tid in (list(hold) if a.release == "all" else [x.strip() for x in a.release.split(",") if x.strip()]):
             entry = hold.pop(tid, None)
             if entry is None:
-                print(f"{tid} was not held")
+                print(release_wait(proj, tasks.get(tid), tid, a.reason))
                 continue
             print(f"{tid} released")
             if entry.get("teammate"):  # only a teammate this hold paused: one that started since is mid-turn and left alone

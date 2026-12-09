@@ -221,6 +221,7 @@ route: check-only
 - `after` is not in the block: it is the issue's "blocked by" links to other tasks of the feature.
   Each becomes the layer this task stacks on and makes it wait, so link only a task whose code this one needs.
   Any other blocker (design story, another feature's issue) never stacks: `run` holds the task until it is Done or Canceled, or In Review with the Design label, as of the last `sync`, unless its task branch or project top layer is an ancestor of the trunk, or its task branch tip is in the trunk under another hash (same patch-id).
+  To start such a task ahead of its blocker on purpose (an In Review blocker whose review runs on), the team lead runs `compose hold --release <task> --reason "<why it may go ahead>"`: the reason lands in `results/wait-releases.json` and as a Linear comment, `run` drops that wait for that task (a blocker a later sync adds still holds), and the blocked-by link stays in Linear. Without `--reason` the command prints this one and changes nothing.
   `run` prints each release proof or hold reason.
 - An issue under the feature without the block is not a task (a story): the CLI ignores it.
   One labelled `Task` is a hand task (a lowfi flow in Frame0): `run` never dispatches it, and spec-check counts it as one of its story's tasks.

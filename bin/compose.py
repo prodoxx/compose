@@ -349,7 +349,7 @@ def main():
             s.add_argument("--only", help="comma-separated task ids or ranges such as 338..350 to hold")
             s.add_argument("--rests-on", dest="rests_on", help="comma-separated refs: an issue id, a tech doc title, a decision id (D3), or reflect; holds every unfinished task resting on them")
             s.add_argument("--reason", help="one line: why they wait")
-            s.add_argument("--release", help="comma-separated task ids, or all")
+            s.add_argument("--release", help="comma-separated task ids, or all; with --reason, a task that waits on an outside blocker starts ahead of it")
         if name in ("away", "yolo"):
             s.add_argument("--push", action="store_true", help="permission, given in advance, to submit the project's verified stack")
             s.add_argument("--clear-words", action="store_true", help="empty the words, keeping since, push, and the decisions")
