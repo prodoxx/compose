@@ -393,7 +393,7 @@ def main():
             s.add_argument("--agent", help="prompt, read, keys: any live agent of the host by its full name (an implementer `<slug>-NNN`, a test writer) instead of --role")
             s.add_argument("--lines", type=int, help="read: how many lines of the pane to print (default 60)")
             s.add_argument("--title", help="tab label, e.g. the ticket's title")
-            s.add_argument("--brief", help="what to do; `-` reads it from stdin; restart: the fresh team lead's next job, after the handoff")
+            s.add_argument("--brief", help="what to do; `-` reads it from stdin; a path to an existing file is read as the brief (never overwritten with less); restart: the fresh team lead's next job, after the handoff")
             s.add_argument("--force", action="store_true", help="stop: close it even though it has not reported done; start: start although the Mac's battery is nearly empty; restart: restart the team lead although work is in flight or its handoff is stale (never mid-turn)")
             s.add_argument("--cwd", help="start: run the session in its own new worktree of this repo (a plain folder: in it) instead of the project worktree")
             s.add_argument("--work-repo", help="start: work on its own new worktree of this repo from a session in the project worktree, so a repo Claude Code never trusted (the CLI's own checkout) never shows the trust prompt")

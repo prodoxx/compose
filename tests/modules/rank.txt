@@ -89,6 +89,7 @@ fc_background
 fc_factorystate
 fc_manager
 fc_compactor
+fc_crewbrief
 fc_crewpick
 fc_crew
 fc_shed

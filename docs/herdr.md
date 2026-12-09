@@ -77,6 +77,7 @@ These commands start, list, and stop teammates.
 compose crew start --project <slug> --role orchestrator --title orchestrator --brief - < brief.txt
 compose explore --project <slug> | compose crew start --project <slug> --role explore --title explore --brief -
 compose architect --project <slug> --change C2 --extra - < notes.md | compose crew start --project <slug> --role architect --title architect --brief -
+compose crew start --project <slug> --role handtest --brief scratch/handtest-task.md   # a --brief that names an existing file is read as the brief
 compose crew list --project <slug>
 compose crew stop --project <slug> --role architect   # refused until it reported done; --force overrides
 compose testcrews --project <slug>                    # one test-writing teammate per task
@@ -183,6 +184,8 @@ The window is `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session's `--settings` en
 The team lead gets no window from compose, because the Stop hook judges its turns and compacts it at a finished moment or at the ceiling, as it does the engineering manager.
 It is also the one Claude teammate besides the design roles that starts with Claude Code's skills and commands, because the compactor types `/compact` into it and `--disable-slash-commands` hides the built-in commands too.
 After a context compaction, the plugin's SessionStart hook (`compose reenter`) points any teammate back at its own brief, `results/crew/<agent>.brief.md`.
+That is the file `crew start` writes: the crew preamble, then the task.
+`--brief` may name a file, even that one: it is read first and rewritten as preamble plus its task, so a task a lead wrote there is kept and a second start never stacks a preamble.
 Every teammate's tab carries its name in `COMPOSE_TEAMMATE` for that, since `COMPOSE_ROLE` is `crew` for all but the team lead and the planner.
 
 Restarting the team lead in its tab loses nothing, because its first turn end reports whatever happened while it was down.

@@ -398,6 +398,38 @@ class Crew(unittest.TestCase):
         self.assertNotIn(("tab", "close", "w9:t3"), calls)
         self.assertTrue((self.proj / "results" / "crew" / "shop-eol.json").exists())
 
+    def start_with_brief(self, brief):
+        def herdr(*args, **kw):
+            if args[:2] == ("agent", "list"):
+                return {"agents": []}
+            if args[:2] == ("agent", "get"):
+                return {"agent": {"agent_status": "working"}}
+            return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {}
+        a = type("A", (), {"action": "start", "role": "handtest", "title": "handtest", "brief": brief})
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
+                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
+                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
+            fc.fc_crew.cmd_crew(a)
+        return (self.proj / "results" / "crew" / "shop-handtest.brief.md").read_text()
+
+    def test_a_brief_naming_a_file_is_read_and_the_file_the_lead_wrote_keeps_its_task(self):  # #534
+        task = "Task: fix the badge.\nCommit on the task branch compose/x-03.\n"
+        other = self.proj.parent / "task.md"
+        other.write_text(task)
+        self.assertTrue(self.start_with_brief(str(other)).endswith("\n\n" + task))
+        mine = self.proj / "results" / "crew" / "shop-handtest.brief.md"
+        mine.unlink()
+        (self.proj / "results" / "crew" / "shop-handtest.json").unlink()
+        mine.write_text(task)  # the lead wrote its task where compose writes the brief
+        text = self.start_with_brief(str(mine))
+        self.assertTrue(text.endswith("\n\n" + task))
+        self.assertNotIn(str(mine) + "\n", text)
+        self.assertIn("compose report", text)
+        (self.proj / "results" / "crew" / "shop-handtest.json").unlink()
+        again = self.start_with_brief(str(mine))  # a second start on the file it wrote does not stack a second preamble
+        self.assertEqual(again.count("teammate on compose project"), 1)
+        self.assertTrue(again.endswith("\n\n" + task))
+
     def test_guarded_roles_mark_their_own_tab_and_every_other_role_is_crew(self):
         for role, env in (("planner", "planner"), ("planner-neb-7", "planner"), ("orchestrator", "orchestrator"), ("architect", "crew"), ("q-planner", "crew")):
             calls = []

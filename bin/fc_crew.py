@@ -1,6 +1,6 @@
 import ast, json, os, re, shlex, shutil, subprocess, sys, time
 from pathlib import Path
-import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager
+import fc_mcp, fc_core, fc_crewpick, fc_load, fc_proc, fc_config, fc_tasks, fc_claude, fc_models, fc_herdr, fc_fleet, fc_fleet, fc_worktree, fc_change, fc_frame0, fc_ask, fc_hooks, fc_providers, fc_harness, fc_budget, fc_tierpin, fc_tiers, fc_checks, fc_notify, fc_started, fc_pin, fc_planstate, fc_reports, fc_background, fc_manager, fc_crewbrief
 
 
 # ---------- `crew`: teammates, the Claude sessions in the project's space, reporting upward ----------
@@ -234,7 +234,8 @@ def cmd_crew(a):
         agent = f"{name[:32 - len(str(n)) - 1]}-{n}"
     if agent != name:
         print(f"an unrelated agent named {name} is running outside this project's space; starting this one as {agent}")
-    brief = sys.stdin.read() if a.brief == "-" else a.brief
+    brief_file = crew_dir(proj) / f"{name}.brief.md"  # the session's first prompt points here, so no later prompt can be mistaken for the brief
+    brief = fc_crewbrief.brief_text(a.brief, brief_file)
     if not (brief or "").strip():
         sys.exit("crew start needs --brief \"<task>\" (or --brief - with the brief on stdin)")
     title = a.title or a.role
@@ -264,7 +265,6 @@ def cmd_crew(a):
     role = fc_hooks.env_role(a.role)
     env = {"COMPOSE_ROLE": role, "COMPOSE_TEAMMATE": name, "COMPOSE_PROJECT": slug, "COMPOSE_REPO": str(wt), "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1",
            **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {})}
-    brief_file = crew_dir(proj) / f"{name}.brief.md"  # the session's first prompt points here, so no later prompt can be mistaken for the brief
     reports_to = os.environ.get("COMPOSE_ROLE") or "manager"  # who started it is who it reports to: the engineering manager has no role
     started_by = fc_core.session_id()  # and which session of that role: two engineering managers on one project are told apart by it
     brief_file.write_text(fc_core.scrub(crew_preamble(proj, name, title, reports_to, work or (Path(cwd) if Path(cwd).resolve() != Path(wt).resolve() else None)) + brief))
