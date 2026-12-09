@@ -467,6 +467,7 @@ Lengths may differ by 1px, a font size by 0.5px, a colour channel by 2.
 Any other difference is a row of the table it prints (element, property, design, built, built element), and it exits 1, so the case fails like any failed assert and the table goes to the fix round.
 Stdout shows the first 20 rows; the whole table is in `results/design/<task id>.match.txt`.
 When under half the node's texts are on the page it prints a line starting `ASSERT FAILED`, which `--prove` reads as "feature missing".
+It reads open and closed shadow roots, so the UI of a browser extension in a closed root counts (it measures through `bp eval --closed`).
 It says what it did not measure: a frame with no text under it cannot be found on the page, and sizes, positions, effects, images and icons are not compared.
 `--node <ids>` measures those nodes instead of the task's (with `--figma <url or key>` for a file other than the stored one), `--page <id or part of the url>` picks the page when several are open (default: the one that shows most of the node's text), and `--root <css selector>` limits the measuring to one element.
 Outside verify, `bp launch <url>` on a port of your own and the same command measure a page by hand.

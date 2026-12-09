@@ -218,7 +218,8 @@ def task_docs(proj, meta, fresh=False):
     return list(zip(nodes, docs))
 
 # Every shown element under the root, parents first, with what the browser computed for it. A colour in any colour space (oklch from
-# Tailwind 4) is read back as sRGB from a canvas; a ring drawn as a zero-offset box-shadow or an outline counts as a stroke.
+# Tailwind 4) is read back as sRGB from a canvas; a ring drawn as a zero-offset box-shadow or an outline counts as a stroke. A closed
+# shadow root (a browser extension's UI) is read too: `bp eval --closed` hands its host's page the roots in `window.__bpClosed`.
 MEASURE_JS = r"""(() => {
   const sel = __ROOT__;
   const root = sel ? document.querySelector(sel) : document.body;
@@ -269,7 +270,8 @@ MEASURE_JS = r"""(() => {
         ff: cs.fontFamily, fs: px(cs.fontSize), fw: parseInt(cs.fontWeight, 10) || 400, lh: cs.lineHeight === 'normal' ? null : px(cs.lineHeight) });
       if (tag === 'svg') return;
     }
-    for (const k of [...(el.shadowRoot ? el.shadowRoot.children : []), ...el.children]) walk(k, i);
+    const sr = el.shadowRoot || (window.__bpClosed && window.__bpClosed.get(el));  // __bpClosed: bp eval --closed, for the closed roots
+    for (const k of [...(sr ? sr.children : []), ...el.children]) walk(k, i);
   };
   walk(root, -1);
   return JSON.stringify({ url: location.href, title: document.title, els });
@@ -437,7 +439,7 @@ def pages(page=None):
 def measure(page, root=None):
     """What the page shows, as MEASURE_JS reads it; RuntimeError when the page or the root cannot be read."""
     try:
-        dom = json.loads(bp(["eval", page, MEASURE_JS.replace("__ROOT__", json.dumps(root or ""))]))
+        dom = json.loads(bp(["eval", page, MEASURE_JS.replace("__ROOT__", json.dumps(root or "")), "--closed"]))
     except ValueError:
         raise RuntimeError(f"bp eval on page {page} did not return the measured page")
     if dom.get("error"):

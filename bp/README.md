@@ -163,6 +163,7 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
   `clicktext` presses the match with a real mouse click at the centre of its box, so a control that needs a user gesture (`chrome.permissions.request`) or sits under an iframe works.
   It fails, and says so, when the match is outside the viewport after scrolling it into view.
 - What they still cannot reach: iframes more than 4 cross-site levels deep, an iframe with `display: none`, and user-agent shadow roots (the inside of a `<video>` or `<input>`).
+  `eval <id> <js> --closed` also puts `globalThis.__bpClosed` in the page, a `WeakMap` from each shadow host to its root, so the JS can walk a closed root with `el.shadowRoot || __bpClosed.get(el)`; `compose figma match` measures that way.
   `text`, `form` and `type --selector` still read the main document (and, for `type --selector`, its open shadow roots) only.
 - Never let a flow submit a real form with side effects (a payment, a sign-up, a message). Check `bp form <id>` and a screenshot instead.
 - Screenshots and notes go next to the work (`shots/`, `notes/`), with an `index.md` line per screenshot. `bp record` writes that index for you.

@@ -273,6 +273,16 @@ class Match(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("on http://x/resume: ok", out)
 
+    def test_a_closed_shadow_root_is_read_because_bp_hands_the_page_its_roots_first(self):
+        """#539: el.shadowRoot is null for a closed root (a browser extension's UI), so the page is measured through `bp eval --closed`,
+        which sets window.__bpClosed (host -> root) from the piercing DOM read, and the walk looks there when el.shadowRoot is null."""
+        with mock.patch.object(dm, "bp", return_value=json.dumps({"url": "http://x/", "els": []})) as run:
+            dm.measure("P1", "#app")
+        args = run.call_args[0][0]
+        self.assertEqual((args[:2], args[-1]), (["eval", "P1"], "--closed"))
+        self.assertIn("el.shadowRoot || (window.__bpClosed && window.__bpClosed.get(el))", args[2])
+        self.assertIn('"#app"', args[2])
+
     def test_it_needs_a_browser_a_task_with_nodes_and_flags_of_its_own(self):
         self.assertIn("set BP_PORT", self.match([AS_DESIGNED], port="")[0])
         self.meta = {"id": "012", "figma_nodes": []}

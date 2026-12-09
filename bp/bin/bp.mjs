@@ -190,6 +190,11 @@ function hostRoot(ox, oy, min) {
   const els = []; for (const e of this.querySelectorAll('button,a,input,select,textarea,[role=button],[role=tab],[role=switch],[role=checkbox],[role=radio],[role=combobox]')) { const b = e.getBoundingClientRect(); const cs = getComputedStyle(e); if (b.width < 2 || b.height < 2 || cs.visibility === 'hidden') continue; els.push({ tag: e.tagName.toLowerCase(), type: e.type || e.getAttribute('role') || '', text: txt(e), id: e.id || '', x: Math.round(ox + b.x + b.width / 2), y: Math.round(oy + b.y + b.height / 2) }); }
   return { host: h.tagName.toLowerCase() + (h.id ? '#' + h.id : '') + (typeof h.className === 'string' && h.className ? '.' + h.className.split(' ')[0] : ''), box: Math.round(ox + rc.x) + ',' + Math.round(oy + rc.y) + ' ' + Math.round(rc.width) + 'x' + Math.round(rc.height), text: text.slice(0, 2500), els };
 }
+// `el.shadowRoot` is null for a closed root, so `eval --closed` first hands the page every shadow root of the tab as a WeakMap, host -> root,
+// on `globalThis.__bpClosed`: `el.shadowRoot || __bpClosed.get(el)`. The roots come from the piercing read, which does see closed ones.
+async function exposeClosed(b, s) {
+  for (const r of (await pageRoots(b, s)).filter((x) => x.kind === 'shadow' && x.s === s)) await inRoot(b, r, function () { (globalThis.__bpClosed ||= new WeakMap()).set(this.host, this); });
+}
 const hostsPage = async (b, s, min) => {
   const hs = [];
   for (const r of (await pageRoots(b, s)).filter((x) => x.kind === 'shadow')) { const o = await rootOffset(b, r, true); if (!o) continue; const h = (await inRoot(b, r, hostRoot, [o.x, o.y, min])).value; if (h) hs.push({ i: hs.length, ...h }); }
@@ -444,7 +449,7 @@ const cmds = {
     console.log('key', key); b.close();
   },
   async scroll([sel, dy]) { const b = await connect(); const { s } = await target(b, sel); await b.send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 400, y: 400, deltaX: 0, deltaY: +dy }, s); console.log('scrolled', dy); b.close(); },
-  async eval([sel, expr]) { const b = await connect(); const { s } = await target(b, sel); const v = await evalIn(b, s, expr); console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 1)); b.close(); },
+  async eval([sel, expr], flags) { const b = await connect(); const { s } = await target(b, sel); if (flags.closed) await exposeClosed(b, s); const v = await evalIn(b, s, expr); console.log(typeof v === 'string' ? v : JSON.stringify(v, null, 1)); b.close(); },
   // With a browser host the browser reads files there, so the file is copied into the session's directory first and the input gets the copy.
   async upload([sel, file], flags) {
     // One regular file (a link to one is fine), checked before the browser or the host is touched: a directory, or a path with no name
@@ -581,7 +586,7 @@ const cmds = {
   text <sel> [--lines n]                       page text
   form <sel>                                   every form field and whether it is filled (no values)
   click <sel> <x> <y> | clicktext <sel> <regex> (finds the label in any shadow root or iframe; both click with a real mouse press) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
-  eval <sel> <js>                              run JS in the page, prints the value
+  eval <sel> <js> [--closed]                   run JS in the page, prints the value (--closed: globalThis.__bpClosed maps each shadow host, closed ones too, to its root)
   upload <sel> <file> [--selector css]         set a file input to one regular file (with a browser host the file is copied there first)
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>
   cookies <sel> [clear] [--urls a,b]           list or clear cookies (logs the user out of that site)
