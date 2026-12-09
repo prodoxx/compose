@@ -73,6 +73,7 @@ fc_drift
 fc_blockers
 fc_prrisk
 fc_stack
+fc_adopt
 fc_change
 fc_stale
 fc_buildgos

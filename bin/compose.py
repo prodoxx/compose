@@ -296,6 +296,8 @@ def main():
             s.add_argument("--submit", action="store_true", help="also `gh stack submit --auto`: pushes the layers and opens a draft PR per layer as a GitHub stack")
             s.add_argument("--update", action="store_true", help="with --submit: push submitted layers that changed, with --force-with-lease on the PR head")
             s.add_argument("--fresh", action="store_true", help="with --submit: run every layer's checks even where one is already green on that layer's tree")
+            s.add_argument("--overwrite", action="store_true", help="push over a layer head on GitHub that compose did not push (someone rebased it or committed on its PR), and skip the check that stops a stack over one")
+            s.add_argument("--adopt", nargs="?", const="local", choices=["local", "origin"], help="layers were rebased by hand: move the task branches and the project branch onto them instead of building the layers again (`--adopt` takes the layer branches here, `--adopt origin` the heads of their PRs); the old tips are kept under refs/compose/adopted/")
         if name in ("reword", "land"):
             s.add_argument("--trunk", default=None, help="default: the branch you are on")
         if name == "reword":

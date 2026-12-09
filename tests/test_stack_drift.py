@@ -122,6 +122,14 @@ class RegisterOneBase(unittest.TestCase):
             self.assertEqual(self.register(), [])
         self.assertEqual((self.linearized, fc.fc_layers.STACK_STOP), ([], "layer 1 (x) holds 1 commit compose did not build"))
 
+    def test_a_layer_changed_on_github_stops_the_stack_step_before_it_changes_a_branch_unless_overwrite_is_given(self):
+        with mock.patch.object(D, "pushed_over", return_value="layer 1 (x): GitHub holds H2") as over:
+            self.assertEqual(self.register(), [])
+            self.assertEqual((self.linearized, fc.fc_layers.STACK_STOP, over.call_args.args[2]), ([], "layer 1 (x): GitHub holds H2", "origin/main"))  # asked about the ref the layers are cut on
+            self.register(check_only=True)
+            self.register(overwrite=True)
+        self.assertEqual(over.call_count, 1)  # a verify's check and an overwrite never ask the network
+
     def test_layers_that_built_are_recorded_with_the_tips_compose_made(self):
         layers = [{"branch": "compose/p-layer-01", "tasks": ["001"]}]
         for t in ("001", "002"):
@@ -179,7 +187,7 @@ class LayerEdits(unittest.TestCase):
         self.git.refs[self.LAYER] = "T1"  # does not contain L1
         why = D.layer_edits(REPO, self.proj)
         self.assertIn("layer 1 (compose/p-layer-01) was rewritten since compose built it at L1 (it holds T1", why)
-        self.assertIn("put the built tip back with `git branch -f compose/p-layer-01 L1`", why)
+        self.assertIn("`compose stack --adopt` makes the task branches and the project branch follow the layers; or put the built tip back with `git branch -f compose/p-layer-01 L1`", why)
 
     def test_what_a_build_records_is_each_layers_tip_and_tasks_and_the_head_last_pushed_stays(self):
         D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": ["001"], "pushed": "OLD"}})
@@ -187,6 +195,173 @@ class LayerEdits(unittest.TestCase):
         self.assertEqual(D.recorded(self.proj), {self.LAYER: {"built": "FIX", "tasks": ["002"], "pushed": "OLD"}})
         D.accept(REPO, self.proj, [self.LAYER])  # a land moved it
         self.assertEqual(D.recorded(self.proj)[self.LAYER]["built"], "FIX")
+
+
+class ForeignPush(unittest.TestCase):
+    """#547: the head GitHub holds for a layer is pushed over only when compose pushed it, or the local layer holds a copy of everything in it."""
+    LAYER = "compose/p-layer-01"
+
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()).resolve() / "p"
+        self.proj.mkdir()
+        # local layer L2 (rebuilt on base N); origin holds H1 (a hand rebase with its own resolution) and H2 (H1 plus a commit made on the PR)
+        self.git = Git({"A": {}, "N": {"parents": ["A"]}, "L1": {"parents": ["A"], "patch": "task"}, "L2": {"parents": ["N"], "patch": "task"},
+                        "H1": {"parents": ["N"], "patch": "resolved", "subject": "feat: the task, resolved by hand"}, "H2": {"parents": ["H1"], "patch": "fix", "subject": "fix: made on the PR"},
+                        "R": {"parents": ["N"], "patch": "task"}},
+                       {self.LAYER: "L2"}).patched(self, fc.fc_core)
+        D.write(self.proj, {self.LAYER: {"built": "L2", "tasks": ["001"], "pushed": "L1"}})
+        p = mock.patch.object(fc.fc_layers, "layer_branches", lambda *a: [self.LAYER])
+        p.start(); self.addCleanup(p.stop)
+
+    def test_the_head_compose_pushed_is_pushed_over_without_a_look_at_git(self):
+        self.assertEqual(D.foreign_push(REPO, self.proj, self.LAYER, "L1", "L2", "N"), "")
+        self.assertEqual(self.git.calls, [])
+
+    def test_a_head_with_commits_the_layer_has_no_copy_of_is_named(self):
+        why = D.foreign_push(REPO, self.proj, self.LAYER, "H2", "L2", "N")
+        self.assertIn("(compose/p-layer-01): GitHub holds H2, not the L1 compose pushed; someone pushed it, with 2 commits (H1 feat: the task, resolved by hand; H2 fix: made on the PR)", why)
+        self.assertIn(["fetch", "-q", "origin", "+refs/heads/compose/p-layer-01:refs/remotes/origin/compose/p-layer-01"], self.git.calls)
+
+    def test_a_head_that_is_only_a_rebase_of_the_layer_loses_nothing(self):
+        self.assertEqual(D.foreign_push(REPO, self.proj, self.LAYER, "R", "L2", "N"), "")  # GitHub moved the layer onto the base: the same patch
+
+    def test_the_commits_of_a_newer_base_are_not_commits_nobody_has_a_copy_of(self):
+        """#547: the hand rebase put the layer on a base that moved on; the base's own commits are on origin's base, not the PR's."""
+        self.git.commits["N2"] = {**self.git.commits["N"], "parents": ["N"], "subject": "feat: main moved", "patch": "N2"}
+        self.git.commits["H3"] = {**self.git.commits["N"], "parents": ["N2"], "patch": "task", "subject": "feat: the task"}
+        self.git.refs["origin/main"] = "N2"
+        self.assertEqual(D.foreign_push(REPO, self.proj, self.LAYER, "H3", "L2", "origin/main"), "")
+        self.assertIn("1 commit (N2 feat: main moved)", D.foreign_push(REPO, self.proj, self.LAYER, "H3", "L2", "N"))  # counted from the old base they would be
+
+    def test_a_head_git_cannot_read_stops_too(self):
+        self.git.refuse.add("fetch")
+        self.assertIn("commits this repository cannot read", D.foreign_push(REPO, self.proj, self.LAYER, "H2", "L2", "N"))
+
+    def test_no_push_on_record_is_said_so(self):
+        D.write(self.proj, {self.LAYER: {"built": "L2", "tasks": []}})
+        self.assertIn("not the push compose recorded (none)", D.foreign_push(REPO, self.proj, self.LAYER, "H2", "L2", "N"))
+
+    def test_a_stack_stops_before_it_rebuilds_over_a_layer_changed_on_github(self):
+        self.git.remote = {f"refs/heads/{self.LAYER}": "H2"}
+        why = D.pushed_over(REPO, self.proj, "N")
+        self.assertTrue(why.startswith("layer 1 (compose/p-layer-01): GitHub holds H2, not the L1 compose pushed"), why)
+        self.assertIn("Nothing was changed", why)
+        self.assertIn("`compose stack --adopt origin`", why)
+        self.assertIn("`--overwrite`", why)
+
+    def test_a_stack_goes_on_when_origin_holds_what_compose_pushed_or_nothing_or_cannot_be_asked(self):
+        self.git.remote = {f"refs/heads/{self.LAYER}": "L1"}
+        self.assertEqual(D.pushed_over(REPO, self.proj, "N"), "")
+        self.git.remote = {}
+        self.assertEqual(D.pushed_over(REPO, self.proj, "N"), "")
+        self.git.remote = {f"refs/heads/{self.LAYER}": "H2"}
+        self.git.refuse.add("ls-remote")  # offline
+        self.assertEqual(D.pushed_over(REPO, self.proj, "N"), "")
+        D.write(self.proj, {})  # no push recorded: nothing to compare, and not one call to the network
+        self.git.refuse.clear(); self.git.calls.clear()
+        self.assertEqual((D.pushed_over(REPO, self.proj, "N"), self.git.calls), ("", []))
+
+    def test_what_is_pushed_is_recorded_per_layer(self):
+        D.record_pushed(REPO, self.proj, [self.LAYER, "gone"])
+        self.assertEqual(D.recorded(self.proj)[self.LAYER]["pushed"], "L2")
+
+
+class Adopt(unittest.TestCase):
+    """#540, #547: layers rebased by hand onto a new base N; the task branches and the project branch still stand on the old base A."""
+    NAMES = ["compose/p-layer-01", "compose/p-layer-02", "compose/p-layer-03"]
+    TASKS = ["compose/p-001", "compose/p-002", "compose/p-003"]
+
+    def commit(self, parent, at, subject, who="dev@x"):
+        return {"parents": [parent], "at": at, "subject": subject, "who": who}
+
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
+        (self.proj / "results").mkdir(parents=True)
+        self.said = []
+        c = self.commit
+        self.git = Git({"A": {}, "N": c("A", 5, "feat: main moved"), "c1": c("A", 100, "feat: one"), "c2": c("c1", 200, "feat: two"), "c3": c("c2", 300, "feat: three"),
+                        "x1": c("N", 100, "feat: one"), "x2": c("x1", 200, "feat: two, reworded"), "x3": c("x2", 300, "feat: three"), "fix": c("x3", 999, "fix: made on the PR"),
+                        "c4": c("c3", 400, "feat: four")},
+                       {"main": "N", "compose/p": "A", "compose/p-001": "c1", "compose/p-002": "c2", "compose/p-003": "c3", "compose/p-004": "c4",
+                        "compose/p-layer-01": "x1", "compose/p-layer-02": "x2", "compose/p-layer-03": "fix"}, on="compose/p")
+        self.git.remote = {f"refs/heads/{b}": h for b, h in zip(self.NAMES, ("o1", "o2", "o3"))}
+        for h, parent in (("o1", "N"), ("o2", "o1"), ("o3", "o2")):
+            self.git.commits[h] = {**self.git.commits["x1"], "parents": [parent], "at": {"o1": 100, "o2": 200, "o3": 300}[h], "subject": f"feat: from origin {h}", "patch": h}
+        self.order = list(self.TASKS)
+        for target, name, fake in ((fc.fc_core, "sh", self.git.sh), (fc.fc_core, "say", self.said.append), (fc.fc_layers, "layer_branches", lambda *a: list(self.NAMES)),
+                                   (fc.fc_worktree, "stack_order", lambda *a: self.order), (fc.fc_worktree, "task_prefix", lambda *a: "compose/p-"),
+                                   (fc.fc_stack, "layers_on", lambda *a: "main"), (fc.fc_worktree, "branch_holder", lambda *a: "")):
+            p = mock.patch.object(target, name, fake)
+            p.start(); self.addCleanup(p.stop)
+
+    def adopt(self, source="local"):
+        return fc.fc_ship.fc_adopt.adopt(REPO, self.proj, "compose/p", source)
+
+    def test_the_task_branches_and_the_project_branch_follow_the_layers_and_the_last_task_takes_the_layer_head(self):
+        self.assertEqual(self.adopt(), "")
+        r = self.git.refs
+        self.assertEqual((r["compose/p-001"], r["compose/p-002"], r["compose/p-003"]), ("x1", "x2", "fix"))  # 003 is the last of layer 3: the commit made on its PR is kept
+        self.assertEqual(r["compose/p"], "N")  # the project branch is the base under the bottom layer
+        self.assertEqual([r[k] for k in r if k.startswith("refs/compose/adopted/p/")], ["A", "c1", "c2", "c3"])  # old tips, for undo
+        self.assertTrue(self.said[-1].startswith("stack  adopt  3 task branches and compose/p follow 3 layers (local)"), self.said)
+        self.assertEqual(D.recorded(self.proj)["compose/p-layer-03"], {"built": "fix", "tasks": ["003"]})
+
+    def test_a_project_branch_set_onto_the_first_layer_takes_no_copy_from_a_task_when_every_commit_has_the_same_date(self):
+        """#540: the project branch is layer 1's tip (a copy of itself), and a script made every commit in one second."""
+        for c in ("c1", "c2", "c3", "x1", "x2", "x3", "fix"):
+            self.git.commits[c]["at"] = 100
+        self.git.commits["x2"]["subject"] = "feat: two"
+        self.git.refs["compose/p"] = "x1"
+        self.assertEqual(self.adopt(), "")
+        r = self.git.refs
+        self.assertEqual((r["compose/p-001"], r["compose/p-002"], r["compose/p-003"], r["compose/p"]), ("x1", "x2", "fix", "N"))
+
+    def test_a_task_with_no_commit_in_any_layer_is_left_for_the_next_rebase(self):
+        self.order.append("compose/p-004")
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual(self.git.refs["compose/p-004"], "c4")
+
+    def test_a_task_commit_with_no_copy_stops_all_of_it(self):
+        self.git.commits["x2"]["at"] = 201  # the hand rebase lost its date, so no commit is its copy
+        why = self.adopt()
+        self.assertIn("1 commit of the project has no copy in the layers (same author and date): c2 feat: two", why)
+        self.assertTrue(why.endswith("nothing was moved"))
+        self.assertEqual((self.git.refs["compose/p"], self.git.refs["compose/p-001"], [k for k in self.git.refs if k.startswith("refs/compose")]), ("A", "c1", []))
+
+    def test_layers_that_are_not_one_chain_stop(self):
+        self.git.commits["x2"]["parents"] = ["N"]
+        self.assertIn("layer 2 (compose/p-layer-02) does not hold layer 1 (compose/p-layer-01), so they are not one chain; nothing was moved", self.adopt())
+
+    def test_a_project_branch_commit_with_no_copy_stops(self):
+        self.git.commits["g"] = self.commit("A", 50, "chore: groundwork")
+        self.git.refs["compose/p"] = "g"
+        self.assertIn("chore: groundwork", self.adopt())
+        self.assertEqual(self.git.refs["compose/p"], "g")
+
+    def test_a_branch_another_worktree_holds_is_named_and_nothing_moves(self):
+        with mock.patch.object(fc.fc_worktree, "branch_holder", lambda repo, b, besides: "/elsewhere" if b == "compose/p-002" else ""):
+            self.assertEqual(self.adopt(), "compose/p-002 is checked out at /elsewhere: free it first; nothing was moved")
+        self.assertEqual(self.git.refs["compose/p-002"], "c2")
+
+    def test_a_project_branch_git_will_not_move_stops_with_the_command_before_any_other_branch_moves(self):
+        self.git.refuse.add("reset")
+        self.assertIn("compose/p cannot move onto N (git said no); `git -C /repo reset --keep N` does it. Nothing else was moved", self.adopt())
+        self.assertEqual(self.git.refs["compose/p-001"], "c1")
+
+    def test_from_origin_the_local_layers_and_the_recorded_push_follow_the_heads_of_the_prs(self):
+        self.assertEqual(self.adopt("origin"), "")
+        r = self.git.refs
+        self.assertEqual([r[b] for b in self.NAMES], ["o1", "o2", "o3"])
+        self.assertEqual((r["compose/p-001"], r["compose/p-003"]), ("o1", "o3"))
+        self.assertEqual(D.recorded(self.proj)["compose/p-layer-02"]["pushed"], "o2")
+
+    def test_origin_without_every_layer_stops(self):
+        self.git.refuse.add("fetch")
+        self.assertIn("origin does not hold every layer", self.adopt("origin"))
+
+    def test_no_layers_is_said(self):
+        with mock.patch.object(fc.fc_layers, "layer_branches", lambda *a: []):
+            self.assertIn("there are no layers to adopt", self.adopt())
 
 
 class ListingBase(unittest.TestCase):

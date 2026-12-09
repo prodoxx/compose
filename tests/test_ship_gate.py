@@ -124,6 +124,19 @@ class FakedLayerGate(unittest.TestCase):
         self.assertEqual([c[-1] for c in self.pushes], [f"{b}:{b}" for b in self.BRANCHES])
         self.assertEqual(len(self.said), 3)
 
+    def test_update_never_pushes_over_a_head_compose_did_not_push_and_pushes_nothing_when_one_layer_has_one(self):
+        """#547: every layer is judged before the first is pushed; --overwrite is the way past."""
+        foreign = lambda repo, proj, b, head, tip, base: f"({b}): GitHub holds {head[:9]}; someone pushed it, with 1 commit" if b == self.BRANCHES[1] else ""
+        with mock.patch.object(fc.fc_ship.fc_drift, "foreign_push", foreign), mock.patch.object(fc.fc_ship.fc_drift, "record_pushed") as recorded:
+            why = self.gate(update=True)
+            self.assertIn("layer 2 (compose/p-layer-02): GitHub holds 222222222; someone pushed it, with 1 commit; pushing x22222222 would overwrite them. Nothing was pushed.", why)
+            self.assertIn("`compose stack --adopt origin`", why)
+            self.assertIn("`--update --overwrite`", why)
+            self.assertEqual((self.pushes, recorded.call_count), ([], 0))  # not even layer 1, which was fine
+            self.assertEqual(fc.fc_ship.layer_gate(SimpleNamespace(update=True, overwrite=True, fresh=False), Path("."), Path("."), self.layers, "compose/p", Path(".")), "")
+            self.assertEqual([c[-1] for c in self.pushes], [f"{b}:{b}" for b in self.BRANCHES])
+            self.assertEqual([c.args[2] for c in recorded.call_args_list], [[b] for b in self.BRANCHES])  # each push is recorded as compose's
+
     def test_a_layer_whose_head_matches_or_whose_pr_is_not_open_is_not_a_change(self):
         for info, tip, want in ((None, "t", False), ({"state": "CLOSED", "headRefOid": "h"}, "t", False), ({"state": "OPEN", "headRefOid": "t"}, "t", False), ({"state": "OPEN", "headRefOid": "h"}, "t", True)):
             self.assertIs(fc.fc_ship.layer_changed(info, tip), want, info)

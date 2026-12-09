@@ -9,7 +9,7 @@ class Git:
     A commit name is its hash. Compose runs no git in a test (tests/hermetic.py), so every call lands here and is kept in `calls`."""
     def __init__(self, commits, refs, on="main"):
         self.commits = {c: {"parents": [], "who": "dev@x", "at": 0, "ct": 0, "subject": c, "patch": c.rstrip("'"), **m} for c, m in commits.items()}
-        self.refs, self.on, self.calls, self.refuse = dict(refs), on, [], set()
+        self.refs, self.on, self.calls, self.refuse, self.remote = dict(refs), on, [], set(), {}  # remote: {"refs/heads/b": commit} on origin
 
     def anc(self, c):
         out, todo = set(), [self.refs.get(c, c)]
@@ -56,19 +56,30 @@ class Git:
             rc = 1 if "branch" in self.refuse else 0
             if not rc:
                 self.refs[g[2]] = self.refs.get(g[3], g[3])
-        elif g[0] == "log" and g[1] != "-1":  # `log [--reverse] --format=%h %s a..b`, or `--cherry-pick --right-only a...b ^c`: patch-equal commits cancel
-            revs = [a for a in g[1:] if not a.startswith("--")]
+        elif g[0] == "log":  # `log [--reverse|-1] --format=... a..b`, or `--cherry-pick --right-only a...b ^c`: patch-equal commits cancel
+            revs = [a for a in g[1:] if not a.startswith("-")]
             spec, gone = [a for a in revs if not a.startswith("^")][0], set().union(*(self.anc(a[1:]) for a in revs if a.startswith("^")))
-            if "..." in spec:
+            if "-1" in g:
+                found = [self.refs.get(spec, spec)]
+            elif "..." in spec:
                 left, _, right = spec.partition("...")
                 theirs = {self.commits[c]["patch"] for c in self.anc(left) - self.anc(right) - gone}
                 found = [c for c in self.span(f"{left}..{right}") if c not in gone and self.commits[c]["patch"] not in theirs]
             else:
                 found = [c for c in self.span(spec) if c not in gone]
-            out = "\n".join(f"{c} {self.commits[c]['subject']}" for c in found)
-        elif g[0] == "log" and g[1] == "-1":
-            c = self.commits[self.refs.get(g[-1], g[-1])]
-            out = f"{self.refs.get(g[-1], g[-1])}\t{c['at']}\t{c['who']}\t{c['subject']}"
+            tab = "--format=%H%x09%ae%x09%at%x09%s" in g  # else `%h %s`
+            out = "\n".join((f"{c}\t{self.commits[c]['who']}\t{self.commits[c]['at']}\t{self.commits[c]['subject']}" if tab else f"{c} {self.commits[c]['subject']}") for c in found)
+        elif g[0] == "show":
+            out = f"{g[-1]} {self.commits[g[-1]]['subject']}"
+        elif g[0] == "fetch":
+            rc = 1 if "fetch" in self.refuse else 0
+            for spec in g:
+                src, _, dst = spec.lstrip("+").partition(":")
+                if not rc and dst.startswith("refs/remotes/") and src in self.remote:
+                    self.refs[dst.removeprefix("refs/remotes/")] = self.remote[src]
+        elif g[0] == "ls-remote":
+            out = "\n".join(f"{sha}\t{ref}" for ref, sha in self.remote.items() if ref in g)
+            rc = 1 if "ls-remote" in self.refuse else 0
         r = subprocess.CompletedProcess(cmd, rc, out + ("\n" if out else ""), "git said no" if rc else "")
         if rc and check:
             raise RuntimeError(f"{cmd}")

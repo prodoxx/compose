@@ -422,7 +422,7 @@ def held_tasks(order, statuses, finished, after=None):
     return held
 
 @fc_stackhold.holding_stack("registering the stack")
-def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, check_only=False):
+def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, check_only=False, overwrite=False):
     """Make the project's passed task branches one gh stack, layer by layer, without touching the user's checkout. Branches built
     in parallel from trunk are rebased onto the layer below (tasks own disjoint files, so this is normally clean; a conflict
     stops the chain there, is reported, and nothing is built or registered). The stack itself is review layers on the real base (fc_worktree.review_base: `review_base`, else the default
@@ -436,6 +436,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     stops the submit the same way. `check_only` (verify's gate, #456) stands the layers exactly as a submit would, held tasks left out, and runs
     `gate` on them (whatever it returns is the caller's to read, never a STOP), then stops: no gh stack is initialised, nothing is pushed, and a
     legacy branch name is left as it is. It returns [layer branches] when the layers stood, [] when they did not (STACK_STOP says why).
+    A layer changed outside compose stops it before anything changes (fc_drift.layer_edits, and pushed_over for a head on GitHub, which `overwrite` skips).
     It holds the project's stack worktree from start to end (fc_stackhold.stack_hold), so a `run` registering and a `stack` started
     in the same minute take turns instead of moving each other's checkout (#514)."""
     if why := head_problem(repo, proj) or fc_drift.layer_edits(repo, proj):  # a layer changed outside compose is never rebuilt over (#548)
@@ -500,6 +501,10 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             return []
         fc_core.say(f"stack  landed {', '.join(landed)}; building on origin/{base}")
     order = fc_worktree.stack_order(repo, proj)
+    if not (check_only or overwrite) and (why := fc_drift.pushed_over(repo, proj, built)):  # a layer GitHub holds at a head compose did not push is never rebuilt over (#547)
+        fc_layers.STACK_STOP = why
+        fc_core.say(f"stack  STOP  {why}")
+        return []
     if not landed and (why := fc_drift.one_base(repo, trunk, built, order)):  # the chain and the layers stand on one base, or nothing changes (#537)
         fc_layers.STACK_STOP = why
         fc_core.say(f"stack  STOP  {why}")
@@ -560,6 +565,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         fc_core.say(f"submit {'ok  ' if q.returncode == 0 else 'FAIL'}  {(q.stdout + q.stderr).strip()[-400:]}")
         if q.returncode == 0 and layers:
             fc_layers.record_layers(proj, layers)
+            fc_drift.record_pushed(repo, proj, stack)
         prs = {}
         for b in stack if q.returncode == 0 else []:  # a real GitHub stack is one PR per layer, each on the layer below
             v = subprocess.run(["gh", "pr", "view", b, "--json", "number,baseRefName,url"], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)

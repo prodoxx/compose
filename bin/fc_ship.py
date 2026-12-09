@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
+import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -41,8 +41,9 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
             fc_sidetrees.release(repo, proj)
         if why:
             return why
-    below = fc_stack.layers_on(repo, proj, trunk)
-    for i, l in enumerate(layers, 1):
+    below, pushes = fc_stack.layers_on(repo, proj, trunk), []
+    bottom = below
+    for i, l in enumerate(layers, 1):  # every layer is judged before the first is pushed, so a stop leaves the PRs as they were
         b = l["branch"]
         info = pr_info(b, wt)
         tip = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
@@ -54,9 +55,14 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
         cause = change_cause(own, fc_core.sh(["git", "diff", "--name-only", head, tip], repo, check=False).stdout.split())
         if not (a.update or (draft and info.get("isDraft"))):
             return changed_stop(i, b, info, tip, cause)
+        if not getattr(a, "overwrite", False) and (foreign := fc_drift.foreign_push(repo, proj, b, head, tip, bottom)):  # a head compose did not push is never pushed over (#547)
+            return f"layer {i} {foreign}; pushing {tip[:9]} would overwrite them. Nothing was pushed. {fc_drift.FOLLOW}; `--update --overwrite` pushes over it"
+        pushes.append((b, head, tip))
+    for b, head, tip in pushes:
         q = fc_core.sh(lease_push(b, head), repo, check=False)
         if q.returncode:
             return f"push of {b} refused: {q.stderr.strip()[-200:]}"
+        fc_drift.record_pushed(repo, proj, [b])
         fc_core.say(f"submit update {b} {tip[:9]} (was {head[:9]})")
     return ""
 
@@ -65,8 +71,14 @@ def cmd_stack(a):
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     trunk = a.trunk or fc_core.current_branch(repo)
     fc_update.refuse_while_verifying(proj, repo)
+    if getattr(a, "adopt", None):
+        if why := fc_adopt.adopt(repo, proj, trunk, a.adopt):
+            fc_layers.STACK_STOP = why
+            fc_core.say(f"stack  STOP  {why}")
+            sys.exit(1)
+        return
     gate = lambda repo, proj, layers, trunk, wt: layer_gate(a, repo, proj, layers, trunk, wt)
-    if not fc_stack.register_stack(repo, proj, trunk, submit=a.submit, preview=not a.submit, gate=gate):
+    if not fc_stack.register_stack(repo, proj, trunk, submit=a.submit, preview=not a.submit, gate=gate, overwrite=getattr(a, "overwrite", False)):
         if fc_layers.STACK_STOP:
             sys.exit(1)  # the STOP line already said why and what to do
         print("stack  nothing to register: no unmerged task branches")
