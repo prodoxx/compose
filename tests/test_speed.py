@@ -40,6 +40,24 @@ class FormatOnPass(unittest.TestCase):
         self.assertEqual((wt / "bin.dat").read_bytes(), b"\0\2")
 
 
+class FormatScope(unittest.TestCase):
+    """Issue #533: prettier runs only on a file that was prettier-clean on base, so a layer holds only the task's change."""
+
+    def test_an_unclean_base_file_is_left_alone_and_a_clean_or_new_one_is_formatted(self):
+        wt = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, wt, True)
+        prettier = wt / "node_modules" / ".bin" / "prettier"  # a stand-in whose style is single spaces; it reads stdin or writes the file
+        prettier.parent.mkdir(parents=True)
+        prettier.write_text('#!/bin/sh\nif [ "$1" = --write ]; then sed "s/  */ /g" "$2" > "$2.t" && mv "$2.t" "$2"; else sed "s/  */ /g"; fi\n'); prettier.chmod(0o755)
+        (wt / ".prettierrc").write_text("{}")
+        for f, t in {"dirty.js": "a  = 1\nb  = 3\n", "clean.js": "a = 1\nb  = 3\n", "crlf.js": "a = 1\r\nb  = 3\r\n", "new.js": "c  = 1\n"}.items():
+            (wt / f).write_bytes(t.encode())
+        base = {"dirty.js": "a  = 1\nb = 2\n", "clean.js": "a = 1\nb = 2\n", "crlf.js": "a = 1\nb = 2\n"}  # git's text read has no \r
+        with git_show(base):
+            done = fc.fc_format.format_files(wt, list(base) + ["new.js"], "HEAD")
+        self.assertEqual(sorted(done), ["clean.js", "new.js"])
+        self.assertEqual([(wt / f).read_bytes() for f in ("dirty.js", "clean.js", "crlf.js", "new.js")],
+                         [b"a  = 1\nb  = 3\n", b"a = 1\nb = 3\n", b"a = 1\r\nb  = 3\r\n", b"c = 1\n"])
+
 class TaskBranches(unittest.TestCase):
     """task_base with git answered: `self.branches` are the task branches that exist, none of them in HEAD yet."""
     def setUp(self):

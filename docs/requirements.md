@@ -60,7 +60,7 @@ Without Framelink, `doctor` prints one line, `designer extras not set up`, and t
 Setup has no step for Frame0, OpenCode or the second Mac.
 
 `compose` also uses gofmt and the target repo's own prettier when they are present.
-They format a task's files.
+They format a task's files, but prettier only a file that was prettier-clean on the task's base, so a layer holds only the task's own change.
 When the pi herdr extension `~/.pi/agent/extensions/herdr-agent-state.ts` is present, pi implementers use it to report their state to herdr.
 
 `npx` fetches three tools on every use, with no pinned version.
