@@ -12,6 +12,17 @@ def serves_files(install):
     through a borrowed link fails in the browser with `Failed to fetch dynamically imported module`. Such an install is copied."""
     return install.name == "node_modules" and any((install / n).exists() for n in DEV_SERVERS)
 
+CACHE_DIRS = (".vite", ".vite-temp", ".vitest", ".vitest-cache", ".cache")  # what a tool keeps inside a node_modules between runs
+
+def clear_caches(wt):
+    """Remove the tool caches inside each node_modules of the checkout `wt` that holds real files (an own or copied install), keeping the
+    install. A cache keyed on a module's own text (Vitest's, Vite's) cannot see which files a glob import matches, so one left by another
+    tree makes a check read that tree's result. A linked install is the main checkout's, shared: never touched. Call it whenever `wt` moves to a tree."""
+    for d in fc_core.sh(["git", "ls-files", "--others", "--ignored", "--exclude-standard", "--directory"], wt, check=False).stdout.splitlines():
+        if Path(d).name == "node_modules" and not (wt / d).is_symlink():
+            for c in CACHE_DIRS:
+                shutil.rmtree(wt / d / c, ignore_errors=True)
+
 def copy_install(src, dst):
     """A copy-on-write copy of the install `src` at `dst` (clonefile on APFS, reflink on Linux, a plain copy elsewhere), so the
     clone holds real files and costs no disk where the filesystem can share blocks. A copy made from a source that has changed

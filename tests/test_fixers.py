@@ -178,9 +178,10 @@ class Patches(unittest.TestCase):
 
     def test_at_stands_a_side_worktree_on_a_commit_detached_and_cleans_what_is_not_ignored(self):
         calls = []
-        with mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd=None, *a, **k: calls.append((cmd, cwd))):
+        with mock.patch.object(fc.fc_core, "sh", lambda cmd, cwd=None, *a, **k: calls.append((cmd, cwd)) or mock.Mock(stdout="")):
             self.assertEqual(fc_sidetrees.at(Path("/s"), "abc"), Path("/s"))
-        self.assertEqual(calls, [(["git", "checkout", "-q", "--force", "--detach", "abc"], Path("/s")), (["git", "clean", "-fdq"], Path("/s"))])  # -fd, never -x: the installs stay
+        self.assertEqual(calls[:2], [(["git", "checkout", "-q", "--force", "--detach", "abc"], Path("/s")), (["git", "clean", "-fdq"], Path("/s"))])  # -fd, never -x: the installs stay
+        self.assertEqual(calls[2][0][:2], ["git", "ls-files"])  # then the caches in them are looked for (fc_installs.clear_caches)
 
 
 class Lease(unittest.TestCase):

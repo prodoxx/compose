@@ -2,7 +2,7 @@
 none of them switches or writes the checkout another reads. Imports only lower modules."""
 import subprocess
 from pathlib import Path
-import fc_core, fc_stackhold, fc_worktree
+import fc_core, fc_installs, fc_stackhold, fc_worktree
 
 
 def lease(repo, proj, at, n):
@@ -20,9 +20,11 @@ def lease(repo, proj, at, n):
 
 
 def at(wt, rev):
-    """Stand the side worktree `wt` on `rev`, detached and clean: what an earlier holder left in tracked files goes, ignored files (the installs) stay."""
+    """Stand the side worktree `wt` on `rev`, detached and clean: what an earlier holder left in tracked files goes, ignored files (the installs) stay,
+    but not the tool caches inside them (fc_installs.clear_caches)."""
     fc_core.sh(["git", "checkout", "-q", "--force", "--detach", rev], wt)
     fc_core.sh(["git", "clean", "-fdq"], wt)
+    fc_installs.clear_caches(wt)
     return wt
 
 

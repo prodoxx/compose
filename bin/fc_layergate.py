@@ -3,7 +3,7 @@ tree, and every layer that fails is named. `fc_ship` runs it for a submit, `fc_v
 layers are checked side by side, each in a worktree of its own (fc_sidetrees). Imports only lower modules."""
 import hashlib, json, queue, re, subprocess, threading, time
 from pathlib import Path
-import fc_core, fc_proc, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
+import fc_core, fc_installs, fc_proc, fc_fanout, fc_tasks, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_green, fc_gate, fc_jev, fc_prrisk
 
 def at_root(value, olds, root):
     """`value` with every absolute path under one of `olds` (the project worktree, the main checkout) moved under `root`, in
@@ -84,6 +84,7 @@ def against_base(repo, cfg, wt, base, top, failed, ran, say=None, move=None):
         todo = [c for c in failed if c not in ran]
         if todo:
             fc_core.sh(["git", "checkout", "-q", "--detach", base], wt)
+            fc_installs.clear_caches(wt)
             ready(repo, wt, cfg)
             ran.update(fc_gate.check_state(checked(f"base {base[:9]}", {}, say, move), todo, wt, 0))
     touched, verdict = fc_gate.touches(wt, base, fc_core.sh(["git", "diff", "--name-only", base, top], repo).stdout.split()), {}
@@ -195,6 +196,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
                     here = trees.get()
                     if here == wt:
                         fc_core.sh(["git", "checkout", "-q", "--detach", tip], wt)
+                        fc_installs.clear_caches(wt)
                     else:
                         fc_sidetrees.at(here, tip)
                     try:
