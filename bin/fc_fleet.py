@@ -526,6 +526,8 @@ def name_manager(proj):
     projects, slug = manager_projects(manager_label(pane)), Path(proj).name
     if projects is not None and slug not in projects:
         set_manager_label(pane, f"{MANAGER}: {', '.join(projects + [slug])}")
+    elif projects and hasattr(b := backend(), "show_manager"):
+        b.show_manager(pane)  # the Herdr app: the pane's name, when its window could not take it with the label
 
 def unname_manager(slug):
     """Take a cleaned project off every engineering manager pane's label; a label left naming no project is cleared."""

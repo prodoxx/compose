@@ -45,7 +45,7 @@ The layout is the same idea in each: a space per project, a tab per teammate, on
 | the agent's status | herdr's detection | what the program reports over OSC 7501 | what the program reports over OSC 7501 |
 | state and cost on a pane | herdr's pane metadata (`attempt 2/3`, `cost=$0.01`) | labels on the terminal (`hc get <name>`: `compose.state`, `compose.cost`) | the block's label |
 | the verify stages | one pane per stage, each reported by compose | one pane running `compose stages`, the stages read from the verify's hold file | the same |
-| the engineering manager's pane | labelled `manager: <slug>, ...` | the terminal's `compose.manager` label | the block's label |
+| the engineering manager's pane | labelled `manager: <slug>, ...` | the pane's name, and the terminal's `compose.manager` label | the block's label |
 | a hand test on the browser host | the pane's token `browser=<host>` (source `compose-browser`) | the terminal's `compose.browser` label, which a panel can draw | the block's label ends ` · hand test on <host>` |
 
 The hand-test mark is on the pane a `bp launch` ran in, from the moment its browser opens on the browser host ([cli.md](cli.md#browser-host)) until `bp kill` ends that pane's last session there.
@@ -111,6 +111,9 @@ When none is installed it prints herdr's install line and `or run compose setup`
 ## Limits
 
 - The Herdr app's own agents list shows the terminal's title, not compose's state label, and leaves out background agents; the compose panel shows both, and `hc get <name>` shows the labels.
+- The Herdr app titles a pane by its name and draws no label, so compose also names the engineering manager's pane `manager: <slug>, ...` (the app's `pane.rename`).
+  The app does not say what a pane is called, so a name the product owner gave that pane before compose named it is replaced; one they give it afterwards stays until the manager's projects change.
+  The name is given through the app's window on the Mac the manager runs on: while no window is open there the pane keeps its old title, and the next `init` or `crew start` names it.
 - Rex's `rex wait` waits only for a program to exit, so compose polls a block's reported status while it waits for a turn, every 2 seconds.
 - A pane that has `REX_BLOCK` but no `REX_SESSION` is still a Rex pane.
   compose finds the session it runs in from the block (`rex block inspect`) to place the project's session under it, and names the project's session plainly when that fails.

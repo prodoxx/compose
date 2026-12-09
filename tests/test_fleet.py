@@ -141,6 +141,10 @@ class InHc(unittest.TestCase):
             labels["t1"] = "my own label"
             fc_fleet.name_manager(self.proj)
             self.assertEqual(labels["t1"], "my own label")
+            labels["t1"] = "manager: shop"
+            with mock.patch.object(fc_hc, "show_manager") as show:  # nothing to add to the label: the pane's name is still made sure of
+                fc_fleet.name_manager(self.proj)
+            show.assert_called_once_with("t1")
         with mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}), mock.patch.object(fc_hc, "manager_label") as ml:
             fc_fleet.name_manager(self.proj)
         ml.assert_not_called()

@@ -257,6 +257,22 @@ class Spaces(unittest.TestCase):
         with run_with(Host(**{"herdr-app__ls": ("", 1, "")})):
             self.assertFalse(fc_hc.tab_gone(TAB))  # a closed window cannot say
 
+    def test_the_managers_pane_is_named_after_its_label_once_and_only_through_an_open_window(self):
+        def named(labels, window=True, rename=True):
+            got = {"address": "t1", "state": "live", "labels": labels}
+            host = Host(hc__get=json.dumps(got), hc__label=json.dumps(got), **{"herdr-app__ls": json.dumps(APP_LS) if window else ("", 1, "no window")},
+                        **({} if rename else {"herdr-app__do__pane.rename": ('{"error": "no pane"}', 1, "")}))
+            with run_with(host):
+                fc_hc.set_manager_label("t1", labels.get("compose.manager")) if "set" in labels else fc_hc.show_manager("t1")
+            return host.argv("herdr-app", "do"), [c[4:] for c in host.argv("hc", "label") if "compose.named" in c[-1]]
+        rename = lambda name: ["herdr-app", "do", "pane.rename", "--pane", "p1", "--name", name]
+        self.assertEqual(named({"compose.manager": "manager: shop", "set": "1"}), ([rename("manager: shop")], [["compose.named=manager: shop"]]))
+        self.assertEqual(named({"compose.manager": "manager: shop, blog", "compose.named": "manager: shop"}), ([rename("manager: shop, blog")], [["compose.named=manager: shop, blog"]]))
+        self.assertEqual(named({"compose.named": "manager: shop"}), ([rename("")], [["compose.named="]]))  # the label is gone: so is the name
+        self.assertEqual(named({"compose.manager": "manager: shop", "compose.named": "manager: shop"}), ([], []))  # given once: their own later name stays
+        self.assertEqual(named({"compose.manager": "manager: shop"}, window=False), ([], []))
+        self.assertEqual(named({"compose.manager": "manager: shop"}, rename=False), ([rename("manager: shop")], []))  # not recorded: the next call names it
+
     def test_labels_focus_and_the_managers_label(self):
         host = Host(hc__get=json.dumps({"address": "t1", "state": "live", "labels": {"compose.manager": "manager: shop"}}),
                     hc__ls=json.dumps({"terminals": [{"address": "t1", "name": None, "state": "live"}]}))

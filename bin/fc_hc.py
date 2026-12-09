@@ -313,7 +313,24 @@ def manager_label(pane):
     return ((hc("get", pane) or {}).get("labels") or {}).get("compose.manager") or ""
 
 def set_manager_label(pane, text):
-    hc("label", pane, f"compose.manager={text or ''}")
+    show_manager(pane, hc("label", pane, f"compose.manager={text or ''}"))
+
+def show_manager(pane, got=None):
+    """Name the window's pane of the engineering manager's terminal after its compose.manager label (`pane.rename`): the window
+    titles a pane by its name and draws no label, and the terminal has no name, since the product owner opened it as a plain shell.
+    The name comes off with the label. `compose.named` keeps the name compose gave, so each name is given once: a name the product
+    owner gives the pane afterwards stays until the label changes, and one they gave it before is replaced, because the window
+    does not say what a pane is called. A window that is not open, or that shows the terminal nowhere, names nothing: the label
+    stays ahead of compose.named and the next call names the pane. `got` is the terminal as hc printed it, read when not given."""
+    got = got or hc("get", pane) or {}
+    labels = got.get("labels") or {}
+    want = labels.get("compose.manager") or ""
+    if want == (labels.get("compose.named") or ""):
+        return
+    terminal = got.get("address") or pane
+    shown = next((term.get("pane") for _, _, term in _terminals(app_ls()) if term.get("terminal") == terminal), None)
+    if shown and app("pane.rename", pane=shown, name=want) is not None:
+        hc("label", pane, f"compose.named={want}")
 
 def manager_panes():
     """{terminal: its compose.manager label} over every live terminal that has one."""
