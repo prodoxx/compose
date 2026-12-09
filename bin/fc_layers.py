@@ -101,18 +101,29 @@ def chain_order(repo, proj):
         order.remove(b)
     return out
 
-def trunk_copy(repo, proj, trunk):
-    """The commit a layer holds as the rebased copy of `trunk`'s tip, or "" when it holds none. The stack was rebased onto a new base
-    by hand (`git rebase --update-refs` leaves a branch checked out in the project worktree where it was), so the trunk still sits
-    on the old base and a chain rebase would replay the new base onto the old one. A rebase keeps a commit's author, date and
-    subject, which tell its copy; no layer holds one of a trunk the layers stand on, whose tip every layer contains already."""
+def tip_copy(repo, proj, trunk):
+    """(the commit the chain holds as a rebased copy of `trunk`'s tip, whether it is the newer of the two), or ("", False) when it holds none.
+    The stack was rebased onto a new base by hand (`git rebase --update-refs` leaves a branch checked out in the project worktree where it
+    was), so one of the two sits on the old base. A rebase keeps a commit's author, date and subject, which tell its copy; no layer holds
+    one of a trunk the layers stand on, whose tip every layer contains already. The newer is the one with more commits over what the two
+    share: the copy carries the base's new commits, and a trunk set onto rebased layers carries them where the old chain's copy does not (#540)."""
     layers = chain_order(repo, proj)
     if not layers:
-        return ""
+        return "", False
     fmt = "--format=%H%x09%at%x09%ae%x09%s"
     tip = fc_core.sh(["git", "log", "-1", fmt, trunk], repo).stdout.strip().partition("\t")[2]
     held = fc_core.sh(["git", "log", fmt, *layers, "--not", trunk], repo).stdout.splitlines()
-    return next((l.partition("\t")[0] for l in held if tip and l.partition("\t")[2] == tip), "")
+    copy = next((l.partition("\t")[0] for l in held if tip and l.partition("\t")[2] == tip), "")
+    if not copy:
+        return "", False
+    shared = fc_core.sh(["git", "merge-base", trunk, copy], repo, check=False).stdout.strip()
+    over = lambda c: int(fc_core.sh(["git", "rev-list", "--count", f"{shared}..{c}"], repo, check=False).stdout.strip() or 0) if shared else 0
+    return copy, over(copy) > over(trunk)
+
+def trunk_copy(repo, proj, trunk):
+    """The newer rebased copy of `trunk`'s tip that the chain holds (tip_copy), or "" when it holds none or the trunk is the newer: the trunk moves forward onto it, never back (#500, #540)."""
+    copy, newer = tip_copy(repo, proj, trunk)
+    return copy if newer else ""
 
 def held_stop(repo, wt, branch):
     """Why `branch` cannot be checked out in the stack worktree `wt`, as the start of a STOP line, or "" when it can: another

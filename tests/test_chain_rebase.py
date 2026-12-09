@@ -267,15 +267,19 @@ class TrunkBehind(unittest.TestCase):
             out = f"old1\t{self.TIP}"
         elif cmd[1] == "log":
             out = "\n".join(self.held)
+        elif cmd[1] == "merge-base":
+            out = "oldbase"
+        elif cmd[1] == "rev-list":  # `--count oldbase..<c>`: the commits over what the trunk and its copy share
+            out = str(self.trunk_over if cmd[-1].endswith("..compose/b") else self.copy_over)
         elif cmd[1] == "reset":
             rc = self.reset_rc
         return subprocess.CompletedProcess(cmd, rc, out + "\n", "")
 
     def setUp(self):
-        self.calls, self.held, self.reset_rc, self.said = [], [], 0, []
+        self.calls, self.held, self.reset_rc, self.said, self.trunk_over, self.copy_over = [], [], 0, [], 1, 4
         for p in (mock.patch.object(fc.fc_core, "sh", self.sh), mock.patch.object(fc.fc_core, "say", self.said.append),
                   mock.patch.object(fc.fc_core, "current_branch", return_value="compose/b"),
-                  mock.patch.object(L, "chain_order", return_value=["compose/b-001"])):
+                  mock.patch.object(L, "chain_order", return_value=["compose/b-001"]), mock.patch.object(fc.fc_run.fc_drift, "layer_edits", return_value="")):
             p.start(); self.addCleanup(p.stop)
 
     def test_the_copy_of_the_trunks_tip_in_a_layer_is_found_by_its_author_date_and_subject(self):
@@ -300,6 +304,28 @@ class TrunkBehind(unittest.TestCase):
         self.assertIn(["reset", "-q", "--keep", "newcopy1234"], self.calls)
         (line,) = self.said
         self.assertTrue(line.startswith("moved      compose/b onto newcopy12"), line)
+
+    def test_a_copy_that_is_older_than_the_trunk_is_never_moved_to(self):
+        """#540: the layers were rebased and the project branch set onto them; the task branches still hold an older copy of its tip."""
+        self.held, self.trunk_over, self.copy_over = [f"oldcopy\t{self.TIP}"], 4, 1
+        self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
+        self.assertEqual(L.tip_copy(Path("."), Path("p"), "compose/b"), ("oldcopy", False))
+        with self.assertRaises(SystemExit) as stop:
+            fc.fc_run.move_behind_stack(Path("/w"), Path("p"))
+        self.assertIn("compose/b stands on a newer base than the task branches", str(stop.exception))
+        self.assertIn("`compose stack --adopt`", str(stop.exception))
+        self.assertIn("nothing was cloned or run", str(stop.exception))
+        self.assertEqual([c for c in self.calls if c[0] == "reset"], [])
+
+    def test_a_copy_level_with_the_trunk_is_not_moved_to_either(self):
+        self.held, self.trunk_over, self.copy_over = [f"samecopy\t{self.TIP}"], 2, 2
+        self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
+
+    def test_run_stops_on_a_layer_changed_outside_compose_before_it_clones_anything(self):
+        with mock.patch.object(fc.fc_run.fc_drift, "layer_edits", return_value="layer 1 (x) was rewritten since compose built it"):
+            with self.assertRaises(SystemExit) as stop:
+                fc.fc_run.move_behind_stack(Path("/w"), Path("p"))
+        self.assertEqual(str(stop.exception), "preflight stopped; nothing was cloned or run. layer 1 (x) was rewritten since compose built it")
 
     def test_run_leaves_a_project_branch_the_layers_stand_on(self):
         fc.fc_run.move_behind_stack(Path("/w"), Path("p"))

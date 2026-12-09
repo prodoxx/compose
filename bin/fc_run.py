@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_stack, fc_change, fc_crew, fc_briefs, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -227,7 +227,14 @@ def move_behind_stack(repo, proj):
     hand and the branch was left behind: every task is cloned from the branch and chained onto it, so each would end `unchained`.
     Exits, nothing cloned, with the command that does it when git will not move the branch (`--keep` holds the user's changes)."""
     on = fc_core.current_branch(repo)
-    if copy := fc_layers.trunk_copy(repo, proj, on):
+    if why := fc_drift.layer_edits(repo, proj):  # a layer changed outside compose: the stack step at the end of the run would stop on it, after the work is done (#548)
+        sys.exit(f"preflight stopped; nothing was cloned or run. {why}")
+    copy, newer = fc_layers.tip_copy(repo, proj, on)
+    if copy and not newer:  # the project branch stands on a newer base than the task branches: moving it to their copy would move it back (#540)
+        sys.exit(f"preflight stopped; nothing was cloned or run. {on} stands on a newer base than the task branches: its tip {fc_core.sh(['git', 'rev-parse', '--short', on], repo).stdout.strip()} "
+                 f"has an older copy among them ({copy[:9]}), so the layers or the project branch were rebased and the task branches were left behind. "
+                 "`compose stack --adopt` makes the task branches follow the layers (the old tips are kept); nothing was moved")
+    if copy:
         if fc_core.sh(["git", "reset", "-q", "--keep", copy], repo, check=False).returncode:
             sys.exit(f"preflight stopped; nothing was cloned or run. {on} sits on the old base of the stack, which was rebased without it: "
                      f"move it with `git -C {repo} reset --keep {copy}`, then run again")
