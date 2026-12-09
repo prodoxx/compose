@@ -112,3 +112,10 @@ def refuse_unless_ready(proj, ident, body, news, gos):
     sys.exit(f"not recorded: {'; '.join(f'the tech doc on {g} is not approved' for g in gaps)}, and the go to build {ident} waits for it. "
              "Ask the product owner for the tech doc's approval and the go in one question, then record both from their one message: "
              + "; then ".join(fix) + ("; then the go again" if ident not in gaps or len(gaps) > 1 else ""))
+
+def retract(proj, issue, text):
+    """Take back the go for `issue` when `text` is the decision it was recorded from: `compose decide --retract` struck that line."""
+    gos = build_gos(proj)
+    if " ".join(str(gos.get(issue, {}).get("decision", "")).split()) == text.strip():
+        del gos[issue]
+        fc_core.atomic_write(proj / "results" / BUILD_GO_FILE, json.dumps(gos, indent=2))

@@ -167,15 +167,15 @@ def superseded(live, q):
     want = " ".join(q["supersedes"].split()).strip("~ ")
     return next((l for l in live if want and (want in l or " ".join(l.split()).startswith(want))), None)
 
-def record(body, answers, tag, change=None):
-    """The map with each bare id's unconfirmed line rewritten under the tag (a confirmed one refuses: a change goes through
+def record(body, answers, tags, change=None):
+    """The map with each bare id's unconfirmed line rewritten under its tag, `tags` one per answer (a confirmed one refuses: a change goes through
     `compose change`), and each old `Q1: A` answer moved from Not yet specified to a Decisions so far line `<id>: <text> <tag>`.
     Under a change of course an old card's `Supersedes:` line is struck through, `~~<old>~~ (<change>)`, unless the answer keeps it."""
     qs = open_questions(body)
     dec = fc_change.map_section(body, DECIDED).splitlines()  # every line of the section, struck ones included
     live = lambda: {m.group(1): i for i, m in enumerate(map(fc_change.LIST_ITEM.match, dec)) if m and "~~" not in m.group(1)}
     out, closed = [], []
-    for cid, answer in answers:
+    for (cid, answer), tag in zip(answers, tags):
         old = decided_line(body, cid)
         if old and "unconfirmed" not in old:
             sys.exit(f"not recorded: {cid} is already decided ({old}); a change of a decision goes through `compose change start`")
@@ -201,13 +201,16 @@ def record(body, answers, tag, change=None):
     body = fc_plan.replace_section(body, heading_line(body, DECIDED), "\n".join(dec))
     return (close_questions(body, closed) if closed else body), out
 
-def replace_decision(body, old_id, note):
-    """The map with the live Decisions so far line `old_id` heads struck through, `~~<old text and tag>~~ (<note>)`."""
+STRUCK_TAG = re.compile(r"\s*\((?:[^()]*; )?(?:product owner,|[\w-]+ recommendation, unconfirmed,|compose ruling, unconfirmed,).*\)\s*$")  # a line's tag, a quote with brackets in it included
+
+def replace_decision(body, old_id, note, untag=False):
+    """The map with the live Decisions so far line `old_id` heads struck through, `~~<old text and tag>~~ (<note>)`; `untag` leaves the tag off
+    the struck text, so the line stops saying who decided it."""
     old = decided_line(body, old_id)
     dec = fc_change.map_section(body, DECIDED).splitlines()
     for i, m in enumerate(map(fc_change.LIST_ITEM.match, dec)):
         if m and m.group(1) == old:
-            dec[i] = f"- ~~{old}~~ ({note})"
+            dec[i] = f"- ~~{STRUCK_TAG.sub('', old) if untag else old}~~ ({note})"
     return fc_plan.replace_section(body, heading_line(body, DECIDED), "\n".join(dec))
 
 LINE_ID = re.compile(rf"[\s*_`(\[]*({fc_ask.CARD_ID})(?!\w)")  # the id a decision line starts with, decorated as decided_line tolerates
@@ -234,22 +237,22 @@ def open_reader(ident, body):
         return known[issue]
     return open_on
 
-def record_new(body, items, tag):
-    """The map with one `- D<n>: <text> (closes <ids>) <tag>` line appended under Decisions so far per (text, closed ids), and the closed
+def record_new(body, items):
+    """The map with one `- D<n>: <text> (closes <ids>) <tag>` line appended under Decisions so far per (text, closed ids, tag), and the closed
     questions gone from Not yet specified; <n> runs on from the highest D id the section holds, struck lines included. Returns (body, the lines written)."""
     dec = fc_change.map_section(body, DECIDED).splitlines()
     top = max((int(n) for n in re.findall(r"^\s*[-*]\s+(?:~~)?D(\d+)\b", "\n".join(dec), re.M)), default=0)  # Linear saves `- ` items as `* `
-    lines = [f"D{top + i}: {' '.join(t.split())}" + (f" (closes {', '.join(ids)})" if ids else "") + f" {tag}" for i, (t, ids) in enumerate(items, 1)]
+    lines = [f"D{top + i}: {' '.join(t.split())}" + (f" (closes {', '.join(ids)})" if ids else "") + f" {tag}" for i, (t, ids, tag) in enumerate(items, 1)]
     dec = [l for l in dec if l.strip()] + [f"- {l}" for l in lines]
     body = fc_plan.replace_section(body, heading_line(body, DECIDED), "\n".join(dec))
-    return close_questions(body, [i for _, ids in items for i in ids]), lines
+    return close_questions(body, [i for _, ids, _ in items for i in ids]), lines
 
-def check_replaces(body, ident, replaces, change, quote, ruling=False):
+def check_replaces(body, ident, replaces, change, quote, ruling=False, flag="--replaces"):
     """Refuse a --replaces that names no live line, that comes after stories exist outside a change of course, or that rewrites a
     confirmed line without the product owner's words (a ruling may, inside a change of course: the struck line keeps their choice one --quote away)."""
     old = decided_line(body, replaces)
     if not old:
-        sys.exit(f"not recorded: {replaces} is not a live decision on {ident}; --replaces names a line that is not struck through")
+        sys.exit(f"not recorded: {replaces} is not a live decision on {ident}; {flag} names a line that is not struck through")
     if not change and [c for c in fc_linear.linear_children(ident) if fc_tasks.state_name(c.get("state")).lower() not in fc_tasks.CANCELED]:
         sys.exit(f"not recorded: {ident} already has stories or tasks, so {replaces} changes through a change of course: compose change start")
     if not quote and not (ruling and change) and "unconfirmed" not in old:
@@ -289,6 +292,44 @@ def clear_elsewhere(proj, ident, closed):
                     done.append((m["identifier"], held))
     return done
 
+def not_theirs(quote, slug):
+    """Whether a --quote is plainly not the product owner's: a bracketed relay header or crew prompt, or a message naming a teammate of the project."""
+    return bool(re.search(rf"^\s*\[|\bcrew prompt\b|\b{re.escape(slug)}-(?:orchestrator|manager|planner|designer|architect|implementer|explore|reviewer)\b", quote, re.I))
+
+def tell_lead(proj, note):
+    lead = fc_herdr.agent_name(proj.name, "orchestrator")
+    if fc_fleet.inside() and fc_fleet.prompt(lead, note)[1] is None:
+        print(f"told {lead}")
+    else:
+        print(f"tell the team lead: compose crew prompt --project {proj.name} --role orchestrator \"{note}\"")
+
+def cmd_retract(a, proj, quotes):
+    """`--retract D<n> --reason "<why>"`: the live line a decide recorded wrongly (a quote that was not the product owner's) is struck through
+    with its tag left off, so it stops saying they said it, and the reason and the date stay on the line; a go it recorded is taken back too."""
+    reason, cid = " ".join((getattr(a, "reason", None) or "").split()), a.retract
+    if not reason or not re.fullmatch(fc_ask.CARD_ID, cid):
+        sys.exit('not recorded: --retract <id> takes the live decision to retract and --reason "<why it is wrong>", e.g. --retract D5 --reason "the quote was a crew prompt"')
+    if used := [f for f in ("new", "closes", "drop", "replaces", "accept_all", "ruling", "answers") if getattr(a, f, None)] + (["quote"] if quotes else []):
+        sys.exit(f"not recorded: --retract takes back one line and nothing else; leave out {', '.join(used)}")
+    with fc_linearlock.issue_lock(map_issue(proj, a)):
+        lid, ident, body = read_map(map_issue(proj, a))
+        check_replaces(body, ident, cid, getattr(a, "change", None), reason, flag="--retract")
+        old = decided_line(body, cid)
+        new_body = replace_decision(body, cid, f"retracted {time.strftime('%Y-%m-%d')}: {reason}", untag=True)
+        write_map(lid, body, new_body)
+    struck = STRUCK_TAG.sub("", old)
+    fc_buildgos.retract(proj, ident, re.sub(rf"^[\s*_`(\[]*{cid}[\s*_`)\]]*[:=.]?\s*", "", struck))
+    try:  # the waiting list follows the map; it never stops a retraction
+        for wid in fc_waiting.reconcile_decisions(proj, ident, *decision_state(new_body)):
+            print(f"closed {wid} on the waiting list")
+    except Exception as e:  # noqa: BLE001
+        print(f"waiting list not updated ({e})")
+    print(f"retracted {cid} on {ident}: {struck.strip()} ({reason})")
+    if closed := re.search(r"\(closes ([^)]*)\)", struck):
+        print(f"note: {cid} had closed {closed.group(1)}, and that question is not open again: ask it again, and record their answer")
+    print(open_left(ident, new_body))
+    tell_lead(proj, f"retracted {cid} on {ident}: {reason}; read Decisions so far (tell the planner, or the change architect, if live)")
+
 def cmd_decide(a):
     """Record the product owner's answers on the map, their words attached (`--quote`), and tell the team lead. Each answer is a
     `--new` decision line, `--closes` naming the open questions it settles; `--drop` closes a question the answers made moot. Without
@@ -296,7 +337,13 @@ def cmd_decide(a):
     decision is compose's own, easily reversible call (tagged a compose ruling; refused when it names an act a ruling never covers). An approval
     is refused while questions are open. With --change <id>, the lines carry the change's id and --replaces strikes the old line with it."""
     proj = fc_core.project_dir(a)
-    quote = " ".join((a.quote or "").split())
+    quotes = [" ".join(q.split()) for q in ([a.quote] if isinstance(a.quote, str) else a.quote or []) if q and q.strip()]  # one per decision: `--quote` repeats
+    quote = quotes[0] if quotes else ""
+    if getattr(a, "retract", None):
+        return cmd_retract(a, proj, quotes)
+    if bad := next((q for q in quotes if not_theirs(q, proj.name)), None):
+        sys.exit(f"not recorded: {bad[:60]!r} is not the product owner's words: it is a teammate's message or a crew prompt. "
+                 "Record what they said, or --ruling for compose's own easily reversible call")
     posture = fc_tasks.yolo_state(proj)
     ruling = bool(getattr(a, "ruling", False))
     if ruling and quote:
@@ -348,15 +395,20 @@ def cmd_decide(a):
                      + (" (new infrastructure the team would run or pay for, the product owner's call even before anything is deployed)" if infra else "")
                      + ": it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
         date = time.strftime("%Y-%m-%d")
-        tag = (CONFIRMED.format(date=date, quote=quote.replace('"', "'")) if quote else RULING.format(date=date) if ruling
-               else UNCONFIRMED.format(mode=posture["mode"], date=date))
-        if change:
-            tag = f"({change}; " + tag[1:]
-        new_body, lines = record(body, answers, tag, change) if answers else (body, [])
-        items = ([(t, closes if n == 0 else []) for n, t in enumerate(news)]
-                 + [(f"no longer applies: {fc_ask.REPLACES.sub('', qs[i]['question']).strip()}", [i]) for i in drops]
-                 + [(qs[cid]["recommendation"], [cid]) for cid in accepted])
-        new_body, added = record_new(new_body, items, tag) if items else (new_body, [])
+        slots = len(news) + len(drops) + len(answers) or bool(accepted)  # a quote answers one decision; --accept-all's lines share the last quote: "the rest as you say"
+        if quotes and slots and len(quotes) != slots:
+            sys.exit(f"not recorded: a quote is the words that answer one decision, and this call records {slots} ({len(quotes)} --quote given): give one --quote per decision, "
+                     "in the order --new, --drop, answers (the same words twice when one message answered two)")
+        def tag_for(n):
+            tag = (CONFIRMED.format(date=date, quote=quotes[n].replace('"', "'")) if quotes else RULING.format(date=date) if ruling
+                   else UNCONFIRMED.format(mode=posture["mode"], date=date))
+            return f"({change}; " + tag[1:] if change else tag
+        first = len(news) + len(drops)
+        new_body, lines = record(body, answers, [tag_for(first + k) for k in range(len(answers))], change) if answers else (body, [])
+        items = ([(t, closes if n == 0 else [], tag_for(n)) for n, t in enumerate(news)]
+                 + [(f"no longer applies: {fc_ask.REPLACES.sub('', qs[i]['question']).strip()}", [i], tag_for(len(news) + n)) for n, i in enumerate(drops)]
+                 + [(qs[cid]["recommendation"], [cid], tag_for(max(len(quotes) - 1, 0))) for cid in accepted])
+        new_body, added = record_new(new_body, items) if items else (new_body, [])
         lines += added
         if replaces:
             new_body = replace_decision(new_body, replaces, change or f"replaced by {added[0].split(':')[0]}")
@@ -367,7 +419,7 @@ def cmd_decide(a):
         unplaced = any(APPROVAL.search(t) for t in news) and fc_stale.shaped_text(new_body) != new_body  # an approval ends the shaping: the placeholder goes with it
         write_map(lid, body, fc_stale.shaped_text(new_body) if unplaced else new_body)
     if gos:
-        fc_buildgos.record(proj, ident, gos[0], quote)
+        fc_buildgos.record(proj, ident, gos[0], quotes[news.index(gos[0])])
     closed_items, settled = [], sorted(answered | set(accepted))
     try:  # the waiting list follows the map; it never stops a decision
         closed_items += fc_waiting.answered(proj, settled, ident)
@@ -402,9 +454,4 @@ def cmd_decide(a):
     if any(ans is not None for _, ans in answers):
         print("note: the new form is " + NEW_FORM.format(slug=proj.name))
     print(open_left(ident, new_body))
-    lead = fc_herdr.agent_name(proj.name, "orchestrator")
-    note = f"recorded on {ident}: {', '.join(l.split(':')[0] for l in lines)}; read Decisions so far (tell the planner, or the change architect, if live)"
-    if fc_fleet.inside() and fc_fleet.prompt(lead, note)[1] is None:
-        print(f"told {lead}")
-    else:
-        print(f"tell the team lead: compose crew prompt --project {proj.name} --role orchestrator \"{note}\"")
+    tell_lead(proj, f"recorded on {ident}: {', '.join(l.split(':')[0] for l in lines)}; read Decisions so far (tell the planner, or the change architect, if live)")

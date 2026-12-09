@@ -74,11 +74,14 @@ def _new(data, kind, key, line, recommendation="", ids=(), issue=None):
     return item
 
 def open_item(proj, kind, key, line, recommendation="", ids=(), issue=None):
-    """The open item with that key when one exists, else a new open item with the next id (WAIT<n>)."""
+    """The open item with that key when one exists, showing the text it is given now, else a new open item with the next id (WAIT<n>)."""
     with _locked(proj):
         data = load(proj)
         for item in data["items"]:
             if item["key"] == key and _is_open(item):
+                if (now := (_one_line(line), _one_line(recommendation))) != (item["line"], item["recommendation"]):
+                    item["line"], item["recommendation"] = now
+                    _save(proj, data)
                 return item
         item = _new(data, kind, key, line, recommendation, ids, issue)
         _save(proj, data)
@@ -185,6 +188,10 @@ def reconcile_decisions(proj, ident, unconfirmed, live):
                 item["closed"], item["closed_by"] = _stamp(), "confirmed" if cid in live else "replaced"
                 closed.append(item["id"])
         new = [_new(data, "confirm", prefix + cid, line) for cid, line in unconfirmed.items() if cid not in have]
+        for cid, item in have.items():  # a line rewritten under the same id: the item shows it as it reads now
+            if cid in unconfirmed and item["line"] != _one_line(unconfirmed[cid]):
+                item["line"] = _one_line(unconfirmed[cid])
+                new.append(item)
         if closed or new:
             _save(proj, data)
     return closed

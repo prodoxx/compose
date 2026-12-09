@@ -242,7 +242,7 @@ class TechDocApproval(Base):
         self.assertNotIn("build go", self.linear.bodies["NEB-2"])
 
     def test_the_same_message_that_approves_the_tech_doc_gives_the_go(self):
-        out = self.decide("the tech doc on NEB-2 is approved", "build go for NEB-2: build it", issue="NEB-2", quote="the tech doc is good, build it")
+        out = self.decide("the tech doc on NEB-2 is approved", "build go for NEB-2: build it", issue="NEB-2", quote=["the tech doc is good, build it"] * 2)  # one message, said for each of the two lines
         self.assertIn("build go recorded for NEB-2", out)
         self.assertIn("the tech doc on NEB-2 is approved", self.linear.bodies["NEB-2"])
         self.assertIn("NEB-2", self.gos())

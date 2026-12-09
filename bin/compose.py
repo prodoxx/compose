@@ -378,7 +378,9 @@ def main():
             s.add_argument("--closes", action="append", default=[], help="with exactly one --new: the open question it answers, e.g. Q3; the question leaves Not yet specified; repeat for more")
             s.add_argument("--drop", action="append", default=[], help="an open question that no longer applies: recorded as a D<n> line saying so, and it leaves Not yet specified; repeat for more")
             s.add_argument("--replaces", help="with exactly one --new: the live decision it replaces; the old line is struck through, (replaced by D<m>), or (C<n>) with --change")
-            s.add_argument("--quote", help="the product owner's words, verbatim: the decision is recorded only with them")
+            s.add_argument("--quote", action="append", help="the product owner's words, verbatim: the decision is recorded only with them; one per decision (--new, --drop, ...), in that order")
+            s.add_argument("--retract", metavar="D<n>", help="take back the live decision that was recorded wrongly (a quote that was not the product owner's): it is struck through without its attribution; needs --reason")
+            s.add_argument("--reason", help="with --retract: why the line is wrong, kept on the struck line")
             s.add_argument("--accept-all", action="store_true", help="record every open question's recommendation as its own unconfirmed D<n> line (decisions given win)")
             s.add_argument("--ruling", action="store_true", help="compose's own call on an easily reversible decision (SKILL.md: rule, do not stall): recorded without --quote, "
                            "tagged (compose ruling, unconfirmed, <date>); refused when the decision names a push, merge, land, deploy, delete, message sent, money, scope, new infrastructure, or the never-set")

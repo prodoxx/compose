@@ -52,6 +52,16 @@ class Store(unittest.TestCase):
         self.assertEqual((a["id"], b["id"]), ("WAIT1", "WAIT1"))
         self.assertEqual(len(json.loads(self.file.read_text())["items"]), 1)
 
+    def test_an_open_item_shows_the_text_it_is_given_now(self):
+        # #551: a report corrected under the same key, and a decision line rewritten under the same id, kept the first text
+        fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", "which database?", "SQLite", ids=["Q1"])
+        b = fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", "which database for the shop?", "Postgres", ids=["Q1"])
+        self.assertEqual((b["id"], b["line"], b["recommendation"]), ("WAIT1", "which database for the shop?", "Postgres"))
+        self.assertEqual([(i["line"], i["recommendation"]) for i in fc_waiting.open_items(self.proj)], [("which database for the shop?", "Postgres")])
+        fc_waiting.reconcile_decisions(self.proj, "NEB-1", {"D7": "D7: dark theme"}, {"D7"})
+        fc_waiting.reconcile_decisions(self.proj, "NEB-1", {"D7": "D7: light theme"}, {"D7"})
+        self.assertEqual([i["line"] for i in fc_waiting.open_items(self.proj) if i["kind"] == "confirm"], ["D7: light theme"])
+
     def test_a_closed_item_leaves_the_open_list_and_its_id_is_not_reused(self):
         fc_waiting.open_item(self.proj, "go", "k", "wait for the go")
         self.assertTrue(fc_waiting.close_item(self.proj, "k", "settled"))

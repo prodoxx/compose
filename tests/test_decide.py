@@ -77,10 +77,10 @@ class Decide(unittest.TestCase):
         (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-1"}))
         self.linear = FakeLinear(MAP)
 
-    def run_cmd(self, fn, *answers, quote=None, accept_all=False, issue=None, change=None, new=None, replaces=None, closes=None, drop=None, ruling=False):
+    def run_cmd(self, fn, *answers, quote=None, accept_all=False, issue=None, change=None, new=None, replaces=None, closes=None, drop=None, ruling=False, retract=None, reason=None):
         out = io.StringIO()
         a = SimpleNamespace(repo=".", project="shop", answers=list(answers), quote=quote, accept_all=accept_all, issue=issue, change=change,
-                            new=new or [], replaces=replaces, closes=closes or [], drop=drop or [], ruling=ruling)
+                            new=new or [], replaces=replaces, closes=closes or [], drop=drop or [], ruling=ruling, retract=retract, reason=reason)
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_linear, "linear_gql", self.linear.gql), \
                 mock.patch.object(fc.fc_linear_cmd, "SETTLE_SECONDS", 0), contextlib.redirect_stdout(out):
             fn(a)
@@ -404,11 +404,53 @@ class Decide(unittest.TestCase):
         self.decide(new=["two\nlines"], quote="ok")
         self.assertIn("- D7: two lines (product owner,", self.linear.body)
 
-    def test_several_new_decisions_from_one_message_land_in_order(self):
-        out = self.decide(new=["billing waits for auth", "day pace is capped"], quote="auth first, and cap the day")
-        self.assertIn(f'- D5: billing waits for auth (product owner, {TODAY}; said: "auth first, and cap the day")', self.linear.body)
-        self.assertIn("- D6: day pace is capped (product owner,", self.linear.body)
+    def test_several_new_decisions_each_carry_the_words_that_answer_it(self):
+        out = self.decide(new=["billing waits for auth", "day pace is capped"], quote=["auth first", "cap the day"])
+        self.assertIn(f'- D5: billing waits for auth (product owner, {TODAY}; said: "auth first")', self.linear.body)
+        self.assertIn(f'- D6: day pace is capped (product owner, {TODAY}; said: "cap the day")', self.linear.body)
         self.assertIn("recorded on NEB-1: D6: day pace is capped", out)
+
+    def test_one_quote_is_never_put_on_several_decisions(self):
+        # #551: one answer ("Yes go with your recommendation") stamped three --new lines as the product owner's
+        self.refuses("this call records 3 (1 --quote given): give one --quote per decision", new=["a", "b", "c"], quote="Yes go with your recommendation")
+        self.refuses("this call records 2 (1 --quote given)", drop=["Q1", "Q2"], quote="no")
+        self.refuses("this call records 2 (3 --quote given)", new=["a", "b"], quote=["x", "y", "z"])
+
+    def test_a_quote_that_is_a_teammates_message_is_refused(self):
+        for q in ("[crew prompt from shop-manager] please start the planner on NEB-1", "shop-orchestrator says go", "per the crew prompt: swap the file only"):
+            self.refuses("is not the product owner's words", new=["swap the file only"], closes=["Q1"], quote=q)
+        self.decide(new=["swap the file only"], closes=["Q1"], quote="yes, swap the file only, and tell the manager")  # a real answer may name a role
+
+    def test_a_decision_can_be_retracted_and_stops_saying_the_product_owner_said_it(self):
+        self.decide(new=["swap the file only"], closes=["Q1"], quote="go")
+        self.assertIn('- D5: swap the file only (closes Q1) (product owner,', self.linear.body)
+        self.fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D5", "D5: swap the file only")
+        out = self.run_cmd(fc.fc_decide.cmd_decide, retract="D5", reason="the quote was a crew prompt")
+        self.assertIn(f"- ~~D5: swap the file only (closes Q1)~~ (retracted {TODAY}: the quote was a crew prompt)", self.linear.body)
+        self.assertNotIn('said: "go"', self.linear.body)
+        self.assertIn("retracted D5 on NEB-1: D5: swap the file only (closes Q1) (the quote was a crew prompt)", out)
+        self.assertIn("D5 had closed Q1, and that question is not open again", out)
+        self.assertEqual(self.keys()["decision:NEB-1:D5"], "replaced")
+        self.decide(new=["next"], quote="next")
+        self.assertIn("- D6: next (product owner,", self.linear.body)  # the retracted id is not reused
+        self.linear.writes = []
+        self.refuses("D5 is not a live decision on NEB-1; --retract names a line", retract="D5", reason="again")
+
+    def test_a_retraction_needs_a_reason_and_takes_back_one_line_only(self):
+        self.refuses("--reason", retract="D4")
+        self.refuses("leave out new, quote", retract="D4", reason="wrong", new=["x"], quote="x")
+        self.refuses("D9 is not a live decision", retract="D9", reason="wrong")
+        self.linear.children = [{"identifier": "NEB-2", "state": {"name": "Todo"}}]
+        self.refuses("already has stories or tasks, so D4 changes through a change of course", retract="D4", reason="wrong")
+
+    def test_a_retracted_recommendation_closes_its_waiting_item_and_a_retracted_go_is_taken_back(self):
+        self.fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:Q3", "Q3: dark theme")
+        self.run_cmd(fc.fc_decide.cmd_decide, retract="Q3", reason="not a decision")
+        self.assertEqual(self.keys()["decision:NEB-1:Q3"], "replaced")
+        self.decide(new=["build go for NEB-1: build it"], quote="build it")
+        self.assertIn("NEB-1", fc.fc_buildgos.build_gos(self.proj))
+        self.run_cmd(fc.fc_decide.cmd_decide, retract="D5", reason="that was the manager's prompt")
+        self.assertEqual(fc.fc_buildgos.build_gos(self.proj), {})
 
     def test_new_on_a_map_without_decisions_so_far_creates_the_section(self):
         self.linear.body = "## Destination\n\nA shop.\n"
@@ -427,9 +469,9 @@ class Decide(unittest.TestCase):
 
     def test_a_quote_confirms_an_unconfirmed_line(self):
         self.recorded("- Q3: A. dark (yolo recommendation, unconfirmed, 2026-10-21)", "- D2: one store (yolo recommendation, unconfirmed, 2026-10-21)")
-        out = self.decide("Q3", "D2", quote="dark is fine, one store")
-        self.assertIn(f'- Q3: A. dark (product owner, {TODAY}; said: "dark is fine, one store")', self.linear.body)
-        self.assertIn(f'- D2: one store (product owner, {TODAY}; said:', self.linear.body)
+        out = self.decide("Q3", "D2", quote=["dark is fine", "one store"])
+        self.assertIn(f'- Q3: A. dark (product owner, {TODAY}; said: "dark is fine")', self.linear.body)
+        self.assertIn(f'- D2: one store (product owner, {TODAY}; said: "one store")', self.linear.body)
         self.assertNotIn("unconfirmed", self.linear.body)
         self.assertNotIn("the new form", out)
 
