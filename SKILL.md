@@ -165,6 +165,8 @@ Then:
 
 ### 6a. Browser work goes through `bp`: read sections/6a.md
 
+### 6b. The hand test, a driver and a QA: read sections/6b.md
+
 ### 7. Escalate and clean: read sections/7.md
 
 ### 8. Change course: read sections/8.md

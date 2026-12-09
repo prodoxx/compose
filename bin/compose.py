@@ -118,6 +118,7 @@ def main():
                             ("architect", fc_briefs.cmd_architect, "print the change-of-course architect's brief for --change <id> (step 8); --extra adds the project's notes"),
                             ("planner", fc_briefs.cmd_planner, "print the planner teammate's brief; --issue is the ticket (default: the project's feature); --extra adds the project's notes"),
                             ("buildercheck", fc_buildercheck.cmd_buildercheck, "print the builder check's brief: a fresh builder reads --issue (default: the project's feature) cold and reports the ranked questions it would still need answered; --extra adds the project's notes"),
+                            ("handtest", fc_briefs.cmd_handtest, "start the hand test of the stack top: a driver teammate uses the feature in a browser as a user would, a QA teammate watches its screen and pane, judges the acceptance criteria and sends edge cases; --print shows the briefs"),
                             ("testcrews", fc_briefs.cmd_testcrews, "start one test-writing teammate per task in parallel from the groundwork contract"),
                             ("designer", fc_figma.cmd_designer, "print the designer teammate's brief; --figma stores the file key, --extra adds notes"),
                             ("designcrews", fc_figma.cmd_designcrews, "start one design-NNN builder per open design task"),
@@ -332,6 +333,10 @@ def main():
         if name == "architect":
             s.add_argument("--change", required=True, help="an open change of course, e.g. C2: its own page, asking only what the evidence questions; "
                                                           "shaping a feature is the engineering manager's brainstorm (sections/0b.md), not an architect")
+        if name == "handtest":
+            s.add_argument("--extra", help="notes for both teammates, such as the seeded user or a journey to start with; `-` reads them from stdin")
+            s.add_argument("--print", dest="print_", action="store_true", help="print the two briefs instead of starting the teammates")
+            s.add_argument("--force", action="store_true", help="start the teammates although the Mac's battery is nearly empty")
         if name == "testcrews":
             s.add_argument("--contract", help="default: .compose/<project>/results/contract.md")
             s.add_argument("--only", help="comma-separated task ids or ranges such as 338..350")

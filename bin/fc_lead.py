@@ -8,7 +8,7 @@ from pathlib import Path
 import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_crew, fc_update
 
 LEAD_READS = ("SKILL.md, sections/0h.md, sections/0a.md, sections/0e.md, sections/0f.md, sections/0g.md, sections/4.md, sections/5.md, "
-              "sections/6.md, sections/6a.md, sections/7.md, sections/8.md and ~/.claude/skills/herdr/SKILL.md")
+              "sections/6.md, sections/6a.md, sections/6b.md, sections/7.md, sections/8.md and ~/.claude/skills/herdr/SKILL.md")
 GONE_SECONDS = 30  # how long a closed team lead's name may stay in herdr's agent list before the start gives up waiting for it
 
 def lead_name(proj):

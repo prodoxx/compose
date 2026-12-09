@@ -1,4 +1,4 @@
-import argparse, fcntl, json, re, sys
+import argparse, fcntl, json, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate
@@ -137,6 +137,53 @@ def cmd_explore(a):
     feature = (json.loads((proj / "linear.json").read_text()) if (proj / "linear.json").exists() else {}).get("feature", "<feature id>")
     print(EXPLORE_BRIEF.format(slug=proj.name, wt=wt, feature=feature)
           + (f"\nProject notes from the team lead:\n{extra.strip()}\n" if extra.strip() else ""))
+
+HANDTEST_DRIVER_BRIEF = """You are hand-test driver for project {slug}: you use the built feature the way a real user would, in a browser, while QA teammate {qa} watches your screen and this pane, judges what it sees, and sends you edge cases to try.
+Feature issue: {feature} on Linear. Read it and each story's acceptance criteria first: `compose linear get {feature} --body`, `compose linear list --parent {feature}`, `compose linear get <story> --body`.
+1. Build: `compose top --repo {wt} --project {slug}` checks out the stack top and prints where. Start the app there as `e2e_setup` in {verify} starts it, on free ports of your own, and keep it running until you report done.
+2. Browser: `export BP_PORT={port}` in every shell (QA records that port), then `bp launch <app url>` (an extension: `--ext <its build>`; section 6a of the compose skill, and your instructions on headless or headed). Run `bp help` once.
+3. Walk every story's journey as a user: read what the page says, click, type. Before each action add one line to {steps}: `HH:MM:SS <what you do> -> <what you expect>`; after it, one line with what happened. Take a `bp shot` at each step that matters into {run}/shots/ with an index.md line each.
+4. QA prompts reach this pane as `qa: ...`. Try each edge case, or answer the question, at once, log it in {steps} like a journey step, then go on.
+5. You change no code and write no file outside {run}. Never submit a real form with side effects (a payment, a sign-up, a message). A bug you see: one line `BUG <what>` in {steps}, then carry on; QA keeps the findings.
+6. When every journey and every QA request is done, write `DONE` as the last line of {steps} and wait in this pane: QA may ask for more. Only when QA sends `qa: finished`, run `bp kill`, stop what you started, and report `done "<journeys walked, one line>"`.
+"""
+
+HANDTEST_QA_BRIEF = """You are hand-test QA for project {slug}: a QA engineer watching driver teammate {driver} use the built feature in a browser. You never act in the browser; you watch, judge, and push the driver toward edge cases.
+Feature issue: {feature} on Linear. Before the driver starts, read it and each story's acceptance criteria (`compose linear get {feature} --body`, `compose linear list --parent {feature}`, `compose linear get <story> --body`) and list every criterion in {findings} under `## Acceptance criteria` as `- [ ] <story> <criterion>`.
+Watch both channels the whole time:
+- The screen: once `BP_PORT={port} bp list` answers, run `BP_PORT={port} bp record "" {run}/frames --interval 1000` in the background: a screenshot on every change, a line each in {run}/frames/index.md. Open every new frame yourself and look at it. Never run a bp command that works in a tab (snap, text, form, shot, click, eval and the rest): each brings its tab to the front and fights the driver. `record` only watches.
+- The driver: {steps} (what it did, what it expected, what happened) and its pane, `compose crew read --project {slug} --role handtest --lines 80`.
+Judge like a QA engineer, the UX and not the pixels:
+- each acceptance criterion: met, not met, or not reached, with the frame that shows it;
+- bugs: errors, broken or overlapping layout, wrong or missing words, missing art, long empty scroll areas, dead or slow controls, a screen that disagrees with what the driver did or expected;
+- inconsistencies: between screens, and between the app and the stories' words.
+Push: once a journey's happy path is walked, send one edge case at a time with `compose crew prompt --project {slug} --role handtest "qa: <what to try>"` and wait for its result in {steps} before the next. Pick the ones a user hits: empty, very long and invalid input, double click, back and reload mid-flow, a narrow viewport, a repeated action, a state the criteria do not mention. Also send a question when a step's result is unclear from the frames.
+Write each finding in {findings} under `## Findings` as it appears: `- <blocking|minor> <bug|criterion|ux|inconsistency>: <what>; steps: <how to reproduce>; frame <file>`.
+Change no code and no file outside {run}.
+Finish when every criterion is judged and the driver wrote `DONE` after your last request: end your `bp record`, send `qa: finished`, and report `done "<n> findings, <the blocking ones in a line>; {findings}"`.
+"""
+
+def cmd_handtest(a):
+    """Start the hand test of the stack top as two teammates: `handtest` drives the browser the way a user would, `handtest-qa` watches its
+    screen and pane, judges the acceptance criteria, writes the findings, and sends it edge cases. Both share one BP_PORT and one run folder
+    under results/handtest/. `--print` shows the briefs and starts nothing."""
+    proj = fc_core.project_dir(a); wt = fc_herdr.project_worktree(proj)
+    extra = sys.stdin.read() if a.extra == "-" else (a.extra or "")
+    feature = (json.loads((proj / "linear.json").read_text()) if (proj / "linear.json").exists() else {}).get("feature", "<feature id>")
+    run = proj / "results" / "handtest" / time.strftime("%Y%m%d-%H%M%S")
+    f = dict(slug=proj.name, wt=wt, feature=feature, port=fc_core.free_port(), run=run, steps=run / "steps.md", findings=run / "findings.md",
+             verify=proj / "verify.json", driver=fc_herdr.agent_name(proj.name, "handtest"), qa=fc_herdr.agent_name(proj.name, "handtest-qa"))
+    note = f"\nProject notes from the team lead:\n{extra.strip()}\n" if extra.strip() else ""
+    briefs = {"handtest-qa": HANDTEST_QA_BRIEF.format(**f) + note, "handtest": HANDTEST_DRIVER_BRIEF.format(**f) + note}  # QA first: it reads the criteria while the driver boots the app
+    if a.print_:
+        for role, brief in briefs.items():
+            print(f"===== {role}\n{brief}")
+        return
+    run.mkdir(parents=True, exist_ok=True)
+    for role, brief in briefs.items():
+        fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,
+                                            force=getattr(a, "force", False), model=None))
+    print(f"hand test started: {f['driver']} drives, {f['qa']} watches; findings land in {f['findings']}")
 
 def cmd_architect(a):
     """Print the change-of-course architect's brief for the open change --change names, plus the team lead's notes from --extra
