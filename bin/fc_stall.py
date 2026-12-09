@@ -1,5 +1,5 @@
 import json, re, subprocess, time
-import fc_core, fc_herdr, fc_fleet
+import fc_core, fc_herdr, fc_fleet, fc_waiting
 
 
 # A banner a coding agent leaves while it waits out a limit or retries a refused call: "Retrying in 4s ... 401", "usage limit reached",
@@ -46,13 +46,18 @@ def last_commit(proj, name):
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired):
         return 0
 
+def waits(proj, name, rep, moved):
+    """True when `name`'s newest report `rep` is a blocked one whose waiting-list item is open and nothing has moved since (`moved`: the time
+    of the newest sign of life): it waits on the owner, so silence is expected until something changes."""
+    return rep["state"] == "blocked" and fc_waiting.holds(proj, name, rep["at"]) and moved <= fc_core.report_time(rep["at"])
+
 def silent_stalls(proj, snap, seen, now_s, limit=AGENT_STALL_SECONDS, awake_from=0):
     """[(key, what)] for each teammate herdr has shown `working` for `limit` seconds without a report and without a commit
     (`seen`: {agent: [status, since]}, kept by the watcher). Time asleep does not count: `awake_from` is the end of the last sleep."""
     out, closed = [], set(snap.get("closed", ()))
     for n, st in snap["agents"].items():
         r = (snap.get("crew", {}).get(n) or [None])[-1]
-        if st != "working" or n in closed or (r and r["state"] in ("done", "needs-user")):
+        if st != "working" or n in closed or (r and (r["state"] in ("done", "needs-user") or r["state"] == "blocked" and fc_waiting.holds(proj, n, r["at"]))):
             continue
         since = max(seen.get(n, ["", now_s])[1], awake_from, fc_core.report_time(r["at"]) if r else 0)
         if now_s - since < limit:

@@ -115,6 +115,10 @@ def open_items(proj):
     """The open items, the ones that stop work first, then the oldest opened, then the lowest id."""
     return sorted((i for i in load(proj)["items"] if _is_open(i)), key=_order)
 
+def holds(proj, name, at):
+    """True when the open list holds the item of `name`'s report sent at `at`: it waits on the owner, and a stall alert about it is noise."""
+    return any(i["key"] == f"report:{name}:{at}" for i in open_items(proj))
+
 def _drop_ids(proj, keep):
     """Rewrite the ids of every open ask that names any: `keep(item)` is the ids it still holds, or None to leave it as it is. An ask
     that has none left is closed as `decided`. Returns the ids of the items closed."""

@@ -72,7 +72,7 @@ def watch_snapshot(repo, proj, agents=None):
             pass
     # The newest sign of life anywhere in the project, and when the last run ended: the stall rules read these.
     marks = [(fc_core.report_time(r[-1]["at"]), f"teammate {n} reported {r[-1]['state']}") for n, r in snap["crew"].items() if r]
-    marks += [(f.stat().st_mtime, f"result {f.name}") for f in (proj / "results").glob("*.json") if not f.name.startswith("watch") and f.name != "manager.json"]
+    marks += [(f.stat().st_mtime, f"result {f.name}") for f in (proj / "results").glob("*.json") if not f.name.startswith("watch") and f.name not in ("manager.json", "waiting.json")]  # compose's own rewrite of the list is no sign of life
     snap["last"] = list(max(marks)) if marks else [0, ""]
     cost = proj / "results" / "run-cost.json"
     snap["run_end"] = cost.stat().st_mtime if cost.exists() and not snap["run"] else 0
@@ -246,8 +246,8 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
         if r and r[-1]["state"] != "done" and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"ended:{n}:{r[-1]['at']}", f"ended agent={n} its tab closed with its last report {r[-1]['state']}")
     just_woke = bool(woke) and now_s - woke[1] < limit
-    rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because`
-    waiting = (rep and rep["state"] == "needs-user" and fc_crew.waits_on_all(rep["message"])) if lead else any(st == "needs-user" for st, _ in last.values())
+    rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because` or nothing to start, its blocked only with an open waiting item
+    waiting = (rep and (fc_crew.waits_on_all(rep["message"]) if rep["state"] == "needs-user" else fc_stall.waits(proj, orch, rep, (snap.get("last") or (0,))[0]))) if lead else any(st == "needs-user" for st, _ in last.values())
     if not (just_woke or last.get(orch, ("",))[0] == "done" or waiting):  # finished, or all of it waits on the product owner: silence is expected
         lt, what = snap.get("last") or (0, "")
         if (pending or on_hold or working or snap["run"]) and lt and now_s - lt >= limit:

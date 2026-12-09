@@ -59,6 +59,7 @@ LINEAR_RULE = ("Never loop or poll `compose linear`: projects share one hourly L
 
 PARALLEL_CLAUSE = re.compile(r"(?i)\bparallel:\s*(.*)")
 PARALLEL_NONE = re.compile(r"(?i)^(?:none|nothing)\b[\s:,;.\-]*(?:because\b[\s:,]*)?")
+PARALLEL_IDLE = re.compile(r"(?i)\bcan start now:?\s*(?:nothing|none)\s*(?:[.;]|$)")
 PARALLEL_FORM = "`parallel: started <what>; can start now <what>` or `parallel: none because <reason>`"
 
 def parallel_gap(message):
@@ -73,10 +74,10 @@ def parallel_gap(message):
     return None
 
 def waits_on_all(message):
-    """A team lead's needs-user that holds all of its work: its parallel clause says `none because <reason>`. Any other needs-user
-    waits on one answer while the rest keeps moving, so its silence is still a stall (a force push waiting is no reason to sit idle)."""
+    """A team lead's needs-user that holds all of its work: its parallel clause says `none because <reason>`, or that nothing can start now.
+    Any other needs-user waits on one answer while the rest keeps moving, so its silence is still a stall (a force push waiting is no reason to sit idle)."""
     m = PARALLEL_CLAUSE.search(message or "")
-    return bool(m) and parallel_gap(message) is None and bool(PARALLEL_NONE.match(m.group(1).strip()))
+    return bool(m) and parallel_gap(message) is None and bool(PARALLEL_NONE.match(m.group(1).strip()) or PARALLEL_IDLE.search(m.group(1)))
 
 def crew_preamble(proj, name, title, reports_to=None, workdir=None):
     """`reports_to` is the starter's watch key (`manager`, or a role such as `orchestrator`): a planner the engineering manager started
