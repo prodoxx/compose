@@ -129,6 +129,13 @@ class LoadWait(unittest.TestCase):
             fc_load.wait(said.append)
         self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 6.0"])
 
+    def test_a_wait_with_a_limit_gives_up_when_the_limit_is_spent_and_says_so_by_its_return(self):
+        said, t = [], [0.0]
+        def tick(_): t[0] += 2
+        with mock.patch("time.time", lambda: t[0]), mock.patch("time.sleep", tick), mock.patch.object(fc_load, "update", return_value={"held": True, "avg": 13.0}) as upd:
+            waited = fc_load.wait(said.append, limit=10)
+        self.assertEqual((waited, len(said), upd.call_count), (10.0, 1, 6))
+
     def test_off_switch_and_force_never_wait(self):
         for env, kw in (({"COMPOSE_NO_LOAD": "1"}, {}), ({}, {"force": True})):
             with mock.patch.dict(os.environ, env):

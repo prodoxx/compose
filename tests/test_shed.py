@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, signal, subprocess, sys, tempfile, unittest
+import fcntl, importlib.machinery, importlib.util, json, os, signal, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 # tests/test_modules.py fails a test file without the next line
@@ -87,15 +87,15 @@ class ShedPause(unittest.TestCase):
         self.table[-1] = (401, 400, 0.0, "/usr/local/bin/compose verify")
         got = [self.go(t) for t in (1000, 1130, 1195, 1260)]
         self.assertEqual(got, [([], []), ([paused(200, "teammate")], [(200, STOP), (201, STOP)]), ([paused(100, "implementer")], [(100, STOP), (101, STOP)]), ([], [])])
-    def test_resumes_in_reverse_with_the_tree_read_then_one_a_minute_and_only_below_low(self):
+    def test_resumes_in_reverse_with_the_tree_read_then_one_every_ten_seconds_and_only_below_low(self):
         for t in (1000, 1130, 1195): self.go(t)
         self.table = [r for r in self.table if r[0] not in (201, 401)] + [(202, 200, 0.0, "node"), (402, 400, 0.0, "node")]
-        got = [self.go(1200, 7.0), self.go(1210, 10.0), self.go(1215, 7.0), self.go(1261, 7.0), self.go(1400, 7.0)]
+        got = [self.go(1200, 7.0), self.go(1205, 10.0), self.go(1207, 7.0), self.go(1211, 7.0), self.go(1400, 7.0)]
         self.assertEqual(got, [([resumed(200, "teammate")], [(200, CONT), (202, CONT)]), ([], []), ([], []), ([resumed(400, "teammate")], [(400, CONT), (402, CONT)]), ([], [])])
         self.assertEqual(fc_shed.state()["paused"], [])
     def test_resume_and_its_text_follow_the_configured_low_not_the_cores(self):
         with mock.patch.object(fc_config, "load_marks", return_value={"high": 20, "low": 5}):  # 8 cores: low 5 is below the cores
-            got = [self.go(t, a) for t, a in ((1000, 21.0), (1130, 21.0), (1195, 21.0), (1200, 4.0), (1261, 6.0), (1262, 4.0))]
+            got = [self.go(t, a) for t, a in ((1000, 21.0), (1130, 21.0), (1195, 21.0), (1200, 4.0), (1205, 6.0), (1211, 4.0))]
         self.assertEqual([l for lines, _ in got for l in lines if "shed=paused" in l], [paused(400, "teammate").replace("8.0)", "5.0)"), paused(200, "teammate").replace("8.0)", "5.0)")])
         self.assertEqual([(len(lines), sigs[:1]) for lines, sigs in got[3:]], [(1, [(200, CONT)]), (0, []), (1, [(400, CONT)])])  # 6.0 is below the cores but not below low
     def test_a_pid_gone_or_not_ours_never_ends_the_tick(self):
@@ -108,6 +108,25 @@ class ShedPause(unittest.TestCase):
             self.assertEqual((got[0], got[1]), ([paused(400, "teammate")], [(400, STOP), (401, STOP)]))  # the gone root does not stop the rest of its tree
             self.go(1195); self.assertEqual(self.go(1200, 7.0), ([resumed(200, "teammate")], [(200, CONT), (201, CONT)]))
         self.assertEqual([e["pid"] for e in fc_shed.state()["paused"]], [400])
+    def test_a_tick_never_stops_the_tree_it_runs_in_and_pauses_the_next_one(self):
+        """#538: the tick of a watch inside a teammate's session stopped that tree root first, froze itself holding shed.lock, and nothing was resumed."""
+        self.table += [(os.getpid(), 400, 0.0, "compose watch")]  # the newest teammate's tree holds this tick
+        got = [self.go(t) for t in (1000, 1130, 1195, 1260)]
+        self.assertEqual(got, [([], []), ([paused(200, "teammate")], [(200, STOP), (201, STOP)]), ([paused(100, "implementer")], [(100, STOP), (101, STOP)]), ([], [])])
+        self.assertNotIn(os.getpid(), [p for p, _ in self.sigs])
+    def test_a_stopped_lock_holder_is_resumed_and_nothing_else_happens_that_tick(self):
+        """#538: a holder stopped by anything else must not keep every tick out for ever."""
+        d = Path.home() / ".compose"; d.mkdir(exist_ok=True)
+        with open(d / "shed.lock", "a+") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB); held.truncate(0); held.write("777"); held.flush()
+            for stopped, want in ((False, ([], [])), (True, ([], [(777, CONT)]))):
+                with mock.patch.object(fc_shed, "stopped", return_value=stopped):
+                    self.assertEqual(self.go(1130), want)
+        self.assertEqual(fc_shed.state()["paused"], [])
+    def test_the_lock_names_its_holder_and_a_free_lock_is_taken_again(self):
+        self.go(1000)
+        self.assertEqual((Path.home() / ".compose" / "shed.lock").read_text(), str(os.getpid()))
+        self.assertEqual(self.go(1130)[0], [paused(400, "teammate")])
 class ShedMemory(unittest.TestCase):
     def setUp(self):
         ShedPause.setUp(self)  # same ps, kill, clock, claim and records; the load stays at 1.0 unless a case says more
@@ -134,8 +153,8 @@ class ShedMemory(unittest.TestCase):
     def test_a_tree_running_verify_is_never_paused_at_critical(self):
         self.table = [(401, 400, 0.0, "/usr/local/bin/compose verify") if r[0] == 401 else r for r in self.table]
         self.assertEqual([self.go(t, 4) for t in (1000, 1065, 1130, 1200)], [self.sig(200), self.sig(100), [], []])
-    def test_resumes_in_reverse_one_a_minute_only_at_level_1_or_none_with_the_load_below_low(self):
+    def test_resumes_in_reverse_one_every_ten_seconds_only_at_level_1_or_none_with_the_load_below_low(self):
         self.go(1000, 4); self.go(1065, 4)
         held = [self.go(t, lv, avg) for t, lv, avg in ((1070, 2, 1.0), (1075, 4, 1.0), (1080, 1, 9.0), (1085, None, 9.0))]
-        got = [self.go(t, None, 7.0) for t in (1090, 1100, 1155)]
+        got = [self.go(t, None, 7.0) for t in (1090, 1095, 1100)]
         self.assertEqual((held, got, self.pids("paused")), ([[]] * 4, [self.sig(200, CONT), [], self.sig(400, CONT)], []))

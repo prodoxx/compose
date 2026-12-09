@@ -76,8 +76,10 @@ class Slots(unittest.TestCase):
 
     def test_scoped_tells_a_slice_of_the_tests_from_a_suite(self):
         yes = ("pytest -k foo", "go test ./... -run TestX", "npx vitest src/a.test.ts", "python3 -m unittest tests.test_proc", "pytest tests/test_a.py::T::t",
-               "python3 -m unittest discover -s tests -p 'test_x.py'", "cd app && npx jest --testNamePattern=foo", "pytest -k a | tail", "npm test -- -t foo")
-        no = ("python3 -m unittest discover -s tests", "python3 -m unittest discover -s tests -p \"test_*.py\"", "go test ./...", "npm test", "make test", "",
+               "python3 -m unittest discover -s tests -p 'test_x.py'", "cd app && npx jest --testNamePattern=foo", "pytest -k a | tail", "npm test -- -t foo",
+               "bun run vitest run tests/a/user-list.test.mjs", "bun run vitest run user-list", "bun run vitest run user-list order-form", "npx jest user-list", "vitest --run user-list",  # #538: hyphenated file, bare name filter
+               "pytest tests/test_user-list.py", "go test ./user-list_test.go")
+        no = ("vitest run", "bun run vitest", "npx jest", "bun run vitest run --coverage", "python3 -m unittest discover -s tests", "python3 -m unittest discover -s tests -p \"test_*.py\"", "go test ./...", "npm test", "make test", "",
               "pytest -k a; pytest", "cd app")
         for c in yes: self.assertTrue(fc.fc_proc.scoped(c), c)
         for c in no: self.assertFalse(fc.fc_proc.scoped(c), c)
@@ -274,6 +276,24 @@ class TimedLoadWait(unittest.TestCase):
         self.assertEqual((loads, marker.exists(), r.returncode), ([False] * 4, True, 0))  # four reads held or just released, none after the start
         waits = [m for m in said if "waiting until" in m]
         self.assertEqual(len(waits), 1); self.assertIn("is above 12.0: waiting until it falls below 8.0", waits[0])
+
+    def test_a_one_file_or_name_filter_run_never_waits_hyphenated_names_included(self):
+        """#538: user-list.test.mjs and a bare `vitest run user-list` were read as suites and waited at the load gate."""
+        for cmd in ("echo vitest run tests/a/user-list.test.mjs", "echo vitest run user-list", "echo vitest run user-list order-form"):
+            r, events = self.run_timed(cmd)
+            self.assertEqual([e[0] for e in events], ["slot"], cmd)
+
+    def test_compose_timed_gives_up_at_its_limit_when_the_hold_lasts_that_long_and_never_starts_the_command(self):
+        """#538: the wait did not count against the limit, so a short `compose timed 300` sat at the gate for 30 minutes."""
+        marker = Path(tempfile.mkdtemp()) / "started"; self.addCleanup(shutil.rmtree, marker.parent, True)
+        calls = []
+        def wait(say, force=False, limit=None): calls.append(limit); return limit
+        with mock.patch.object(fc_load, "wait", wait):
+            r = fc.fc_implement.timed(f"echo ran > {marker}; true || pytest", os.getcwd(), 5, bound_wait=True)
+        self.assertEqual((calls, r.returncode, marker.exists(), "did not start" in r.stderr), ([5], 124, False, True))
+        calls.clear()
+        with mock.patch.object(fc_load, "wait", lambda say, force=False, limit=None: calls.append(limit) or 3.0):
+            self.assertEqual(fc.fc_implement.timed("true || pytest", os.getcwd(), 5, bound_wait=True).returncode, 0)  # released before the limit: it runs
 
     def test_a_quick_run_does_not_wait(self):
         for cmd in ("echo pytest -k foo", "echo hi"):

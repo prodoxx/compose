@@ -326,6 +326,8 @@ Every compose process reads the marks from the config file itself each time it j
 Code compose starts has a scratch config with no marks, and reads yours.
 The hold in `~/.compose/load.json` is shared, and it ends below the `low` in the config now, whoever began it.
 A value that is not a number above 0 stops every command, and so does a `low` that is not below `high`.
+`compose timed <seconds>` runs a one-file or name-filter test run at once, and a whole suite waits for a hold to end for at most those seconds before it exits 124 without starting.
+Load shedding never pauses the tree it runs in, and resumes one paused session every 10 seconds once the load is below `low`.
 
 ## Branch names and stack size
 

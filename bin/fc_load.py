@@ -100,7 +100,8 @@ def since(n):
     return [e for e in log if e["n"] > n]
 
 
-def wait(say, force=False):
+def wait(say, force=False, limit=None):
+    """Wait until the hold ends; with a `limit` (seconds), give up at the limit: the return is then the limit or more. 0.0 when nothing held."""
     if off(force):
         return 0.0
     t0 = time.time()
@@ -110,7 +111,7 @@ def wait(say, force=False):
     lim = limits()
     say(f"load {s['avg']:.1f} on {lim['cores']} cores is above {lim['high']:.1f}: "
         f"waiting until it falls below {lim['low']:.1f}")
-    while True:
+    while not limit or time.time() - t0 < limit:
         time.sleep(WAIT_POLL)
         if not update()["held"]:
             break

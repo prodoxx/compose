@@ -349,10 +349,11 @@ def slept_text(seconds):
 QUICK_SLOTS = 2  # every other command (see `suite`), in lanes of their own so a short run never waits on a suite; COMPOSE_QUICK_SLOTS overrides
 SLOT_SAY_AFTER = 1.0  # seconds a wait for a slot stays silent
 
-SCOPED_RE = re.compile(  # a name filter flag | one test file (python, go, ruby, rust, js/ts, jvm, swift) | one dotted test module
+SCOPED_RE = re.compile(  # a name filter flag | one test file (python, go, ruby, rust, js/ts, jvm, swift; hyphens allowed) | one dotted test module | a name filter on vitest or jest
     r"(?:^|\s)(?:-k|-run|-t|-only|--grep|-g|--filter|--only|--testNamePattern|--tests|--test-name-pattern|-testPathPattern|--testPathPattern)(?:[\s=]|$)"
-    r"|(?:^|[\s/='\"])(?:test_\w+\.py|\w+_test\.(?:py|go|rb|rs)|\w+\.(?:test|spec)\.[cm]?[jt]sx?|\w+(?:Test|Tests|Spec)\.(?:java|kt|swift))(?![\w*])"
-    r"|(?:^|\s)(?:\w+\.)*test_\w+(?:\.\w+)*(?:\s|$)")
+    r"|(?:^|[\s/='\"])(?:test_[\w-]+\.py|[\w-]+_test\.(?:py|go|rb|rs)|[\w-]+\.(?:test|spec)\.[cm]?[jt]sx?|[\w-]+(?:Test|Tests|Spec)\.(?:java|kt|swift))(?![\w*])"
+    r"|(?:^|\s)(?:\w+\.)*test_\w+(?:\.\w+)*(?:\s|$)"
+    r"|(?:^|[\s/])(?:vitest|jest)\s+(?:run\s+)?(?:-\S+\s+)*(?!run(?:\s|$))[^\s-]")  # shortcut: a flag's value (`--reporter verbose`) reads as a filter, so that run skips the load gate
 
 
 SUITE_RE = re.compile(  # a test runner by name | a build tool or package manager asked for its tests or checks
