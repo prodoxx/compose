@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_prrisk
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_drift, fc_prrisk
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -490,6 +490,12 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             fc_core.say(f"stack  STOP  {fc_layers.STACK_STOP}")
             return []
         fc_core.say(f"stack  landed {', '.join(landed)}; building on origin/{base}")
+    order = fc_worktree.stack_order(repo, proj)
+    if not landed and (why := fc_drift.one_base(repo, trunk, built, order)):  # the chain and the layers stand on one base, or nothing changes (#537)
+        fc_layers.STACK_STOP = why
+        fc_core.say(f"stack  STOP  {why}")
+        return []
+    before = fc_drift.tips(repo, order)
     linear = fc_layers.linearize(repo, proj, trunk, wt, through=through)
     if not linear or fc_layers.STACK_STOP:  # a stack of the layers below the stop would leave the rest out of review
         return []
@@ -497,6 +503,8 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     cap = stack_cap(cfg, fc_config.settings(fc_config.read_config())[1])
     layers = fc_layers.build_layers(repo, proj, built, trunk, linear, wt, budget, cap, held=held, landed=landed)
     if layers is None:
+        if back := fc_drift.put_back(repo, before):  # the STOP says nothing changed: the chain rebase above must not stay
+            fc_core.say(f"stack  kept  {', '.join(back)} back at the tips they had before this stack step")
         return []
     if check_only:
         if layers and gate:

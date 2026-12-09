@@ -1,0 +1,72 @@
+import hermetic  # first: no test sees the real home
+import subprocess
+from unittest import mock
+
+
+class Git:
+    """A repository as a commit graph that answers the git calls fc_drift makes. `commits`: {name: {"parents": [...], "who": email,
+    "at": author date, "subject": text, "ct": committer date}} (all but parents optional); `refs`: {branch or remote-tracking ref: commit}.
+    A commit name is its hash. Compose runs no git in a test (tests/hermetic.py), so every call lands here and is kept in `calls`."""
+    def __init__(self, commits, refs, on="main"):
+        self.commits = {c: {"parents": [], "who": "dev@x", "at": 0, "ct": 0, "subject": c, **m} for c, m in commits.items()}
+        self.refs, self.on, self.calls, self.refuse = dict(refs), on, [], set()
+
+    def anc(self, c):
+        out, todo = set(), [self.refs.get(c, c)]
+        while todo:
+            x = todo.pop()
+            if x and x not in out:
+                out.add(x)
+                todo += self.commits[x]["parents"]
+        return out
+
+    def base(self, a, b):
+        common = self.anc(a) & self.anc(b)
+        return max(common, key=lambda c: len(self.anc(c))) if common else ""
+
+    def span(self, spec):
+        """The commits of `a..b`, oldest first."""
+        a, _, b = spec.partition("..")
+        return sorted(self.anc(b) - self.anc(a), key=lambda c: len(self.anc(c)))
+
+    def sh(self, cmd, cwd=None, check=True, env=None, **kw):
+        self.calls.append(cmd[1:])
+        g, out, rc = cmd[1:], "", 0
+        if g[0] == "merge-base" and g[1] == "--is-ancestor":
+            rc = 0 if self.refs.get(g[2], g[2]) in self.anc(g[3]) else 1
+        elif g[0] == "merge-base":
+            out = self.base(g[1], g[2])
+        elif g[0] == "rev-parse":
+            want = [a for a in g[1:] if not a.startswith("-")][0]
+            out = self.refs.get(want, want if want in self.commits else "")
+            rc = 0 if out else 1
+        elif g[0] == "rev-list" and "--count" in g:
+            out = str(len(self.span(g[-1])))
+        elif g[0] == "rev-list":
+            out = "\n".join(reversed(self.span(g[-1])) if "--reverse" not in g else self.span(g[-1]))
+        elif g[0] == "branch" and g[1] == "--show-current":
+            out = self.on
+        elif g[0] == "update-ref":
+            self.refs[g[-2].removeprefix("refs/heads/")] = g[-1]
+        elif g[0] == "reset":
+            rc = 1 if "reset" in self.refuse else 0
+            if not rc:
+                self.refs[self.on] = self.refs.get(g[-1], g[-1])
+        elif g[0] == "branch" and g[1] == "-f":
+            rc = 1 if "branch" in self.refuse else 0
+            if not rc:
+                self.refs[g[2]] = self.refs.get(g[3], g[3])
+        elif g[0] == "log" and g[1] == "-1":
+            c = self.commits[self.refs.get(g[-1], g[-1])]
+            out = f"{self.refs.get(g[-1], g[-1])}\t{c['at']}\t{c['who']}\t{c['subject']}"
+        r = subprocess.CompletedProcess(cmd, rc, out + ("\n" if out else ""), "git said no" if rc else "")
+        if rc and check:
+            raise RuntimeError(f"{cmd}")
+        return r
+
+    def patched(self, test, *modules):
+        """Patch fc_core.sh of every module that holds one with this repository's, for the test's length."""
+        for m in modules:
+            p = mock.patch.object(m, "sh", self.sh)
+            p.start(); test.addCleanup(p.stop)
+        return self
