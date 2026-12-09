@@ -160,6 +160,11 @@ def restore_branch(repo, proj, branch, tip):
     fc_core.sh(["git", "update-ref", "-d", f"refs/compose/replaced/{proj.name}/{branch.removeprefix(fc_worktree.task_prefix(repo, proj))}/{tip}"], repo, check=False)
     return True
 
+def replaced_tip(repo, proj, branch):
+    """The newest old tip set aside for `branch` ("" when none): a stack run replaces its layers before run_task starts, so run_task finds the tip here."""
+    tips = [t for b, t in fc_worktree.replaced_tips(repo, proj) if b == branch]
+    return fc_core.sh(["git", "rev-list", "--no-walk", *tips], repo).stdout.split()[0] if len(tips) > 1 else "".join(tips)
+
 def linearize(repo, proj, trunk, wt, through=(), rebuild=()):
     with fc_stackhold.stack_hold(proj, "rebasing the layers"):
         return _linearize(repo, proj, trunk, wt, through, rebuild)

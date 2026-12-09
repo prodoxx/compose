@@ -17,10 +17,11 @@ def scope_of(files, delete):
     """The files a task may change, deletions apart; None (no scope check) for a task that names neither files nor deletions."""
     return files if files or delete else None
 
-def base_state(fast, red_code, delete):
+def base_state(fast, red_code, delete, leaky=False):
     """What the test's run on the base says: "broken_base" (a fast task red on HEAD), "already_green" (a test-first task that passes already: done or
-    vacuous; a deleting task has its change to make whatever the test says), else "go"."""
-    return "broken_base" if fast and red_code else "already_green" if red_code == 0 and not fast and not delete else "go"
+    vacuous; a deleting task has its change to make whatever the test says), else "go". `leaky`: installs above the
+    clone answer for packages it lacks, so a green run proves nothing and the task is built."""
+    return "broken_base" if fast and red_code else "already_green" if red_code == 0 and not fast and not delete and not leaky else "go"
 
 def final_status(status, fast):
     """A fast task that passed ends `unproven`: its test was never seen red."""

@@ -193,7 +193,9 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         # `--redo` says the user wants it rebuilt.
         fc_core.say(f"{tid} keep    {why}; pass --redo to rebuild it")
         return json.loads((proj / "results" / f"{tid}.json").read_text())
-    set_aside = fc_worktree.replace_branch(repo, proj, branch)  # a re-run (or --redo) replaces the previous attempt
+    prior = None if tag else fc_tasks.result_status(proj, tid)
+    kept = prior in fc_tasks.FINISHED  # a redo of a finished layer: whatever it ends without building, the layer stays what it was
+    set_aside = fc_worktree.replace_branch(repo, proj, branch) or (fc_layers.replaced_tip(repo, proj, branch) if kept else "")  # a re-run (or --redo) replaces the previous attempt; a stack run already did
     fc_core.sh(["git", "clone", "--quiet", "--shared", "--no-hardlinks", str(repo), str(wt)], repo)
     try:
         base_name, base = task_base(repo, proj, meta)
@@ -215,7 +217,14 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # Red first: a test that already passes on HEAD means the task is done or the test is vacuous. Do not spend an implementer on it.
     fast = fc_attempt.fast_route(tag, reset_files, lambda: fc_fast.workflow(proj, meta))  # a bench run is never routed: it leaves the real result and Linear alone
     red = run_test(meta, wt)
-    state = fc_attempt.base_state(fast, red.returncode, delete)
+    # A lockfile task builds no installs of its own, and node walks up from the clone into the project worktree's node_modules: whatever
+    # an earlier layer adopted there answers for a package this base lacks, so its green run proves nothing (#536).
+    leaky = fc_worktree.names_lockfile(meta) and any(Path(d).name == "node_modules" for d in fc_worktree.dep_dirs(repo))
+    state = fc_attempt.base_state(fast, red.returncode, delete, leaky)
+    back = state != "go" and kept and fc_layers.restore_branch(repo, proj, branch, set_aside)
+    if state == "already_green" and kept:
+        fc_core.say(f"{tid} keep    its {prior} result{' and its branch' if back else ''}: the test passes on {base_name}, so the redo built nothing")
+        return json.loads((proj / "results" / f"{tid}.json").read_text())
     if state == "broken_base":
         return fc_fast.broken_base(proj, meta, red, base_name, branch, wt)
     if state == "already_green":

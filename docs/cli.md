@@ -195,6 +195,8 @@ A run that dies shows as `interrupted` in `status`.
 A run stopped by Ctrl-C shows `run INTERRUPTED -> compose resume` in `status` and in `watch` only while a task of it is left for `resume`.
 Once every one is finished (`passed` or `hand_done`, or Done on Linear), both say nothing about it, though `results/run.json` stays until `resume` deletes it.
 A check-only task whose check already passes shows as `already_green`, whether or not it has a branch, and counts as done.
+A task that names a lockfile is never `already_green` while the project worktree holds a `node_modules`: node finds a package the task has not added there, so the passing check proves nothing, and the task is built.
+A `--redo` of a `passed` or `hand_done` layer that ends without building (the check passes on the base, or the base is broken) gives its branch back, and a passing check leaves its result as it was.
 `resume` re-runs what did not pass and keeps passed layers.
 `run`, `verify`, and `resume` work in their own session and write `results/<command>.log`.
 The next run overwrites `run.log`, `run.json` and the result files, and returning a worktree deletes them, so every run start, run end, task result and verify round is also appended to `~/.compose/history.jsonl`.
