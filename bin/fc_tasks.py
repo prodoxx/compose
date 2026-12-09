@@ -23,7 +23,7 @@ def no_blocker(entry):
     return entry.startswith(("the route (", REPO_HOLD))
 
 TASK_BLOCK = re.compile(r"\n*```compose[ \t]*\n(.*?)\n```[ \t]*\n*", re.S)
-SYNC_SHAPE = ('{"feature": {"id", "title", "description"}, "issues": [{"id", "title", "description", "status", "statusType", "parentId", "labels", '
+SYNC_SHAPE = ('{"feature": {"id", "title", "description", "parentId"}, "issues": [{"id", "title", "description", "status", "statusType", "parentId", "labels", '
               '"blockedBy": ["<issue id>" or {"id", "status", "statusType", "labels"}]}]}'
               ": every issue under the feature, its stories' children included, and under the linear.json `design_epic` when it names one")
 WORKFLOWS = ("test-first", "implement-then-test", "fix-then-regression-test", "check-only")
@@ -168,7 +168,8 @@ def sync_tasks(proj, data, repo=None, several=False):
                         **({"parentId": i["parentId"]} if i.get("parentId") else {}), **({"labels": i["labels"]} if i.get("labels") else {})}
               for i in data["issues"]}  # whole, stories too: a change of course snapshots them and undo puts them back
     fc_core.atomic_write((proj / "results" / "tasks.json"), json.dumps({"synced_at": time.strftime("%Y-%m-%d %H:%M:%S"),
-        "feature": {"id": f["id"], "title": f.get("title", ""), "description": f.get("description") or ""}, "tasks": tasks,
+        "feature": {"id": f["id"], "title": f.get("title", ""), "description": f.get("description") or "",
+                    **({"parentId": f["parentId"]} if f.get("parentId") else {})}, "tasks": tasks,
         "elsewhere": aside, "issues": issues}, indent=2))
     if any((proj / "tasks").glob("*.md")):
         fc_core.say(f"note: {proj / 'tasks'} still has task files; they are ignored, Linear is the record. Delete them.")

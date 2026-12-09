@@ -133,6 +133,29 @@ class BuildGo(Base):
         self.assertEqual(self.main("run"), ["run"])
         self.assertEqual(set(self.gos()), {"NEB-2", "NEB-3"})
 
+    def sync_under_epic(self, parent="NEB-0"):
+        """The sync of a feature that sits under epic NEB-0, as `compose sync` stores it: story NEB-2, its task 001 (NEB-4)."""
+        body = "brief\n\n```compose\nid: 001\ntest: t\n```"
+        feature = {"id": "NEB-1", "title": "Shop", "description": "", **({"parentId": parent} if parent else {})}
+        fc.fc_tasks.sync_tasks(self.proj, {"feature": feature, "issues": [
+            {"id": "NEB-2", "title": "Story A", "description": "", "status": "Todo", "parentId": "NEB-1"},
+            {"id": "NEB-4", "title": "task 001", "description": body, "status": "Todo", "parentId": "NEB-2"}]})
+
+    def test_a_go_on_the_epic_the_feature_sits_under_covers_its_stories_and_tasks(self):
+        """#535: the stored feature lost its parent, so the chain ended at the feature and a go on the epic was never read."""
+        self.sync_under_epic()
+        self.assertEqual(fc.fc_tasks.linear_cache(self.proj)["feature"]["parentId"], "NEB-0")
+        self.assertIn("NEB-1", self.refused("run"))
+        self.go("NEB-0")
+        self.assertEqual(self.main("run"), ["run"])
+        self.assertEqual(self.main("run", "--only", "001"), ["run"])
+
+    def test_a_sync_that_does_not_know_the_epic_still_asks_for_a_go(self):
+        self.sync_under_epic(parent=None)
+        self.assertNotIn("parentId", fc.fc_tasks.linear_cache(self.proj)["feature"])
+        self.go("NEB-0")
+        self.assertIn("has not given the go to build", self.refused("run"))
+
     def test_a_go_for_a_task_covers_that_task_only(self):
         self.go("NEB-4")
         self.assertEqual(self.main("run", "--only", "001"), ["run"])

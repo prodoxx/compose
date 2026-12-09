@@ -47,16 +47,20 @@ def issues_of(proj):
     f = cache.get("feature") or {}
     out = {i: dict(v) for i, v in (cache.get("issues") or {}).items()}
     if f.get("id"):
-        out.setdefault(f["id"], {"title": f.get("title", ""), "description": f.get("description", ""), "status": ""})
+        out.setdefault(f["id"], {"title": f.get("title", ""), "description": f.get("description", ""), "status": "",
+                                 **({"parentId": f["parentId"]} if f.get("parentId") else {})})  # the epic above it: a go there covers the feature
     return out
 
 def chain(issues, iid, feature):
     """`iid` and the parents it sits under, nearest first, then the project's feature: every task of the project is under it, whatever the
-    sync knew of its parents."""
+    sync knew of its parents, and on up from the feature to the epic it sits under."""
     ids = [iid]
-    while (p := (issues.get(ids[-1]) or {}).get("parentId")) and p not in ids:
-        ids.append(p)
-    return ids + ([feature] if feature and feature not in ids else [])
+    for start in (None, feature):  # up from the issue, then (if it did not pass the feature) the feature and up from it
+        if start and start not in ids:
+            ids.append(start)
+        while (p := (issues.get(ids[-1]) or {}).get("parentId")) and p not in ids:
+            ids.append(p)
+    return ids
 
 def covered_by(gos, ids):
     """The issue of `ids` (a chain) a go was given on, else None."""

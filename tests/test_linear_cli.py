@@ -246,6 +246,18 @@ class SyncFromLinear(unittest.TestCase):
         self.assertIn("```compose", task["description"])
         self.assertFalse(any(w in q for q in self.queries for w in ("mutation", KEY)))  # read-only
 
+    def test_the_feature_keeps_the_epic_it_sits_under_so_a_go_on_the_epic_reaches_it(self):
+        """#535: LINEAR_TREE_FIELDS fetched the feature's parent and the sync dropped it."""
+        def gql(query, variables):
+            got = self.gql(query, variables)
+            if "children" not in query:
+                got["issue"]["parent"] = {"identifier": "ENG-30"}
+            return got
+        with mock.patch.object(fc.fc_linear, "linear_gql", gql):
+            self.assertEqual(fc.fc_linear.linear_sync_payload(self.proj)["feature"]["parentId"], "ENG-30")
+            self.sync()
+        self.assertEqual(fc.fc_tasks.linear_cache(self.proj)["feature"]["parentId"], "ENG-30")
+
     def test_sync_stores_the_tasks_with_their_blockers(self):
         self.assertIn("3 task(s) synced", self.sync())
         tasks = json.loads((self.proj / "results" / "tasks.json").read_text())["tasks"]

@@ -56,7 +56,7 @@ def linear_sync_payload(proj):
                 issues += [story, *linear_children(story["identifier"])]
     except (RuntimeError, OSError) as e:  # urllib errors name the status, never the key
         sys.exit(f"sync: Linear failed ({str(e)[:200]}); compose sync --stdin still works ({fc_tasks.SYNC_SHAPE})")
-    return {"feature": {"id": feature["identifier"], "title": feature["title"], "description": feature["description"] or ""},
+    return {"feature": {"id": feature["identifier"], "title": feature["title"], "description": feature["description"] or "", **({"parentId": feature["parent"]["identifier"]} if feature.get("parent") else {})},
             "issues": [{"id": i["identifier"], "title": i["title"], "description": i["description"] or "", "status": fc_tasks.state_name(i["state"]),
                         "parentId": i["parent"]["identifier"] if i["parent"] else None,
                         "labels": [l["name"] for l in i["labels"]["nodes"]],
