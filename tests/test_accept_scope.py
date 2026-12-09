@@ -1,4 +1,5 @@
 import hermetic  # first: no test sees the real home
+from tasks_kit import write_tasks
 import contextlib, importlib.machinery, importlib.util, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,7 +50,7 @@ class Stack(unittest.TestCase):
             p = mock.patch.object(mod, name, **kw); p.start(); self.addCleanup(p.stop)
 
     def tasks(self, tasks):
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": tasks}))
+        write_tasks(self.proj, tasks)
 
     def judge(self, **kw):
         return fc_accept.jev_acceptance({}, self.proj, self.diff, repo=self.repo, **kw)
@@ -85,7 +86,7 @@ class Rows(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.proj.parent, True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
         self.repo = Path(tempfile.mkdtemp()); self.addCleanup(shutil.rmtree, self.repo, True)
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [task("264", ["a.go"], "* alpha\n* beta\n")]}))
+        write_tasks(self.proj, [task("264", ["a.go"], "* alpha\n* beta\n")])
         self.choice, self.asked, self.said, self.proof = {"alpha": "MET", "beta": "UNCLEAR"}, [], [], {}
         def ask(env, cfg, state, questions, label):
             self.asked.append(label)
@@ -150,7 +151,7 @@ class Rows(unittest.TestCase):
         acc = self.judge()
         fc_review.keep_dismissal(self.proj, fc_review.acceptance_finding(acc["criteria"][1]), "r")
         self.assertTrue(self.judge()["pass"])
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [task("264", ["a.go"], "* alpha\n* beta, reworded\n")]}))
+        write_tasks(self.proj, [task("264", ["a.go"], "* alpha\n* beta, reworded\n")])
         self.choice["beta, reworded"] = "UNCLEAR"
         again = self.judge()
         self.assertEqual((again["pass"], [r.get("dismissed") for r in again["criteria"]]), (False, [None, None]))
@@ -234,7 +235,7 @@ class ProofNote(unittest.TestCase):
     def test_a_row_the_ledger_cannot_match_says_that_a_passing_event_names_other_criteria(self):
         proj = Path(tempfile.mkdtemp()) / "feat"; (proj / "results").mkdir(parents=True)
         self.addCleanup(shutil.rmtree, proj.parent, True)
-        (proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [task("264", ["a.go"], "* alpha\n* beta, reworded\n")]}))
+        write_tasks(proj, [task("264", ["a.go"], "* alpha\n* beta, reworded\n")])
         (proj / "linear.json").write_text('{"feature": "ENG-1"}')
         ids = fc_ledger.criterion_ids(task("264", ["a.go"], "* alpha\n* beta, reworded\n"))
         event = lambda eid, crit: {"event_id": eid, "phase": "final", "result": "pass", "criterion_id": crit}

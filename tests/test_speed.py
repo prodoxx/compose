@@ -129,7 +129,8 @@ class AcceptanceJudge(unittest.TestCase):
     """The judge reads each task's own diff hunks, and the confirm call reads those same hunks (#457), never the files in the repo."""
     def judge(self, proj, repo, diff, tasks, reply):
         """jev_acceptance with Jev answering `reply` and the confirm call confirming every suspect with a quote of its task's code: (result, jev_ask mock, [(criterion, code the confirm was sent)])."""
-        fc.fc_tasks.sync_tasks(proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": tasks})
+        for t in fc.fc_tasks.sync_tasks(proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": tasks}):
+            (proj / "results" / f"{t['id']}.json").write_text('{"status": "passed"}')  # built: verify judges only those
         sent = []
         def confirm_call(env, system, user, max_tokens=500, key="confirmed"):
             assert key == "violated"

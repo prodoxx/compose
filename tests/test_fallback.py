@@ -341,6 +341,9 @@ class FixScope(unittest.TestCase):
         answers; the check exits `rerun` when verify runs it again. `top` is the task id of the stack's top layer. Git is
         faked: the stack diff names a.go, a new file is any written path outside TRACKED, and the fix diff removes the line `b`."""
         repo, proj = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (proj / "results").mkdir()
+        for t in tasks:
+            (proj / "results" / f"{t['id']}.json").write_text('{"status": "passed"}')
         state = {}
         def sh(cmd, cwd=None, *a, **k):
             out = "a.go" if "--name-only" in cmd and cmd[-1].endswith("...HEAD") else "layer" if "branch" in cmd else \

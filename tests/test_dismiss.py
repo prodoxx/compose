@@ -147,6 +147,8 @@ class HeldFindings(unittest.TestCase):
         (self.proj / "results").mkdir(parents=True)
         self.addCleanup(shutil.rmtree, self.proj.parent, True)
         self.tasks = mock.patch.object(fc.fc_tasks, "load_tasks", return_value=TASKS); self.tasks.start(); self.addCleanup(self.tasks.stop)
+        for t in TASKS:
+            (self.proj / "results" / f"{t['id']}.json").write_text('{"status": "passed"}')  # built: held findings read only those
 
     def held(self, confirmed, top="264"):
         with mock.patch.object(fc.fc_verify.fc_fixround, "top_task", return_value=top):

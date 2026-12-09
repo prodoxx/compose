@@ -1,4 +1,5 @@
 import hermetic  # first: no test sees the real home
+from tasks_kit import write_tasks
 import importlib.machinery, importlib.util, json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from unittest import mock
@@ -119,8 +120,8 @@ class SufficiencyWide(unittest.TestCase):
         self.proj = Path(tempfile.mkdtemp()) / "feat"; (self.proj / "results").mkdir(parents=True)
         self.repo, self.said, self.meet = Path(tempfile.mkdtemp()), [], Meeting(3)
         self.ids = [f"03{n}" for n in range(1, 7)]
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [{"id": t, "title": "t", "linear": f"ENG-{t}", "kind": "code", "files": ["a.py"], "protected": [], "test": "t", "body": BODY}
-                                                                                 for t in self.ids]}))
+        write_tasks(self.proj, [{"id": t, "title": "t", "linear": f"ENG-{t}", "kind": "code", "files": ["a.py"], "protected": [], "test": "t", "body": BODY}
+                                                                                 for t in self.ids])
         def ask(env, cfg, state, questions, label):
             self.meet()
             return {"answers": {n: {"choice": "proven", "probabilities": {"proven": 1}} if q["type"] == "choice" else {"noul": 1} for n, q in questions.items()}}
@@ -161,7 +162,7 @@ class AcceptanceWide(unittest.TestCase):
         tasks = [{"id": t, "title": f"task {t}", "linear": f"ENG-{t}", "kind": "code", "files": [f"{t}.py"], "protected": [], "test": "t",
                   "body": BODY if t != "033" else "## Goal\nno criteria\n"} for t in self.ids]
         tasks[3]["files"] = ["absent.py"]  # 034 has no code at all: its rows are made without a call
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": tasks}))
+        write_tasks(self.proj, tasks)
         self.diff = "".join(f"diff --git a/{t}.py b/{t}.py\n+code_of_{t} = 1\n" for t in self.ids)
         def ask(env, cfg, state, questions, label):
             self.meet()

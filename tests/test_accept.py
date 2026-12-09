@@ -1,4 +1,5 @@
 import hermetic  # first: no test sees the real home
+from tasks_kit import write_tasks
 import hashlib, importlib.machinery, importlib.util, json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
@@ -129,7 +130,7 @@ class SufficiencyAsk(unittest.TestCase):
             p = mock.patch.object(mod, name, **kw); setattr(self, name, p.start()); self.addCleanup(p.stop)
 
     def tasks(self, *metas):
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [{"id": f"03{n}", **m} for n, m in enumerate(metas, 1)]}))
+        write_tasks(self.proj, [{"id": f"03{n}", **m} for n, m in enumerate(metas, 1)])
 
     def test_judges_counted_rows_newest_30_in_batches_and_records(self):
         self.tasks(TASK); (self.proj / "linear.json").write_text('{"feature": "ENG-9"}')
@@ -169,7 +170,7 @@ class AcceptanceConfirm(unittest.TestCase):
         (self.proj / "results").mkdir(parents=True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
         body = f"## Goal\ng\n\n## Acceptance criteria\n* {self.CRITERION}\n"
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [{"id": "031", "title": "one", "linear": "ENG-4", "kind": "code", "files": ["svc.ts"], "protected": [], "test": "t", "body": body}]}))
+        write_tasks(self.proj, [{"id": "031", "title": "one", "linear": "ENG-4", "kind": "code", "files": ["svc.ts"], "protected": [], "test": "t", "body": body}])
         self.repo = Path(tempfile.mkdtemp())  # a later task has grown the file since: its function is in the working tree, not in task 031's hunk
         (self.repo / "svc.ts").write_text("export const lastAgentState = () => select({ agentState: true });\n")
         self.sent = []
@@ -256,9 +257,9 @@ class AcceptanceReuse(unittest.TestCase):
 
     def tasks(self, crit2="* beta\n"):
         body = lambda c: "## Goal\ng\n\n## Acceptance criteria\n" + c
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [
+        write_tasks(self.proj, [
             {"id": "031", "title": "one", "linear": "ENG-4", "kind": "code", "files": ["a.go"], "protected": ["a_test.go"], "test": "t1", "body": body("* alpha\n")},
-            {"id": "032", "title": "two", "linear": "ENG-5", "kind": "code", "files": ["b.go"], "protected": ["b_test.go"], "test": "t2", "body": body(crit2)}]}))
+            {"id": "032", "title": "two", "linear": "ENG-5", "kind": "code", "files": ["b.go"], "protected": ["b_test.go"], "test": "t2", "body": body(crit2)}])
 
     @staticmethod
     def diff(a="+a", b="+b"):
@@ -355,8 +356,8 @@ class AcceptanceCode(unittest.TestCase):
         (self.repo / "b.go").write_text("package b\n")
         (self.repo / "go.sum").write_text("sum\n")
         body = "## Goal\ng\n\n## Acceptance criteria\n* beta\n"
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [
-            {"id": "032", "title": "two", "linear": "ENG-5", "kind": "code", "files": ["go.sum", "b.go"], "protected": [], "test": "t2", "body": body}]}))
+        write_tasks(self.proj, [
+            {"id": "032", "title": "two", "linear": "ENG-5", "kind": "code", "files": ["go.sum", "b.go"], "protected": [], "test": "t2", "body": body}])
         self.judge("diff --git a/go.sum b/go.sum\n+sum2\n")
         self.assertEqual(self.codes["032"], "==== b.go (no change in this diff) ====\npackage b\n")
 

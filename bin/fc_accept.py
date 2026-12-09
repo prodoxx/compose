@@ -177,7 +177,7 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False):
             hunks.append([cur, [line]])
         elif cur is not None:
             hunks[-1][1].append(line)
-    metas = fc_tasks.code_tasks(fc_tasks.load_tasks(proj))
+    metas = fc_tasks.code_tasks(fc_tasks.built_tasks(proj))
     own = own_changes(repo, proj, cfg, {m["id"]: m for m in metas}) if repo else {}
     dismissed = {d["id"]: d["reason"] for d in fc_review.read_dismissed(proj)}
     rejudged = []
@@ -362,7 +362,7 @@ def jev_sufficiency(cfg, proj, repo, acceptance=None):
     feature = json.loads(f.read_text()).get("feature") if f.exists() else None
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()
     reused = {r["task"] for r in (acceptance or {}).get("criteria") or [] if r.get("reused")}
-    metas = [m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)) if fc_tasks.parse_criteria(m["body"]) and m.get("linear")]
+    metas = [m for m in fc_tasks.code_tasks(fc_tasks.built_tasks(proj)) if fc_tasks.parse_criteria(m["body"]) and m.get("linear")]
     todo = [m for m in metas if not (m["id"] in reused and sufficiency_judged(proj, m["id"]))]
     out, seen, skipped = [], len(metas), len(metas) - len(todo)
 

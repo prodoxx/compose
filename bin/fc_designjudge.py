@@ -139,7 +139,7 @@ def stage(repo, proj, cfg, a, report, findings):
     design's value; an unread node or an unanswered model is a tool error and fails it too, since a design nobody compared is no
     pass. A task no e2e case measures (`compose figma match`) prints that its rendered build was not measured, and with
     `--skip-review` that nothing was compared: a pass never reads as a match by silence."""
-    metas = [m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)) if m.get("figma_nodes")]
+    metas = [m for m in fc_tasks.code_tasks(fc_tasks.built_tasks(proj)) if m.get("figma_nodes")]
     if not metas:
         return True
     name, nodes = proj.name, lambda m: ", ".join(m["figma_nodes"])

@@ -347,6 +347,8 @@ class DesignTasks(unittest.TestCase):
             design(1, " Checkout/Cart ,Checkout/Pay"), issue("ENG-2", "Store", block(id="002", files="a.go, b.go", protected="a_test.go", figma_nodes="7-21, 9:144", test="go test")),
             design(3, "Home/Hero"), design(4, "Checkout/Summary"), design(5, "Home/Footer")]})
         self.by = {m["id"]: m for m in fc.fc_tasks.load_tasks(self.proj)}
+        for t in self.tasks:
+            (self.proj / "results" / f"{t['id']}.json").write_text('{"status": "passed"}')  # built: verify judges only those
         for mod, name, value in ((fc_routectx, "context_hash", "h" * 16), (fc.fc_core, "sh", subprocess.CompletedProcess([], 0, "a" * 40, ""))):
             p = mock.patch.object(mod, name, return_value=value); p.start(); self.addCleanup(p.stop)
 
@@ -358,6 +360,8 @@ class DesignTasks(unittest.TestCase):
 
     def test_run_stack_and_acceptance_never_see_a_design_task(self):
         (self.proj / "a_test.go").write_text("")
+        for f in (self.proj / "results").glob("00?.json"):
+            f.unlink()  # setUp built every task for the acceptance tests; run skips a finished one
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_run, "run_tasks") as run, \
                 mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(returncode=1, stdout="")):
             fc.fc_run.cmd_run(SimpleNamespace(repo=str(self.proj), project="p", only=None, redo=False, no_stack=False))
@@ -368,6 +372,7 @@ class DesignTasks(unittest.TestCase):
         with mock.patch.object(fc.fc_worktree, "task_branches", return_value={"compose/p-001": None, "compose/p-002": None}), \
                 mock.patch.object(fc.fc_worktree, "task_prefix", return_value="compose/p-"):
             self.assertEqual(fc.fc_worktree.stack_order(Path("."), self.proj), ["compose/p-002"])
+        (self.proj / "results" / "002.json").write_text('{"status": "passed"}')  # built: acceptance judges it
         reply = {"model": "m", "answers": {"c0": {"choice": "MET", "probabilities": {"MET": 0.9}}}}
         with mock.patch.object(fc.fc_config, "ENV_FILE", self.proj / "none.env"), mock.patch.object(fc.fc_models, "jev_ask", return_value=reply) as ask:
             fc.fc_accept.jev_acceptance({}, self.proj, A_GO_DIFF)

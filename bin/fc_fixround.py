@@ -48,7 +48,7 @@ def held_findings(main, proj, confirmed):
     top = top_task(main, proj) if confirmed else None
     if not top:
         return []
-    tasks, out = fc_tasks.load_tasks(proj), []
+    tasks, out = fc_tasks.built_tasks(proj), []
     for i in confirmed:
         foreign = wrong_layer(tasks, [str(i.get("file") or "").removeprefix("./")], top)
         if foreign:
@@ -106,6 +106,39 @@ def group_report(report, group):
     out.update({k: report[k] for k, kind in (("checks", "check"), ("scoped", "check"), ("e2e", "e2e"), ("design", "design")) if kind in kinds and k in report})
     return out
 
+def fix_diff(place, files):
+    """The zero-context diff of `files` against HEAD in `place`."""
+    return fc_core.sh(["git", "--literal-pathspecs", "diff", "-U0", "HEAD", "--", *files], place, check=False).stdout
+
+def changed_lines(diff):
+    """{file: {"added": lines, "removed": lines}} of a zero-context diff: each line's words joined by one space, lines under 8 characters
+    left out (a brace, a blank, `return` say nothing about what a fix did)."""
+    out, cur = {}, None
+    for l in diff.splitlines():
+        if l.startswith("+++ "):
+            cur = out.setdefault(l[4:].removeprefix("b/"), {"added": set(), "removed": set()})
+        elif cur is not None and l[:1] in "+-" and not l.startswith("--- ") and len(text := " ".join(l[1:].split())) >= 8:
+            cur["added" if l[0] == "+" else "removed"].add(text)
+    return out
+
+def remember(made, diff):
+    """Adds the lines a committed fix round changed to `made`: what the next rounds are told, and may not put back."""
+    for f, c in changed_lines(diff).items():
+        m = made.setdefault(f, {"added": set(), "removed": set()})
+        m["added"] |= c["added"]
+        m["removed"] |= c["removed"]
+
+def undone(diff, made):
+    """["file: line", ...] for each line this diff puts back that an earlier committed round removed. Only that way round: a round that
+    changes a line an earlier round added is refining it, while one that restores a removed line starts the commit, revert, commit loop."""
+    return [f"{f}: {l}" for f, c in changed_lines(diff).items() for l in sorted(c["added"] & made.get(f, {}).get("removed", set()))]
+
+def earlier_note(made):
+    """What a fixer is told of the earlier committed rounds: the lines each removed and added, so it does not undo them."""
+    lines = [f"- {f}: removed `{l[:120]}`" for f, m in sorted(made.items()) for l in sorted(m["removed"])]
+    lines += [f"- {f}: added `{l[:120]}`" for f, m in sorted(made.items()) for l in sorted(m["added"])]
+    return "\n".join(lines)[:OTHERS_CHARS]
+
 OTHERS_CHARS = 3000  # of the other fixers' findings a fixer is shown: the first line of each
 
 def others_note(groups, name):
@@ -140,8 +173,8 @@ def fixers_at_once(model, groups, places):
     """How many fixers run at once: no more than the groups, the places to stand, verify's width, or (Claude Code fixers) `claude_parallel`."""
     return max(1, min(groups, places, fc_fanout.WIDTH, fc_config.CLAUDE_PARALLEL if fc_claude.is_claude(model) else groups))
 
-def fix_prompt(root, text, protected, context="", pack="", others=""):
-    """A fixer's whole prompt: where it works, the findings that are its own, and, beside other fixers, what is theirs."""
+def fix_prompt(root, text, protected, context="", pack="", others="", earlier=""):
+    """A fixer's whole prompt: where it works, the findings that are its own, beside other fixers what is theirs, and what earlier rounds changed."""
     return (f"REPOSITORY ROOT: {root}\nEvery edit must be under that root.\n\n" +
             (f"CONTEXT PACK from trail (exact file:line). Use it instead of exploring.\n{pack}\n\n" if pack else "") +
             "Verification of this repository failed. Fix ONLY the findings below with the smallest change. "
@@ -154,6 +187,8 @@ def fix_prompt(root, text, protected, context="", pack="", others=""):
             "a plain description of the change you made (like 'Save submissions in one transaction'), never about this process."
             + ("\n\nOTHER FIXERS work beside you, each in a copy of its own, on the findings listed here. They are not yours: do not fix them, "
                "and when one of them is the cause of yours, change nothing.\n" + others if others else "")
+            + ("\n\nEARLIER FIX ROUNDS of this verify already committed these lines. Never put back a removed line: if a finding "
+               "needs that, change nothing (a task criterion and a finding disagree, and the team lead decides).\n" + earlier if earlier else "")
             + "\n\nFINDINGS:\n" + text[:30000])
 
 def fixer_turn(root, model, prompt, say):

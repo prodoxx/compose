@@ -45,6 +45,9 @@ class Stage(unittest.TestCase):
             return self.confirms.get(prop, True), f"the code sets nothing for {prop}"
         report, findings, out = {}, [], io.StringIO()
         a = SimpleNamespace(**{"skip_review": False, "fresh": False, **flags})
+        (self.proj / "results").mkdir(parents=True, exist_ok=True)
+        for t in self.tasks:
+            (self.proj / "results" / f"{t['id']}.json").write_text('{"status": "passed"}')
         with mock.patch.object(dj.fc_tasks, "load_tasks", return_value=self.tasks), mock.patch.object(dj.fc_models, "fast_object", side_effect=raised), \
                 mock.patch.object(dj.fc_models, "confirm_call", side_effect=confirm), contextlib.redirect_stdout(out):
             ok = dj.stage(self.repo, self.proj, cfg or {}, a, report, findings)

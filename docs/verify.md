@@ -98,6 +98,11 @@ A start stops while a target differs from the record or an env file sets one the
 
 ## Stages
 
+Verify works on the tasks that were built.
+A task that was held (`compose hold`), waits on a blocker, or was never dispatched has no layer in the stack, so it is not judged for acceptance, design or sufficiency, has no fixer, runs no `test:`, and its brief is left out of the review's plan.
+Verify says how many it left out: `verify skip  2 task(s) not built (held, waiting or never run), not judged, fixed or tested: 646, 647`.
+A task counts as built when its `results/<id>.json` has any status but `held` or `blocked_by_...` (a failed task is judged), when Linear has it Done, or when it is a design task.
+
 1. **checks** runs lint, unit tests, and smoke checks.
    These are exact and cheap, so they run first.
    A fix round runs only the `test:` commands of the tasks whose files its fix changed, and the full checks once, after every other stage passed.
@@ -344,6 +349,9 @@ A fix round deals its findings to fixers, so one slow or wrong fix does not hold
 - The fixes that stand are carried to the stack top in the groups' order, one commit each.
   A fix that no longer applies there, because an earlier one changed the same lines, is left out whole: `fix    [e2e] left out: it does not apply on top of the fixes before it`.
   Its findings come up again in the next round's stages.
+- A fixer is told the lines the earlier rounds of this verify removed and added, and a round is rejected when it puts back a line an earlier round removed: `put back lines an earlier round removed (...): a finding and a task criterion disagree, and the team lead decides which stands`.
+  Without that, a finding and a criterion that contradict each other make one round remove a line and the next restore it.
+  Only restoring counts: a round that rewrites a line an earlier round added is refining it.
 - A rejected fix is left out the same way and kept in `rejected_fixes` with its `group`.
   The round goes on when one or more fixes were committed, and verify ends FAIL when none was and one was rejected.
 

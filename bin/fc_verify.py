@@ -25,7 +25,7 @@ def review_inputs(repo, proj, cfg, tasks=None, diff=None):
     """(diff, plan, docs, protected) the reviewers read. `tasks` and `diff` default to every task and the project's diff against
     its base; `compose review` passes one task's (or a range's) own."""
     diff = fc_worktree.project_diff(repo, cfg) if diff is None else diff
-    tasks = fc_tasks.load_tasks(proj) if tasks is None else tasks
+    tasks = fc_tasks.built_tasks(proj) if tasks is None else tasks
     named = sorted({f for t in tasks for f in t["files"] + t["protected"]})
     if not diff.strip():
         # On the base branch itself there is no range; review the current content of every file the tasks name.
@@ -162,7 +162,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
         t1 = time.time()
         fc_fleet.stage(panes, "review", "working")
         diff, plan, docs, _ = review_inputs(repo, proj, cfg)
-        rv = fc_review.review_packs(cfg, diff, plan, docs, bool(checks_pass), fc_review.read_dismissed(proj), lambda files: review_plan(proj, cfg, fc_tasks.load_tasks(proj), files))
+        rv = fc_review.review_packs(cfg, diff, plan, docs, bool(checks_pass), fc_review.read_dismissed(proj), lambda files: review_plan(proj, cfg, fc_tasks.built_tasks(proj), files))
         rv["seconds"] = round(time.time() - t1, 1)
         report["review"] = rv
         ok &= rv["pass"]  # review always gates; the jev acceptance stage below is advisory unless asked to gate
@@ -270,6 +270,9 @@ def cmd_verify(a):
     fc_linear.refresh_tasks(proj, say_stale=False)
     tasks = fc_tasks.load_tasks(proj, required=not a.skip_review or a.fix > 0,
                                 hint=f"; checks and e2e alone run without one: `compose verify --project {proj.name} --skip-review --fix 0`")
+    if unbuilt := [t["id"] for t in tasks if not fc_tasks.built(proj, t)]:  # held and never-dispatched tasks have no branch in the stack: not judged, fixed or tested
+        fc_core.say(f"verify skip  {len(unbuilt)} task(s) not built (held, waiting or never run), not judged, fixed or tested: {', '.join(unbuilt)}")
+        tasks = fc_tasks.built_tasks(proj, tasks)
     import fc_depth
     base_cfg = cfg
     cfg, depth, deep = fc_depth.depth_config(cfg, proj, tasks, covered := fc_depth.verified_tasks(proj, repo, tasks))
@@ -301,7 +304,7 @@ def fix_answers(repo, fixed, report, install=None):
     """Whether a fix round answers something reproduced: it removes the line a confirmed review finding or design mismatch quotes, an e2e case
     failed (the next round reruns it), a check that failed passes when run again, or it changes the file a confirmed finding
     names and adds a test of its own that fails without the fix and passes with it (a fix that only adds code, a guard)."""
-    diff = fc_core.sh(["git", "--literal-pathspecs", "diff", "-U0", "HEAD", "--", *fixed], repo, check=False).stdout
+    diff = fc_fixround.fix_diff(repo, fixed)
     removed = " ".join(" ".join(l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")).split())
     quotes = [" ".join(str(i.get("evidence") or "").split()) for i in (report.get("review") or {}).get("confirmed", [])]
     quotes += [" ".join(r["code"].split()) for r in (report.get("design") or {}).get("failed", [])]  # the line a design mismatch quotes: a restyle rewrites it
@@ -327,14 +330,14 @@ def changed_files(repo):
     out = lambda *c: fc_core.sh(["git", *c, "-z"], repo, check=False).stdout.split("\0")
     return fc_core.digests(repo, fc_fixround.unwired(out("diff", "--name-only", "--no-renames", "HEAD") + out("ls-files", "--others", "--exclude-standard")))
 
-def fix_in(place, proj, cfg, model, report, text, protected, allowed, top, say=fc_core.say, others=""):
+def fix_in(place, proj, cfg, model, report, text, protected, allowed, top, say=fc_core.say, others="", made=None):
     """One fixer's turn in the checkout `place` on the findings `text`, and the verdict on what it changed there: {reply, tools, usage,
     fixed (the files its turn changed, never a check's leftovers), added, stray, foreign, why, top}. Protected files it touched are put
     back and documents it added removed, as an implementer's are. `why` is set when the whole fix goes: it is out of scope (a stray
     edit means the fixer worked around something, an install or the toolchain, and its other edits rest on that), on a layer that
     does not own what it changed (a fix commits on the top layer), or it answers nothing in `report`. Nothing is reverted or committed here."""
     before, pending = fc_core.digests(place, protected), changed_files(place)
-    prompt = fc_fixround.fix_prompt(place, text, protected, cfg.get("review_context"), fc_trailpack.trail_pack(place, text[:400]), others)
+    prompt = fc_fixround.fix_prompt(place, text, protected, cfg.get("review_context"), fc_trailpack.trail_pack(place, text[:400]), others, fc_fixround.earlier_note(made or {}))
     reply, tools, usage = fc_fixround.fixer_turn(place, model, prompt, say)
     tampered = [f for f, d in fc_core.digests(place, protected).items() if d != before[f]]
     if tampered:
@@ -348,11 +351,13 @@ def fix_in(place, proj, cfg, model, report, text, protected, allowed, top, say=f
     if new_docs:
         say(f"fix    removed documents the fixer added: {', '.join(new_docs)}")
     fixed = [f for f in fixed if f not in new_docs]
-    tasks = fc_tasks.load_tasks(proj)
+    tasks = fc_tasks.built_tasks(proj)
     stray = fc_fixround.fix_strays(fixed, allowed, {f for t in fc_tasks.code_tasks(tasks) for f in t["files"]})
     foreign = {} if stray else fc_fixround.wrong_layer(tasks, fixed, top)
+    back = fc_fixround.undone(fc_fixround.fix_diff(place, fixed), made) if made and fixed and not stray and not foreign else []
     why = (f"touched files outside the stack ({', '.join(stray[:8])})" if stray else
            f"changed a file of layer {', '.join(sorted({x for o in foreign.values() for x in o}))}, not the top layer {top}: {', '.join(foreign)}" if foreign else
+           f"put back lines an earlier round removed ({'; '.join(b[:100] for b in back[:3])}): a finding and a task criterion disagree, and the team lead decides which stands" if back else
            "changed no failing check and removed no line a confirmed finding cites" if fixed and not fix_answers(place, fixed, report, cfg.get("install")) else None)
     return {"reply": reply, "tools": tools, "usage": usage, "fixed": fixed, "added": added, "stray": stray, "foreign": foreign, "why": why, "top": top}
 
@@ -403,7 +408,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     base = fc_worktree.review_base(repo, cfg)
     allowed = set(fc_core.sh(["git", "diff", "--name-only", f"{base}...HEAD"], repo, check=False).stdout.splitlines()) if base else set()
     dirty = fc_worktree.dirty_paths(repo)  # the user's own changes, read before any stage: what a check leaves behind is verify's
-    rejected, tests = [], None  # the first round runs the full checks; a fix round only the tests of what its fix changed
+    rejected, tests, made = [], None, {}  # the first round runs the full checks; a fix round only the tests of what its fix changed
     branch = lambda: fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip()
     stands_on = branch()
     lap = time.time()
@@ -457,8 +462,9 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         main = cfg.get("main_repo") or repo
         t1, model, top = time.time(), fc_fixround.fix_model(cfg, rnd, stuck), fc_fixround.top_task(main, proj)
         fc_tasks.mark_fixing(proj, rnd + 1)
-        fix = lambda place, text, rep, say=fc_core.say, others="": fix_in(place, proj, cfg, model, rep, text, protected, allowed, top, say, others)
-        groups = fc_fixround.fix_groups(getattr(findings, "parts", None) or [findings], fc_tasks.load_tasks(proj))
+        head = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()
+        fix = lambda place, text, rep, say=fc_core.say, others="": fix_in(place, proj, cfg, model, rep, text, protected, allowed, top, say, others, made)
+        groups = fc_fixround.fix_groups(getattr(findings, "parts", None) or [findings], fc_tasks.built_tasks(proj))
         sides = fc_sidetrees.lease(main, proj, "HEAD", fc_fixround.fixers_at_once(model, len(groups), len(groups))) if cfg.get("main_repo") and len(groups) > 1 and fc_fanout.WIDTH > 1 else []
         if len(sides) > 1:
             before = len(rejected)
@@ -486,8 +492,9 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
                 fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", fix_message(r["reply"], fixed, fc_core.commit_convention(proj)), "--", *fixed], repo, check=False)
                 fc_core.say("fix    committed on " + (fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip() or "HEAD"))
         if fixed:
-            rounds[-1]["fix_tasks"] = fc_routecost.fix_tasks(fc_tasks.load_tasks(proj), fixed)
-            tests = fix_tests(fc_tasks.load_tasks(proj), fixed)
+            fc_fixround.remember(made, fc_core.sh(["git", "diff", "-U0", "--no-renames", head, "HEAD"], repo, check=False).stdout)
+            rounds[-1]["fix_tasks"] = fc_routecost.fix_tasks(fc_tasks.built_tasks(proj), fixed)
+            tests = fix_tests(fc_tasks.built_tasks(proj), fixed)
             if tests is None:
                 fc_core.say("fix    scope  the fix changed a file no task names; the next round runs the full checks")
             unrouted = fc_reroute.catch_up(main, proj, fc_tasks.load_tasks(proj), [top], base, ("scope",)) if top else {}

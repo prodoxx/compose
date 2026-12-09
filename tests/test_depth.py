@@ -165,13 +165,16 @@ class DepthEvents(unittest.TestCase):
 class VerifyDepth(unittest.TestCase):
     """verify runs the stages of the stack's deepest task."""
 
-    def verify(self, *tasks):
-        """cmd_verify on a stack of (id, depth, kind) tasks; a None depth has no Route. (said, record_depth calls, verify_rounds cfgs, repo)."""
+    def verify(self, *tasks, unbuilt=()):
+        """cmd_verify on a stack of (id, depth, kind) tasks; a None depth has no Route; `unbuilt` ids have no result. (said, record_depth calls, verify_rounds cfgs, repo)."""
         repo = Path(tempfile.mkdtemp()).resolve(); proj = repo / ".compose" / "p"; (proj / "results").mkdir(parents=True)
         self.cfg = {"checks": ["c1"], "review": True, "jev_acceptance": True}; (proj / "verify.json").write_text(json.dumps(self.cfg))
         metas = [{"id": i, "title": "t", "files": [], "protected": [], "test": "t" + i, "body": "", "model": "m", "after": "", "linear": "ENG-" + i, "kind": k} for i, d, k in tasks]
         issues = {"ENG-" + i: {"description": "## Goal\nx\n" + ("" if d is None else f"\n## Route\n\n* workflow: test-first\n* depth: {d}\n* verification requirements: none\n")} for i, d, k in tasks}
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": metas, "issues": issues}))
+        for m in metas:
+            if m["id"] not in unbuilt:
+                (proj / "results" / f"{m['id']}.json").write_text('{"status": "passed"}')
         calls, said, a = [], [], mock.Mock(repo=str(repo), project="p", skip_e2e=False, skip_review=False, fix=0, review_only=False, parallel=None)
         with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_core, "say", said.append), \
                 mock.patch.object(fc.fc_update, "refuse_while_building"), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_verify.fc_reroute, "before_verify"), \
@@ -184,6 +187,11 @@ class VerifyDepth(unittest.TestCase):
         said, _, rounds, _, _ = self.verify(("061", "FAST", "code"), ("062", "FAST", "code"))
         self.assertIn("verify depth FAST (deepest task 061)", said)
         self.assertEqual((rounds[0]["checks"], rounds[0]["review"], rounds[0]["depth"]), (["c1", "t061", "t062"], False, "FAST"))
+
+    def test_a_task_that_was_never_built_is_left_out_of_the_checks_and_the_depth_and_the_skip_is_said(self):
+        said, _, rounds, _, _ = self.verify(("061", "FAST", "code"), ("062", "DEEP", "code"), unbuilt=("062",))
+        self.assertIn("verify skip  1 task(s) not built (held, waiting or never run), not judged, fixed or tested: 062", said)
+        self.assertEqual((rounds[0]["checks"], rounds[0]["depth"]), (["c1", "t061"], "FAST"))
 
     def test_a_task_the_last_passed_verify_covered_does_not_set_the_depth_and_is_said(self):
         with mock.patch.object(fc_depth, "verified_tasks", return_value={"061"}):

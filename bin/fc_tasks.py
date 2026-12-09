@@ -245,6 +245,16 @@ def code_tasks(tasks):
     """The tasks that change code: a design task never clones, stacks, or is judged from files."""
     return [t for t in tasks if t.get("kind") != "design"]
 
+def built(proj, meta):
+    """Whether the task was built: a design task has nothing to build, a task Done on Linear is on trunk, else its result says it ran
+    (any status but `held` and `blocked_by_...`; a held or never-dispatched task has no branch in the stack, so nothing to judge)."""
+    status = result_status(proj, meta["id"])
+    return meta.get("kind") == "design" or linear_done(meta) or (status is not None and status != "held" and not status.startswith("blocked"))
+
+def built_tasks(proj, tasks=None):
+    """What verify judges, fixes and tests: `tasks` (else the synced ones) without the code tasks that were never built."""
+    return [t for t in (load_tasks(proj) if tasks is None else tasks) if built(proj, t)]
+
 def runnable(tasks):
     """The code tasks an implementer builds: a `kind: hand` task is built by hand on its own branch, so it is stacked and verified but never dispatched."""
     return [t for t in code_tasks(tasks) if t.get("kind") != "hand"]
