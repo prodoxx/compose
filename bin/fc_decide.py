@@ -2,7 +2,7 @@
 with the product owner's words attached, as an unconfirmed recommendation while away or yolo is on, or as compose's own ruling
 on an easily reversible decision (`--ruling`), posture or not."""
 import json, re, sys, time
-import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting
+import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting
 
 
 # ---------- the map's two decision sections ----------
@@ -260,7 +260,10 @@ def write_map(lid, old, new):
     """Write a map's description, its sections on their side of the planning and decision log's line, and wait until Linear reads it back."""
     new = fc_layout.laid_out(new)
     fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": lid, "in": {"description": new}})
-    fc_linear_cmd.await_write(lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { description } }", {"id": lid})["issue"]["description"], old, new)
+    try:
+        fc_linear_cmd.await_write(lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { description } }", {"id": lid})["issue"]["description"], old, new)
+    except fc_linearlock.LostWrite as e:
+        sys.exit(f"not recorded: {e}")
 
 def question_key(text):
     """A question's text as two maps listing the same question share it: no markdown marks, case, spacing or end punctuation."""
@@ -276,13 +279,14 @@ def clear_elsewhere(proj, ident, closed):
     root = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id identifier description } }", {"id": feature})["issue"]
     kids = [c for c in fc_linear.linear_children(feature) if fc_tasks.state_name(c.get("state")).lower() not in fc_tasks.CANCELED]
     done = []
+    held_in = lambda body: [i for i, q in closed.items() if i in (there := open_questions(body)) and question_key(there[i]["question"]) == question_key(q)]
     for m in [root] + kids:
-        body = m.get("description") or ""
-        there = open_questions(body)
-        held = [i for i, q in closed.items() if i in there and question_key(there[i]["question"]) == question_key(q)]
-        if m["identifier"] != ident and held:
-            write_map(m["identifier"], body, close_questions(body, held))
-            done.append((m["identifier"], held))
+        if m["identifier"] != ident and held_in(m.get("description") or ""):
+            with fc_linearlock.issue_lock(m["identifier"]):  # the map is read again under the lock: the write builds on the text as it stands then
+                body = read_map(m["identifier"])[2]
+                if held := held_in(body):
+                    write_map(m["identifier"], body, close_questions(body, held))
+                    done.append((m["identifier"], held))
     return done
 
 def cmd_decide(a):
@@ -322,45 +326,46 @@ def cmd_decide(a):
     if not quote and any(ans is None for _, ans in answers):
         sys.exit('not recorded: confirming a recorded decision needs the product owner\'s words: add --quote "<their message, verbatim>"'
                  + ("; a ruling records a decision, it confirms none" if ruling else ""))
-    lid, ident, body = read_map(map_issue(proj, a))
-    qs = open_questions(body)
-    if bad := [i for i in closes + drops if i not in qs]:
-        sys.exit(f"not recorded: {', '.join(bad)} {'is' if len(bad) == 1 else 'are'} not an open question on {ident}; the open ones are {', '.join(qs) or 'none'}")
-    if replaces:
-        check_replaces(body, ident, replaces, change, quote, ruling)
-    answered = set(closes + drops) | {cid for cid, ans in answers if ans is not None}
-    accepted = [cid for cid in qs if cid not in answered] if a.accept_all else []  # answers given win
-    if missing := [cid for cid in accepted if not qs[cid]["recommendation"]]:
-        sys.exit(f"not recorded: --accept-all needs a recommendation on every open question; {', '.join(missing)} carry none")
-    if (left := [cid for cid in qs if cid not in answered and cid not in accepted]) and any(APPROVAL.search(t) for t in news):
-        sys.exit(f"not recorded: {ident} still has open questions: {', '.join(left)}. Ask them first and record each answer with "
-                 f"--new \"<decision>\" --quote \"<their words>\" --closes <id> (or --drop <id> for one the answers made moot), then the approval.")
-    if gos:
-        fc_buildgos.refuse_unless_ready(proj, ident, body, news, gos)
-    if ruling and (hits := irreversible(*news, *(qs[cid]["recommendation"] for cid in accepted), *(a.answers or []))):
-        infra = any(INFRA.search(h) for h in hits)
-        sys.exit(f"not recorded: a ruling covers only an easily reversible decision, and this one names {', '.join(hits)}"
-                 + (" (new infrastructure the team would run or pay for, the product owner's call even before anything is deployed)" if infra else "")
-                 + ": it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
-    date = time.strftime("%Y-%m-%d")
-    tag = (CONFIRMED.format(date=date, quote=quote.replace('"', "'")) if quote else RULING.format(date=date) if ruling
-           else UNCONFIRMED.format(mode=posture["mode"], date=date))
-    if change:
-        tag = f"({change}; " + tag[1:]
-    new_body, lines = record(body, answers, tag, change) if answers else (body, [])
-    items = ([(t, closes if n == 0 else []) for n, t in enumerate(news)]
-             + [(f"no longer applies: {fc_ask.REPLACES.sub('', qs[i]['question']).strip()}", [i]) for i in drops]
-             + [(qs[cid]["recommendation"], [cid]) for cid in accepted])
-    new_body, added = record_new(new_body, items, tag) if items else (new_body, [])
-    lines += added
-    if replaces:
-        new_body = replace_decision(new_body, replaces, change or f"replaced by {added[0].split(':')[0]}")
-    for cid in accepted:  # an accepted change-of-course question strikes what it replaces, as --replaces with its change does
-        if (rid := qs[cid]["replaces"]) and decided_line(new_body, rid) and not KEEP.match(qs[cid]["recommendation"].split(". ", 1)[-1]):
-            by = next(l.split(":")[0] for l in added if f"(closes {cid})" in l)
-            new_body = replace_decision(new_body, rid, change or (cid.split("-")[0] if re.fullmatch(r"C\d+-\d+", cid) else f"replaced by {by}"))
-    unplaced = any(APPROVAL.search(t) for t in news) and fc_stale.shaped_text(new_body) != new_body  # an approval ends the shaping: the placeholder goes with it
-    write_map(lid, body, fc_stale.shaped_text(new_body) if unplaced else new_body)
+    with fc_linearlock.issue_lock(map_issue(proj, a)):  # a write of another compose command on this map comes before this read or after this write is served
+        lid, ident, body = read_map(map_issue(proj, a))
+        qs = open_questions(body)
+        if bad := [i for i in closes + drops if i not in qs]:
+            sys.exit(f"not recorded: {', '.join(bad)} {'is' if len(bad) == 1 else 'are'} not an open question on {ident}; the open ones are {', '.join(qs) or 'none'}")
+        if replaces:
+            check_replaces(body, ident, replaces, change, quote, ruling)
+        answered = set(closes + drops) | {cid for cid, ans in answers if ans is not None}
+        accepted = [cid for cid in qs if cid not in answered] if a.accept_all else []  # answers given win
+        if missing := [cid for cid in accepted if not qs[cid]["recommendation"]]:
+            sys.exit(f"not recorded: --accept-all needs a recommendation on every open question; {', '.join(missing)} carry none")
+        if (left := [cid for cid in qs if cid not in answered and cid not in accepted]) and any(APPROVAL.search(t) for t in news):
+            sys.exit(f"not recorded: {ident} still has open questions: {', '.join(left)}. Ask them first and record each answer with "
+                     f"--new \"<decision>\" --quote \"<their words>\" --closes <id> (or --drop <id> for one the answers made moot), then the approval.")
+        if gos:
+            fc_buildgos.refuse_unless_ready(proj, ident, body, news, gos)
+        if ruling and (hits := irreversible(*news, *(qs[cid]["recommendation"] for cid in accepted), *(a.answers or []))):
+            infra = any(INFRA.search(h) for h in hits)
+            sys.exit(f"not recorded: a ruling covers only an easily reversible decision, and this one names {', '.join(hits)}"
+                     + (" (new infrastructure the team would run or pay for, the product owner's call even before anything is deployed)" if infra else "")
+                     + ": it goes to the product owner as one needs-user line with the recommendation (sections/0h.md)")
+        date = time.strftime("%Y-%m-%d")
+        tag = (CONFIRMED.format(date=date, quote=quote.replace('"', "'")) if quote else RULING.format(date=date) if ruling
+               else UNCONFIRMED.format(mode=posture["mode"], date=date))
+        if change:
+            tag = f"({change}; " + tag[1:]
+        new_body, lines = record(body, answers, tag, change) if answers else (body, [])
+        items = ([(t, closes if n == 0 else []) for n, t in enumerate(news)]
+                 + [(f"no longer applies: {fc_ask.REPLACES.sub('', qs[i]['question']).strip()}", [i]) for i in drops]
+                 + [(qs[cid]["recommendation"], [cid]) for cid in accepted])
+        new_body, added = record_new(new_body, items, tag) if items else (new_body, [])
+        lines += added
+        if replaces:
+            new_body = replace_decision(new_body, replaces, change or f"replaced by {added[0].split(':')[0]}")
+        for cid in accepted:  # an accepted change-of-course question strikes what it replaces, as --replaces with its change does
+            if (rid := qs[cid]["replaces"]) and decided_line(new_body, rid) and not KEEP.match(qs[cid]["recommendation"].split(". ", 1)[-1]):
+                by = next(l.split(":")[0] for l in added if f"(closes {cid})" in l)
+                new_body = replace_decision(new_body, rid, change or (cid.split("-")[0] if re.fullmatch(r"C\d+-\d+", cid) else f"replaced by {by}"))
+        unplaced = any(APPROVAL.search(t) for t in news) and fc_stale.shaped_text(new_body) != new_body  # an approval ends the shaping: the placeholder goes with it
+        write_map(lid, body, fc_stale.shaped_text(new_body) if unplaced else new_body)
     if gos:
         fc_buildgos.record(proj, ident, gos[0], quote)
     closed_items, settled = [], sorted(answered | set(accepted))

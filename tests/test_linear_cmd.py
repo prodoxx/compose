@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, io, json, os, subprocess, tempfile, time, unittest, urllib.error
+import importlib.machinery, importlib.util, io, json, os, subprocess, tempfile, threading, time, unittest, urllib.error
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
@@ -964,6 +964,41 @@ class LinearStaleRead(unittest.TestCase):
         self.assertIn("still serves the old text", err)
         self.assertEqual(self.clock[0], fc.fc_linear_cmd.SETTLE_SECONDS)
         self.assertEqual(10 ** 6 - self.stale, 7)  # the reads back off: seven requests over the wait, not one every half second
+
+    def test_a_section_write_another_writer_replaced_exits_non_zero_and_never_says_updated(self):
+        # #550: a decide wrote the whole description right after this write: Notes is back to what it was
+        other = "# Cart\n\n## Plan\n\nold\n\n## Notes\n\nkeep\n\n## Decisions so far\n\n- D3: light theme\n"
+        gql = self.gql
+        def replaced(q, v):
+            out = gql(q, v)
+            if "issueUpdate" in q:
+                self.stored = self.served = other
+            return out
+        (self.repo / "body.md").write_text("codebase brief")
+        out = io.StringIO()
+        with mock.patch.object(self, "gql", replaced), mock.patch.object(fc.fc_linear, "linear_gql", replaced), redirect_stdout(out):
+            code, err = self.fails(fc.fc_linear_cmd.cmd_linear, self.args("update", "ENG-7", file=str(self.repo / "body.md"), section="## Notes"))
+        self.assertEqual(code, 1)
+        self.assertIn("another write replaced this one", err)
+        self.assertIn("codebase brief", err)
+        self.assertNotIn("updated", out.getvalue())
+
+    def test_a_section_write_waits_for_another_writer_of_the_issue_and_reads_after_it(self):
+        read, gql = threading.Event(), self.gql
+        self.STALE_READS = 0
+        def reading(q, v):
+            if "issueUpdate" not in q:
+                read.set()
+            return gql(q, v)
+        with mock.patch.object(fc.fc_linear, "linear_gql", reading):
+            with fc.fc_linear_cmd.fc_linearlock.issue_lock("ENG-7"):
+                t = threading.Thread(target=self.update, args=("new notes",), kwargs={"section": "## Notes"})
+                t.start()
+                self.assertFalse(read.wait(0.3), "update read the issue while another writer held it")
+            t.join(10)
+        self.assertTrue(read.is_set() and not t.is_alive())
+        self.assertIn("new notes", self.stored)
+
 
 class LinearCommentLabelsDoc(unittest.TestCase):
     ISSUE, LABELS, DOC = "issue(id: $id) { id identifier project { id name } }", "team(id: $id) { labels(first: 250) { nodes { id name isGroup groupType parent { id name } } } }", "document(id: $id) { title content url }"

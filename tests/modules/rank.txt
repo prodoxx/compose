@@ -28,6 +28,7 @@ fc_plan
 fc_layout
 fc_repos
 fc_linear
+fc_linearlock
 fc_planstate
 fc_evidence
 fc_ledger

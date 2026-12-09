@@ -2,7 +2,7 @@
 import hashlib, json, os, re, select, sys, time, urllib.parse
 from pathlib import Path
 
-import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_plan, fc_states, fc_tasks
+import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_linearlock, fc_plan, fc_states, fc_tasks
 
 
 def issue_line(issue):
@@ -204,19 +204,19 @@ def block_kept(a, old):
 SETTLE_SECONDS, SETTLE_POLL = 30, 0.5
 
 def await_write(read, old, new):
-    """Return once `read()` no longer gives `old`, the text a body write replaced.
-    Linear can serve a body from before the last write for several seconds, and the next section write starts from that read, so it would put the whole body back without this one.
-    The reads back off, SETTLE_POLL doubling: seven over the whole wait."""
+    """Return once `read()` no longer gives `old`, the text a body write replaced; raises LostWrite when what it gives lacks this write's change (#550).
+    Linear can serve a body from before the last write for several seconds, and the next section write starts from that read, so it would put the whole body back without this one. The reads back off, SETTLE_POLL doubling: seven over the whole wait."""
     old = (old or "").strip()
     if fc_plan.same_markdown(new, old):
         return
     deadline, pause = time.monotonic() + SETTLE_SECONDS, SETTLE_POLL
-    while (read() or "").strip() == old:
+    while (now := (read() or "").strip()) == old:
         if time.monotonic() >= deadline:
             print(f"warning: Linear still serves the old text {SETTLE_SECONDS}s after the write: read it again, and write the next change only once it shows", file=sys.stderr)
             return
         time.sleep(min(pause, max(0, deadline - time.monotonic())))
         pause *= 2  # a read is a request out of the key's 2,500 an hour: a write slow to show costs a handful, not one every half second
+    fc_linearlock.check(old, new, now)
 
 def verb_project(a):
     writes = writes_body(a, "project")
@@ -382,6 +382,10 @@ def ids(values):
     return [x.strip() for v in values or () for x in v.split(",") if x.strip()]
 
 def verb_update(a):
+    with fc_linearlock.issue_lock(a.target[0] if a.target else ""):  # another compose command on this issue reads after this one's write is served
+        update(a)
+
+def update(a):
     if not a.target:
         sys.exit("update needs an issue id")
     writes = writes_body(a, "update")

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, importlib.machinery, importlib.util, io, json, os, re, sys, tempfile, time, unittest
+import contextlib, importlib.machinery, importlib.util, io, json, os, re, sys, tempfile, threading, time, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -779,6 +779,36 @@ class Decide(unittest.TestCase):
         self.decide("C1-2: B", quote="paddle", change="C1")
         (item,) = self.fc_waiting.load(self.proj)["items"]
         self.assertEqual(item["closed_by"], "replaced")
+
+    def test_a_decide_waits_for_another_writer_of_the_same_issue_and_reads_after_it(self):
+        # #550: decide and `linear update --section` read the whole description and write it back, so the later write replaced the earlier
+        read, out = threading.Event(), io.StringIO()
+        gql = self.linear.gql
+        self.linear.gql = lambda q, v: (read.set(), gql(q, v))[1]
+        with fc.fc_linear_cmd.fc_linearlock.issue_lock("NEB-1"):
+            t = threading.Thread(target=lambda: self.decide(new=["two stores"], quote="two"))
+            t.start()
+            self.assertFalse(read.wait(0.3), "decide read the map while another writer held the issue")
+        t.join(10)
+        self.assertTrue(read.is_set() and not t.is_alive())
+        self.assertIn("- D5: two stores", self.linear.body)
+
+    def test_a_write_another_writer_replaced_is_refused_and_never_reported_as_recorded(self):
+        # the other writer's whole description lands right after decide's: the map no longer holds D5, and the old text is gone from it too
+        other = MAP + "\n## Notes\n\ncodebase brief\n"
+        update = self.linear.gql
+        def replaced(q, v):
+            out = update(q, v)
+            if "issueUpdate" in q:
+                self.linear.body = other
+            return out
+        self.linear.gql = replaced
+        out = io.StringIO()
+        with self.assertRaises(SystemExit) as e, contextlib.redirect_stdout(out):
+            self.run_cmd(fc.fc_decide.cmd_decide, new=["two stores"], quote="two")
+        self.assertIn("not recorded", str(e.exception.code))
+        self.assertIn("two stores", str(e.exception.code))
+        self.assertNotIn("recorded on", out.getvalue())
 
     def refuses(self, want, *a, **kw):
         before = self.linear.body
