@@ -365,7 +365,7 @@ def open_questions(description):
     is absent, empty or says None."""
     m = re.search(r"^##[ \t]+Open questions\b[^\n]*$(.*?)(?=^#{1,2}[ \t]|\Z)", description or "", re.M | re.S)
     items = [b.group(1) for b in map(re.compile(r"^\s*[-*]\s+(.*\S)").match, (m.group(1) if m else "").splitlines()) if b]
-    return [i for i in items if i.strip().rstrip(".").lower() != "none"]
+    return [i for i in items if not fc_core.says_none(i)]
 
 # The Ready marks and the delivery plan read a feature or epic as flat pages, never a nested tree: a connection costs its `first`
 # times what it holds, so a page of 50 children with 25 relations of 10 labels stays near 20,000 points where the same tree

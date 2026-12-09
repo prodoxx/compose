@@ -31,6 +31,10 @@ def fmt(seconds):
 def say(msg):
     print(f"[{now()}] {msg}", flush=True)
 
+def says_none(line):
+    """Whether a section line says None: the bare word or a `-` or `*` bullet, any case, with or without the period or spaces around it."""
+    return re.fullmatch(r"(?:[-*]\s+)?none\s*\.?", line.strip(), re.I) is not None
+
 def money(cost, reference=0.0, places=4):
     """A cost for a person to read: the dollars paid, `~$` for the list price of Claude Code calls on the subscription (which paid nothing), both when a task had both."""
     real, listed = f"${cost:.{places}f}", f"~${reference or 0:.{places}f}"

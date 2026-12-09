@@ -335,9 +335,9 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
     desc = (data["feature"].get("description") or "")
     gaps = []
     for name, fix in (("Not yet specified", "answer its open questions with `compose decide`, or say `None`"),
-                      ("Open questions", "the design is approved only once they are answered and the section is empty")):
-        held = fc_change.map_section(desc, name).split("\n", 1)[0].strip()  # an absent or empty section, or one saying None, is settled
-        if held and held.rstrip(".").strip().lower() != "none":
+                      ("Open questions", "the design is approved only once they are answered and the section is empty or says `None`")):
+        held = next((l.strip() for l in fc_change.map_section(desc, name).splitlines() if l.strip() and not fc_core.says_none(l)), "")  # an absent or empty section, or one whose every line says None, is settled
+        if held:
             gaps.append(f"`## {name}` holds {held}: {fix}")
     if "### Codebase brief" not in desc:
         gaps.append("no `### Codebase brief` section")

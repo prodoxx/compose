@@ -101,10 +101,22 @@ class SpecCheck(unittest.TestCase):
 
     def test_each_feature_gap_alone(self):
         for desc, kw in ((SETTLED.replace("None", "- which color?"), "Not yet specified"),
-                         (SETTLED.replace("### Codebase brief", ""), "Codebase brief"),
+                         (SETTLED.replace("### Codebase brief", "### Brief"), "Codebase brief"),
                          (SETTLED.replace("## Plan", ""), "Plan")):
             ok, level, gaps = check([task("ENG-3", "001")], desc)["ENG-1"]
             self.assertEqual((ok, level, len(gaps), has(gaps, kw)), (False, "feature", 1, True), desc)
+
+    def test_a_section_saying_none_passes_bare_or_as_a_bullet_in_both_sections(self):  # #552: fc_linear.open_questions already read these as no questions
+        for name in ("Not yet specified", "Open questions"):
+            for body in ("None.", "None", "none", "* None.", "- None", "- NONE.", "\n\n* None.\n"):
+                ok, _, gaps = check([task("ENG-3", "001")], SETTLED.replace("## Not yet specified\n\nNone", f"## {name}\n\n{body}"))["ENG-1"]
+                self.assertEqual((ok, gaps), (True, []), (name, body))
+                self.assertEqual(fc.fc_linear.open_questions(f"## Open questions\n\n{body}\n"), [], body)
+
+    def test_a_section_is_judged_by_all_its_lines_and_both_messages_say_none_is_accepted(self):
+        for name in ("Not yet specified", "Open questions"):
+            ok, _, gaps = check([task("ENG-3", "001")], SETTLED.replace("## Not yet specified\n\nNone", f"## {name}\n\n* None.\n* which color?"))["ENG-1"]
+            self.assertEqual((ok, len(gaps), has(gaps, "holds * which color?"), has(gaps, "`None`")), (False, 1, True, True), name)
 
     def test_a_task_with_two_compose_blocks_fails_naming_their_ids(self):
         # a --section write that held a block put a second above the old one (#454); `compose tasks` reads only the first
