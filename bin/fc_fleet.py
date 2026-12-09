@@ -172,8 +172,8 @@ def tabs(space):
 
 def project_tabs(proj, space):
     """The project's tabs in its space: in a herdr space it shares, only those labelled with its name."""
-    if backend():
-        return list(tabs(space).values())
+    if (b := backend()):
+        return b.project_tabs(Path(proj).name, project_worktree(proj), space) if hasattr(b, "project_tabs") and space else list(tabs(space).values())
     return fc_herdr.herdr_project_tabs(proj, space) if space else []
 
 def start_teammate(proj, space, label, cwd, env, agent, kind_, program, argv, role=None, labels=None):

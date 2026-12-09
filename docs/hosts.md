@@ -58,7 +58,9 @@ A program that reports nothing (a plain shell) has no status; compose then judge
 The Herdr app and Rex list spaces flat, so the `<parent> › <project>` name and the placement stand in for herdr's worktree grouping; a project started from another project's space goes under that space's parent.
 In the Herdr app the window is a view: agents started while it is closed keep running under hc and are reachable by name, and they have no space or tab until the window opens.
 In Rex a block's label is the agent's identity, so a label you change by hand loses compose its agent; rename the window instead.
-compose keeps the id of the project's Rex session in `.compose/<project>/results/rex.json` and names the session back when something renamed it.
+compose keeps the id of the project's Rex session in `.compose/<project>/results/rex.json` and, when compose made the session for the project (`made`), names it back when something renamed it.
+A session compose found by its label (the one several engineering managers run in, say) is never renamed or killed.
+`compose clean` closes the project's own windows in it, and ends a session only when compose made it for the project and it holds no manager pane, no pane `clean` runs in and no other project's agent.
 Rex's SessionStart hook tells every Claude Code session to name its session after its task, so a teammate would rename the shared project session.
 Every teammate compose starts in Rex is told not to: crew teammates (Claude Code, pi and Codex) and the pi implementers of a run.
 A rename that happens anyway is undone by the next `rex` call of any compose process that works in the project (`run`, `verify`, `crew` and `watch`), at most 5 seconds after the one before it.

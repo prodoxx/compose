@@ -165,15 +165,13 @@ def close_space(proj, name, force=False):
                 kept.append(t["tab_id"])
                 continue
         closed.append(t["tab_id"])
-    if fc_herdr.space_record(proj).exists():
+    shared = fc_herdr.space_record(proj).exists()
+    own = not shared and fc_fleet.space_is(space, name)  # a space compose made for the project, with nothing else living in it
+    if own and not kept:
+        fc_fleet.close_space(space)
+    elif shared or own or hasattr(fc_fleet.backend(), "project_tabs"):  # Rex: a session it did not make is shared, only the project's windows go
         for tid in closed:
             fc_fleet.close_tab(tid)
-    elif fc_fleet.space_is(space, name):
-        if kept:
-            for tid in closed:
-                fc_fleet.close_tab(tid)
-        else:
-            fc_fleet.close_space(space)
 
 def crew_holds_clean(crew, force, explicit):
     """Whether live crew keeps the project from a clean: only `--project <slug> --force` together override it."""

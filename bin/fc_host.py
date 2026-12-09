@@ -89,6 +89,18 @@ def space_name(parent, slug):
     """The name a project's space gets under `parent` (a space's name, or None: the plain slug)."""
     return f"{space_root(parent)}{SPACE_SEP}{slug}" if parent and space_root(parent) != slug else slug
 
+def agent_name(slug, tid):
+    """herdr agent names: [a-z][a-z0-9_-]{0,31}, unique among live agents. `<slug>-<id>`, slug trimmed to fit."""
+    s = re.sub(r"[^a-z0-9_-]+", "-", slug.lower()).strip("-")
+    if not re.match(r"[a-z]", s):
+        s = "fc-" + s
+    return f"{s[:32 - len(tid) - 1]}-{tid}"
+
+def agent_id(slug, name):
+    """The id `agent_name(slug, id)` built `name` from, else None: a cut name no longer starts with the whole slug.
+    The shortest id wins: `clean-recut-branche-orchestrator` is `orchestrator`, not `recut-branche-orchestrator` on a 5-character cut."""
+    return next((name[i + 1:] for i in range(len(name) - 1, -1, -1) if name[i] == "-" and agent_name(slug, name[i + 1:]) == name), None)
+
 def is_space_of(name, slug):
     """Whether a space named `name` is the project `slug`'s: the plain slug, or the slug under a parent."""
     return bool(name) and (name == slug or name.endswith(SPACE_SEP + slug))

@@ -218,17 +218,7 @@ def pane_launching(agent, pane):
     """True when `agent` is registered by name, listed on `pane`, or the pane runs a process that is still becoming it."""
     return bool(herdr("agent", "get", agent)) or any(ag.get("pane_id") == pane for ag in live_agents()) or bool(pane_processes(pane))
 
-def agent_name(slug, tid):
-    """herdr agent names: [a-z][a-z0-9_-]{0,31}, unique among live agents. `<slug>-<id>`, slug trimmed to fit."""
-    s = re.sub(r"[^a-z0-9_-]+", "-", slug.lower()).strip("-")
-    if not re.match(r"[a-z]", s):
-        s = "fc-" + s
-    return f"{s[:32 - len(tid) - 1]}-{tid}"
-
-def agent_id(slug, name):
-    """The id `agent_name(slug, id)` built `name` from, else None: a cut name no longer starts with the whole slug.
-    The shortest id wins: `clean-recut-branche-orchestrator` is `orchestrator`, not `recut-branche-orchestrator` on a 5-character cut."""
-    return next((name[i + 1:] for i in range(len(name) - 1, -1, -1) if name[i] == "-" and agent_name(slug, name[i + 1:]) == name), None)
+agent_name, agent_id = fc_host.agent_name, fc_host.agent_id  # defined in fc_host, which fc_rex ranks above
 
 def agent_ref(slug, ref):
     """The registered agent a command names: a role, the name herdr holds, or `<slug>-<role>` spelled out in full."""

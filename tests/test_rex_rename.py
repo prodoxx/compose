@@ -18,14 +18,17 @@ BLOCKS = [{"block_id": "block:fix", "label": "cart-fix-1 · fix panel", "flavor"
 class StatefulRex:
     """A fake `rex` with a session list that `session rename` changes, as the real one does."""
     def __init__(self):
-        self.sessions = {"session:A": PROJECT}
+        self.sessions = {}
         self.calls = []
 
     def __call__(self, argv, **kw):
         a = list(argv[1:])
         self.calls.append(a)
         out = "{}"
-        if a[:1] == ["ls"]:
+        if a[:1] == ["new"]:  # the project's own session, made by compose
+            self.sessions["session:A"] = a[1]
+            out = json.dumps({"session_id": "session:A"})
+        elif a[:1] == ["ls"]:
             out = json.dumps({"sessions": [{"session_id": k, "label": v} for k, v in self.sessions.items()]})
         elif a[:2] == ["session", "inspect"]:
             out = json.dumps({"label": self.sessions.get(a[2])})

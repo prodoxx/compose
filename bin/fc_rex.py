@@ -206,18 +206,20 @@ def wait(name, timeout=None, until=None):
 def space_file(slug, wt):
     return Path(wt) / ".compose" / slug / "results" / "rex.json"
 
-def remember(slug, wt, session, label):
+def remember(slug, wt, session, label, made=False):
+    """Keep the project's session id with the project; `made` when compose created the session for it (only such a session is named
+    back or killed: one found by its label may be the session the managers of other projects live in)."""
     f = space_file(slug, wt)
     if not f.parent.parent.is_dir():  # no project there (yet): nothing to keep it with
         return
     try:
         f.parent.mkdir(exist_ok=True)
-        fc_core.atomic_write(f, json.dumps({"session": session, "label": label}))
+        fc_core.atomic_write(f, json.dumps({"session": session, "label": label, "made": made}))
     except OSError:
         pass
 
 def kept_session(slug, wt):
-    """What compose keeps of the project's session in results/rex.json: {"session": id, "label": name}, {} when nothing."""
+    """What compose keeps of the project's session in results/rex.json: {"session": id, "label": name, "made": bool}, {} when nothing."""
     try:
         return json.loads(space_file(slug, wt).read_text())
     except (OSError, ValueError):
@@ -237,7 +239,7 @@ def restore_names():
     try:
         for slug, wt in list(WATCHED.items()):
             kept = kept_session(slug, wt)
-            if not kept.get("session") or not kept.get("label"):
+            if not kept.get("session") or not kept.get("label") or not kept.get("made"):
                 continue
             label = (rex("session", "inspect", kept["session"]) or {}).get("label")
             if label and not fc_host.is_space_of(label, slug):
@@ -254,7 +256,7 @@ def find_space(slug, wt):
     listed = sessions()
     kept = kept_session(slug, wt)
     if s := next((s for s in listed if kept.get("session") and s["session_id"] == kept["session"]), None):
-        if not fc_host.is_space_of(s.get("label"), slug) and kept.get("label"):
+        if kept.get("made") and not fc_host.is_space_of(s.get("label"), slug) and kept.get("label"):
             rex("session", "rename", s["session_id"], kept["label"])
         return s["session_id"]
     if s := next((s for s in listed if fc_host.is_space_of(s.get("label"), slug)), None):
@@ -282,7 +284,7 @@ def space(slug, wt):
     label = fc_host.space_name((parent or {}).get("label"), slug)
     made = rex("new", label, "-c", str(wt), "--window", "shell", "--", *shell_tab())
     if new := (made or {}).get("session_id"):
-        remember(slug, wt, new, label)
+        remember(slug, wt, new, label, made=True)
     if new and parent and (at := fc_host.after_group([s.get("label") for s in listed], parent.get("label"))) is not None:
         rex("session", "move", new, "--after", listed[at]["session_id"])
     return new
@@ -374,8 +376,28 @@ def tab_gone(tab):
 def close_space(space):
     rex("kill", space)
 
+def kept_windows(slug, space):
+    """The windows of the session no clean of `slug` closes: those holding a manager pane, the block this process runs in, or an agent
+    of another project."""
+    me = os.environ.get("REX_BLOCK")
+    return {b.get("window_id") for b in blocks(space) if b["block_id"] == me or (lab := split_browser(b.get("label"))[0]) == MANAGER or lab.startswith(MANAGER + ": ")
+            or ((n := name_of(lab)) and not fc_host.agent_id(slug, n))}
+
+def project_tabs(slug, wt, space):
+    """The project's windows in its session, less kept_windows: all of them in a session compose made for it, else only those that
+    hold one of its agents (any other session holds other projects' work too)."""
+    kept = kept_session(slug, wt)
+    made = bool(kept.get("made")) and kept.get("session") == space
+    mine = {b.get("window_id") for b in blocks(space) if (n := name_of(b.get("label"))) and fc_host.agent_id(slug, n)}
+    held = kept_windows(slug, space)
+    return [t for t in tabs(space).values() if (made or t["tab_id"] in mine) and t["tab_id"] not in held]
+
 def space_is(space, slug):
-    return fc_host.is_space_of((rex("session", "inspect", space) or {}).get("label"), slug)
+    """Whether a clean may kill the session for the project: compose made it for the project (results/rex.json), it still bears the
+    project's name, it is not the session this process runs in, and it holds nothing of anyone else (kept_windows)."""
+    kept = kept_session(slug, WATCHED.get(slug) or "")
+    return bool(kept.get("made") and kept.get("session") == space and not kept_windows(slug, space) and my_session() != space
+                and fc_host.is_space_of((rex("session", "inspect", space) or {}).get("label"), slug))
 
 APP_SHOW_WAIT = 20  # seconds Rex.app gets to show a session: long enough to answer macOS's one-time question about it
 

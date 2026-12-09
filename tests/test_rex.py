@@ -234,7 +234,7 @@ class Sessions(unittest.TestCase):
     def test_tabs_gone_closing_focus_and_the_managers_label(self):
         self.assertEqual(fc_rex.tabs(S), {"verify": {"tab_id": W, "label": "verify"}})
         self.assertTrue(fc_rex.tab_gone(W))
-        self.assertTrue(fc_rex.space_is(S, "shop"))
+        self.assertFalse(fc_rex.space_is(S, "shop"))  # compose did not make it (see test_rex_clean)
         self.rex.answers[("block", "inspect")] = ("", 3, "not found")
         self.assertFalse(fc_rex.live("block:gone"))
         fc_rex.close_pane(B)
