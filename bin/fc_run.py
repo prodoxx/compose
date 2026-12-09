@@ -202,9 +202,9 @@ def preflight(models):
                  f"{fc_config.CONFIG_PATH} (`models`) or the task's `model:`:\n  " + "\n  ".join(bad))
 
 def unfinished_outside(proj, after, ids):
-    """The `after` task ids a task that joins a live run waits on although the run does not hold them yet: tasks of the plan that
-    have not passed (task_finished), or were left out. A first run reads an `after` task outside its set as done; a live run may be
-    handed it next, and the task must not start on a stub of what it consumes before then."""
+    """The `after` task ids a task waits on although the run does not hold them: tasks of the plan that have not passed
+    (task_finished), or were left out (`--only`). The first run and a task joining a live run read them alike: the task must not
+    start on a stub of what it consumes, and a live run may be handed the blocker next."""
     known = {m["id"]: m for m in fc_tasks.runnable(fc_tasks.load_tasks(proj))}
     return [d for d in after if d not in ids and d in known and not fc_tasks.task_finished(proj, known[d])]
 
@@ -292,7 +292,10 @@ def run_tasks(repo, proj, tasks, a):
     # merged or skipped earlier. Independent tasks run in parallel; a chain runs layer by layer.
     metas = {m["id"]: m for m in tasks}
     ids = set(metas)
-    deps = {p: [d for d in (x.strip() for x in str(m.get("after") or "").split(",")) if d in ids] for p, m in metas.items()}
+    deps = {}
+    for p, m in metas.items():  # an unfinished `after` task outside the set holds its task, as for one that joins a live run (#553)
+        after = [x for x in (x.strip() for x in str(m.get("after") or "").split(",")) if x]
+        deps[p] = [d for d in after if d in ids or d in unfinished_outside(proj, after, ids)]
     results, pending, failed_ids, halt, reflecting, capped = [], dict(deps), set(), None, [], set()
     unproven = set()
     from concurrent.futures import wait, FIRST_COMPLETED

@@ -203,6 +203,15 @@ class UnprovenRun(unittest.TestCase):
         self.assertEqual((rows, code), ({"900": "passed", "002": "passed"}, 0))  # no blocked_by row for 003
         self.assertIn("003 held    after 004, which is not in the run: run it (compose run --only 004), then run 003 again", say)
 
+    def test_a_first_run_holds_a_task_whose_after_tasks_are_outside_the_run_and_have_not_passed_and_starts_one_whose_after_tasks_finished(self):
+        """`compose run --only 004,005,006` where 005 is after 001 (not passed) and 006 is after 002 (passed earlier): the live-run join rule applies (#553)."""
+        plan = [("001", ""), ("002", ""), ("004", ""), ("005", "001,004"), ("006", "002")]
+        mock.patch.object(fc.fc_tasks, "task_finished", lambda proj, m, redo=False, since=None: "its result is passed" if m["id"] == "002" else None).start()
+        say, rows, code, _ = self.run_tasks([("004", ""), ("005", "001,004"), ("006", "002")], {"004": "passed", "006": "passed"}, plan=plan, parallel=3)
+        self.assertEqual(sorted(self.started), ["004", "006"])
+        self.assertEqual((rows, code), ({"004": "passed", "006": "passed"}, 0))
+        self.assertIn("005 held    after 001, which is not in the run: run it (compose run --only 001), then run 005 again", say)
+
     def test_run_only_on_a_project_with_a_live_run_queues_its_tasks_there_and_the_lock_stays_for_everything_else(self):
         repo = Path(tempfile.mkdtemp()).resolve(); proj = repo / ".compose" / "p"; (proj / "results").mkdir(parents=True)
         a = SimpleNamespace(cmd="run", repo=str(repo), project="p", only="004")
