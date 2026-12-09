@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
+import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -41,7 +41,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
             fc_sidetrees.release(repo, proj)
         if why:
             return why
-    below = fc_stack.layer_base(repo, proj, trunk)
+    below = fc_stack.layers_on(repo, proj, trunk)
     for i, l in enumerate(layers, 1):
         b = l["branch"]
         info = pr_info(b, wt)
@@ -161,7 +161,7 @@ def cmd_verify(a):
 
 def layer_commits(repo, proj, trunk):
     """[(branch, [commit, ...])] bottom first: each layer's own commits, oldest first."""
-    out, below = [], fc_stack.layer_base(repo, proj, trunk)
+    out, below = [], fc_stack.layers_on(repo, proj, trunk)
     for b in fc_layers.layer_branches(repo, proj):
         out.append((b, fc_core.sh(["git", "rev-list", "--reverse", f"{below}..{b}"], repo).stdout.split()))
         below = b
@@ -424,6 +424,7 @@ def cmd_land(a):
                     stop(f"{why}. Layers below it are merged; re-run `compose land` to resume")
         finally:
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+            fc_drift.accept(repo, proj, names)  # a land rebases the layers above a merged one: that is compose's own move, not a change of someone else's
     kept.unlink(missing_ok=True)
     print(f"land   done  {len(names)} layer(s) merged into {base}")
     if len(names) < m:

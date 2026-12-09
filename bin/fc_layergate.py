@@ -162,7 +162,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
     checks = at_root(checks, roots, wt)
     kept = Path(proj) / "results" / "layer-checks.json"
     seen = json.loads(kept.read_text()) if kept.exists() else {}
-    top, below = fc_core.sh(["git", "rev-parse", layers[-1]["branch"]], repo).stdout.strip(), fc_stack.layer_base(repo, proj, trunk)
+    top, below = fc_core.sh(["git", "rev-parse", layers[-1]["branch"]], repo).stdout.strip(), fc_stack.layers_on(repo, proj, trunk)
     base = fc_core.sh(["git", "merge-base", below, top], repo, check=False).stdout.strip() or fc_core.sh(["git", "rev-parse", below], repo).stdout.strip()
     on_base, own = {}, set(checks)
     top_tree = fc_green.tree_of(repo, top)

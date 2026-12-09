@@ -82,7 +82,7 @@ class FakedLayerGate(unittest.TestCase):
         self.heads = {b: f"{i}" * 40 for i, b in enumerate(self.BRANCHES, 1)}
         self.tips, self.pushes, self.said, self.refuse, self.diffs = {b: "x" + f"{i}" * 39 for i, b in enumerate(self.BRANCHES, 1)}, [], [], None, {}
         self.layers = [{"branch": b} for b in self.BRANCHES]
-        for target, name, fake in ((fc.fc_layergate, "layer_checks", lambda *a, **k: ""), (fc.fc_stack, "layer_base", lambda *a: "main"), (fc.fc_ship, "pr_info", self.pr_info),
+        for target, name, fake in ((fc.fc_layergate, "layer_checks", lambda *a, **k: ""), (fc.fc_stack, "layers_on", lambda *a: "main"), (fc.fc_ship, "pr_info", self.pr_info),
                                    (fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append)):
             patch = mock.patch.object(target, name, fake)
             patch.start(); self.addCleanup(patch.stop)

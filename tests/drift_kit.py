@@ -8,7 +8,7 @@ class Git:
     "at": author date, "subject": text, "ct": committer date}} (all but parents optional); `refs`: {branch or remote-tracking ref: commit}.
     A commit name is its hash. Compose runs no git in a test (tests/hermetic.py), so every call lands here and is kept in `calls`."""
     def __init__(self, commits, refs, on="main"):
-        self.commits = {c: {"parents": [], "who": "dev@x", "at": 0, "ct": 0, "subject": c, **m} for c, m in commits.items()}
+        self.commits = {c: {"parents": [], "who": "dev@x", "at": 0, "ct": 0, "subject": c, "patch": c.rstrip("'"), **m} for c, m in commits.items()}
         self.refs, self.on, self.calls, self.refuse = dict(refs), on, [], set()
 
     def anc(self, c):
@@ -56,6 +56,16 @@ class Git:
             rc = 1 if "branch" in self.refuse else 0
             if not rc:
                 self.refs[g[2]] = self.refs.get(g[3], g[3])
+        elif g[0] == "log" and g[1] != "-1":  # `log [--reverse] --format=%h %s a..b`, or `--cherry-pick --right-only a...b ^c`: patch-equal commits cancel
+            revs = [a for a in g[1:] if not a.startswith("--")]
+            spec, gone = [a for a in revs if not a.startswith("^")][0], set().union(*(self.anc(a[1:]) for a in revs if a.startswith("^")))
+            if "..." in spec:
+                left, _, right = spec.partition("...")
+                theirs = {self.commits[c]["patch"] for c in self.anc(left) - self.anc(right) - gone}
+                found = [c for c in self.span(f"{left}..{right}") if c not in gone and self.commits[c]["patch"] not in theirs]
+            else:
+                found = [c for c in self.span(spec) if c not in gone]
+            out = "\n".join(f"{c} {self.commits[c]['subject']}" for c in found)
         elif g[0] == "log" and g[1] == "-1":
             c = self.commits[self.refs.get(g[-1], g[-1])]
             out = f"{self.refs.get(g[-1], g[-1])}\t{c['at']}\t{c['who']}\t{c['subject']}"

@@ -117,11 +117,105 @@ class RegisterOneBase(unittest.TestCase):
         self.assertIn("compose/p has commits of its own", fc.fc_layers.STACK_STOP)
         self.assertEqual(self.said[-1], f"stack  STOP  {fc.fc_layers.STACK_STOP}")
 
+    def test_a_layer_changed_outside_compose_stops_the_stack_step_before_anything_is_rebuilt(self):
+        with mock.patch.object(D, "layer_edits", return_value="layer 1 (x) holds 1 commit compose did not build"):
+            self.assertEqual(self.register(), [])
+        self.assertEqual((self.linearized, fc.fc_layers.STACK_STOP), ([], "layer 1 (x) holds 1 commit compose did not build"))
+
+    def test_layers_that_built_are_recorded_with_the_tips_compose_made(self):
+        layers = [{"branch": "compose/p-layer-01", "tasks": ["001"]}]
+        for t in ("001", "002"):
+            (self.proj / "results" / f"{t}.json").write_text(json.dumps({"status": "passed"}))
+        with mock.patch.object(fc.fc_layers, "build_layers", return_value=layers), mock.patch.object(D, "record_built") as rec:
+            self.register(check_only=True)
+        rec.assert_called_once_with(mock.ANY, self.proj, layers)
+
     def test_layers_that_do_not_build_leave_the_task_branches_the_chain_rebase_rewrote_as_they_were(self):
         self.assertEqual(self.register(), [])
         self.assertEqual(self.linearized, ["compose/p"])
         self.assertEqual((self.git.refs["compose/p"], self.git.refs["compose/p-001"], self.git.refs["compose/p-002"]), ("M2", "T1", "T2"))  # the trunk moved on purpose, the tasks are back
         self.assertIn("stack  kept  compose/p-001, compose/p-002 back at the tips they had before this stack step", self.said)
+
+
+class LayerEdits(unittest.TestCase):
+    """#548: a commit made on a layer branch is deleted by the next rebuild, which moves every layer with `git branch -f`."""
+    LAYER = "compose/p-layer-01"
+
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()).resolve() / "p"
+        self.proj.mkdir()
+        # the layer was built at L1 (the task's copy); somebody then committed FIX on it
+        self.git = Git({"A": {}, "L1": {"parents": ["A"], "patch": "task"}, "FIX": {"parents": ["L1"], "subject": "fix: small fix"},
+                        "T1": {"parents": ["A"], "patch": "task"}, "T1F": {"parents": ["T1"], "patch": "FIX", "subject": "fix: small fix"}},
+                       {"compose/p-layer-01": "FIX", "compose/p-001": "T1", "compose/p": "A"}, on="compose/p").patched(self, fc.fc_core)
+        for target, name, fake in ((fc.fc_layers, "layer_branches", lambda *a: [self.LAYER]), (fc.fc_worktree, "task_prefix", lambda *a: "compose/p-"),
+                                   (fc.fc_core, "project_branch", lambda p: "compose/p")):
+            p = mock.patch.object(target, name, fake)
+            p.start(); self.addCleanup(p.stop)
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": ["001"]}})
+
+    def test_a_commit_made_on_a_layer_stops_the_rebuild_and_names_the_task_branch_to_put_it_on(self):
+        why = D.layer_edits(REPO, self.proj)
+        self.assertIn("layer 1 (compose/p-layer-01) holds 1 commit compose did not build (FIX fix: small fix)", why)
+        self.assertIn("Nothing was changed. Put it on the task branch it comes from: `git switch compose/p-001 && git cherry-pick FIX`", why)
+        self.assertIn("`git branch -f compose/p-layer-01 L1` drops it", why)
+
+    def test_a_commit_the_task_branch_holds_already_is_accounted_for(self):
+        self.git.refs["compose/p-001"] = "T1F"  # cherry-picked there, as the stop said: the rebuild brings it back
+        self.assertEqual(D.layer_edits(REPO, self.proj), "")
+
+    def test_a_layer_at_the_tip_compose_built_or_with_no_record_is_left_alone(self):
+        self.git.refs[self.LAYER] = "L1"
+        self.assertEqual(D.layer_edits(REPO, self.proj), "")
+        D.write(self.proj, {})
+        self.git.refs[self.LAYER] = "FIX"
+        self.assertEqual(D.layer_edits(REPO, self.proj), "")
+
+    def test_a_layer_of_groundwork_only_names_the_project_branch(self):
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": []}})
+        self.assertIn("`git switch compose/p && git cherry-pick FIX`", D.layer_edits(REPO, self.proj))
+
+    def test_a_layer_rewritten_by_hand_stops(self):
+        self.git.refs[self.LAYER] = "T1"  # does not contain L1
+        why = D.layer_edits(REPO, self.proj)
+        self.assertIn("layer 1 (compose/p-layer-01) was rewritten since compose built it at L1 (it holds T1", why)
+        self.assertIn("put the built tip back with `git branch -f compose/p-layer-01 L1`", why)
+
+    def test_what_a_build_records_is_each_layers_tip_and_tasks_and_the_head_last_pushed_stays(self):
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": ["001"], "pushed": "OLD"}})
+        D.record_built(REPO, self.proj, [{"branch": self.LAYER, "tasks": ["groundwork", "002"]}, {"branch": "gone", "tasks": []}])
+        self.assertEqual(D.recorded(self.proj), {self.LAYER: {"built": "FIX", "tasks": ["002"], "pushed": "OLD"}})
+        D.accept(REPO, self.proj, [self.LAYER])  # a land moved it
+        self.assertEqual(D.recorded(self.proj)[self.LAYER]["built"], "FIX")
+
+
+class ListingBase(unittest.TestCase):
+    """#548: the layers are cut on origin/main when local main is behind it, so a listing counts their commits from there."""
+    def setUp(self):
+        self.git = Git({"A": {}, "M1": {"parents": ["A"]}, "M2": {"parents": ["M1"]}, "L1": {"parents": ["M2"]}},
+                       {"main": "A", "origin/main": "M2", "compose/p-layer-01": "L1"}).patched(self, fc.fc_core)
+        self.upstream = "origin/main"
+        real = self.git.sh
+        def sh(cmd, cwd=None, check=True, **kw):
+            if "--symbolic-full-name" in cmd:
+                return SimpleNamespace(stdout=self.upstream + "\n", stderr="", returncode=0 if self.upstream else 1)
+            return real(cmd, cwd, check=check, **kw)
+        for target, name, fake in ((fc.fc_core, "sh", sh), (fc.fc_stack, "layer_base", lambda *a: "main"), (fc.fc_stack, "remote_of", lambda *a: ""),
+                                   (fc.fc_layers, "layer_branches", lambda *a: ["compose/p-layer-01"])):
+            p = mock.patch.object(target, name, fake)
+            p.start(); self.addCleanup(p.stop)
+
+    def test_layers_are_counted_from_the_upstream_when_the_base_is_behind_it(self):
+        self.assertEqual(fc.fc_stack.layers_on(REPO, Path("p"), "compose/p"), "origin/main")
+        self.assertEqual(fc.fc_ship.layer_commits(REPO, Path("p"), "compose/p"), [("compose/p-layer-01", ["L1"])])  # not M1 and M2, which origin/main holds
+
+    def test_a_base_level_with_or_ahead_of_its_upstream_or_with_none_is_the_base(self):
+        self.git.refs["main"] = "M2"
+        self.assertEqual(fc.fc_stack.layers_on(REPO, Path("p"), "compose/p"), "main")
+        self.git.refs["main"], self.git.refs["origin/main"] = "L1", "M1"
+        self.assertEqual(fc.fc_stack.layers_on(REPO, Path("p"), "compose/p"), "main")
+        self.upstream = ""
+        self.assertEqual(fc.fc_stack.layers_on(REPO, Path("p"), "compose/p"), "main")
 
 
 if __name__ == "__main__":

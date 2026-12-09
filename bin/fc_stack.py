@@ -337,6 +337,15 @@ def layer_base(repo, proj, trunk):
         base = trunk
     return base
 
+def layers_on(repo, proj, trunk):
+    """The ref the layers are cut on: layer_base, or its upstream when that holds commits the base lacks (register_stack builds on it then),
+    so a listing of what the layers add over their base counts from the same place (#548)."""
+    base = layer_base(repo, proj, trunk)
+    up = fc_core.sh(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", f"{base}@{{upstream}}"], repo, check=False)
+    count = lambda spec: int(fc_core.sh(["git", "rev-list", "--count", spec], repo, check=False).stdout.strip() or 0)
+    upstream = up.stdout.strip() if up.returncode == 0 and not remote_of(repo, base) else ""
+    return upstream if upstream and not count(f"{upstream}..{base}") and count(f"{base}..{upstream}") else base
+
 def head_problem(repo, proj):
     """Why the stack must not be built from where `repo` stands, or "" when it can. task_branches reads the unmerged branches
     against HEAD, so HEAD on one of the project's own task or layer branches (a checkout by hand, a teammate, a stuck rebase)
@@ -429,7 +438,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     legacy branch name is left as it is. It returns [layer branches] when the layers stood, [] when they did not (STACK_STOP says why).
     It holds the project's stack worktree from start to end (fc_stackhold.stack_hold), so a `run` registering and a `stack` started
     in the same minute take turns instead of moving each other's checkout (#514)."""
-    if why := head_problem(repo, proj):
+    if why := head_problem(repo, proj) or fc_drift.layer_edits(repo, proj):  # a layer changed outside compose is never rebuilt over (#548)
         fc_layers.STACK_STOP = why
         fc_core.say(f"stack  STOP  {why}")
         return []
@@ -506,6 +515,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         if back := fc_drift.put_back(repo, before):  # the STOP says nothing changed: the chain rebase above must not stay
             fc_core.say(f"stack  kept  {', '.join(back)} back at the tips they had before this stack step")
         return []
+    fc_drift.record_built(repo, proj, layers)
     if check_only:
         if layers and gate:
             gate(repo, proj, layers, trunk, wt)
