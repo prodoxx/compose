@@ -9,7 +9,7 @@ WAIT_POLL = 2
 
 def limits():
     cores = os.cpu_count() or 1
-    cfg = fc_config.LOAD
+    cfg = fc_config.load_marks()
     return {"cores": cores, "high": cfg.get("high", cores * 1.5), "low": cfg.get("low", cores * 1.0), "warn": cfg.get("warn", cores * 1.25)}
 
 
@@ -49,15 +49,15 @@ def update(avg=None):
     mem = memory_level()
 
     def kinds(state):
-        """A hold and a warning end below the `low` of the process that began them: two processes on different configs would otherwise undo each other's entry on every call."""
+        """A hold and a warning end below the `low` in the config now, whoever began them: every process reads the same marks, so a hold made under marks since edited does not outlive them."""
         out = []
         if (avg > lim["high"] or (mem or 0) >= 2) and not state["held"]:
             out.append("held")
-        elif avg < state.get("held_lim", lim)["low"] and (mem or 0) < 2 and state["held"]:
+        elif avg < lim["low"] and (mem or 0) < 2 and state["held"]:
             out.append("released")
         if lim["warn"] <= avg < lim["high"] and not state["warn"]:
             out.append("warn")
-        elif avg < state.get("warn_lim", lim)["low"] and state["warn"]:
+        elif avg < lim["low"] and state["warn"]:
             out.append("cleared")
         return out
 
@@ -72,8 +72,7 @@ def update(avg=None):
             for kind in kinds(state):
                 state["n"] += 1
                 entry = {"n": state["n"], "at": time.time(), "kind": kind, "avg": float(avg)}
-                by = "held_lim" if kind in ("held", "released") else "warn_lim"
-                entry["limits"] = lim if kind in ("held", "warn") else state.get(by, lim)  # the marks that decided it, for the line that tells it
+                entry["limits"] = lim  # the marks that decided it, for the line that tells it
                 if kind in ("held", "released"):
                     entry["why"] = "memory" if (mem or 0) >= 2 else "load"
                     if entry["why"] == "memory":
@@ -82,7 +81,6 @@ def update(avg=None):
                     state["since"] = entry["at"] if state["held"] else None
                 else:
                     state["warn"] = kind == "warn"
-                state[by] = entry["limits"]
                 state["log"] = (state["log"] + [entry])[-50:]
                 new.append(entry)
             write(path, json.dumps(state))
@@ -109,7 +107,7 @@ def wait(say, force=False):
     s = update()
     if not s["held"]:
         return 0.0
-    lim = s.get("held_lim", limits())  # the marks that began the hold, not this process's own
+    lim = limits()
     say(f"load {s['avg']:.1f} on {lim['cores']} cores is above {lim['high']:.1f}: "
         f"waiting until it falls below {lim['low']:.1f}")
     while True:

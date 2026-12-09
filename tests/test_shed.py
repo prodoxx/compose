@@ -94,7 +94,7 @@ class ShedPause(unittest.TestCase):
         self.assertEqual(got, [([resumed(200, "teammate")], [(200, CONT), (202, CONT)]), ([], []), ([], []), ([resumed(400, "teammate")], [(400, CONT), (402, CONT)]), ([], [])])
         self.assertEqual(fc_shed.state()["paused"], [])
     def test_resume_and_its_text_follow_the_configured_low_not_the_cores(self):
-        with mock.patch.object(fc_config, "LOAD", {"high": 20, "low": 5}):  # 8 cores: low 5 is below the cores
+        with mock.patch.object(fc_config, "load_marks", return_value={"high": 20, "low": 5}):  # 8 cores: low 5 is below the cores
             got = [self.go(t, a) for t, a in ((1000, 21.0), (1130, 21.0), (1195, 21.0), (1200, 4.0), (1261, 6.0), (1262, 4.0))]
         self.assertEqual([l for lines, _ in got for l in lines if "shed=paused" in l], [paused(400, "teammate").replace("8.0)", "5.0)"), paused(200, "teammate").replace("8.0)", "5.0)")])
         self.assertEqual([(len(lines), sigs[:1]) for lines, sigs in got[3:]], [(1, [(200, CONT)]), (0, []), (1, [(400, CONT)])])  # 6.0 is below the cores but not below low

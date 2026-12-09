@@ -317,6 +317,16 @@ A name ending in `_API_KEY` is treated as a secret and kept out of logs, but key
   `compose stack --submit` checks its layers at the same width.
 - A value that is not a whole number of 1 or more stops every command.
 
+## Load marks
+
+`load` sets the machine's load marks: `warn`, `high` and `low`, as 1-minute load averages.
+Without them they are 1.25, 1.5 and 1.0 times the cores.
+Above `warn` compose tells you; above `high` it holds new starts and pauses teammate sessions, and the hold ends below `low`.
+Every compose process reads the marks from the config file itself each time it judges the load, so an edit reaches watches and runs that are already going, `rewake` and `timed` included.
+Code compose starts has a scratch config with no marks, and reads yours.
+The hold in `~/.compose/load.json` is shared, and it ends below the `low` in the config now, whoever began it.
+A value that is not a number above 0 stops every command, and so does a `low` that is not below `high`.
+
 ## Branch names and stack size
 
 - `branch_prefix` starts every new project's branch.

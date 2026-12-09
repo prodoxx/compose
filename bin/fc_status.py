@@ -181,8 +181,7 @@ def digest(repo, proj):
 def load_lines():
     s = fc_load.update()
     lim = fc_load.limits()
-    held_lim, warn_lim = s.get("held_lim", lim), s.get("warn_lim", lim)  # the marks of the process that began each, not this one's
-    low = f"{held_lim['low']:.1f}"
+    low = f"{lim['low']:.1f}"
     fmt = lambda t: time.strftime("%H:%M", time.localtime(t))
     if s["held"]:
         out = [f"load: {s['avg']:.1f} on {os.cpu_count()} cores, held since {fmt(s['since'])}: nothing new starts until it falls below {low}"]
@@ -191,7 +190,7 @@ def load_lines():
         out = [f"load: {s['avg']:.1f} on {os.cpu_count()} cores, released at {fmt(rel[-1]['at'])} (below {low})"] if rel and time.time() - rel[-1]["at"] < 600 else []
         warn = [e for e in s["log"] if e["kind"] == "warn"]
         if s.get("warn") and warn:
-            out.append(f"load: {s['avg']:.1f} on {os.cpu_count()} cores is above the warn mark {warn_lim['warn']:.1f} since {fmt(warn[-1]['at'])}: a hold starts above {warn_lim['high']:.1f}")
+            out.append(f"load: {s['avg']:.1f} on {os.cpu_count()} cores is above the warn mark {lim['warn']:.1f} since {fmt(warn[-1]['at'])}: a hold starts above {lim['high']:.1f}")
     if (shed := fc_shed.state())["hold"]:
         n = sum(e["at"] >= shed["hold"]["at"] for e in shed["freed"])
         if n:

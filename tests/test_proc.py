@@ -268,7 +268,7 @@ class TimedLoadWait(unittest.TestCase):
             loads.append(marker.exists())  # every read of the load: has the suite started yet
             return (13.0 if len(loads) < 4 else 7.0,) * 3
         env = {k: v for k, v in os.environ.items() if k not in ("COMPOSE_NO_LOAD", "COMPOSE_TEST_SLOT")}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_config, "LOAD", {"high": 12, "low": 8}), mock.patch.object(fc_load, "memory_level", return_value=None), \
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_config, "load_marks", return_value={"high": 12, "low": 8}), mock.patch.object(fc_load, "memory_level", return_value=None), \
                 mock.patch.object(fc_load, "WAIT_POLL", 0.01), mock.patch("os.getloadavg", avg), mock.patch.object(fc.fc_core, "say", said.append):
             r = fc.fc_implement.timed(f"echo ran > {marker}; true || pytest", os.getcwd(), 10)
         self.assertEqual((loads, marker.exists(), r.returncode), ([False] * 4, True, 0))  # four reads held or just released, none after the start

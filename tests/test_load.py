@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_config, fc_load
+import fc_config, fc_core, fc_load
 class LoadState(unittest.TestCase):
     def setUp(self):
         saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))  # apply_config sets module globals
@@ -22,7 +22,7 @@ class LoadState(unittest.TestCase):
     def test_limits_follow_cores_and_config_wins(self):
         self.assertEqual(fc_load.limits(), {"cores": 8, "high": 12.0, "low": 8.0, "warn": 10.0})
         with mock.patch("os.cpu_count", return_value=None): self.assertEqual(fc_load.limits()["cores"], 1)
-        with mock.patch.object(fc_config, "LOAD", {"high": 20, "low": 5}): self.assertEqual(fc_load.limits(), {"cores": 8, "high": 20, "low": 5, "warn": 10.0})
+        with mock.patch.object(fc_config, "load_marks", return_value={"high": 20, "low": 5}): self.assertEqual(fc_load.limits(), {"cores": 8, "high": 20, "low": 5, "warn": 10.0})
 
     def test_hold_above_high_release_below_low_nothing_written_between(self):
         f = Path.home() / ".compose" / "load.json"
@@ -37,22 +37,35 @@ class LoadState(unittest.TestCase):
         self.assertEqual((s["held"], s["since"], s["n"], [x["kind"] for x in s["log"]]), (False, None, 2, ["held", "released"]))
         self.assertEqual((fc_load.since(1), fc_load.since(2), fc_load.since(0)), (s["new"], [], s["log"]))
 
-    def test_processes_on_two_configs_do_not_undo_each_other_a_hold_and_a_warning_end_below_the_low_that_began_them(self):
-        """The bug: a default-config process holds at 13, a process whose config has a far higher low released it on its next call, and so on for ever."""
-        def as_config(load, avg):
-            with mock.patch.object(fc_config, "LOAD", load): return fc_load.update(avg=avg)
-        mine, theirs = {}, {"high": 1000, "low": 999, "warn": 998}  # the defaults on 8 cores: high 12, low 8, warn 10
-        kinds = []
-        for _ in range(3):
-            for load in (mine, theirs): kinds += [e["kind"] for e in as_config(load, 13.0)["new"]]
-        self.assertEqual(kinds, ["held"])
-        self.assertEqual(fc_load.since(0)[0]["limits"], {"cores": 8, "high": 12.0, "low": 8.0, "warn": 10.0})
-        for avg in (9.0, 11.0): self.assertEqual((as_config(theirs, avg)["new"], as_config(mine, avg)["held"]), ([], True))
-        s = as_config(theirs, 7.0); e = s["new"][0]  # below the low that began it, whichever process sees it
-        self.assertEqual((s["held"], [x["kind"] for x in s["new"]], e["limits"]["low"]), (False, ["released", "cleared"], 8.0))  # the warning that mine wrote at 11 ends there too
-        s = as_config(mine, 11.0); self.assertEqual((s["warn"], [x["kind"] for x in s["new"]]), (True, ["warn"]))
-        for avg in (11.0, 9.0): self.assertEqual((as_config(theirs, avg)["new"], as_config(mine, avg)["warn"]), ([], True))
-        s = as_config(theirs, 7.0); self.assertEqual(([x["kind"] for x in s["new"]], s["new"][0]["limits"]["low"]), (["cleared"], 8.0))
+    def write_config(self, load, path=None):
+        path = Path(path or fc_config.CONFIG_PATH); path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"load": load} if load is not None else {})); self.addCleanup(path.unlink, missing_ok=True)
+
+    def test_limits_read_the_configs_load_block_with_no_apply_config_and_follow_an_edit(self):
+        """#531: fc_config.LOAD is empty until apply_config runs (never in `compose rewake`, never again in a long-lived watch), so marks came out as the defaults."""
+        fc_config.LOAD = {}
+        self.write_config({"warn": 56, "high": 64, "low": 48})
+        self.assertEqual(fc_load.limits(), {"cores": 8, "high": 64, "low": 48, "warn": 56})
+        self.write_config({"warn": 6, "high": 7, "low": 3})  # edited while this process runs
+        self.assertEqual(fc_load.limits(), {"cores": 8, "high": 7, "low": 3, "warn": 6})
+        self.write_config({"high": "x", "low": -1, "warn": 5}); self.assertEqual(fc_load.limits()["warn"], 5)  # a bad value falls to its default here; apply_config is what refuses it
+        self.write_config({"high": 5, "low": 5}); self.assertEqual(fc_load.limits(), {"cores": 8, "high": 12.0, "low": 8.0, "warn": 10.0})
+        fc_config.CONFIG_PATH.write_text("{not json"); self.assertEqual(fc_load.limits()["high"], 12.0)
+
+    def test_a_scratch_config_has_no_marks_so_the_accounts_own_config_gives_them(self):
+        self.write_config({"high": 64, "low": 48, "warn": 56}, Path.home() / ".compose" / "config.json")
+        scratch = fc_core.scratch_config(); self.addCleanup(fc_core.remove_scratch)
+        self.write_config(None, scratch)
+        with mock.patch.object(fc_config, "CONFIG_PATH", Path(scratch)): self.assertEqual(fc_load.limits()["high"], 64)
+
+    def test_a_hold_made_under_other_marks_ends_below_the_low_of_the_marks_in_the_config_now(self):
+        """#531: a watch on the default 12/8 held at 13; with 64/48 configured, a process judging it must not wait for the load to fall below 8."""
+        fc_config.LOAD = {}
+        self.assertEqual([e["kind"] for e in fc_load.update(avg=13.0)["new"]], ["held"])
+        self.write_config({"warn": 56, "high": 64, "low": 48})
+        s = fc_load.update(avg=30.0); e = s["new"][0]
+        self.assertEqual((s["held"], s["warn"], [x["kind"] for x in s["new"]], e["limits"]["low"]), (False, False, ["released"], 48))
+        self.assertEqual(fc_load.update(avg=30.0)["new"], [])  # and a load of 30 holds and warns nothing under 64/56
 
     def test_a_memory_hold_records_the_level(self):
         with mock.patch.object(fc_load, "memory_level", return_value=2): e = fc_load.update(avg=1.0)["new"][0]
@@ -110,9 +123,9 @@ class LoadWait(unittest.TestCase):
         self.assertEqual((upd.call_count, self.sleep.call_args_list), (5, [mock.call(fc_load.WAIT_POLL)] * 4))
         self.assertGreaterEqual(waited, 0.0)
 
-    def test_the_wait_names_the_marks_that_began_the_hold(self):
+    def test_the_wait_names_the_marks_it_ends_by(self):
         said = []
-        with mock.patch.object(fc_load, "update", side_effect=[{"held": True, "avg": 13.0, "held_lim": {"cores": 8, "high": 12.0, "low": 6.0}}, {"held": False}]):
+        with mock.patch.object(fc_config, "load_marks", return_value={"high": 12, "low": 6}), mock.patch.object(fc_load, "update", side_effect=[{"held": True, "avg": 13.0}, {"held": False}]):
             fc_load.wait(said.append)
         self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 6.0"])
 

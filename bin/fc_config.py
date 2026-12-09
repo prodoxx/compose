@@ -144,6 +144,18 @@ def browser_host_env():
         return {}
     return {"BP_HOST": host} if browser_host_ok(host) else {}
 
+def load_marks():
+    """The `load` marks (high, low, warn) in the config on disk now, so a process that never ran apply_config (`rewake`, `timed`) or started before an edit
+    still uses them. A scratch config (code compose starts, `timed`) holds none: the account's own config gives them, so every process on the
+    machine judges the shared load hold by the same marks. A value apply_config would refuse is left out here, and so is the whole block when low is not below high."""
+    path = Path.home() / ".compose" / "config.json" if fc_core.is_scratch(CONFIG_PATH) else CONFIG_PATH
+    try:
+        marks = settings(json.loads(path.read_text()))[1].get("load")
+    except (OSError, ValueError, AttributeError, SystemExit):
+        return {}
+    marks = {k: v for k, v in marks.items() if k in ("high", "low", "warn") and type(v) in (int, float) and v > 0} if isinstance(marks, dict) else {}
+    return {} if "high" in marks and "low" in marks and marks["low"] >= marks["high"] else marks
+
 def write_config(cfg):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
     fc_core.atomic_write(CONFIG_PATH, json.dumps(cfg, indent=2) + "\n", keep_secrets=True)  # a config env's *_API_KEY stays as it is
