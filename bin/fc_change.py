@@ -55,10 +55,11 @@ def evidence_cut(proj):
     return max(cuts)
 
 def evidence_since(proj):
-    """Every piece of evidence since it was last acted on, newest first: a pattern across failures is the signal."""
+    """Every piece of evidence since it was last acted on, newest first: a pattern across failures is the signal.
+    evidence.jsonl also holds the ledger's rows (fc_evidence.store), which carry no trigger or text: they are not reflect evidence."""
     f, cut = proj / "results" / "evidence.jsonl", evidence_cut(proj)
     rows = [json.loads(l) for l in f.read_text().splitlines() if l.strip()] if f.exists() else []
-    return "\n\n".join(f"[{r['at']}] {r['trigger']}: {r['text']}" for r in reversed(rows) if r["at"] > cut)[:REFLECT_EVIDENCE_CAP]
+    return "\n\n".join(f"[{r['at']}] {r['trigger']}: {r['text']}" for r in reversed(rows) if "trigger" in r and r["at"] > cut)[:REFLECT_EVIDENCE_CAP]
 
 def reflect(proj, trigger, evidence, against=()):
     """Screen the settled lines against new evidence with Jev: one HOLDS / BROKEN / UNCLEAR question per live line of the map's

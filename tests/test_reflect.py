@@ -164,6 +164,14 @@ class Reflect(unittest.TestCase):
         self.assertNotIn("the sandbox flake", ev)
         self.assertIn("second failure", ev)
 
+    def test_the_ledgers_rows_in_the_same_file_are_not_evidence_and_do_not_stop_the_screen(self):
+        proj = project()
+        fc_ledger.add_row(proj, "ENG-2", [fc_ledger.event("r1", "abc", ["001"], [], "run", "run", "pass", False, "ok")])  # a row without a trigger
+        with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers()) as ask:
+            _, rec = fc.fc_change.reflect(proj, "contradiction:hw-handtest-qa", "Linear says: x; the page shows y")
+        self.assertNotIn("error", rec)
+        self.assertEqual(ask.call_args.args[2]["evidence"].count("the page shows y"), 1)
+
     def test_a_dismissal_needs_no_sync(self):
         proj = project()
         (proj / "results" / "tasks.json").unlink()  # a contradiction reported during groundwork, before any task exists
