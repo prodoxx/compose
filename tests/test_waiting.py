@@ -659,7 +659,26 @@ class Commands(unittest.TestCase):
         self.assertEqual(fc_waiting.footer(fc_waiting.gather(".")), [])
         self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])
 
-    def test_only_this_sessions_projects_are_gathered(self):
+    def test_a_session_that_does_not_manage_a_project_still_reads_its_items_marked_with_the_manager(self):
+        self.open(self.hw, "confirm", "a", "in hw")
+        self.open(self.shop, "answer", "b", "in shop")
+        self.records = {"hw": {"session": "w1:p1"}, "shop": {"session": "w9:p9"}}
+        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w1:p1"}):
+            [first, second] = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)  # the stopper (shop's) first
+            self.assertTrue(first.endswith("in shop [managed by session w9:p9]") and second.endswith("in hw"))
+            self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])  # the footer is for this session's own projects
+            self.assertTrue(self.run_cmd(fc.fc_waiting.cmd_ack, id="WAIT1", project="shop")[0].startswith("seen WAIT1 (shop)"))
+        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w5:p5"}):  # a pane that manages nothing is not told "nothing waits"
+            self.assertEqual(len(self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)), 2)
+            self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])
+
+    def test_nothing_waits_names_the_projects_and_repo_it_read(self):
+        [line] = self.run_cmd(fc.fc_waiting.cmd_waiting)
+        self.assertEqual(line, f"nothing waits on you (read hw, shop in {Path('.').resolve()})")
+        self.projects.clear()
+        self.assertIn("read no projects in", self.run_cmd(fc.fc_waiting.cmd_waiting)[0])
+
+    def test_only_this_sessions_projects_are_gathered_for_the_footer(self):
         self.open(self.hw, "confirm", "a", "in hw")
         self.open(self.shop, "confirm", "b", "in shop")
         self.records = {"hw": {"session": "w1:p1"}, "shop": {"session": "w9:p9"}}

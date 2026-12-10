@@ -421,20 +421,22 @@ def sync(proj, events=(), probe=True):
 
 # ---------- reading across projects, and the two commands ----------
 
-def _scope(repo, project=None):
-    """[(slug, project dir)] the commands read: the one project named, else every project of the repo except those whose manager record
-    names a session other than this one (outside a terminal host, with no session id, all of them). An unknown project exits naming the known ones."""
+def _scope(repo, project=None, everyone=False):
+    """[(slug, project dir, session)] the commands read: the one project named, else every project of the repo; the footer (`everyone=False`)
+    leaves out those whose manager record names a session other than this one (outside a terminal host, with no session id, none), because it
+    ends only that manager's messages. `session` is that other session, else None. An unknown project exits naming the known ones."""
     projects = fc_core.all_projects(Path(repo))
-    if project:
-        if project not in projects:
-            sys.exit(f"no project {project!r}; known: {sorted(projects)}")
-        return [(project, projects[project][1])]
+    if project and project not in projects:
+        sys.exit(f"no project {project!r}; known: {sorted(projects)}")
     mine = fc_core.session_id()
-    return [(slug, p) for slug, (_, p) in sorted(projects.items()) if not (mine and (theirs := fc_fleet.manager_record(p).get("session")) and theirs != mine)]
+    found = [(slug, p, (theirs if mine and (theirs := fc_fleet.manager_record(p).get("session")) != mine else None))
+             for slug, (_, p) in sorted(projects.items()) if not project or slug == project]
+    return [f for f in found if everyone or project or not f[2]]
 
-def gather(repo, project=None, probe=True):
-    """The open items of every project in scope (see _scope), each synced first (`probe` as for sync) and given "project": <slug>, in open_items order."""
-    items = [{**i, "project": slug} for slug, p in _scope(repo, project) for i in sync(p, probe=probe)]
+def gather(repo, project=None, probe=True, everyone=False):
+    """The open items of every project in scope (see _scope), each synced first (`probe` as for sync) and given "project": <slug> (and "session":
+    <the other session> for a project another session manages, only with `everyone`), in open_items order."""
+    items = [{**i, "project": slug, **({"session": other} if other else {})} for slug, p, other in _scope(repo, project, everyone) for i in sync(p, probe=probe)]
     return sorted(items, key=_order)
 
 def _age(item):
@@ -451,12 +453,14 @@ def _recommended(item, gap=" "):
     """The item's line followed, after `gap`, by its recommendation in brackets when it has one."""
     return item["line"] + (f"{gap}(recommendation: {item['recommendation']})" if item.get("recommendation") else "")
 
-def listing(items, cap=7):
-    """One line per item (`WAIT3  hw  answer  12m  <line>  (recommendation: <rec>)`, ` [seen]` when seen); more than `cap` lines: the first cap - 1
-    and a count line (`cap=None` prints all); no item: one line saying so."""
+def listing(items, cap=7, where=""):
+    """One line per item (`WAIT3  hw  answer  12m  <line>  (recommendation: <rec>)`, ` [seen]` when seen, ` [managed by session <id>]` when another session
+    manages its project); more than `cap` lines: the first cap - 1 and a count line (`cap=None` prints all); no item: one line saying so, with
+    `where` (what was read) in brackets."""
     if not items:
-        return ["nothing waits on you"]
-    lines = [f"{i['id']}  {i['project']}  {i['kind']}  {_age(i)}  {_recommended(i, '  ')}" + (" [seen]" if i.get("seen") else "") for i in items]
+        return ["nothing waits on you" + (f" ({where})" if where else "")]
+    lines = [f"{i['id']}  {i['project']}  {i['kind']}  {_age(i)}  {_recommended(i, '  ')}" + (" [seen]" if i.get("seen") else "")
+             + (f" [managed by session {i['session']}]" if i.get("session") else "") for i in items]
     if cap is not None and len(lines) > cap:
         return lines[:cap - 1] + [f"+{len(lines) - cap + 1} more: compose waiting --all"]
     return lines
@@ -478,12 +482,12 @@ def _locate(a, wid, command):
     """(project dir, open item) for the id, in the project --project names, else the one project in scope where it is open. Exits when it is open
     nowhere, or in several (naming a `<command> --project <slug> <id>` for each)."""
     wid = wid.upper()
-    found = [i for i in gather(a.repo, a.project) if i["id"] == wid]
+    found = [i for i in gather(a.repo, a.project, everyone=True) if i["id"] == wid]
     if not found:
         sys.exit(f"no open item {wid}; compose waiting lists them")
     if len(found) > 1:
         sys.exit(f"{wid} is open in {len(found)} projects; say which: " + "; ".join(f"{command} --project {i['project']} {wid}" for i in found))
-    return dict(_scope(a.repo, found[0]["project"]))[found[0]["project"]], found[0]
+    return {slug: p for slug, p, _ in _scope(a.repo, found[0]["project"])}[found[0]["project"]], found[0]
 
 def _reporter_pane(proj, key):
     """The pane of the teammate a `report:<name>:<at>` item came from, from results/crew/<name>.json; None when the key is another kind, or the
@@ -517,7 +521,11 @@ def cmd_waiting(a):
         close_item(proj, item["key"], f"no: {a.quote.strip()}")
         print(f'closed {item["id"]} ({item["project"]}): the product owner said no: "{a.quote.strip()}"')
         return
-    items = gather(a.repo, a.project)
-    lines = footer(items) if a.footer else listing(items, None if a.all else 7)
+    if a.footer:
+        lines = footer(gather(a.repo, a.project))
+    else:  # the product owner has several panes: they read every project, whichever session manages it
+        read = [slug for slug, _, _ in _scope(a.repo, a.project, everyone=True)]
+        lines = listing(gather(a.repo, a.project, everyone=True), None if a.all else 7,
+                        f"read {', '.join(read) if read else 'no projects'} in {Path(a.repo).resolve()}")
     if lines:
         print("\n".join(lines))
