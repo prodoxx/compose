@@ -659,18 +659,22 @@ class Commands(unittest.TestCase):
         self.assertEqual(fc_waiting.footer(fc_waiting.gather(".")), [])
         self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])
 
-    def test_a_session_that_does_not_manage_a_project_still_reads_its_items_marked_with_the_manager(self):
+    def test_another_sessions_items_are_counted_not_listed(self):
         self.open(self.hw, "confirm", "a", "in hw")
         self.open(self.shop, "answer", "b", "in shop")
         self.records = {"hw": {"session": "w1:p1"}, "shop": {"session": "w9:p9"}}
         with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w1:p1"}):
-            [first, second] = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)  # the stopper (shop's) first
-            self.assertTrue(first.endswith("in shop [managed by session w9:p9]") and second.endswith("in hw"))
+            [mine, count] = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)
+            self.assertTrue(mine.endswith("in hw"))
+            self.assertEqual(count, "+1 in projects other sessions manage (shop): compose waiting --project <slug>")
+            [named] = self.run_cmd(fc.fc_waiting.cmd_waiting, project="shop")  # named, it is listed, marked with its manager
+            self.assertTrue(named.endswith("in shop [managed by session w9:p9]"))
             self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])  # the footer is for this session's own projects
             self.assertTrue(self.run_cmd(fc.fc_waiting.cmd_ack, id="WAIT1", project="shop")[0].startswith("seen WAIT1 (shop)"))
-        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w5:p5"}):  # a pane that manages nothing is not told "nothing waits"
-            self.assertEqual(len(self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)), 2)
-            self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), [])
+        with mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w5:p5"}):  # a pane that manages nothing is not told only "nothing waits"
+            [none, count] = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)
+            self.assertTrue(none.startswith("nothing waits on you (read no projects"))
+            self.assertEqual(count, "+2 in projects other sessions manage (hw, shop): compose waiting --project <slug>")
 
     def test_nothing_waits_names_the_projects_and_repo_it_read(self):
         [line] = self.run_cmd(fc.fc_waiting.cmd_waiting)

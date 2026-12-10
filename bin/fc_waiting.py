@@ -523,9 +523,14 @@ def cmd_waiting(a):
         return
     if a.footer:
         lines = footer(gather(a.repo, a.project))
-    else:  # the product owner has several panes: they read every project, whichever session manages it
-        read = [slug for slug, _, _ in _scope(a.repo, a.project, everyone=True)]
-        lines = listing(gather(a.repo, a.project, everyone=True), None if a.all else 7,
+    else:  # another session's items stay in its own pane: only a count names them, so a pane that manages nothing is not told "nothing waits"
+        items = gather(a.repo, a.project, everyone=True)
+        theirs = [] if a.project else [i for i in items if i.get("session")]
+        read = [slug for slug, _, other in _scope(a.repo, a.project, everyone=True) if a.project or not other]
+        lines = listing([i for i in items if i not in theirs], None if a.all else 7,
                         f"read {', '.join(read) if read else 'no projects'} in {Path(a.repo).resolve()}")
+        if theirs:
+            slugs = sorted({i["project"] for i in theirs})
+            lines.append(f"+{len(theirs)} in projects other sessions manage ({', '.join(slugs)}): compose waiting --project <slug>")
     if lines:
         print("\n".join(lines))
