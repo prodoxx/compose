@@ -88,6 +88,9 @@ If the submit stops, it is tried no more: a layer that needs `--update` (a force
 With it on, the submit after a passing `verify` runs with `--update`, so a layer whose open PR changed is pushed with `--force-with-lease` instead of stopping, and the team lead runs `compose stack --submit --update` for the project without asking.
 It never covers `--overwrite` (commits on GitHub that compose did not push), `land`, or a base ahead of its remote.
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.
+The verify decides once whether it pushes, and records that in `results/verify.json` as `submit`: `running` while its own submit is in progress (with `submit_pid`, so a dead process never reads as running), then `pushed` or `stopped: <why>`, or `off` when it was not going to push.
+The watch's `verify passed` line and `compose status` read that record, never the setting as it is now: they say `verified and pushed`, `push stopped: <why>`, or `nothing pushed (submit_after_verify was off when this verify ran)`.
+A `verify.json` written by older compose code has no `submit`, so the line says that verify recorded no push decision, and `compose status` says that the last passed verify did not submit the stack while the setting is on now, and to run `compose stack --submit`.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
 With it on GitHub, every full `verify` pushes the stack as draft PRs and marks them ready once a verify passes, so `submit_after_verify` adds nothing.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.

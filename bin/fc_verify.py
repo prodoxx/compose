@@ -509,6 +509,10 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     layered = fc_layergate.layer_pass(cfg["main_repo"], proj, a, (rounds[-1].get("review") or {}).get("confirmed") or ()) if ok and cfg.get("main_repo") and not left_out and not getattr(a, "review_only", False) and cfg.get("layer_checks", True) else []
     ok = ok and not layered
     final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha}
+    full = not left_out and not getattr(a, "review_only", False)
+    if full:  # compose verify (fc_ship) pushes only when this says so, and rewrites it with what happened
+        final["submit"] = fc_tasks.verify_submit(proj, ok)
+        final["submit_pid"] = os.getpid()
     if layered:
         final["layers"] = layered
         print("\n\n".join(layered))
@@ -527,6 +531,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     lost = fc_ledger.unsaved()
     if lost:
         ok = final["passed"] = False
+        if full:
+            final["submit"] = fc_tasks.verify_submit(proj, False)
         fc_core.say("verify FAIL  evidence not saved: " + ", ".join(r["event_id"] for r in lost))
         fc_core.atomic_write(results, json.dumps(final, indent=2))
     (proj / "results" / "resume.json").unlink(missing_ok=True)

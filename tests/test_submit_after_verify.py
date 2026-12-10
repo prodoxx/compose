@@ -42,6 +42,11 @@ class Setting(unittest.TestCase):
         self.assertIn("force_push", fc.fc_status.submit_line(self.proj))
         self.assertIn("force_push", fc.fc_yolo.push_line({"push": False}, "auto", self.proj))
 
+    def test_the_verify_decides_to_push_after_a_pass_only_with_the_setting_on(self):
+        self.assertEqual((fc.fc_tasks.verify_submit(self.proj, True), fc.fc_tasks.verify_submit(self.proj, False)), ("off", "off"))
+        self.cfg('{"force_push": true}')
+        self.assertEqual((fc.fc_tasks.verify_submit(self.proj, True), fc.fc_tasks.verify_submit(self.proj, False)), ("running", "off"))
+
     def test_the_push_stance_is_the_setting_then_the_posture_then_ask(self):
         self.assertEqual(fc.fc_tasks.push_stance(self.proj), "ask")
         (self.proj / "results" / "yolo.json").write_text(json.dumps({"mode": "away", "push": False}))
@@ -68,7 +73,7 @@ class AfterVerify(unittest.TestCase):
             (self.proj / "verify.json").write_text('{"submit_after_verify": true}')
         def fake_verify(a):
             if writes:
-                (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed}))
+                (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed, "submit": fc.fc_tasks.verify_submit(self.proj, passed), "submit_pid": os.getpid()}))  # as fc_verify records its decision
             sys.exit(exit_code)
         def fake_stack(a):
             self.stacks.append(a)
@@ -83,6 +88,9 @@ class AfterVerify(unittest.TestCase):
             fc.fc_ship.cmd_verify(a)
         return end.exception.code
 
+    def record(self):
+        return json.loads((self.proj / "results" / "verify.json").read_text())
+
     def reports(self):
         f = self.proj / "results" / "crew" / f"{ORCH}.status"
         return [json.loads(l) for l in f.read_text().splitlines()] if f.exists() else []
@@ -95,6 +103,7 @@ class AfterVerify(unittest.TestCase):
         self.assertFalse(s.update)  # never --force-with-lease
         self.assertEqual(self.reports(), [])
         self.assertIn("submit_after_verify", self.out.getvalue())
+        self.assertEqual(self.record()["submit"], "pushed")
 
     def test_force_push_submits_with_update_and_never_overwrite(self):
         (self.proj / "verify.json").write_text('{"force_push": true}')
@@ -108,6 +117,7 @@ class AfterVerify(unittest.TestCase):
     def test_nothing_is_submitted_with_the_setting_off(self):
         self.assertEqual(self.verify(setting=False), 0)
         self.assertEqual(self.stacks, [])
+        self.assertEqual(self.record()["submit"], "off")
 
     def test_nothing_is_submitted_when_verify_failed(self):
         self.assertEqual(self.verify(exit_code=1, passed=False), 1)
@@ -124,6 +134,8 @@ class AfterVerify(unittest.TestCase):
         self.assertEqual(self.verify(stop=why), 0)  # the verify itself passed
         self.assertEqual(len(self.stacks), 1)  # tried once, without --update, and did not retry
         self.assertFalse(self.stacks[0].update)
+        self.assertEqual(self.record()["submit"], f"stopped: {why}")
+        self.assertTrue(self.record()["passed"])
         [r] = self.reports()
         self.assertEqual(r["state"], "needs-user")
         self.assertIn("force push", r["message"])
@@ -153,20 +165,43 @@ class Told(unittest.TestCase):
         base = {"tasks": {}, "agents": {}, "crew": {}, "run": False, "ended": None, "verify": None, "halt": None, "run_end": 0, "last": [0, ""]}
         return base, {**base, "verify": (2, True)}
 
-    def tell(self, push):
+    def tell(self, push, submit=""):
         before, after = self.snaps()
+        after["submit"] = submit
         return fc.fc_watch.owner_lines("hw", before, after, push)
 
     def test_without_a_standing_go_the_one_line_asks_for_the_push(self):
-        [line] = self.tell("ask")
+        [line] = self.tell("ask", "off")
         self.assertIn("verify passed - the feature is In Review", line)
         self.assertIn("compose stack --submit", line)
         self.assertIn("waits for your go", line)
 
-    def test_with_the_setting_on_the_line_says_it_is_being_submitted(self):
-        [line] = self.tell("auto")
-        self.assertIn("submitting the stack", line)
-        self.assertNotIn("waits for your go", line)
+    def test_the_line_says_what_the_verify_recorded_not_what_the_setting_says_now(self):
+        self.assertIn("submitting the stack now", self.tell("auto", "running")[0])
+        self.assertIn("verified and pushed", self.tell("auto", "pushed")[0])
+        stopped = self.tell("auto", "stopped: layer 1 changed")[0]
+        self.assertIn("push stopped: layer 1 changed", stopped)
+        self.assertNotIn("submitting", stopped)
+        self.assertIn("nothing pushed (submit_after_verify was off", self.tell("auto", "off")[0])
+
+    def test_a_verify_from_older_code_that_recorded_nothing_never_claims_a_push(self):
+        line = self.tell("auto", "")[0]  # the setting is on now, the verify decided nothing
+        self.assertIn("recorded no push decision", line)
+        self.assertNotIn("submitting", line)
+
+    def test_a_push_that_ends_after_the_line_is_told_once_more(self):
+        before, after = self.snaps()
+        before, after = after, dict(after)
+        before["submit"], after["submit"] = "running", "pushed"
+        self.assertEqual(fc.fc_watch.owner_lines("hw", before, after, "auto"), ["event tell='verify push done: the stack is pushed as draft PRs'"])
+        after["submit"] = "stopped: base ahead"
+        self.assertEqual(fc.fc_watch.owner_lines("hw", before, after, "auto"), ["event tell='verify push stopped: base ahead'"])
+
+    def test_a_submit_whose_verify_process_died_is_stopped_not_running(self):
+        vd = {"passed": True, "submit": "running", "submit_pid": os.getpid()}
+        self.assertEqual(fc.fc_tasks.submit_record(vd), "running")
+        with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=False):
+            self.assertTrue(fc.fc_tasks.submit_record(vd).startswith("stopped: the verify process ended"))
 
     def test_with_the_posture_push_the_line_says_the_team_lead_submits(self):
         [line] = self.tell("posture")
@@ -217,6 +252,21 @@ class Shown(unittest.TestCase):
         self.assertEqual(fc.fc_yolo.push_line({"push": False}, "ask"), "push: no")
         self.assertEqual(fc.fc_yolo.push_line({"push": True}, "posture"), "push: yes")
         self.assertIn("submit_after_verify", fc.fc_yolo.push_line({"push": False}, "auto"))
+
+    def last_verify(self, **rec):
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, **rec}))
+        return fc.fc_status.submit_line(self.proj)
+
+    def test_status_says_a_passed_verify_that_pushed_nothing_while_the_setting_is_on_now(self):
+        (self.proj / "verify.json").write_text('{"force_push": true}')
+        self.assertIn("`compose stack --submit`", self.last_verify())  # verify.json from older code: no record
+        self.assertIn("`compose stack --submit`", self.last_verify(submit="off"))
+        self.assertNotIn("did not submit", self.last_verify(submit="pushed"))
+        self.assertIn("passed and pushed", self.last_verify(submit="pushed"))
+        self.assertIn("push stopped: base ahead", self.last_verify(submit="stopped: base ahead"))
+        self.assertIn("submitting the stack now", self.last_verify(submit="running", submit_pid=os.getpid()))
+        (self.proj / "verify.json").write_text("{}")  # the setting is off: nothing was promised
+        self.assertNotIn("last", self.last_verify())
 
     def test_status_shows_the_setting_either_way(self):
         self.assertIn("off", fc.fc_status.submit_line(self.proj))

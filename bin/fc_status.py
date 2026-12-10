@@ -201,11 +201,49 @@ def load_lines():
         out.append(f"shed: paused {len(shed['paused'])}: " + ", ".join(f"{e['kind']} {e['pid']} ({e['project']})" for e in sorted(shed["paused"], key=lambda e: e["at"])))
     return out
 
+VERIFIED_PUSH = {
+    "ask": "; the stack waits for your go to push it as draft PRs (`compose stack --submit`)",
+    "auto": "; this verify recorded no push decision (it ran older compose code), so check whether the stack is pushed: `compose stack --submit` pushes it",
+    "posture": "; the team lead submits the stack as draft PRs (push is on)",
+}
+
+def verified_push(submit, push):
+    """The passed line's push clause from what the verify recorded in verify.json `submit` (never from the setting as it is now), else from `push` (fc_tasks.push_stance)."""
+    if submit == "running":
+        return "; submitting the stack now as draft PRs (submit_after_verify is on)"
+    if submit == "pushed":
+        return "; verified and pushed: the stack is submitted as draft PRs"
+    if submit.startswith("stopped"):
+        return f"; verified, push {submit}; once that is fixed `compose stack --submit` pushes it"
+    if submit == "off" and push == "auto":
+        return "; verified, nothing pushed (submit_after_verify was off when this verify ran); `compose stack --submit` pushes it"
+    return VERIFIED_PUSH.get(push, "")
+
+def push_ended(submit):
+    """The tell for a push that was running when the passed line was sent and has ended."""
+    return "verify push " + ("done: the stack is pushed as draft PRs" if submit == "pushed" else submit or "ended")
+
 def submit_line(proj):
     """Whether a passed verify submits the stack without asking (verify.json submit_after_verify), on the project's status."""
-    if fc_tasks.submit_after_verify(proj):
-        return f"  submit_after_verify on: {fc_tasks.standing_push(proj)}"
-    return "  submit_after_verify off: the verified stack waits for your go (verify.json submit_after_verify: true turns it on, force_push: true also force-pushes)"
+    on = fc_tasks.submit_after_verify(proj)
+    line = (f"  submit_after_verify on: {fc_tasks.standing_push(proj)}" if on else
+            "  submit_after_verify off: the verified stack waits for your go (verify.json submit_after_verify: true turns it on, force_push: true also force-pushes)")
+    try:
+        vd = json.loads((proj / "results" / "verify.json").read_text())
+    except (OSError, ValueError):
+        return line
+    if not isinstance(vd, dict) or vd.get("passed") is not True:
+        return line
+    sub = fc_tasks.submit_record(vd)  # what the last passed verify itself decided and did, not what the setting says now
+    if sub == "running":
+        return line + "\n  last verify passed: submitting the stack now"
+    if sub == "pushed":
+        return line + "\n  last verify passed and pushed the stack"
+    if sub.startswith("stopped"):
+        return line + f"\n  last verify passed, push {sub}; once that is fixed, `compose stack --submit`"
+    if on:  # no record (an older verify) or off when it ran: the setting is on now, but that verify pushed nothing
+        return line + "\n  last passed verify did not submit the stack (it ran before submit_after_verify was on, or on older compose code): run `compose stack --submit`"
+    return line
 
 def short(seconds):
     """A span as the status lines print it: 45s, 12m, 1h05m."""

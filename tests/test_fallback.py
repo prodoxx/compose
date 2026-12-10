@@ -427,7 +427,7 @@ class FixScope(unittest.TestCase):
         self.assertEqual((code, res["rejected_fixes"], fix_tasks(res)), (1, [{"round": 1, "files": ["b.go"]}], ["absent"]))
         code, _, res = self.verify({}, tasks=tasks)
         self.assertEqual((code, fix_tasks(res)), (1, ["absent"]))  # the fixer changed nothing
-        self.assertEqual(sorted(res), ["cost", "head", "passed", "rejected_fixes", "rounds", "seconds"])  # nothing else in verify.json changed
+        self.assertEqual(sorted(res), ["cost", "head", "passed", "rejected_fixes", "rounds", "seconds", "submit", "submit_pid"])  # a full verify records its push decision; nothing else changed
 
     def test_a_fix_round_that_changes_nothing_for_a_blocking_acceptance_criterion_says_so_and_names_the_dismissal(self):
         """#492: the fixer ran 2.8s with changed=no and verify ended "Unresolved" with nothing the team lead could act on."""

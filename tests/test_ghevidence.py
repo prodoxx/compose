@@ -234,7 +234,7 @@ class AfterVerify(unittest.TestCase):
             (self.proj / "verify.json").write_text(json.dumps({"evidence": "github", **extra}))
         def fake_verify(a):
             if writes:
-                (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed}))
+                (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed, "submit": fc.fc_tasks.verify_submit(self.proj, passed), "submit_pid": os.getpid()}))  # as fc_verify records its decision
             sys.exit(exit_code)
         def fake_stack(a):
             self.stacks.append(a)

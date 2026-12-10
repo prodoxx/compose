@@ -86,20 +86,21 @@ def cmd_stack(a):
     if a.submit and fc_evidence.on_github(proj) and not getattr(a, "draft", False):  # a draft submit's caller publishes
         fc_ghevidence.publish(repo, proj)
 
-def verify_ran_now(proj, since):
-    """True when a full verify wrote results/verify.json at or after `since`, passed or failed."""
-    try:
-        return (proj / "results" / "verify.json").stat().st_mtime >= since
-    except OSError:
-        return False
-
-def verify_passed_now(proj, since):
-    """True when a full verify wrote a passing results/verify.json at or after `since` (smoke and review-only runs write other files)."""
+def verify_record(proj, since):
+    """results/verify.json when a full verify wrote it at or after `since` (smoke and review-only runs write other files), else {}."""
     f = proj / "results" / "verify.json"
     try:
-        return f.stat().st_mtime >= since and json.loads(f.read_text()).get("passed") is True
-    except (OSError, ValueError, AttributeError):
-        return False
+        vd = json.loads(f.read_text()) if f.stat().st_mtime >= since else {}
+    except (OSError, ValueError):
+        return {}
+    return vd if isinstance(vd, dict) else {}
+
+def record_submit(proj, vd, why):
+    """Write what the push did into the verify.json that decided it (`pushed`, or `stopped: <why>`), keeping its time, which the watch reads as the verify's."""
+    f = proj / "results" / "verify.json"
+    st = f.stat()
+    fc_core.atomic_write(f, json.dumps({**vd, "submit": f"stopped: {why}" if why else "pushed"}, indent=2))
+    os.utime(f, (st.st_atime, st.st_mtime))
 
 def submit_stop_state(why):
     """`needs-user` when the stop is a push only the product owner may allow (a changed layer needs `--update`, a force push; a base
@@ -112,8 +113,10 @@ def submit_after_verify(a, proj):
     force = fc_tasks.force_push(proj)
     fc_core.say(f"verify passed: {fc_tasks.standing_push(proj)}; submitting the stack now")
     ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=force, fresh=False)
-    if why := submit_quietly(ns):
+    why = submit_quietly(ns)
+    if why:
         report_stop(proj, "submit_after_verify", "verified stack not pushed", why)
+    return why
 
 def submit_quietly(ns):
     """Run `compose stack` with `ns`; "" when it went through, else why it stopped."""
@@ -145,7 +148,7 @@ def evidence_to_github(a, proj, passed):
                          update=fc_tasks.force_push(proj), fresh=False, draft=True)
     if why := submit_quietly(ns):
         report_stop(proj, "evidence github", "stack not pushed as drafts, so its evidence tables are not on GitHub", why)
-        return
+        return why
     repo = Path(ns.repo).resolve()
     if not fc_ghevidence.publish(repo, proj):
         fc_core.say("evidence github: the PRs stay drafts while their evidence tables are not all on GitHub; the next verify or `compose stack --submit` writes them")
@@ -153,6 +156,7 @@ def evidence_to_github(a, proj, passed):
         fc_core.say("evidence github: the PRs stay drafts until a verify passes")
     else:
         fc_ghevidence.ready(repo, proj)
+    return ""
 
 def cmd_verify(a):
     """`compose verify`, then the project's standing go for the push: with verify.json submit_after_verify on, a full verify that passed submits the stack.
@@ -165,11 +169,13 @@ def cmd_verify(a):
         fc_verify.cmd_verify(a)
     except SystemExit as e:
         code = e.code
-    if fc_evidence.on_github(proj):  # its draft push covers submit_after_verify's
-        if verify_ran_now(proj, started):
-            evidence_to_github(a, proj, code in (0, None) and verify_passed_now(proj, started))
-    elif code in (0, None) and fc_tasks.submit_after_verify(proj) and verify_passed_now(proj, started):
-        submit_after_verify(a, proj)
+    vd = verify_record(proj, started)
+    if vd.get("submit") == "running":  # the decision fc_verify recorded: the tell and status read it too
+        if fc_evidence.on_github(proj):  # its draft push covers submit_after_verify's
+            why = evidence_to_github(a, proj, code in (0, None) and vd.get("passed") is True)
+        else:
+            why = submit_after_verify(a, proj)
+        record_submit(proj, vd, why)
     sys.exit(code)
 
 def layer_commits(repo, proj, trunk):

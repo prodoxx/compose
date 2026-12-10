@@ -68,6 +68,7 @@ def watch_snapshot(repo, proj, agents=None):
             vd = json.loads(v.read_text())
             snap["verify"] = [int(v.stat().st_mtime), bool(vd.get("passed"))]  # a list: snapshots round-trip JSON
             snap["verify_why"] = fc_status.verify_why(vd)
+            snap["submit"] = fc_tasks.submit_record(vd)  # what the verify itself decided and did about the push
         except (json.JSONDecodeError, OSError):
             pass
     # The newest sign of life anywhere in the project, and when the last run ended: the stall rules read these.
@@ -329,12 +330,6 @@ def watch_events(before, after, started=False):
             ev.append(f"event reflect={path} broken={r['counts'][0]} unclear={r['counts'][1]} trigger={r['trigger']}")
     return ev
 
-VERIFIED_PUSH = {
-    "ask": "; the stack waits for your go to push it as draft PRs (`compose stack --submit`)",
-    "auto": "; submitting the stack now as draft PRs (submit_after_verify is on)",
-    "posture": "; the team lead submits the stack as draft PRs (push is on)",
-}
-
 def owner_lines(slug, before, after, push=None):
     """What the product owner must hear when the project's state changes, as ready-to-send one-liners (`event tell=...`): a verify
     that passed or failed and why, a run that ended, a fix loop starting after a failed verify, the team lead done. Only changes:
@@ -342,9 +337,12 @@ def owner_lines(slug, before, after, push=None):
     the verified stack in the passed line, so that line is the one ask for the push (a later report does not repeat it) and says
     nothing to ask when the project submits by itself."""
     out, v, was = [], after.get("verify"), before.get("verify")
+    submit = after.get("submit") or ""
     if v and v != was:
         why = after.get("verify_why")
-        out.append("verify passed - the feature is In Review" + VERIFIED_PUSH.get(push, "") if v[1] else f"verify failed{': ' + why if why else ''}")
+        out.append("verify passed - the feature is In Review" + fc_status.verified_push(submit, push) if v[1] else f"verify failed{': ' + why if why else ''}")
+    elif v and v[1] and before.get("submit") == "running" and submit != "running":  # the push the last tell promised ended
+        out.append(fc_status.push_ended(submit))
     if before.get("run") and not after.get("run"):
         tasks = after["tasks"]
         bad = [t for t, x in tasks.items() if x["state"] in fc_status.FAILED_STATES]

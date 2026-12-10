@@ -418,15 +418,31 @@ def standing_push(proj):
         return "a passed verify submits the stack and force-pushes changed layers with --force-with-lease (verify.json force_push); land and --overwrite still need your go"
     return "a passed verify submits the stack with a plain push (verify.json submit_after_verify); --update and land still need your go"
 
+def evidence_on_github(proj):
+    try:
+        return fc_config.evidence_target(proj) == "github"
+    except SystemExit:  # a typo in verify.json `evidence` is said by the commands that write evidence, never by a read like this one
+        return False
+
+def verify_submit(proj, passed):
+    """The one decision whether the verify that just ended pushes the stack, recorded in results/verify.json `submit` by that verify
+    and read by compose verify (to push), the watch's tell and status: `running` (it pushes: evidence on GitHub submits drafts after every
+    full verify, submit_after_verify after a passed one) or `off`."""
+    return "running" if evidence_on_github(proj) or (passed and submit_after_verify(proj)) else "off"
+
+def submit_record(vd):
+    """What a verify.json says about its push: `running` only while the verify process that decided it lives, `pushed`, `stopped: <why>`, `off`,
+    or "" for a verify.json written by older compose code, which decided nothing."""
+    s = vd.get("submit") or ""
+    if s == "running" and not pid_alive(vd.get("submit_pid")):
+        return "stopped: the verify process ended before the submit finished"
+    return s
+
 def push_stance(proj):
     """Who pushes a verified stack: `auto` (the project's submit_after_verify, or its evidence going to GitHub: compose submits the
     stack after a verify and marks it ready once one passes), `posture` (away/yolo with push: the team lead submits), or `ask`
     (the product owner is asked once)."""
-    try:
-        github = fc_config.evidence_target(proj) == "github"
-    except SystemExit:  # a typo in verify.json `evidence` is said by the commands that write evidence, never by a read like this one
-        github = False
-    if submit_after_verify(proj) or github:
+    if submit_after_verify(proj) or evidence_on_github(proj):
         return "auto"
     y = yolo_state(proj)
     return "posture" if y and y.get("push") else "ask"
