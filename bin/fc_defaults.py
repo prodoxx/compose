@@ -19,7 +19,7 @@ DEFAULT_MODELS = {
                                    {"model": "claude:claude-opus-5-5", "effort": "high"}]},
         "builder-check": {"model": "claude:claude-opus-5-5", "effort": "high"},
         **{role: {"model": "claude:claude-opus-5-5", "effort": "high"}
-           for role in ("orchestrator", "designer", "designer-plan", "explore", "research", "perf", "toolsmith")},
+           for role in ("orchestrator", "designer", "designer-plan", "explore", "research", "perf", "toolsmith", "handtest-qa")},
     },
     "tiers": fc_config.DEFAULT_TIERS,
 }

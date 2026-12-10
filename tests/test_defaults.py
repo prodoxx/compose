@@ -15,7 +15,7 @@ CREW = {"groundwork": "claude:claude-opus-5-5", "default": "claude:claude-sonnet
         "planner": {**OPUS, "fallback": ASTRA},
         "architect": {"model": "claude:claude-fable-5-1", "effort": "high", "fallback": [ASTRA, OPUS]},
         "builder-check": OPUS,
-        **{r: OPUS for r in ("orchestrator", "designer", "designer-plan", "explore", "research", "perf", "toolsmith")}}
+        **{r: OPUS for r in ("orchestrator", "designer", "designer-plan", "explore", "research", "perf", "toolsmith", "handtest-qa")}}
 MODELS = {"implementer": "pi:openrouter-fast/z-ai/glm-5.3-flash@preset/glm-5-3-flash-fast", "fallback": None, "crew": CREW, "tiers": fc_config.DEFAULT_TIERS}
 
 

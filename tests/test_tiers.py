@@ -41,6 +41,14 @@ class Tiers(unittest.TestCase):
         self.assertEqual([T.start_tier(d) for d in ("DEEP", "STANDARD", "FAST")], ["standard", "cheap", "cheap"])
         self.assertEqual(T.start_tier("DEEP", "no-frontier"), "standard")
 
+    def test_the_hand_test_qa_starts_on_opus_high_and_the_driver_on_the_default(self):
+        crew = {"default": SONNET}
+        with mock.patch.object(C, "CREW_MODELS", crew), mock.patch.object(C, "CREW_EFFORT", {}), mock.patch.object(C, "CREW_FALLBACK", {}), \
+                mock.patch.object(fc.fc_crew.fc_crewpick.fc_models, "model_available", return_value=(True, "")):
+            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick_full("handtest-qa")[:2], (OPUS, "high"))
+            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick_full("handtest")[:2], (SONNET, None))
+        self.assertEqual(T.ceiling("handtest-qa"), "frontier")
+
     def test_chain_is_a_ceiling(self):
         h, s, o, p = (HAIKU, None), (SONNET, None), (OPUS, "high"), ("pi:a/b", None)
         self.assertEqual(T.chain("standard", [h, s, o]), [h, s])
