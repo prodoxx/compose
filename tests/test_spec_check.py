@@ -14,6 +14,10 @@ _spec.loader.exec_module(fc)
 SETTLED = "## Not yet specified\n\nNone\n\n### Codebase brief\n\nWhere things live.\n\n## Plan\n\nThe plan."
 STORY = {"id": "ENG-2", "title": "Story", "description": "## Acceptance criteria\n\n* it works", "status": "Todo", "blockedBy": []}
 # What `compose tasks` printed before file_clashes was pulled out of it, plus the route column.
+MAP = """
+  acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
+    ENG-2 AC1 <- 001, 002, 003: it works
+"""
 TASKS_OUT = """project p   3 tasks   stack order (bottom first): 001 <- 002 <- 003
   id   route                             title                                    after      linear    files | protected | test
   001  STANDARD test-first               T                                        -          ENG-3     a.go | 001_test.go | t
@@ -23,6 +27,9 @@ TASKS_OUT = """project p   3 tasks   stack order (bottom first): 001 <- 002 <- 0
   WARNING two tasks own the same file (they must be one task, or one must be `after:` the other):
     a.go: 001, 002
 
+  acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
+    ENG-2 AC1 <- 001, 002, 003: it works
+
   run waves (each wave in parallel): 001, 002  then  003
 
   WARNING SERIAL CHAIN: 3 tasks run in 2 waves, mostly one after another. Keep an `after:` (blocked-by) only where a task needs another task's code or file; the stack puts a task above its `after:` tasks and orders the rest by id, so review order needs no `after:`.
@@ -30,7 +37,7 @@ TASKS_OUT = """project p   3 tasks   stack order (bottom first): 001 <- 002 <- 0
 
 
 def task(ident, tid, blocked_by=(), crit="- works", **kv):
-    kv = {"id": tid, "files": f"{tid}.go", "protected": f"{tid}_test.go", "test": "t", **kv}
+    kv = {"id": tid, "covers": "AC1", "files": f"{tid}.go", "protected": f"{tid}_test.go", "test": "t", **kv}
     desc = f"## Acceptance criteria\n{crit}\n\n```compose\n" + "\n".join(f"{k}: {v}" for k, v in kv.items()) + "\n```\n"
     return {"id": ident, "title": "T", "description": desc, "status": "Todo", "blockedBy": list(blocked_by), "parentId": "ENG-2"}
 
@@ -425,9 +432,9 @@ class SpecCheck(unittest.TestCase):
     def test_route_is_a_dash_for_an_issue_missing_from_the_cache_or_a_cache_without_issues(self):
         wide = lambda r: f"{r:33}"
         _, _, out = self.clash_tasks(lambda c: {**c, "issues": {k: v for k, v in c["issues"].items() if k != "ENG-5"}})
-        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")))
+        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")).replace("001, 002, 003: it works", "001, 002: it works"))  # 003 is not in the cache: no child of the story
         _, _, out = self.clash_tasks(lambda c: {k: v for k, v in c.items() if k != "issues"})
-        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")).replace(wide("STANDARD test-first"), wide("-")))
+        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")).replace(wide("STANDARD test-first"), wide("-")).replace(MAP, ""))
 
     def test_synced_cache_prints_what_stdin_prints(self):
         d = data([task("ENG-3", "001"), {**STORY, "id": "ENG-11", "description": "TBD"}])
@@ -546,7 +553,7 @@ class StoryTooBig(unittest.TestCase):
     """Task 001 (NEB-1266): a story with more than 5 criteria fails spec-check and is warned about in `compose tasks`."""
 
     def issues(self, *stories):  # each story gets a child task, so "no task" is never one of its gaps
-        return [x for n, s in enumerate(stories) for x in (s, {**task(f"T-{n}", f"{n:03}"), "parentId": s["id"]})]
+        return [x for n, s in enumerate(stories) for x in (s, {**task(f"T-{n}", f"{n:03}", covers=", ".join(f"AC{k}" for k in range(1, len(fc.fc_tasks.parse_criteria(s["description"])) + 1))), "parentId": s["id"]})]
 
     def test_spec_check_fails_a_story_over_five_criteria_naming_its_count(self):
         gap = lambda n: f"too big: {n} criteria under `## Acceptance criteria` (max 5)"
@@ -708,6 +715,55 @@ class SharedTestFile(unittest.TestCase):
         self.assertEqual(len([l for l in lines if "WARNING" in l and "s_test.go" not in l and "whole" in l.lower()]), 1, lines)
         self.assertEqual([w[:4] for w in warned], ["001:", "003:"])
         self.assertTrue("002, 003" in warned[0] and "001, 002" in warned[1], warned)
+
+
+AC3 = {**STORY, "description": "## Acceptance criteria\n\n- AC1: Given a, When b, Then c\n- AC2: Given d, When e, Then f\n- AC3: Given g, When h, Then i"}
+
+
+class CriteriaTrace(unittest.TestCase):
+    """#555: every acceptance criterion of a story is named by a task's `covers:`."""
+
+    def run_check(self, *tasks, story=AC3):
+        r = fc.fc_spec.spec_check({"feature": {"id": "ENG-1", "title": "F", "description": SETTLED}, "issues": [story, *tasks]})
+        return next((ok, gaps) for ok, i, _, gaps in r if i == story["id"])
+
+    def test_a_criterion_no_task_names_fails_the_story_and_names_it(self):
+        ok, gaps = self.run_check(task("ENG-3", "001", covers="AC1"), task("ENG-4", "002", covers="AC2"))
+        self.assertEqual((ok, len(gaps), has(gaps, "AC3 has no task", "Given g")), (False, 1, True))
+
+    def test_every_criterion_named_passes_whichever_task_names_it(self):
+        self.assertEqual(self.run_check(task("ENG-3", "001", covers="AC1, AC3"), task("ENG-4", "002", covers="2")), (True, []))
+
+    def test_a_story_whose_tasks_name_none_fails_with_the_line_to_add_and_the_tasks_still_pass(self):
+        t = task("ENG-3", "001")
+        t["description"] = t["description"].replace("covers: AC1\n", "")
+        ok, gaps = self.run_check(t)
+        self.assertEqual((ok, has(gaps, "no task names the criteria it covers", "covers: AC1, AC2, AC3")), (False, True))
+        self.assertTrue(check([t])["ENG-3"][0])
+
+    def test_a_task_naming_a_criterion_the_story_lacks_fails_the_story(self):
+        ok, gaps = self.run_check(task("ENG-3", "001", covers="AC1, AC2, AC3, AC4"))
+        self.assertEqual((ok, gaps), (False, ["task 001 `covers:` AC4, which the story does not have"]))
+
+    def test_a_criterion_without_a_label_is_numbered_by_its_place(self):
+        plain = {**STORY, "description": "## Acceptance criteria\n\n* one\n* two"}
+        self.assertEqual(self.run_check(task("ENG-3", "001", covers="AC1"), story=plain)[1][0][:25], "AC2 has no task (two): na")
+        self.assertEqual(self.run_check(task("ENG-3", "001", covers="AC1, AC2"), story=plain), (True, []))
+
+    def test_tasks_prints_each_criterion_with_its_tasks_and_warns_of_one_with_none(self):
+        clash = [task("ENG-3", "001", covers="AC1"), task("ENG-4", "002", covers="AC1, AC2", files="b.go")]
+        repo = Path(tempfile.mkdtemp())
+        proj = repo / ".compose" / "p"
+        proj.mkdir(parents=True)
+        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
+        fc.fc_tasks.sync_tasks(proj, {**data(clash, ""), "issues": [AC3, *clash]})
+        out = io.StringIO()
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
+            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
+        self.assertIn("    ENG-2 AC1 <- 001, 002: AC1: Given a, When b, Then c\n    ENG-2 AC2 <- 002: AC2: Given d, When e, Then f\n"
+                      "    ENG-2 AC3 <- NO TASK: AC3: Given g, When h, Then i\n", out.getvalue())
+        self.assertIn("WARNING a story's criterion is named by no task", out.getvalue())
+        self.assertIn("ENG-2: AC3 has no task", out.getvalue())
 
 
 KNOWN = fc.fc_repos.Known("acme/api", [("acme/api", "the API"), ("acme/web", "the web app"), ("acme/engine", "")], {"acme/api": "/r/api", "acme/web": "/r/web"})

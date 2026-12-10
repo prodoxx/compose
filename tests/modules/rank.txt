@@ -24,6 +24,7 @@ fc_tierspend
 fc_budget
 fc_providers
 fc_tasks
+fc_ac
 fc_plan
 fc_layout
 fc_repos

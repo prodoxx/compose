@@ -90,9 +90,9 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    test: <the check that shows the work exists>
    route: check-only
    ```
-   Keys: id, files, test, route; `delete: <paths the CLI removes>`; `kind: hand` for a task built by hand; `protected: <the test path>` replaces `route:` on a policy-matched or requested test, with `test:` running only that test; leave `model:` unset. `reads: <paths, or rev:path>` only when the task calls another module's values or types, or ports data from an older commit: the implementer reads nothing but its own files and the context pack, so name the module (`src/keywords.ts`) or the old file (`940bd04:src/cases.ts`) there, never copy it into the brief. `after` (the blocked-by links) and `title` (the issue title) are not keys.
+   Keys: id, covers, files, test, route; `covers: AC1, AC3` names the story's criteria (their AC numbers, as the story lists them) the task builds, and every criterion of the story is named by at least one task of it (`spec-check` fails one no task names, and the story does not roll up past In Progress); `delete: <paths the CLI removes>`; `kind: hand` for a task built by hand; `protected: <the test path>` replaces `route:` on a policy-matched or requested test, with `test:` running only that test; leave `model:` unset. `reads: <paths, or rev:path>` only when the task calls another module's values or types, or ports data from an older commit: the implementer reads nothing but its own files and the context pack, so name the module (`src/keywords.ts`) or the old file (`940bd04:src/cases.ts`) there, never copy it into the brief. `after` (the blocked-by links) and `title` (the issue title) are not keys.
 
-5. After cutting, read the plan and the task issues once as the implementer will: every criterion has a step and a task,
+5. After cutting, read the plan and the task issues once as the implementer will: every criterion has a step and a task (one a task's `covers:` names),
    every named file is in the file map, one meaning per signature, the Review focus is covered by a test. Then `compose sync`
    (it reads the feature and every issue under it from Linear) as sections/2.md says, then
    `compose spec-check --project {slug}`, then `compose tasks`; fix every FAIL and WARNING.

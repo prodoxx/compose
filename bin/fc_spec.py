@@ -1,6 +1,6 @@
 import ast, json, re, sys
 from pathlib import Path
-import fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
+import fc_ac, fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
 
 
 def ordered(tasks, a, b):
@@ -228,6 +228,7 @@ def cmd_tasks(a):
         print("\n  WARNING an issue holds more than one compose block (the list shows the first; `spec-check` fails it):")
         for k, more in many:
             print(f"    {k}: {more}")
+    fc_ac.print_map(issues)
     big_stories = [(k, len(fc_tasks.parse_criteria(v.get("description") or "")))
                    for k, v in issues.items()
                    if (v.get("status") or "").lower() not in fc_tasks.CANCELED and not fc_tasks.task_from_issue(dict(v, id=k))
@@ -429,6 +430,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                 gaps.append(f"too big: {len(bullets)} criteria under `## Acceptance criteria` (max 5)")
             if story_task and not any(j.get("parentId") == i["id"] for j in issues if fc_tasks.task_from_issue(j) or fc_tasks.hand_task(j)):
                 gaps.append("no task carries this story as its parentId (cut its code, dependency and toolchain changes into tasks)")
+            gaps += fc_ac.gaps(desc, [j.get("description") or "" for j in issues if j.get("parentId") == i["id"]])
             gaps += fc_stale.stale(i)
             out.append((not gaps, i["id"], "story", gaps))
     return out

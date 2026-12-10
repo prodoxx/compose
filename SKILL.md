@@ -220,6 +220,10 @@ route: check-only
 - `route: check-only` is the default: no `protected:` line, and `test:` is the check that shows the work exists (the unit's existing test file, the build, a lint, a probe).
   A task a verification policy's globs match, or one the product owner asked a test for, drops the `route:` line and names its test under `protected:` with `test:` running only that test (step 3).
 - `id` is the stack order a reviewer reads in, except a task always sits above its `after` tasks; ids are unique within the feature.
+- `covers` names the story's acceptance criteria the task builds, by their AC numbers: `covers: AC1, AC3`.
+  A criterion's number is its `AC<n>` label, else its place under `## Acceptance criteria`.
+  Every criterion of a story is named by at least one of its tasks: `spec-check` fails a story with a criterion no task names, `compose tasks` prints the criterion-to-task map (3b), and the story stays In Progress, not In Review or Done, while a criterion has no task (the line names it).
+  A story whose tasks name no criteria at all is read as before by `run`, `tasks` and the roll-up, and fails `spec-check` until its tasks say what they cover.
 - `after` is not in the block: it is the issue's "blocked by" links to other tasks of the feature.
   Each becomes the layer this task stacks on and makes it wait, so link only a task whose code this one needs.
   Any other blocker (design story, another feature's issue) never stacks: `run` holds the task until it is Done or Canceled, or In Review with the Design label, as of the last `sync`, unless its task branch or project top layer is an ancestor of the trunk, or its task branch tip is in the trunk under another hash (same patch-id).

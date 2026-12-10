@@ -45,6 +45,38 @@ class CleanLinearLine(unittest.TestCase):
         linear = FakeLinear(ENG_1=("In Review", None), ENG_2=("Done", "ENG-1"))
         self.assertEqual(self.lines("ENG-1", [], True, linear=linear), ["linear ENG-1 -> Done"])
 
+STORY = "## Acceptance criteria\n\n- AC1: Given a, When b, Then c\n- AC2: Given d, When e, Then f\n- AC3: Given g, When h, Then i\n"
+TASK = lambda tid, covers: f"## Goal\nx\n\n```compose\nid: {tid}\n" + (f"covers: {covers}\n" if covers else "") + "test: t\n```\n"
+
+
+class StoryCriteriaHoldTheRollUp(unittest.TestCase):
+    """#555: a story with a criterion no task names stays In Progress, whatever its tasks do, and the line names the criterion."""
+
+    def linear(self, *tasks):
+        linear = FakeLinear(ENG_1=("In Progress", None), ENG_2=("In Progress", "ENG-1"),
+                            **{f"ENG_{3 + n}": ("In Review", "ENG-2") for n in range(len(tasks))})
+        linear.desc = {"ENG-2": STORY, **{f"ENG-{3 + n}": TASK(f"00{n + 1}", c) for n, c in enumerate(tasks)}}
+        return linear
+
+    def merged(self, linear):
+        return CleanLinearLine().lines("ENG-1", [{"id": "001", "linear": "ENG-3"}], False, linear=linear)
+
+    def test_two_tasks_for_three_criteria_leave_the_story_in_progress_and_name_the_third(self):
+        linear = self.linear("AC1", "AC2")
+        self.assertEqual(self.merged(linear), ["linear ENG-3 -> Done",
+                                               "linear ENG-2: stays In Progress, AC3 has no task (name it in a task's `covers:`)"])
+        self.assertEqual(linear.states("ENG-2"), ["In Progress"])
+
+    def test_a_task_for_the_third_criterion_lets_the_story_roll_up(self):
+        linear = self.linear("AC1, AC2", "AC3")
+        linear.issues["ENG-4"]["state"] = "Done"
+        self.assertEqual(self.merged(linear), ["linear ENG-3 -> Done", "linear ENG-2 -> Done"])
+
+    def test_tasks_that_name_no_criteria_roll_up_as_before(self):
+        linear = self.linear("", "")
+        linear.issues["ENG-4"]["state"] = "Done"
+        self.assertEqual(self.merged(linear), ["linear ENG-3 -> Done", "linear ENG-2 -> Done"])
+
 
 if __name__ == "__main__":
     unittest.main()

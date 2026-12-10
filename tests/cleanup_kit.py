@@ -14,6 +14,7 @@ class FakeLinear:
     TYPES = {"Todo": "unstarted", "In Progress": "started", "In Review": "started", "Done": "completed", "Canceled": "canceled"}
 
     def __init__(self, **issues):
+        self.desc = {}  # {identifier: description}, for the issues that have one
         self.issues = {k.replace("_", "-"): {"state": s, "parent": p} for k, (s, p) in issues.items()}
 
     def __call__(self, query, variables):
@@ -22,10 +23,10 @@ class FakeLinear:
             return {"issueUpdate": {"success": True}}
         ident, d = variables["id"], self.issues[variables["id"]]
         st = lambda n: {"name": n, "type": self.TYPES[n]}
-        return {"issue": {"id": ident, "identifier": ident, "state": st(d["state"]),
+        return {"issue": {"id": ident, "identifier": ident, "description": self.desc.get(ident, ""), "state": st(d["state"]),
                           "team": {"states": {"nodes": [{"id": n, "name": n, "type": t} for n, t in self.TYPES.items()]}},
                           "parent": {"identifier": d["parent"]} if d["parent"] else None,
-                          "children": {"nodes": [{"identifier": c, "state": st(cd["state"])} for c, cd in self.issues.items() if cd["parent"] == ident]}}}
+                          "children": {"nodes": [{"identifier": c, "description": self.desc.get(c, ""), "state": st(cd["state"])} for c, cd in self.issues.items() if cd["parent"] == ident]}}}
 
     def states(self, *idents):
         return [self.issues[i]["state"] for i in idents]

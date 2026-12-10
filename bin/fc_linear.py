@@ -1,7 +1,7 @@
 import json, re, sys, time
 from pathlib import Path
 from typing import Callable, Optional
-import fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
+import fc_ac, fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
 
 
 # A connection costs its `first` times what it holds, and the API key's hour is 3,000,000 points shared by the whole fleet: 50 relations and 20
@@ -70,7 +70,7 @@ def linear_sync_payload(proj):
 # Every call goes through fc_linearapi: paced with every other compose process on the machine, and a rate limit holds the
 # fleet as long as Linear says. Every call here is best effort: a Linear outage prints one line and the run goes on.
 LINEAR_ISSUE = """query($id: String!) { issue(id: $id) { id identifier description state { name type }
-  team { id states { nodes { id name type position } } } parent { identifier } children { nodes { identifier state { name type } } } } }"""
+  team { id states { nodes { id name type position } } } parent { identifier } children { nodes { identifier description state { name type } } } } }"""
 _linear_warned = []
 
 WRITES = [0]  # the mutations this process sent: a caller tells by it whether a step wrote to Linear
@@ -216,8 +216,8 @@ def linear_roll_up(proj, ident, verified=False, moved=None):
     while ident:
         issue = linear_issue(ident)
         states = {n["name"].lower(): n for n in issue["team"]["states"]["nodes"]}
-        target = rollup_state([{**c, "state": states[moved[c["identifier"]].lower()]} if c["identifier"] in moved else c
-                               for c in issue["children"]["nodes"]])
+        target = fc_ac.hold(issue, rollup_state([{**c, "state": states[moved[c["identifier"]].lower()]} if c["identifier"] in moved else c
+                                                 for c in issue["children"]["nodes"]]))
         if issue["identifier"] == feature:
             if target in ("In Review", "Done"):
                 target = "In Review" if verified else "In Progress"
@@ -293,7 +293,7 @@ def linear_merged(feature, metas, project_merged, scope=None):
                         if c["identifier"] not in stories and c["state"].get("type") != "canceled" and (not scope or c["identifier"] in scope)]
         for s in stories:
             issue = linear_issue(s)
-            target = rollup_state(issue["children"]["nodes"])
+            target = fc_ac.hold(issue, rollup_state(issue["children"]["nodes"]))
             if target:
                 linear_move(issue, target)
         if feature and project_merged:
@@ -318,7 +318,7 @@ def linear_reconcile(proj, verified=False):
             if scope and child["identifier"] not in scope:
                 continue
             story = linear_issue(child["identifier"])
-            target = rollup_state(story["children"]["nodes"])
+            target = fc_ac.hold(story, rollup_state(story["children"]["nodes"]))
             if target:
                 linear_move(story, target)
                 moved[story["identifier"]] = target

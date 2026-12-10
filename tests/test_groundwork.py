@@ -70,7 +70,9 @@ class Groundwork(unittest.TestCase):
                      "a new dependency names the package file and its lockfile in `files:`",
                      "`uv lock`, `uv sync` and `uv add <package>`",
                      "a file only a program can make (an image, a font, a build output), or any other command, is a `kind: hand` task (docs/tasks.md)",
-                     "Keys: id, files, test, route; `delete: <paths the CLI removes>`; `kind: hand`",
+                     "Keys: id, covers, files, test, route; `covers: AC1, AC3` names the story's criteria",
+                     "every criterion of the story is named by at least one task of it",
+                     "`delete: <paths the CLI removes>`; `kind: hand`",
                      "the CLI gives the implementer the repo's package files and, for a new test or story, an existing one of its kind to write it like: never name a test library or environment the package files lack"):
             self.assertIn(want, out)
 

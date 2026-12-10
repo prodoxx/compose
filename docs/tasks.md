@@ -63,6 +63,12 @@ oracle: the returned list
 
 More rules apply to the block and the issue around it:
 
+- The `covers:` field names the story's acceptance criteria the task builds by their AC numbers (`covers: AC1, AC3`).
+  A criterion's number is its `AC<n>` label, else its place under `## Acceptance criteria`.
+  `spec-check` fails a story with a criterion no task names, and a task that names a criterion its story lacks.
+  `compose tasks` prints each story's criteria with the tasks that name them, and warns of a criterion with none.
+  The roll-up keeps a story In Progress, and names the criterion, while one has no task.
+  A story whose tasks name no criteria at all (made before the key) is not held by `run`, `tasks` or the roll-up, and fails `spec-check` with the line to add.
 - The `after` field comes from the issue's "blocked by" links to other tasks of the feature in the same repo.
   Each linked task becomes the layer this task stacks on.
 - The `repo:` field, on the line after `id:`, is the `<owner>/<name>` of the repo that builds the task, one of the project's `## Repos`.

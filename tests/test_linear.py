@@ -897,6 +897,34 @@ class ReadyRefresh(unittest.TestCase):
         self.assertEqual(calls.mock_calls[-2:], [mock.call.linear_merged("ENG-7", [], False, scope=None), mock.call.refresh_ready(proj, "ENG-7")])
 
 
+class RollUpNamesTheCriterion(unittest.TestCase):
+    """#555 through linear_roll_up and linear_reconcile, the end of a task event and of a run."""
+
+    def setUp(self):
+        from cleanup_kit import FakeLinear
+        self.proj, self.said = Path(tempfile.mkdtemp()) / "p", []
+        self.proj.mkdir(parents=True)
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1"}))
+        self.linear = FakeLinear(ENG_1=("In Progress", None), ENG_2=("In Progress", "ENG-1"), ENG_3=("In Review", "ENG-2"), ENG_4=("In Review", "ENG-2"))
+        crit = "## Acceptance criteria\n- AC1: Given a, When b, Then c\n- AC2: Given d, When e, Then f\n- AC3: Given g, When h, Then i\n"
+        task = lambda tid, covers: f"```compose\nid: {tid}\ncovers: {covers}\ntest: t\n```\n"
+        self.linear.desc = {"ENG-2": crit, "ENG-3": task("001", "AC1"), "ENG-4": task("002", "AC2")}
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "k"), (fc.fc_linear, "linear_gql", self.linear), (fc.fc_core, "say", self.said.append),
+                                 (fc.fc_linear, "refresh_ready", mock.Mock())):
+            p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
+
+    def test_a_task_event_and_a_reconcile_keep_the_story_in_progress_until_every_criterion_has_a_task(self):
+        fc.fc_linear.linear_roll_up(self.proj, "ENG-2")
+        self.assertEqual((self.linear.states("ENG-2", "ENG-1"), self.said), (["In Progress", "In Progress"], [
+            "linear ENG-2: stays In Progress, AC3 has no task (name it in a task's `covers:`)"]))
+        fc.fc_linear.linear_reconcile(self.proj, verified=True)
+        self.assertEqual(self.linear.states("ENG-2", "ENG-1"), ["In Progress", "In Progress"])
+        self.linear.issues["ENG-5"] = {"state": "In Review", "parent": "ENG-2"}  # the task the planner forgot
+        self.linear.desc["ENG-5"] = "```compose\nid: 003\ncovers: AC3\ntest: t\n```\n"
+        fc.fc_linear.linear_reconcile(self.proj, verified=True)
+        self.assertEqual(self.linear.states("ENG-2", "ENG-1"), ["In Review", "In Review"])
+
+
 class DeliveryPlan(unittest.TestCase):
     flat = staticmethod(lambda v: [x for y in (v.values() if isinstance(v, dict) else v) for x in DeliveryPlan.flat(y)] if isinstance(v, (dict, list)) else [v])
 
