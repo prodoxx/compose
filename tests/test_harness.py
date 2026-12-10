@@ -366,7 +366,7 @@ class CodexDefaultBlock(unittest.TestCase):
     def test_every_claude_crew_role_becomes_codex_and_a_pi_role_keeps_its_value(self):
         crew = fc_config.settings(self.CFG, "codex")[1]["models"]["crew"]
         self.assertEqual({k: (v["model"] if isinstance(v, dict) else v) for k, v in crew.items()},
-                         {"orchestrator": "codex", "architect": "codex", "tests": "codex", "planner": "pi:openai/gpt-6-astra", "default": "codex", "designer": "codex"})
+                         {"orchestrator": "codex", "architect": "codex", "tests": "codex", "planner": "pi:openai/gpt-6-astra", "default": "codex", "designer": "codex", "handtest-qa": "codex"})
         self.assertEqual((crew["orchestrator"]["effort"], crew["orchestrator"]["fallback"]), ("high", ["pi:x/y"]))  # the Claude fallback equals its own model, so it is dropped
 
     def test_claude_implementer_fallback_fix_and_test_reader_become_codex_and_none_stays(self):
