@@ -171,6 +171,8 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
   It never brings a tab to the front, so it can run beside a person or another agent working in the browser.
   Each `index.md` line is `HH:MM:SS 003.png [tab id] url | title`: the tab id is the one `bp list` prints, so a frame traces back to its tab.
   A tab that does not answer a screenshot within 4 seconds (a hidden one may not) is skipped until it does.
+  It ends by itself once its browser is gone (`bp kill`, a crash), after opening a lost connection again once, so a record nobody stopped never outlives the browser it watched.
+- A switch (`--headless`, `--closed`, `--install`, `--help`) takes no value, so `bp launch --headless <url>` opens that url.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.
 - `bp goal` hands control to jev's model. State the stopping point in the goal text, and verify the result with `bp form` and a screenshot; a DONE from the model is not proof.
 - With a browser host, exit 3 means Tailscale wants the product owner's approval.

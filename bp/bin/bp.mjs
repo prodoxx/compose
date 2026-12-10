@@ -65,11 +65,13 @@ async function connect({ again = true } = {}) {
     const ws = new WebSocket(v.webSocketDebuggerUrl); let id = 0; const pending = new Map();
     const opening = setTimeout(() => reject(new Error(`the browser on :${PORT} did not open its debugging websocket in 5s`)), 5000);
     // `timeout` (ms) rejects with `timedOut` set when the browser never answers; BP_CDP_TIMEOUT is the limit when a call names none.
-    ws.onopen = () => { clearTimeout(opening); resolve({ send: (method, params = {}, sessionId, timeout = CDP_MS()) => new Promise((res, rej) => { const msg = { id: ++id, method, params }; if (sessionId) msg.sessionId = sessionId;
+    ws.onopen = () => { clearTimeout(opening); resolve({ send: (method, params = {}, sessionId, timeout = CDP_MS()) => new Promise((res, rej) => { if (ws.readyState !== WebSocket.OPEN) return rej(Object.assign(new Error(`the browser on :${PORT} closed its debugging connection`), { closed: true })); const msg = { id: ++id, method, params }; if (sessionId) msg.sessionId = sessionId;
       const call = params.type && /^Input\./.test(method) ? `${method} (${params.type})` : method;
       const timer = setTimeout(() => { pending.delete(msg.id); rej(Object.assign(new Error(`${call} got no answer in ${timeout / 1000}s`), { timedOut: true, method })); }, timeout);
       pending.set(msg.id, { res: (v) => { clearTimeout(timer); res(v); }, rej: (e) => { clearTimeout(timer); rej(e); } }); ws.send(JSON.stringify(msg)); }), close: () => ws.close() }); };
     ws.onerror = (e) => { clearTimeout(opening); reject(e); };
+    // A browser that went away (bp kill, a crash) answers nothing again: fail every waiting call at once, so a caller such as `record` sees it
+    ws.onclose = () => { for (const p of pending.values()) p.rej(Object.assign(new Error(`the browser on :${PORT} closed its debugging connection`), { closed: true })); pending.clear(); };
     ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && pending.has(d.id)) { const p = pending.get(d.id); pending.delete(d.id); d.error ? p.rej(new Error(JSON.stringify(d.error))) : p.res(d.result); } };
   });
 }
@@ -475,7 +477,7 @@ const cmds = {
   // Watches every page tab that matches, including tabs opened later, with no Target.activateTarget: it must not fight the person
   // working in the browser. A tab is captured on its own (a hidden tab may never answer, so it is skipped while it is still waiting).
   async record([sel, dir], flags) {
-    mkdirSync(dir, { recursive: true }); const b = await connect(); const last = new Map(); const busy = new Set(); let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null;
+    mkdirSync(dir, { recursive: true }); let b = await connect(); const last = new Map(); const busy = new Set(); let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null;
     console.log('recording', sel, '→', dir, '(Ctrl-C to stop)');
     const frame = async (t) => {
       let sessionId;
@@ -488,7 +490,12 @@ const cmds = {
       } catch {} finally { if (sessionId) await b.send('Target.detachFromTarget', { sessionId }).catch(() => {}); busy.delete(t.targetId); }
     };
     for (;;) {
-      try { const { targetInfos } = await b.send('Target.getTargets'); for (const t of recordTabs(targetInfos, sel, skip)) if (!busy.has(t.targetId)) { busy.add(t.targetId); frame(t); } } catch {}
+      try { const { targetInfos } = await b.send('Target.getTargets'); for (const t of recordTabs(targetInfos, sel, skip)) if (!busy.has(t.targetId)) { busy.add(t.targetId); frame(t); } } catch (e) {
+        // The browser is gone: end, so a record nobody stopped never outlives the browser it watched. A lost connection is opened again once first.
+        if (e.closed || !(await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false))) {
+          try { b = await connect(); continue; } catch { console.log(`the browser on :${PORT} is gone; recording ended after ${n} frames`); process.exit(0); }
+        }
+      }
       await sleep(Number(flags.interval || 2000));
     }
   },
@@ -627,7 +634,8 @@ A command that works in a tab brings it to the front first, and a click that ope
 };
 const [cmd = 'help', ...rest] = process.argv.slice(2);
 const flags = {}; const args = [];
-for (let i = 0; i < rest.length; i++) { if (rest[i].startsWith('--')) { flags[rest[i].slice(2)] = rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; } else args.push(rest[i]); }
+const SWITCHES = new Set(['headless', 'closed', 'install', 'help']);  // take no value: `launch --headless <url>` must not read the url as the flag's value
+for (let i = 0; i < rest.length; i++) { if (rest[i].startsWith('--')) { const k = rest[i].slice(2); flags[k] = !SWITCHES.has(k) && rest[i + 1] && !rest[i + 1].startsWith('--') ? rest[++i] : true; } else args.push(rest[i]); }
 if (['--help', '-h'].includes(cmd) || flags.help || args.includes('-h')) { await cmds.help(); process.exit(0); }
 if (!cmds[cmd]) { console.error('unknown command', cmd); await cmds.help(); process.exit(2); }
 // A browser host error carries its own exit code (3 approval, 4 cannot be used) and a reason code, printed last for compose to read.
