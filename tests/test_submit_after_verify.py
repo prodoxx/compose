@@ -31,6 +31,17 @@ class Setting(unittest.TestCase):
         self.cfg('{"submit_after_verify": true}')
         self.assertTrue(fc.fc_tasks.submit_after_verify(self.proj))
 
+    def test_force_push_is_off_unless_true_and_covers_submit_after_verify(self):
+        for text in ("{}", '{"force_push": false}', '{"force_push": "true"}', '{"submit_after_verify": true}'):
+            self.cfg(text)
+            self.assertFalse(fc.fc_tasks.force_push(self.proj), text)
+        self.cfg('{"force_push": true}')
+        self.assertTrue(fc.fc_tasks.force_push(self.proj))
+        self.assertTrue(fc.fc_tasks.submit_after_verify(self.proj))
+        self.assertEqual(fc.fc_tasks.push_stance(self.proj), "auto")
+        self.assertIn("force_push", fc.fc_status.submit_line(self.proj))
+        self.assertIn("force_push", fc.fc_yolo.push_line({"push": False}, "auto", self.proj))
+
     def test_the_push_stance_is_the_setting_then_the_posture_then_ask(self):
         self.assertEqual(fc.fc_tasks.push_stance(self.proj), "ask")
         (self.proj / "results" / "yolo.json").write_text(json.dumps({"mode": "away", "push": False}))
@@ -84,6 +95,15 @@ class AfterVerify(unittest.TestCase):
         self.assertFalse(s.update)  # never --force-with-lease
         self.assertEqual(self.reports(), [])
         self.assertIn("submit_after_verify", self.out.getvalue())
+
+    def test_force_push_submits_with_update_and_never_overwrite(self):
+        (self.proj / "verify.json").write_text('{"force_push": true}')
+        self.assertEqual(self.verify(setting=False), 0)
+        [s] = self.stacks
+        self.assertTrue(s.submit)
+        self.assertTrue(s.update)  # --force-with-lease on a changed layer, no asking
+        self.assertFalse(getattr(s, "overwrite", False))  # commits compose did not push stay the product owner's call
+        self.assertIn("force_push", self.out.getvalue())
 
     def test_nothing_is_submitted_with_the_setting_off(self):
         self.assertEqual(self.verify(setting=False), 0)

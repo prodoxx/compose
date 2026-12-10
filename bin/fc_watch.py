@@ -452,7 +452,7 @@ def cmd_watch(a, rewake=False):
         if y := fc_tasks.yolo_state(proj):
             lines.insert(0, f"event {y['mode']}=on push={'yes' if y.get('push') else 'no'} since={y['since']!r} by={fc_tasks.yolo_by(y)!r} words={y.get('words', '')!r}")
         if fc_tasks.submit_after_verify(proj):
-            lines.insert(0, "event submit_after_verify=on a passed verify submits the stack with a plain push (no --update, no land); do not ask for that push")
+            lines.insert(0, f"event submit_after_verify=on force_push={'on' if fc_tasks.force_push(proj) else 'off'} {fc_tasks.standing_push(proj)}; do not ask for that push")
         if cur["run"]:
             lines.append(f"event run=live pid={(fc_tasks.run_marker(proj) or {}).get('pid')}  (a run is in progress: supervise it with watch, "
                          f"read results/run.log; do not start a second)")

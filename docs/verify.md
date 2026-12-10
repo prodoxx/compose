@@ -84,6 +84,9 @@ A task whose base run is unknown there as well is rejected as a regression, with
 With it on, a full `verify` that passes runs `compose stack --submit` itself: a plain push of the layers and one draft PR each, with no `--update` and no `land`.
 Verify's own exit code is unchanged.
 If the submit stops, it is tried no more: a layer that needs `--update` (a force push with `--force-with-lease`) or a base ahead of its remote is reported to the team lead as `needs-user`, any other stop as `blocked`, and the force push stays the product owner's go.
+`force_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go for the force push as well, and turns `submit_after_verify` on with it.
+With it on, the submit after a passing `verify` runs with `--update`, so a layer whose open PR changed is pushed with `--force-with-lease` instead of stopping, and the team lead runs `compose stack --submit --update` for the project without asking.
+It never covers `--overwrite` (commits on GitHub that compose did not push), `land`, or a base ahead of its remote.
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
 With it on GitHub, every full `verify` pushes the stack as draft PRs and marks them ready once a verify passes, so `submit_after_verify` adds nothing.

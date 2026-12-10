@@ -107,10 +107,11 @@ def submit_stop_state(why):
     return "needs-user" if "--update" in why or " ahead of " in why else "blocked"
 
 def submit_after_verify(a, proj):
-    """The project's standing go (verify.json submit_after_verify) after a passing verify: one plain `compose stack --submit`, which pushes
-    new branches and opens draft PRs. Never --update (a force push), never land. A stop is reported to the team lead and tried no more."""
-    fc_core.say("verify passed and submit_after_verify is on: submitting the stack with a plain push (no --update, no land)")
-    ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=False, fresh=False)
+    """The project's standing go after a passing verify: one `compose stack --submit`, which pushes new branches and opens draft PRs.
+    Only verify.json force_push adds --update (a force push with a lease); never land. A stop is reported to the team lead and tried no more."""
+    force = fc_tasks.force_push(proj)
+    fc_core.say(f"verify passed: {fc_tasks.standing_push(proj)}; submitting the stack now")
+    ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=force, fresh=False)
     if why := submit_quietly(ns):
         report_stop(proj, "submit_after_verify", "verified stack not pushed", why)
 
@@ -140,8 +141,8 @@ def evidence_to_github(a, proj, passed):
     draft pushed with a lease; see layer_gate), write the evidence tables on them, and when the verify passed and every table is
     on its PR, mark them ready for review. A stopped submit is reported to the team lead; the rows stay in results/evidence.jsonl."""
     fc_core.say(f"verify {'passed' if passed else 'did not pass'} and evidence goes to GitHub: submitting the stack as draft PRs")
-    ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True, update=False,
-                         fresh=False, draft=True)
+    ns = SimpleNamespace(repo=a.repo, project=getattr(a, "project", None), trunk=getattr(a, "trunk", None), submit=True,
+                         update=fc_tasks.force_push(proj), fresh=False, draft=True)
     if why := submit_quietly(ns):
         report_stop(proj, "evidence github", "stack not pushed as drafts, so its evidence tables are not on GitHub", why)
         return

@@ -393,14 +393,30 @@ def yolo_state(proj):
         return None
     return {**y, "mode": y.get("mode") or "away"}
 
-def submit_after_verify(proj):
-    """The product owner's standing go for a plain submit: verify.json `submit_after_verify` is exactly true. Off when it is missing,
-    anything else, or the file does not read, so a typo never pushes."""
+def project_flag(proj, key):
+    """verify.json `key` is exactly true. Off when it is missing, anything else, or the file does not read, so a typo never pushes."""
     try:
         cfg = json.loads((proj / "verify.json").read_text())
     except (OSError, ValueError):
         return False
-    return isinstance(cfg, dict) and cfg.get("submit_after_verify") is True
+    return isinstance(cfg, dict) and cfg.get(key) is True
+
+def force_push(proj):
+    """The product owner's standing go for compose to push its own stack, force push included: verify.json `force_push` is exactly
+    true. A passed verify then submits with `--update` (--force-with-lease on each changed layer's PR head); never `--overwrite`
+    of commits compose did not push, never the base, never land."""
+    return project_flag(proj, "force_push")
+
+def submit_after_verify(proj):
+    """The product owner's standing go for a submit after a passed verify: verify.json `submit_after_verify`, or `force_push`, which
+    covers it."""
+    return project_flag(proj, "submit_after_verify") or force_push(proj)
+
+def standing_push(proj):
+    """What a passed verify pushes without asking, one phrase for status, yolo and watch."""
+    if force_push(proj):
+        return "a passed verify submits the stack and force-pushes changed layers with --force-with-lease (verify.json force_push); land and --overwrite still need your go"
+    return "a passed verify submits the stack with a plain push (verify.json submit_after_verify); --update and land still need your go"
 
 def push_stance(proj):
     """Who pushes a verified stack: `auto` (the project's submit_after_verify, or its evidence going to GitHub: compose submits the

@@ -204,8 +204,8 @@ def load_lines():
 def submit_line(proj):
     """Whether a passed verify submits the stack without asking (verify.json submit_after_verify), on the project's status."""
     if fc_tasks.submit_after_verify(proj):
-        return "  submit_after_verify on: a passed verify pushes the stack as draft PRs; --update and land still need your go"
-    return "  submit_after_verify off: the verified stack waits for your go (verify.json submit_after_verify: true turns it on)"
+        return f"  submit_after_verify on: {fc_tasks.standing_push(proj)}"
+    return "  submit_after_verify off: the verified stack waits for your go (verify.json submit_after_verify: true turns it on, force_push: true also force-pushes)"
 
 def short(seconds):
     """A span as the status lines print it: 45s, 12m, 1h05m."""
