@@ -1,5 +1,6 @@
 import hermetic  # first: no test sees the real home
 import io, json, os, unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 from tests.test_trail_setup import fc
@@ -208,7 +209,8 @@ class Start(unittest.TestCase):
 class Spaces(unittest.TestCase):
     def test_found_by_name_then_by_folder_then_made_with_a_shell_tab(self):
         with run_with(Host(**{"herdr-app__ls": json.dumps(APP_LS)})):
-            self.assertEqual(fc_hc.space("shop", "/elsewhere"), SPACE)
+            self.assertEqual(fc_hc.space("shop", "/w/shop"), SPACE)
+            self.assertIsNone(fc_hc.find_space("shop", "/elsewhere"))  # the name is not enough: its folder must be in the project's repo
             self.assertEqual(fc_hc.space("other", "/w/shop"), SPACE)
         host = Host(**{"herdr-app__ls": json.dumps({"spaces": []}), "herdr-app__do__space.new": json.dumps({"space": "spNEW", "tab": "tbNEW", "terminal": "t2"})})
         with run_with(host):
@@ -237,10 +239,15 @@ class Spaces(unittest.TestCase):
 
     def test_a_grouped_space_is_still_the_projects(self):
         ls = {"spaces": [{"id": "spB", "name": "dtt › shop", "folder": "/elsewhere", "tabs": []}]}
-        with run_with(Host(**{"herdr-app__ls": json.dumps(ls)})):
+        with run_with(Host(**{"herdr-app__ls": json.dumps(ls)})), mock.patch.object(fc_hc.fc_core, "main_checkout", lambda p: Path("/w")):  # one repo
             self.assertEqual(fc_hc.find_space("shop", "/w/shop"), "spB")
             self.assertTrue(fc_hc.space_is("spB", "shop"))
             self.assertFalse(fc_hc.space_is("spB", "op"))
+
+    def test_a_space_of_the_same_name_in_another_repo_is_not_the_projects(self):  # #554
+        ls = {"spaces": [{"id": "spB", "name": "shop", "folder": "/other/shop", "tabs": []}, {"id": "spC", "name": "shop", "tabs": []}]}
+        with run_with(Host(**{"herdr-app__ls": json.dumps(ls)})):
+            self.assertIsNone(fc_hc.find_space("shop", "/w/shop"))
 
     def test_tabs_gone_tabs_and_closing(self):
         host = Host(**{"herdr-app__ls": json.dumps(APP_LS)})

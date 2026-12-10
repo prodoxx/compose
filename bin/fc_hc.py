@@ -1,6 +1,6 @@
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_host
+import fc_core, fc_host
 
 # ---------- the Herdr app: herdr-core (`hc`) runs the terminals, `herdr-app` draws them ----------
 # A compose agent is a named hc terminal (`hc run --name <agent>`), so its name reaches it in every `hc` command, and its status
@@ -157,10 +157,11 @@ def wait(name, timeout=None, until=None):
 # ---------- the window: spaces and tabs ----------
 
 def find_space(slug, wt):
-    """The open space named `slug`, else the one whose folder is the project worktree; None when the window shows neither or is closed."""
+    """The open space named `slug` whose folder is in the project's repo (a project of another repo may have the same slug), else the one
+    whose folder is the project worktree; None when the window shows neither or is closed."""
     spaces = app_ls()
     for s in spaces or []:
-        if fc_host.is_space_of(s.get("name"), slug):
+        if fc_host.is_space_of(s.get("name"), slug) and s.get("folder") and fc_core.same_repo(s["folder"], wt):
             return s["id"]
     for s in spaces or []:
         if s.get("folder") and Path(s["folder"]).resolve() == Path(wt).resolve():

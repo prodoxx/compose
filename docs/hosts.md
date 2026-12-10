@@ -60,6 +60,7 @@ In the Herdr app the window is a view: agents started while it is closed keep ru
 In Rex a block's label is the agent's identity, so a label you change by hand loses compose its agent; rename the window instead.
 compose keeps the id of the project's Rex session in `.compose/<project>/results/rex.json` and, when compose made the session for the project (`made`), names it back when something renamed it.
 A session compose found by its label (the one several engineering managers run in, say) is never renamed or killed.
+It is taken for the project's only when one of its blocks runs in the project's repo, and the Herdr app's space only when its folder is in that repo: two projects in different repos may have the same slug, and neither's clean, abandon or `crew start` sees the other's windows and agents.
 `compose clean` closes the project's own windows in it, and ends a session only when compose made it for the project and it holds no manager pane, no pane `clean` runs in and no other project's agent.
 Rex's SessionStart hook tells every Claude Code session to name its session after its task, so a teammate would rename the shared project session.
 Every teammate compose starts in Rex is told not to: crew teammates (Claude Code, pi and Codex) and the pi implementers of a run.

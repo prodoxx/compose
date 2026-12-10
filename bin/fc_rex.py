@@ -247,8 +247,19 @@ def restore_names():
     finally:
         _guard["busy"] = False
 
+def in_repo(session, wt):
+    """Whether a block of the session runs in the repo of the project worktree `wt`: a label is no proof, since a project of another
+    repo may bear the same slug, and a session that says nothing of where its blocks run is not taken (#554)."""
+    for b in blocks(session):
+        proc = rex("block", "call", "-b", b["block_id"], "process") or {}
+        if cwd := (proc.get("foreground") or proc.get("child") or {}).get("cwd"):
+            if fc_core.same_repo(cwd, wt):
+                return True
+    return False
+
 def find_space(slug, wt):
-    """The project's session: the one compose made for it (its id kept in results/rex.json), else one labelled for the project.
+    """The project's session: the one compose made for it (its id kept in results/rex.json), else one labelled for the project whose
+    blocks run in the project's repo (a project of another repo may have the same slug).
     A Claude Code session started in a Rex terminal is told by Rex's SessionStart hook to name its session after its task, so a
     teammate renames the project's session (`shop-architect`); compose finds it by its id and names it back, here and on every
     later `rex` call of the process (restore_names)."""
@@ -259,7 +270,7 @@ def find_space(slug, wt):
         if kept.get("made") and not fc_host.is_space_of(s.get("label"), slug) and kept.get("label"):
             rex("session", "rename", s["session_id"], kept["label"])
         return s["session_id"]
-    if s := next((s for s in listed if fc_host.is_space_of(s.get("label"), slug)), None):
+    if s := next((s for s in listed if fc_host.is_space_of(s.get("label"), slug) and in_repo(s["session_id"], wt)), None):
         remember(slug, wt, s["session_id"], s["label"])
         return s["session_id"]
     return None

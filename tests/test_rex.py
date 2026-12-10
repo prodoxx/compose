@@ -176,7 +176,8 @@ class Rule(unittest.TestCase):
 class Sessions(unittest.TestCase):
     def setUp(self):
         self.rex = Rex(ls=SESSIONS, block__ls=BLOCKS, new=json.dumps({"session_id": "session:NEW"}), session__inspect=json.dumps({"label": "shop"}),
-                       window__inspect=("", 3, "not found"), window__ls=json.dumps({"windows": [{"window_id": W, "label": "verify"}]}))
+                       window__inspect=("", 3, "not found"), window__ls=json.dumps({"windows": [{"window_id": W, "label": "verify"}]}),
+                       block__call=json.dumps({"foreground": {"cwd": "/w/shop"}}))  # a block runs in the shop project's folder: a session found by label must hold one in the project's repo
         for p in (mock.patch.object(fc_rex.subprocess, "run", self.rex), mock.patch.object(fc_host, "rex_bin", return_value="/bin/rex")):
             p.start()
             self.addCleanup(p.stop)
@@ -212,6 +213,7 @@ class Sessions(unittest.TestCase):
     def test_a_new_session_sits_under_the_session_this_one_runs_in_after_its_other_projects(self):
         self.rex.answers[("ls",)] = json.dumps({"sessions": [{"session_id": "session:A", "label": "dtt"}, {"session_id": "session:B", "label": "dtt › recommender"},
                                                              {"session_id": "session:C", "label": "other"}]})
+        self.rex.answers[("block", "call")] = json.dumps({"foreground": {"cwd": "/w"}})
         with mock.patch.dict(os.environ, {"REX_SESSION": "session:A"}):
             self.assertEqual(fc_rex.space("cart", "/w/cart"), "session:NEW")
         self.assertEqual(self.rex.argv("new"), [["new", "dtt › cart", "-c", "/w/cart", "--window", "shell", "--json", "--", *fc_rex.shell_tab()]])

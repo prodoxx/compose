@@ -107,6 +107,10 @@ def main_checkout(path):
     c = checkout(path)
     return c.main if c else Path(path).resolve()
 
+def same_repo(a, b):
+    """Whether the folders `a` and `b` belong to one repository (the same main checkout): a project's slug is unique in its repo only."""
+    return main_checkout(a) == main_checkout(b)
+
 def worktree_branches(repo):
     """Every checkout of this repository (main plus linked worktrees), as [(path, branch)] in the order git lists them, main checkout first, branch empty when detached."""
     out = []
