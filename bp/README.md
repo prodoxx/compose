@@ -1,7 +1,7 @@
 # bp
 
 `bp` drives a Chromium over raw CDP, so an agent can explore or test a web app the way a user would.
-It is two Node files in `bp/bin/` (`bp.mjs` and `remote.mjs`) with no dependencies.
+It is three Node files in `bp/bin/` (`bp.mjs`, `remote.mjs` and `record.mjs`) with no dependencies.
 It opens pages, reads what they show, clicks, types, uploads, takes screenshots and records flows.
 Verify's e2e stage uses it to launch its own browser (see [docs/verify.md](../docs/verify.md)).
 
@@ -38,7 +38,7 @@ bp list                                           # find the page id
 bp snap <id> --out shots/home.png                 # interactive elements with coordinates
 bp clicktext <id> "^Sign in$"                     # or: bp click <id> 1008 301
 bp form <id>                                      # which fields are filled
-bp record localhost:5173 shots/flow --interval 2000 &   # a screenshot on every change while a human walks a flow
+bp record localhost:5173 shots/flow --interval 2000 &   # a screenshot on every change, in every matching tab, while a human walks a flow
 bp kill                                           # stop the Chromium on this port
 ```
 
@@ -167,6 +167,10 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
   `text`, `form` and `type --selector` still read the main document (and, for `type --selector`, its open shadow roots) only.
 - Never let a flow submit a real form with side effects (a payment, a sign-up, a message). Check `bp form <id>` and a screenshot instead.
 - Screenshots and notes go next to the work (`shots/`, `notes/`), with an `index.md` line per screenshot. `bp record` writes that index for you.
+- `bp record <url-substr> <dir>` watches every page tab whose URL holds the substring (`""` is every tab), tabs opened after it starts included, and `--exclude <regex>` drops URLs.
+  It never brings a tab to the front, so it can run beside a person or another agent working in the browser.
+  Each `index.md` line is `HH:MM:SS 003.png [tab id] url | title`: the tab id is the one `bp list` prints, so a frame traces back to its tab.
+  A tab that does not answer a screenshot within 4 seconds (a hidden one may not) is skipped until it does.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.
 - `bp goal` hands control to jev's model. State the stopping point in the goal text, and verify the result with `bp form` and a screenshot; a DONE from the model is not proof.
 - With a browser host, exit 3 means Tailscale wants the product owner's approval.

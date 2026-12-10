@@ -139,3 +139,17 @@ test("goal reads config.json and auth.json from $COMPOSE_CONFIG's directory, not
   assert.deepEqual(goalEnv(files, { COMPOSE_CONFIG: '$DIR/alt/config.json' }), all('sk-or-acme'));
 });
 
+test('record watches every matching page tab, honours the substring and --exclude, and names the tab in each index line', async () => {
+  const { recordTabs, recordLine } = await import('../bin/record.mjs');
+  const tabs = [
+    { type: 'page', targetId: 'AAAA1111BBBB', url: 'chrome-extension://x/installed.html', title: 'Installed' },
+    { type: 'page', targetId: 'CCCC2222DDDD', url: 'https://jobs.test/post/1', title: 'Job' },
+    { type: 'page', targetId: 'EEEE3333FFFF', url: 'https://app.test/', title: 'App' },
+    { type: 'service_worker', targetId: 'GGGG', url: 'https://app.test/sw.js', title: '' },
+  ];
+  assert.deepEqual(recordTabs(tabs, '', null).map((t) => t.targetId), ['AAAA1111BBBB', 'CCCC2222DDDD', 'EEEE3333FFFF']);
+  assert.deepEqual(recordTabs(tabs, 'test/', null).map((t) => t.targetId), ['CCCC2222DDDD', 'EEEE3333FFFF']);
+  assert.deepEqual(recordTabs(tabs, '', /installed/).map((t) => t.targetId), ['CCCC2222DDDD', 'EEEE3333FFFF']);
+  assert.equal(recordLine(new Date('2026-01-01T04:05:06Z'), '003.png', tabs[1]), '04:05:06 003.png [CCCC2222] https://jobs.test/post/1 | Job');
+});
+

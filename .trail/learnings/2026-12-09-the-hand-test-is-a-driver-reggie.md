@@ -29,6 +29,6 @@ touches:
 
 ## Watch out
 - The QA must never run a bp command that works in a tab (snap, text, form, shot, eval, click): each brings its tab to the front and fights the driver. `bp record` attaches and captures without activating, so it is the QA's only eye on the screen, besides `compose crew read` of the driver's pane.
-- `bp record ""` follows the page with the longest URL, so with several tabs open it may watch the wrong one.
+- `bp record` used to follow one tab (the longest matching URL) and missed every tab opened later (issue 556). It now captures every matching page tab on its own, never activates one, and names the tab in each `index.md` line.
 
 In the code: bin/fc_briefs.py `HANDTEST_DRIVER_BRIEF`, `HANDTEST_QA_BRIEF`, `cmd_handtest`; sections/6b.md; tests/test_groundwork.py `HandTest`.

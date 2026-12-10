@@ -4,6 +4,7 @@
 import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { recordTabs, recordLine } from './record.mjs';
 import path from 'node:path';
 import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
@@ -471,7 +472,26 @@ const cmds = {
   async reload([sel], flags) { const b = await connect(); const { s } = await target(b, sel); await b.send('Page.reload', {}, s); await sleep(Number(flags.wait || 5000)); console.log('reloaded'); b.close(); },
   async form([sel]) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `(() => { const f=[...document.querySelectorAll('input,textarea,select')].filter(e=>e.type!=='hidden'&&e.getBoundingClientRect().height>0); const filled=f.filter(e=>e.type==='checkbox'||e.type==='radio'?e.checked:(e.value||'').length>0); return 'fields '+f.length+' filled '+filled.length+'\\n'+f.map(e=>(e.type||e.tagName)+' '+JSON.stringify((e.labels&&e.labels[0]&&e.labels[0].innerText||e.placeholder||e.name||e.id||'').slice(0,50))+' => '+((e.type==='checkbox'||e.type==='radio')?e.checked:((e.value||'').length?'[filled '+(e.value||'').length+']':'[empty]'))).join('\\n'); })()`)); b.close(); },
   async cookies([sel, action], flags) { const b = await connect(); const { s } = await target(b, sel, { front: false }); const urls = (flags.urls || '').split(',').filter(Boolean); const { cookies } = await b.send('Network.getCookies', urls.length ? { urls } : {}, s); if (action === 'clear') { for (const c of cookies) await b.send('Network.deleteCookies', { name: c.name, domain: c.domain }, s); console.log('cleared', cookies.length); } else console.log(cookies.map((c) => c.name + '@' + c.domain + (c.httpOnly ? '(httpOnly)' : '')).join('\n')); b.close(); },
-  async record([sel, dir], flags) { mkdirSync(dir, { recursive: true }); const b = await connect(); let last = ''; let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null; console.log('recording', sel, '→', dir, '(Ctrl-C to stop)'); for (;;) { try { const { targetInfos } = await b.send('Target.getTargets'); const cands = targetInfos.filter((x) => x.type === 'page' && x.url.includes(sel) && !(skip && skip.test(x.url))).sort((a, c) => c.url.length - a.url.length); const t = cands[0]; if (t) { const { sessionId } = await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true }); const data = await capture(b, sessionId); const h =createHash('md5').update(data).digest('hex').slice(0, 10); if (h !== last) { last = h; n++; const f = path.join(dir, String(n).padStart(3, '0') + '.png'); writeFileSync(f, Buffer.from(data, 'base64')); const line = `${new Date().toISOString().slice(11, 19)} ${path.basename(f)} ${t.url.slice(0, 100)} | ${(t.title || '').slice(0, 60)}`; console.log(line); appendFileSync(path.join(dir, 'index.md'), line + '\n'); } await b.send('Target.detachFromTarget', { sessionId }); } } catch {} await sleep(Number(flags.interval || 2000)); } },
+  // Watches every page tab that matches, including tabs opened later, with no Target.activateTarget: it must not fight the person
+  // working in the browser. A tab is captured on its own (a hidden tab may never answer, so it is skipped while it is still waiting).
+  async record([sel, dir], flags) {
+    mkdirSync(dir, { recursive: true }); const b = await connect(); const last = new Map(); const busy = new Set(); let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null;
+    console.log('recording', sel, '→', dir, '(Ctrl-C to stop)');
+    const frame = async (t) => {
+      let sessionId;
+      try {
+        ({ sessionId } = await b.send('Target.attachToTarget', { targetId: t.targetId, flatten: true }));
+        const data = await capture(b, sessionId, Math.min(SHOT_MS(), 4000)); const h = createHash('md5').update(data).digest('hex').slice(0, 10);
+        if (h === last.get(t.targetId)) return;
+        last.set(t.targetId, h); const f = String(++n).padStart(3, '0') + '.png'; writeFileSync(path.join(dir, f), Buffer.from(data, 'base64'));
+        const line = recordLine(new Date(), f, t); console.log(line); appendFileSync(path.join(dir, 'index.md'), line + '\n');
+      } catch {} finally { if (sessionId) await b.send('Target.detachFromTarget', { sessionId }).catch(() => {}); busy.delete(t.targetId); }
+    };
+    for (;;) {
+      try { const { targetInfos } = await b.send('Target.getTargets'); for (const t of recordTabs(targetInfos, sel, skip)) if (!busy.has(t.targetId)) { busy.add(t.targetId); frame(t); } } catch {}
+      await sleep(Number(flags.interval || 2000));
+    }
+  },
   async close([sel]) { const b = await connect(); const { t } = await target(b, sel, { front: false }); await b.send('Target.closeTarget', { targetId: t.targetId }); console.log('closed', t.url.slice(0, 80)); b.close(); },
   async goal([url, ...goals], flags) {
     needPort();
@@ -590,7 +610,7 @@ const cmds = {
   upload <sel> <file> [--selector css]         set a file input to one regular file (with a browser host the file is copied there first)
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>
   cookies <sel> [clear] [--urls a,b]           list or clear cookies (logs the user out of that site)
-  record <url-substr> <dir> [--interval ms] [--exclude regex]   screenshot on every change + index.md
+  record <url-substr> <dir> [--interval ms] [--exclude regex]   screenshot on every change of every matching tab, tabs opened later too, none brought to the front; index.md names the tab and its url
   goal <url> "<goal>" ["<goal 2>"...] [--secrets '{"Password":"$E2E_PASSWORD"}']   run compose's jev against this Chromium toward a goal;
                                                say where to stop in the goal. jev types each secret field from that env var itself.
                                                Ends with a JEV_RESULT line; exits non-zero unless the goal is done (keeps a set BU_NAME)
