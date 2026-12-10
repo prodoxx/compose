@@ -68,6 +68,7 @@ More rules apply to the block and the issue around it:
   `spec-check` fails a story with a criterion no task names, and a task that names a criterion its story lacks.
   `compose tasks` prints each story's criteria with the tasks that name them, and warns of a criterion with none.
   The roll-up keeps a story In Progress, and names the criterion, while one has no task.
+  It also keeps the story In Progress while verify's story acceptance did not prove a criterion that has a task ([verify.md](verify.md#stages)).
   A story whose tasks name no criteria at all (made before the key) is not held by `run`, `tasks` or the roll-up, and fails `spec-check` with the line to add.
 - The `after` field comes from the issue's "blocked by" links to other tasks of the feature in the same repo.
   Each linked task becomes the layer this task stacks on.

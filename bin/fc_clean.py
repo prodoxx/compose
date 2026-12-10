@@ -201,7 +201,7 @@ def merged_by_project(metas, merged, statuses, finished):
 
 def settle_clean(main_repo, name, wt, proj, pbranch, link, metas, merged, project_merged, remove, line):
     """The end of a clean: Linear moves with all the worktree holds first, then the worktree goes, then the summary line."""
-    fc_linear.linear_merged(link.get("feature"), [metas[t] for t in merged], project_merged, scope=link.get("stories"))  # before the worktree goes, with all it holds
+    fc_linear.linear_merged(link.get("feature"), [metas[t] for t in merged], project_merged, scope=link.get("stories"), proj=proj)  # before the worktree goes, with all it holds
     fc_linear.refresh_ready(proj, link.get("feature"))
     if remove:
         remove_project(main_repo, name, wt, proj, pbranch)

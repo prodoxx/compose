@@ -3,6 +3,7 @@
 import hashlib, json, os, re, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import fc_ac
 import fc_config
 import fc_core
 import fc_fanout
@@ -105,6 +106,14 @@ def last_confirmed(proj):
         for rv in reviews:
             for i in (rv or {}).get("confirmed", []) + (rv or {}).get("held", []):
                 found[finding_id(i)] = i
+    try:  # a story's own criteria, judged at the last verify's tip
+        stories = json.loads((results / fc_ac.STORE).read_text()).get("stories") or {}
+    except (OSError, ValueError):
+        stories = {}
+    for entry in stories.values():
+        for r in entry.get("rows") or []:
+            if not r.get("skipped") and dismissable(r):
+                found[acceptance_id(r)] = acceptance_finding(r)
     return found
 
 def well_formed(i):

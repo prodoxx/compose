@@ -894,7 +894,7 @@ class ReadyRefresh(unittest.TestCase):
                 mock.patch("sys.stdout", io.StringIO()), mock.patch.dict(os.environ, {"COMPOSE_NO_TREEHOUSE": "1"}), \
                 mock.patch.object(fc.fc_core, "sh", return_value=subprocess.CompletedProcess([], 0, "", "")), mock.patch.object(fc.fc_core, "current_branch", return_value="compose/p"):
             fc.fc_clean.clean_project(r, "p", r, proj, explicit=True)
-        self.assertEqual(calls.mock_calls[-2:], [mock.call.linear_merged("ENG-7", [], False, scope=None), mock.call.refresh_ready(proj, "ENG-7")])
+        self.assertEqual(calls.mock_calls[-2:], [mock.call.linear_merged("ENG-7", [], False, scope=None, proj=proj), mock.call.refresh_ready(proj, "ENG-7")])
 
 
 class RollUpNamesTheCriterion(unittest.TestCase):
@@ -923,6 +923,68 @@ class RollUpNamesTheCriterion(unittest.TestCase):
         self.linear.desc["ENG-5"] = "```compose\nid: 003\ncovers: AC3\ntest: t\n```\n"
         fc.fc_linear.linear_reconcile(self.proj, verified=True)
         self.assertEqual(self.linear.states("ENG-2", "ENG-1"), ["In Review", "In Review"])
+
+
+class StoryAcceptanceHoldsTheRollUp(unittest.TestCase):
+    """#558: a story criterion that has a task but that verify's story acceptance at the stack tip did not prove keeps the story In Progress."""
+    STORY = "## Acceptance criteria\n- AC1: Given a, When b, Then c\n- AC2: Given d, When e, Then f\n"
+
+    def setUp(self):
+        from cleanup_kit import FakeLinear
+        self.proj, self.said = Path(tempfile.mkdtemp()) / "p", []
+        (self.proj / "results").mkdir(parents=True)
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1"}))
+        self.linear = FakeLinear(ENG_1=("In Progress", None), ENG_2=("In Progress", "ENG-1"), ENG_3=("In Review", "ENG-2"), ENG_4=("In Review", "ENG-2"))
+        task = lambda tid, covers: f"```compose\nid: {tid}\ncovers: {covers}\ntest: t\n```\n"
+        self.linear.desc = {"ENG-2": self.STORY, "ENG-3": task("001", "AC1"), "ENG-4": task("002", "AC2")}
+        for mod, name, value in ((fc.fc_config, "LINEAR_KEY", "k"), (fc.fc_linear, "linear_gql", self.linear), (fc.fc_core, "say", self.said.append),
+                                 (fc.fc_linear, "refresh_ready", mock.Mock())):
+            p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
+
+    def store(self, rows, gate=False, stories=None):
+        text = [t.strip("- ") for t in self.STORY.splitlines()[1:]]
+        full = [{"task": "story-ENG-2", "ac": n, "criterion": text[n - 1], "p_met": 0.1, "p_not_met": 0.8, **r} for n, r in enumerate(rows, 1)]
+        full = [{**r, "id": fc.fc_verify.fc_review.acceptance_id(r)} if r.get("choice") != "MET" else r for r in full]  # verify's rows name themselves, as `review --dismiss` takes
+        (self.proj / "results" / "story_acceptance.json").write_text(json.dumps({"commit": "abc1234def", "gate": gate, "stories": {"ENG-2": {"rows": full}} if stories is None else stories}))
+
+    def test_a_story_whose_second_criterion_is_not_met_at_the_tip_stays_in_progress_and_names_it(self):
+        self.store([{"choice": "MET"}, {"choice": "NOT_MET", "confirmed": True, "evidence": "save() never reruns the score"}])
+        fc.fc_linear.linear_reconcile(self.proj, verified=True)
+        self.assertEqual(self.linear.states("ENG-2", "ENG-1"), ["In Progress", "In Progress"])
+        self.assertEqual(self.said, ["linear ENG-2: stays In Progress, AC2 not met at the verified tip abc1234 (save() never reruns the score)"])
+
+    def test_met_rows_a_dismissal_and_a_story_verify_never_judged_roll_up_as_before(self):
+        for rows, stories in (([{"choice": "MET"}, {"choice": "MET"}], None), ([{"choice": "MET"}, {"choice": "NOT_MET", "confirmed": True, "dismissed": "built output"}], None),
+                              ([], {})):
+            with self.subTest(rows=rows):
+                self.store(rows, stories=stories)
+                fc.fc_linear.linear_reconcile(self.proj, verified=True)
+                self.assertEqual(self.linear.states("ENG-2", "ENG-1"), ["In Review", "In Review"])
+                self.linear.issues["ENG-2"]["state"] = self.linear.issues["ENG-1"]["state"] = "In Progress"
+
+    def held(self):
+        self.said.clear()
+        fc.fc_linear.linear_reconcile(self.proj, verified=True)
+        return self.linear.states("ENG-2")[0], [l for l in self.said if "stays" in l]
+
+    def test_unclear_holds_only_with_the_gate_and_an_unanswered_row_or_a_missing_criterion_always_holds(self):
+        met, unclear = {"choice": "MET"}, {"choice": "UNCLEAR", "confirmed": False}
+        self.store([met, unclear])
+        self.assertEqual(self.held()[0], "In Review")
+        self.linear.issues["ENG-2"]["state"] = "In Progress"
+        self.store([met, unclear], gate=True)
+        self.assertEqual(self.held(), ("In Progress", ["linear ENG-2: stays In Progress, AC2 unproven at the verified tip abc1234 (UNCLEAR): prove it with a test or dismiss it"]))
+        self.store([met, {"choice": None, "judge_error": True}])
+        self.assertIn("AC2 not judged at the verified tip abc1234: verify again", self.held()[1][0])
+        self.store([met])  # the story gained a criterion's task after that verify
+        self.assertIn("AC2 has no verdict at the verified tip abc1234: verify again", self.held()[1][0])
+
+    def test_a_dismissal_made_after_verify_frees_the_story_without_a_new_verify(self):
+        self.store([{"choice": "MET"}, {"choice": "NOT_MET", "confirmed": True, "evidence": "x"}])
+        self.assertEqual(self.held()[0], "In Progress")
+        stored = json.loads((self.proj / "results" / "story_acceptance.json").read_text())["stories"]["ENG-2"]["rows"][1]
+        fc.fc_verify.fc_review.keep_dismissal(self.proj, fc.fc_verify.fc_review.acceptance_finding(stored), "built output, a test covers it")
+        self.assertEqual(self.held()[0], "In Review")
 
 
 class DeliveryPlan(unittest.TestCase):

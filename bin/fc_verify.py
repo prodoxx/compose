@@ -1,7 +1,7 @@
 import itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
+import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -218,6 +218,13 @@ def run_stages(repo, proj, cfg, a, tests=None):
         for r in acc.get("unclear", []):
             if gate:
                 findings.append(fc_fixround.Finding(f"[high] acceptance criterion not proven, judged {r['choice']} and not confirmed as a violation (task {r['task']}): {r['criterion']}", "acceptance", task=r["task"]))
+        try:  # each story's own criteria, one request per story; the story stays In Progress at the roll-up while one is not met (#558)
+            report["story_acceptance"] = story = fc_accept.story_acceptance(cfg, proj, diff, repo=repo, fresh=getattr(a, "fresh", False))
+            for line in fc_accept.report_lines(story, proj.name):
+                print(line)
+        except Exception as e:  # noqa: BLE001
+            (proj / "results" / fc_ac.STORE).unlink(missing_ok=True)  # a verdict of an older tip is none for this one
+            fc_core.say(f"jev    story acceptance not judged ({str(e)[:200]}); no story is held for it")
     known = len(findings)
     ok &= fc_designjudge.stage(repo, proj, cfg, a, report, findings)  # a task with figma_nodes: its code against the node; gates like the review
     findings[known:] = [fc_fixround.Finding(f, "design") for f in findings[known:]]

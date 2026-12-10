@@ -221,6 +221,22 @@ class VerifyDepth(unittest.TestCase):
             ok, report, _ = fc.fc_verify.run_stages(proj, proj, cfg, type("A", (), {"skip_e2e": True, "skip_review": False}))
         return jev, rv, report, ok
 
+    def test_the_story_acceptance_runs_beside_the_task_acceptance_is_advisory_and_a_failure_of_it_leaves_no_verdict(self):
+        """#558: its report is in the round; the story judge failing never fails verify and removes the verdict of an older tip."""
+        proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
+        (proj / "results" / "story_acceptance.json").write_text("{}")
+        failed = {"task": "story-ENG-2", "criterion": "AC2: c", "choice": "NOT_MET", "p_met": 0.1, "p_not_met": 0.9, "id": "ab12cd34"}
+        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": []}), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+                mock.patch.object(fc.fc_verify.fc_worktree, "project_diff", return_value="d"), contextlib.redirect_stdout(out := io.StringIO()), \
+                mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value={"pass": True, "confirmed": [], "issues": []}), mock.patch.object(fc.fc_core, "say"):
+            with mock.patch.object(fc.fc_accept, "story_acceptance", return_value={"pass": False, "criteria": [failed], "failed": [failed], "unclear": []}):
+                ok, report, _ = fc.fc_verify.run_stages(proj, proj, {"depth": "DEEP", "jev_acceptance": True}, type("A", (), {"skip_e2e": True, "skip_review": False}))
+            self.assertEqual((ok, report["story_acceptance"]["failed"]), (True, [failed]))
+            self.assertIn("NOT MET  p_met=0.10 p_not=0.90 [story-ENG-2] AC2: c  id ab12cd34", out.getvalue())
+            with mock.patch.object(fc.fc_accept, "story_acceptance", side_effect=RuntimeError("boom")):
+                ok, report, _ = fc.fc_verify.run_stages(proj, proj, {"depth": "DEEP", "jev_acceptance": True}, type("A", (), {"skip_e2e": True, "skip_review": False}))
+        self.assertEqual((ok, (proj / "results" / "story_acceptance.json").exists()), (True, False))
+
     def test_a_gated_criterion_proven_by_its_test_is_a_note_and_does_not_fail_verify(self):
         row = {"task": "061", "criterion": "c", "choice": "UNCLEAR", "p_met": 0.2, "p_not_met": 0.3, "proven_by": "f1"}
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)

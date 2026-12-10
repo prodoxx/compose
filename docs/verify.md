@@ -149,6 +149,14 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A criterion reworded on Linear is a new row with a new id.
    When a fix round changes nothing for criteria that block (`acceptance_gate`), verify says so and names the dismissal, before it ends with "Unresolved after the fix budget".
    A verdict that judged nothing (a judge error, an unusable reply) is never kept, and `--fresh` rejudges every task.
+   **Story criteria (#558).** One more request per story, after the tasks, judges the story's own criteria: those a built code task names in its `covers:` line, each against the own changes of the tasks that name it, with the same confirmation call and re-ask for a NOT_MET, the same kept verdicts and the same dismissal ids (the task is `story-<issue id>`).
+   A criterion only a design or an unbuilt task names is `skipped`.
+   The rows replace the last verify's in `results/story_acceptance.json`, with the commit judged and whether `acceptance_gate` was on; a verify that judges no story (or whose story judge failed) removes the file.
+   The roll-up (`run`, `resume`, the end of verify, `clean`) reads it: a story stays In Progress, and says which criterion and why, while one of its criteria is a NOT_MET the confirm call confirmed, was not judged, or has no row because the story changed since, and not dismissed, proven or MET.
+   An UNCLEAR holds only with `acceptance_gate: true`, as for a task's criteria.
+   A story that has no row in the file (built before this, or verify not run yet) is not held, so no story is stranded.
+   The story's rows print like the tasks', with ids that `compose review --dismiss` takes; a dismissal frees the story at the next roll-up without a new verify.
+   It never changes verify's pass or fail, whatever `acceptance_gate` says: a story criterion has no single task to fix, so the hold is on the story.
    Then jev judges whether each task's evidence proves each criterion ([Evidence](#evidence)); that never changes the verdict.
 4. **design** compares the code of every task that has `figma_nodes:` with the node it names.
    The acceptance stage hunts for a line that breaks a criterion, so a build with none of the node's styling passes every criterion about words; this stage asks for a match with the design.

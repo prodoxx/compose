@@ -217,7 +217,7 @@ def linear_roll_up(proj, ident, verified=False, moved=None):
         issue = linear_issue(ident)
         states = {n["name"].lower(): n for n in issue["team"]["states"]["nodes"]}
         target = fc_ac.hold(issue, rollup_state([{**c, "state": states[moved[c["identifier"]].lower()]} if c["identifier"] in moved else c
-                                                 for c in issue["children"]["nodes"]]))
+                                                 for c in issue["children"]["nodes"]]), proj)
         if issue["identifier"] == feature:
             if target in ("In Review", "Done"):
                 target = "In Review" if verified else "In Progress"
@@ -265,7 +265,7 @@ def linear_event(proj, meta, event, result=None):
     except Exception as e:  # noqa: BLE001  Linear never stops a run
         fc_core.say(f"linear {meta.get('linear')}: update failed ({str(e)[:200]}); the run goes on")
 
-def linear_merged(feature, metas, project_merged, scope=None):
+def linear_merged(feature, metas, project_merged, scope=None, proj=None):
     """clean's step through the state table: every task proven merged moves to Done, its story rolls up, and the feature is
     Done once every story is and the project branch is merged; otherwise the feature is left as verify put it. A merged
     project rolls up every story of the feature in `scope` (all of them when None), so a task moved outside clean counts. A Canceled
@@ -293,7 +293,7 @@ def linear_merged(feature, metas, project_merged, scope=None):
                         if c["identifier"] not in stories and c["state"].get("type") != "canceled" and (not scope or c["identifier"] in scope)]
         for s in stories:
             issue = linear_issue(s)
-            target = fc_ac.hold(issue, rollup_state(issue["children"]["nodes"]))
+            target = fc_ac.hold(issue, rollup_state(issue["children"]["nodes"]), proj)
             if target:
                 linear_move(issue, target)
         if feature and project_merged:
@@ -318,7 +318,7 @@ def linear_reconcile(proj, verified=False):
             if scope and child["identifier"] not in scope:
                 continue
             story = linear_issue(child["identifier"])
-            target = fc_ac.hold(story, rollup_state(story["children"]["nodes"]))
+            target = fc_ac.hold(story, rollup_state(story["children"]["nodes"]), proj)
             if target:
                 linear_move(story, target)
                 moved[story["identifier"]] = target

@@ -367,3 +367,84 @@ class AcceptanceCode(unittest.TestCase):
         self.assertLessEqual(len(out), fc_accept.JEV_CODE_CAP)
         self.assertTrue(out.endswith(fc_accept.CUT_MARK))
         self.assertEqual({len(line) for line in out[:-len(fc_accept.CUT_MARK)].split("\n")}, {99})
+
+
+class StoryAcceptance(unittest.TestCase):
+    """#558: verify judges a story's own criteria on the changes of the tasks that name them, one request per story, and the story stays
+    In Progress at the roll-up while one of them is not met at the tip."""
+    STORY = "## Acceptance criteria\n- AC1: the card shows Edit details\n- AC2: saving a changed description reruns the score\n"
+    DIFF1, DIFF2 = "diff --git a/card.ts b/card.ts\n+  showEdit();\n", "diff --git a/form.ts b/form.ts\n+  save(description);\n"
+    SH = staticmethod(lambda argv, cwd, check=True: subprocess.CompletedProcess(argv, 0, "a" * 40 + "\n", ""))
+
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()) / "feat"
+        self.repo = Path(tempfile.mkdtemp())
+        (self.proj / "results").mkdir(parents=True)
+        (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
+        task = lambda tid, files, covers: {"id": tid, "title": f"task {tid}", "linear": f"ENG-{tid}", "kind": "code", "files": files, "protected": [], "test": "t",
+                                           "body": f"## Goal\ng\n\n## Acceptance criteria\n* its own criterion {tid}\n\n```compose\nid: {tid}\ncovers: {covers}\ntest: t\n```\n"}
+        write_tasks(self.proj, [task("031", ["card.ts"], "AC1"), task("032", ["form.ts"], "AC2")])
+        cache = json.loads((self.proj / "results" / "tasks.json").read_text())
+        cache["issues"] = {"ENG-2": {"title": "Edit a job", "description": self.STORY, "status": "In Progress", "parentId": "ENG-1"},
+                           **{f"ENG-{t['id']}": {"title": t["title"], "description": t["body"], "status": "In Review", "parentId": "ENG-2"} for t in cache["tasks"]}}
+        (self.proj / "results" / "tasks.json").write_text(json.dumps(cache))
+        self.asked, self.second = [], "NOT_MET"
+        for mod, name, kw in ((fc.fc_config, "ENV_FILE", {"new": self.proj / "none.env"}), (fc.fc_models, "jev_ask", {"side_effect": self.jev}), (fc.fc_models, "reask_criterion", {}),
+                              (fc_accept, "own_changes", {"return_value": {"031": self.DIFF1, "032": self.DIFF2}}), (fc.fc_core, "say", {}), (fc.fc_core, "sh", {"side_effect": self.SH})):
+            p = mock.patch.object(mod, name, **kw); p.start(); self.addCleanup(p.stop)
+
+    def jev(self, env, cfg, state, questions, label, timeout=None):
+        self.asked.append((state, questions))
+        p = {"MET": {"MET": 0.9, "NOT_MET": 0.05}, "NOT_MET": {"MET": 0.1, "NOT_MET": 0.9}}
+        return {"model": "m", "answers": {"c0": {"choice": "MET", "probabilities": p["MET"]}, "c1": {"choice": self.second, "probabilities": p[self.second]}}}
+
+    def judge(self, evidence="  save(description);", **cfg):
+        with mock.patch.object(fc.fc_models, "confirm_call", return_value=(True, evidence)):
+            return fc_accept.story_acceptance(cfg, self.proj, self.DIFF1 + self.DIFF2, repo=self.repo)
+
+    def issue(self, state="In Review"):
+        kid = lambda t: {"description": t["body"], "state": {"type": "started", "name": state}}
+        return {"identifier": "ENG-2", "description": self.STORY, "children": {"nodes": [kid(t) for t in json.loads((self.proj / "results" / "tasks.json").read_text())["tasks"]]}}
+
+    def hold(self, *proj):
+        return fc.fc_linear.fc_ac.hold(self.issue(), "In Review", *proj)
+
+    def test_one_request_per_story_judges_its_criteria_on_the_code_of_the_tasks_that_name_them(self):
+        self.judge()
+        [(state, questions)] = self.asked
+        self.assertEqual((state["code"], [q["instructions"]["criterion"] for q in questions.values()]),
+                         (self.DIFF1 + "\n" + self.DIFF2, ["AC1: the card shows Edit details", "AC2: saving a changed description reruns the score"]))
+        self.assertEqual(state["files"], ["card.ts", "form.ts"])
+
+    def test_a_story_criterion_not_met_at_the_tip_is_kept_with_its_commit_and_holds_the_story_in_progress(self):
+        acc = self.judge()
+        kept = json.loads((self.proj / "results" / "story_acceptance.json").read_text())
+        self.assertEqual((kept["commit"], kept["gate"], [(r["ac"], r["choice"], r["task"]) for r in kept["stories"]["ENG-2"]["rows"]]),
+                         ("a" * 40, False, [(1, "MET", "story-ENG-2"), (2, "NOT_MET", "story-ENG-2")]))
+        self.assertEqual([r["criterion"] for r in acc["failed"]], ["AC2: saving a changed description reruns the score"])
+        self.assertEqual((self.hold(self.proj), self.hold()), ("In Progress", "In Review"))  # without a project: as before
+        review = fc.fc_verify.fc_review
+        self.assertIn(review.acceptance_id(kept["stories"]["ENG-2"]["rows"][1]), review.last_confirmed(self.proj))
+
+    def test_a_not_met_the_confirm_call_cannot_quote_does_not_hold_the_story(self):
+        self.judge(evidence="the code never reruns it")  # quotes no line of the code: a claim, not a finding
+        self.assertEqual(self.hold(self.proj), "In Review")
+
+    def test_a_criterion_only_an_unbuilt_task_names_is_skipped_and_does_not_hold(self):
+        (self.proj / "results" / "032.json").write_text(json.dumps({"status": "held"}))
+        self.judge()
+        rows = json.loads((self.proj / "results" / "story_acceptance.json").read_text())["stories"]["ENG-2"]["rows"]
+        self.assertEqual([(r["ac"], r.get("skipped"), r.get("choice")) for r in rows], [(2, True, None), (1, None, "MET")])
+        self.assertEqual(self.hold(self.proj), "In Review")
+
+    def test_a_story_whose_criteria_are_all_met_is_kept_and_not_asked_again_and_a_fix_is_judged_afresh(self):
+        self.second = "MET"
+        self.judge()
+        self.assertEqual(self.hold(self.proj), "In Review")
+        self.asked.clear()
+        self.judge()
+        self.assertEqual(self.asked, [])
+        self.second = "NOT_MET"
+        with mock.patch.object(fc_accept, "own_changes", return_value={"031": self.DIFF1, "032": "diff --git a/form.ts b/form.ts\n+  other();\n"}):
+            self.judge(evidence="  other();")
+        self.assertEqual((len(self.asked), self.hold(self.proj)), (1, "In Progress"))
