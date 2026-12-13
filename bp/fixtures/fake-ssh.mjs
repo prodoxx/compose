@@ -10,6 +10,7 @@
 //                          down: every connection prints `ssh: connect to host <host> port 22: Operation timed out` and exits 255,
 //                            and every -O request but `exit` fails as if the master were gone;
 //   FAKE_SSH_LOG=<file>    every invocation is appended there as a json line {"pid": <this process>, "argv": [...]};
+//   FAKE_SSH_MASTER_PID=<pid> the pid `-O check` reports (default: this process);
 //   FAKE_SSH_SOCKS=<port>  what `-O forward -R 0` prints, the port the host picked (default 50123);
 //   FAKE_SSH_SOCKS_TAKEN=1 `-O forward -R <n>` with a number other than 0 fails, as when that port is taken on the host;
 //   FAKE_SSH_ON_FORWARD=<sh> run with /bin/sh -c, and waited for, when `-O forward -L ...` succeeds. In the fake world the browser listens
@@ -57,7 +58,7 @@ if (request) {
   if (socket && !master) fail(`Control socket connect(${control}): Connection refused`);
   if (request === 'exit') { if (!master) fail(`Control socket connect(${control}): No such file or directory`); rmSync(control); process.stderr.write('Exit request sent.\n'); process.exit(0); }
   if (mode === 'down' || !master) fail(`Control socket connect(${control}): No such file or directory`);
-  if (request === 'check') { process.stderr.write(`Master running (pid=${process.pid})\n`); process.exit(0); }
+  if (request === 'check') { process.stderr.write(`Master running (pid=${process.env.FAKE_SSH_MASTER_PID || process.pid})\n`); process.exit(0); }
   if (request === 'forward') {
     if (forwards.L.length && process.env.FAKE_SSH_FORWARD_TAKEN === '1') fail(`mux_client_forward: forwarding request failed: Port forwarding failed`);
     if (forwards.L.length && process.env.FAKE_SSH_ON_FORWARD) spawnSync('/bin/sh', ['-c', process.env.FAKE_SSH_ON_FORWARD], { stdio: 'ignore' });

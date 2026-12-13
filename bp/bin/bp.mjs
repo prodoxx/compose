@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { recordTabs, recordLine, lastFrame } from './record.mjs';
 import path from 'node:path';
-import { HostError, withLock, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, withLock, endStrays, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -354,6 +354,7 @@ async function launchRemoteLocked(host, url, flags, ext) {
   const vp = viewport(flags);
   const dir = paths(PORT).dir; const profile = hostProfile(flags.profile || process.env.BP_PROFILE, dir);
   const before = readSession(PORT)?.pane;  // an earlier session of this port, never killed, may have marked another pane
+  await endStrays(host, PORT);  // masters of an earlier race that nothing else ends
   let opened = await openMaster(host, PORT, { keep: true }); let checked = false; let undone = null;
   const undo = () => (undone ??= (async () => {
     if (checked) await stopRemote(host, PORT, dir, { last: true }).catch(() => {});
@@ -596,13 +597,13 @@ const cmds = {
         if (localUp()) killLocal();
         throw hasFile ? new HostError(`${e.message}\nthe session on this Mac is kept: run bp kill again once the link is opened`, 3, e.reason) : e;
       }
-      await closeMaster(host, PORT); dropSession(PORT); unmark(s?.pane);
+      await closeMaster(host, PORT, { strays: true }); dropSession(PORT); unmark(s?.pane);
       if (localUp()) killLocal();
       const left = hasFile ? `the session file on this Mac is removed, but the browser of this session may still be running on ${host}: run bp kill again once the host answers`
         : `this Mac has no session file for port ${PORT}, and bp could not ask ${host} whether an earlier session left a browser there: run bp kill again once the host answers`;
       throw new HostError(`${e.message}\n${left}`, e.exitCode || 4, e.reason || 'unreachable');
     }
-    await closeMaster(host, PORT); dropSession(PORT); unmark(s?.pane);
+    await closeMaster(host, PORT, { strays: true }); dropSession(PORT); unmark(s?.pane);
     console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
     if (localUp()) killLocal();
   },

@@ -278,6 +278,26 @@ async function closeMasterLocked(host, port, opts) {
   const { control } = paths(port);
   await ssh(['-O', 'exit', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS(), last: opts.last });
   opened.delete(control);
+  if (opts.strays) await endStrays(host, port, { all: true });
+}
+
+// Ends the masters of this port's control path that hold no socket: a second master opened beside the first logs in with ControlPersist
+// and nothing else could end it. They are found by their command line (`ssh -fN ... ControlMaster=yes ... ControlPath=<this port's>`).
+// The one `ssh -O check` reports (Master running (pid=N)) is kept, unless `all`: the connection is being ended anyway. A check that does
+// not answer in time ends nothing, since the real master may be behind it. Call it under the port's lock. Returns the pids it ended.
+export async function endStrays(host, port, { all = false } = {}) {
+  const { control } = paths(port);
+  let keep = 0;
+  if (!all) {
+    const c = await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() });
+    if (c.timedOut) return [];
+    keep = Number(/pid=(\d+)/.exec(c.stderr)?.[1]) || 0;
+  }
+  const ps = spawnSync('ps', ['-Awwo', 'pid=,command='], { encoding: 'utf8', maxBuffer: 1 << 26 });
+  const strays = (ps.stdout || '').split('\n').map((l) => /^\s*(\d+)\s+(.*)$/.exec(l)).filter((m) => m && Number(m[1]) !== process.pid && Number(m[1]) !== keep
+    && /(^|\s)-fN(\s|$)/.test(m[2]) && m[2].includes('ControlMaster=yes') && m[2].split(/\s+/).includes(`ControlPath=${control}`)).map((m) => Number(m[1]));
+  for (const pid of strays) spawnSync('kill', ['-TERM', String(pid)]);
+  return strays;
 }
 
 // Runs a POSIX sh script on the host over the shared connection. A command there gets 30 s unless `opts.timeout` says otherwise. Should

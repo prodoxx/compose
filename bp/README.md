@@ -113,6 +113,7 @@ With a browser host set:
   If that fails, the command exits 4 with reason `lost`.
 - One bp command at a time opens or ends a port's connection: they take the lock `/tmp/bp-lock-<port>` (a file with its owner's pid; one whose owner is gone is taken over) and wait for each other, up to `BP_LOCK_WAIT` ms (default 120000), then exit 4.
   A launch holds it from opening the connection until the session is written, so a reopening in another command waits, finds the new browser answering and leaves its connection alone.
+- A launch, under that lock, ends every `ssh -fN ... ControlPath=/tmp/bp-ssh-<port>.sock` master of the port except the one holding the socket (the pid `ssh -O check` reports), and `bp kill` ends them all with the connection: a master that lost a race logs in with no socket and nothing else could end it.
 - A launch checks that the SOCKS path listens on the host before it prints `up`; if it does not, the launch ends the browser it started and exits 4.
   The page state is gone with the session: `bp kill` then `bp launch` starts a new one.
 

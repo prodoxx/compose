@@ -439,3 +439,27 @@ test('a lost connection is not reopened while another command holds the port\'s 
     assert.ok(existsSync(sock(w)), 'the other command\'s connection is gone');
   } finally { cleanup(w); }
 });
+
+// ps and kill as stubs on PATH: ps lists made-up processes, kill only writes what it was asked to a file. No process is ended.
+test('strays of a port are ended: every master of its control path but the one holding the socket, and all of them when the connection is ending', async () => {
+  const w = await world();
+  const stubs = path.join(w.dir, 'stubs2'); mkdirSync(stubs);
+  const killed = path.join(w.dir, 'killed');
+  const m = (port, pid) => `${pid} ssh -fN -o ControlMaster=yes -o ControlPath=${w.dir}/bp-ssh-${port}.sock -o ControlPersist=yes air`;
+  const lines = [m(w.port, 111), m(w.port, 222), m(Number(w.port) + 1, 333), `444 ssh -o ControlPath=${sock(w)} air true`, `555 vim ${sock(w)} -fN ControlMaster=yes`, m(w.port, 666)];
+  writeFileSync(path.join(stubs, 'ps'), `#!/bin/sh\ncat <<'EOF2'\n${lines.join('\n')}\nEOF2\n`); chmodSync(path.join(stubs, 'ps'), 0o755);
+  writeFileSync(path.join(stubs, 'kill'), `#!/bin/sh\necho "$@" >> '${killed}'\n`); chmodSync(path.join(stubs, 'kill'), 0o755);
+  const saved = { ...process.env };
+  Object.assign(process.env, { PATH: `${stubs}:${process.env.PATH}`, BP_TMP: w.dir, BP_SSH: FAKE_SSH, BP_SSH_TIMEOUT: '10000', FAKE_SSH_HOME: w.remoteHome, FAKE_SSH_LOG: w.log, FAKE_SSH_MASTER_PID: '222' });
+  try {
+    const { endStrays } = await import('../bin/remote.mjs');
+    writeFileSync(sock(w), 'the master that holds the socket');
+    assert.deepEqual(await endStrays('air', w.port), [111, 666]);  // 222 holds the socket; 333 is another port, 444 is no master, 555 no ssh
+    assert.deepEqual(readFileSync(killed, 'utf8').trim().split('\n'), ['-TERM 111', '-TERM 666']);
+    rmSync(killed);
+    assert.deepEqual(await endStrays('air', w.port, { all: true }), [111, 222, 666]);
+    rmSync(killed); rmSync(sock(w));
+    // No master holds the socket: every master of the path is a stray.
+    assert.deepEqual(await endStrays('air', w.port), [111, 222, 666]);
+  } finally { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); cleanup(w); }
+});
