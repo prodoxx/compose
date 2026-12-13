@@ -103,7 +103,7 @@ class E2EBesideReview(unittest.TestCase):
         cfg = {"e2e": [{"name": "flow"}], "e2e_env": {"BU_CDP_URL": "http://127.0.0.1:1"}, "review": True, "jev_acceptance": True}
         args = type("A", (), {"skip_e2e": False, "skip_review": False})()
         with mock.patch.object(fc.fc_herdr, "herdr_verify_panes", return_value={}), mock.patch.object(fc.fc_herdr, "herdr_space", return_value=None), \
-                mock.patch.object(fc.fc_verify, "review_inputs", return_value=("", "", "", [])), \
+                mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("", "", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_worktree, "project_diff", return_value=""), \
                 mock.patch.object(fc.fc_jev, "jev_e2e", slow("e2e", {"exit": 0, "stdout": "", "stderr": ""})), \
                 mock.patch.object(fc.fc_verify.fc_review, "llm_review", slow("review", {"pass": True, "issues": [], "confirmed": []})), \

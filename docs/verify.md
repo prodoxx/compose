@@ -116,6 +116,16 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
 2. **review** makes one fast-model review per perspective.
    A diff over one reviewer's cut (150000 characters) is not cut there any more: it goes out in packs of whole files, each reviewed side by side (`review N packs of whole files`), and the result is every pack's findings.
    A pack's plan lists the tasks that own its files first, because a reviewer reads only the start of a long plan.
+   **Incremental review (#577).**
+   The review remembers what it read: when it ends with no tool error and no unjudged claim, the project's `results/reviewed.json` keeps the stack top it read (`tip`), the fork point of the stack from its review base (`merge_base`) and the confirmed findings still open there.
+   The next review, in the next verify or in the next fix round of the same verify, reads only the diff from that tip to the stack top (with 10 lines of context around each hunk, and a note to the reviewers that the rest of the stack was reviewed already), so a one-layer fix costs one small review instead of the whole stack's.
+   It reads the whole stack instead, and its `review` line says why, when there is no record, the record is damaged, the fork point moved (the base moved or the stack was rebased onto another base), the recorded tip is no longer in the stack (rebased or rewritten), or `--full-review` is set.
+   The `review` line names the range and its size: `incremental from <sha>: <n> characters of diff in <m> file(s)` or `whole stack (<why>): <n> characters of diff`, also kept as `range` on the review in `results/verify.json`.
+   A tip that already is the stack top costs no model call.
+   Findings left open carry over: a confirmed finding (held ones too) in a file the new diff did not touch stays open, is printed as `carried`, still fails the review when it is high and goes to a fixer like any other; one in a file the diff touched is put to the reviewers again, who are told it and judge it against the new code, so it ends when the change fixed it and is raised again when it did not; one dismissed since is dropped.
+   A finding dismissed with `review --dismiss` stays dismissed in an incremental review as in a whole one.
+   The limit: a reviewer sees no code outside the diff, so a change that breaks a file it did not touch is not found by it; `compose verify --full-review` reads the whole stack again when you want that.
+   The jev acceptance, the design stage and the layer risk read their own diffs as before.
    Each high or medium finding then gets a confirmation call that must quote the wrong line and say how it must read.
    A quote that is not in the code, or a line that must read as it already does, drops the finding, and only confirmed highs fail.
    The reply is read from the first object that holds the verdict, whatever prose or fence surrounds it, and asked once more when it has none.
@@ -123,7 +133,7 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    Each confirmed finding is printed with an `id` (a hash of its file and its words).
    A finding that is false is dismissed with `compose review --project <name> --dismiss <id>[,<id>] --reason "<why it is false>"`, which runs no review.
    The dismissal is kept in the project's `dismissed.json` and written on the feature issue's ledger as a `review` row with source `dismiss`, and every later `verify` and `review` leaves a finding with that id out (it shows as `dismissed`, with the reason, in the output and in `results/verify.json`, and the review row on the ledger counts it and gets a `dismissed` row of its own).
-   The confirmation call is also told what was dismissed and why, so the same claim in other words is rejected.
+   The confirmation call is also told what was dismissed and why, so the same claim in other words is rejected: the dismissals on the claim's own file come first, then the latest others, 20 in all.
    Remove the entry from `dismissed.json` to bring the finding back.
 3. **jev** asks one MET / NOT_MET / UNCLEAR question per acceptance criterion.
    Each task is judged on its own change: the diff of its branch against the layer below it (the review base for the lowest), limited to its `files` and `protected`, so a later task's change to the same file is never counted against it.

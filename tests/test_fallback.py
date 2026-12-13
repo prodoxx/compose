@@ -359,7 +359,7 @@ class FixScope(unittest.TestCase):
             self.scopes.append(tests)
             return next(stages)
         with mock.patch.object(fc.fc_implement, "implementer", impl), mock.patch.object(fc.fc_implement.fc_trailpack, "trail_pack", return_value=pack), \
-                mock.patch.object(fc.fc_verify, "run_stages", run_stages), mock.patch.object(fc.fc_verify, "review_inputs", return_value=(0, 0, 0, [])), \
+                mock.patch.object(fc.fc_verify, "run_stages", run_stages), mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=(0, 0, 0, [])), \
                 mock.patch.object(fc.fc_tasks, "load_tasks", return_value=list(tasks)), mock.patch.object(fc.fc_verify, "changed_files", lambda repo: dict(state)), \
                 mock.patch.object(fc.fc_change, "reflect", return_value=(Path("/p/reflect.json"), {})), \
                 mock.patch.object(fc.fc_proc, "run", return_value=mock.Mock(returncode=rerun)), mock.patch.object(fc.fc_core, "sh", sh), \
@@ -610,7 +610,7 @@ class FixScope(unittest.TestCase):
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
         out = io.StringIO()
         with mock.patch.object(fc.fc_models, "fast_json", fj), mock.patch.object(fc.fc_core, "load_env", return_value={}), \
-                mock.patch.object(fc.fc_verify, "review_inputs", return_value=("return a - b", "plan", "", [])), mock.patch.object(fc.fc_verify.fc_fixround, "top_task", return_value=None), redirect_stdout(out):
+                mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("return a - b", "plan", "", [])), mock.patch.object(fc.fc_verify.fc_fixround, "top_task", return_value=None), redirect_stdout(out):
             ok, report, findings = fc.fc_verify.run_stages(proj, proj, {"perspectives": ["correctness"], "jev_acceptance": False},
                                                            type("A", (), {"skip_e2e": True, "skip_review": False}))
         self.assertEqual((ok, len(confirms), [i["file"] for i in report["review"]["issues"]]), (False, 1, ["a.py"]))
@@ -628,7 +628,7 @@ class FixScope(unittest.TestCase):
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
         out = io.StringIO()
         with mock.patch.object(fc.fc_models, "fast_json", fj), mock.patch.object(fc.fc_core, "load_env", return_value={}), \
-                mock.patch.object(fc.fc_verify, "review_inputs", return_value=("return a - b", "plan", "", [])), redirect_stdout(out):
+                mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("return a - b", "plan", "", [])), redirect_stdout(out):
             ok, report, findings = fc.fc_verify.run_stages(proj, proj, {"perspectives": ["correctness"], "jev_acceptance": False},
                                                            type("A", (), {"skip_e2e": True, "skip_review": False}))
         self.assertEqual((ok, findings), (False, ""))

@@ -478,6 +478,7 @@ def main():
         if name == "verify":
             s.add_argument("--skip-e2e", action="store_true")
             s.add_argument("--skip-review", action="store_true")
+            s.add_argument("--full-review", action="store_true", help="review the whole stack, not only what changed since the last reviewed tip")
             s.add_argument("--fresh", action="store_true", help="run every check even where it is already green on these very files")
             s.add_argument("--prove", action="store_true", help="before `run`: every e2e case against the project's base must fail because the feature is missing, never because of the environment")
             s.add_argument("--only", help="with --prove, after a re-plan: comma-separated ids of the tasks to redo; the cases run on the stack below the first of them")

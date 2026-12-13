@@ -215,7 +215,7 @@ class VerifyDepth(unittest.TestCase):
     def stages(self, cfg, diff="d"):
         """run_stages with the review and Jev calls patched, the project's diff being `diff`; the Jev acceptance mock."""
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
-        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": []}) as jev, mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": []}) as jev, mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_worktree, "project_diff", return_value=diff), \
                 mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value={"pass": True, "confirmed": [], "issues": []}) as rv, mock.patch.object(fc.fc_core, "say"):
             ok, report, _ = fc.fc_verify.run_stages(proj, proj, cfg, type("A", (), {"skip_e2e": True, "skip_review": False}))
@@ -226,7 +226,7 @@ class VerifyDepth(unittest.TestCase):
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
         (proj / "results" / "story_acceptance.json").write_text("{}")
         failed = {"task": "story-ENG-2", "criterion": "AC2: c", "choice": "NOT_MET", "p_met": 0.1, "p_not_met": 0.9, "id": "ab12cd34"}
-        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": []}), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": []}), mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_worktree, "project_diff", return_value="d"), contextlib.redirect_stdout(out := io.StringIO()), \
                 mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value={"pass": True, "confirmed": [], "issues": []}), mock.patch.object(fc.fc_core, "say"):
             with mock.patch.object(fc.fc_accept, "story_acceptance", return_value={"pass": False, "criteria": [failed], "failed": [failed], "unclear": []}):
@@ -241,7 +241,7 @@ class VerifyDepth(unittest.TestCase):
         row = {"task": "061", "criterion": "c", "choice": "UNCLEAR", "p_met": 0.2, "p_not_met": 0.3, "proven_by": "f1"}
         proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
         out = io.StringIO()
-        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": [row], "unclear": [], "failed": []}), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+        with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": [row], "unclear": [], "failed": []}), mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_worktree, "project_diff", return_value="d"), \
                 mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value={"pass": True, "confirmed": [], "issues": []}), mock.patch.object(fc.fc_core, "say") as say, contextlib.redirect_stdout(out):
             ok, _, findings = fc.fc_verify.run_stages(proj, proj, {"depth": "DEEP", "acceptance_gate": True, "jev_acceptance": True}, type("A", (), {"skip_e2e": True, "skip_review": False}))

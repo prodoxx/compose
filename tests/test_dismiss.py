@@ -167,7 +167,7 @@ class HeldFindings(unittest.TestCase):
     def stages(self, confirmed, top="264"):
         rv = {"pass": False, "issues": confirmed, "confirmed": confirmed, "malformed": 0}
         out = io.StringIO()
-        with mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value=rv), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+        with mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value=rv), mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_fixround, "top_task", return_value=top), mock.patch.object(fc.fc_core, "say"), contextlib.redirect_stdout(out):
             ok, report, findings = fc.fc_verify.run_stages(self.proj, self.proj, {"jev_acceptance": False}, SimpleNamespace(skip_e2e=True, skip_review=False))
         return ok, report, findings, out.getvalue()
@@ -191,7 +191,7 @@ class HeldFindings(unittest.TestCase):
         dismissed = {**RING, "confirmed": False, "dismissed": "no caller passes pending"}
         rv = {"pass": True, "issues": [dismissed], "confirmed": [], "malformed": 0, "dismissed": [{"id": fc_review.finding_id(RING), "file": "src/Ring.tsx", "note": "n", "reason": "no caller passes pending"}]}
         out = io.StringIO()
-        with mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value=rv) as llm, mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
+        with mock.patch.object(fc.fc_verify.fc_review, "llm_review", return_value=rv) as llm, mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=("d", "p", "", [])), \
                 mock.patch.object(fc.fc_verify.fc_fixround, "top_task", return_value="264"), mock.patch.object(fc.fc_core, "say"), contextlib.redirect_stdout(out):
             (self.proj / "dismissed.json").write_text(json.dumps([{"id": "abc12345", "file": "f", "note": "n", "reason": "r"}]))
             ok, report, findings = fc.fc_verify.run_stages(self.proj, self.proj, {"jev_acceptance": False}, SimpleNamespace(skip_e2e=True, skip_review=False))

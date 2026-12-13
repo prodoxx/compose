@@ -146,6 +146,7 @@ fc_depth
 fc_detach
 fc_fixround
 fc_layergate
+fc_increview
 fc_e2e
 fc_verify
 fc_taskreview

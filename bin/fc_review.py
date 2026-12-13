@@ -200,8 +200,12 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
                 "error": f"no review perspective returned a result ({len(failed)} of {len(wanted)} failed): {failed[0]}"}
     # Confirmation pass: an independent call must name the line that breaks a requirement and how it must read, or the claim is dropped.
     flat = lambda s: " ".join(str(s).split())
-    told = ("DISMISSED BY THE TEAM LEAD (each claim was judged false, for the reason given; the CLAIM below is not a finding when it says the same, in any words):\n"
-            + "\n".join(f"- {d.get('file')}: {' '.join(str(d.get('note', '')).split())[:300]} (reason: {d['reason'][:300]})" for d in list(dismissed)[-20:]) + "\n\n") if dismissed else ""
+    def told_of(i):
+        """What the confirm call is told was dismissed: the claims on the same file first (a reworded claim is most likely there), then the latest others, 20 in all."""
+        mine = [d for d in dismissed if str(d.get("file")).removeprefix("./") == str(i.get("file")).removeprefix("./")][-20:]
+        shown = ([d for d in dismissed if d not in mine][-(20 - len(mine)):] if len(mine) < 20 else []) + mine
+        return ("DISMISSED BY THE TEAM LEAD (each claim was judged false, for the reason given; the CLAIM below is not a finding when it says the same, in any words):\n"
+                + "\n".join(f"- {d.get('file')}: {' '.join(str(d.get('note', '')).split())[:300]} (reason: {d['reason'][:300]})" for d in shown) + "\n\n") if shown else ""
     def confirm(i):
         if i.get("confirmed") or i.get("severity") not in ("high", "medium"):
             i.setdefault("confirmed", False)
@@ -222,7 +226,7 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
                 "false. If the claim is wrong, speculative, contradicted by passing tests, or about style, reject it. "
                 '"proof": the name of a test in the code, copied verbatim, whose assertions already prove the code does what the claim says it '
                 'does not ("" if no test does). ' + SIMPLICITY_BAR,
-                told + (f"DESIGN CONTEXT (authoritative):\n{cfg.get('review_context')}\n\n" if cfg.get("review_context") else "") +
+                told_of(i) + (f"DESIGN CONTEXT (authoritative):\n{cfg.get('review_context')}\n\n" if cfg.get("review_context") else "") +
                 f"PLAN AND CRITERIA:\n{plan[:15000]}\n\nCLAIM: [{i['severity']}] {i['file']}{':' + str(i['line']) if i.get('line') else ''}: {i['note']}\n\n"
                 f"CODE (may be cut off at the end; truncation is not evidence):\n{diff[:150000]}\n\n" + (f"DOCS:\n{docs}\n\n" if docs else "")
                 + ("The tests currently pass." if tests_pass else ""),

@@ -1,7 +1,7 @@
 import itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e
+import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e, fc_increview
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -161,21 +161,22 @@ def run_stages(repo, proj, cfg, a, tests=None):
     if not a.skip_review and cfg.get("review", True):
         t1 = time.time()
         fc_fleet.stage(panes, "review", "working")
-        diff, plan, docs, _ = review_inputs(repo, proj, cfg)
-        rv = fc_review.review_packs(cfg, diff, plan, docs, bool(checks_pass), fc_review.read_dismissed(proj), lambda files: review_plan(proj, cfg, fc_tasks.built_tasks(proj), files))
+        rv = fc_increview.review(repo, proj, cfg, getattr(a, "full_review", False), bool(checks_pass), lambda d: review_inputs(repo, proj, cfg, diff=d),
+                                 lambda files: review_plan(proj, cfg, fc_tasks.built_tasks(proj), files))
         rv["seconds"] = round(time.time() - t1, 1)
+        fc_increview.record(proj, repo, cfg, rv)  # the next review reads from here
         report["review"] = rv
         ok &= rv["pass"]  # review always gates; the jev acceptance stage below is advisory unless asked to gate
         fc_fleet.stage(panes, "review", "idle" if rv["pass"] else "blocked", f"{len(rv['confirmed'])} confirmed")
         verdict = "ok  " if rv["pass"] else "FAIL" if any(i["severity"] == "high" for i in rv["confirmed"]) else "TOOL ERROR"  # no confirmed high: only a confirm call failed
-        fc_core.say(f"review {verdict} {fc_core.fmt(rv['seconds']):>8}  {len(rv['confirmed'])} confirmed of {len(rv['issues'])} raised"
+        fc_core.say(f"review {verdict} {fc_core.fmt(rv['seconds']):>8}  {rv['range']['text']}; {len(rv['confirmed'])} confirmed of {len(rv['issues'])} raised"
                     + (f", {rv['malformed']} malformed dropped" if rv.get("malformed") else ""))
         if rv.get("error"):
             print(f"           {rv['error']}")
         held = fc_fixround.held_findings(cfg.get("main_repo") or repo, proj, rv["confirmed"])
         rv["held"] = [i for i, _, _ in held]
         for i in rv["issues"]:
-            mark = "confirmed" if i["confirmed"] else "dismissed" if i.get("dismissed") else "judge err" if i.get("judge_error") else "unjudged " if i.get("unjudged") else "dropped  "
+            mark = "carried  " if i.get("carried") else "confirmed" if i["confirmed"] else "dismissed" if i.get("dismissed") else "judge err" if i.get("judge_error") else "unjudged " if i.get("unjudged") else "dropped  "
             print(f"           {mark} {issue_line(i)}")
             if i["confirmed"]:
                 print(f"             id {fc_review.finding_id(i)}")
