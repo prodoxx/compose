@@ -352,6 +352,40 @@ class LinearCreate(unittest.TestCase):
         self.assertEqual([v for q, v in self.calls if self.TEAM in q], [{"id": "t1"}])
         return [v["in"] for q, v in self.calls if self.CREATE in q], issue, blocked
 
+    def with_users(self, users):
+        """self.gql with Linear's viewer and users answered: Ann Lee is the key's user, `users` what a name search finds."""
+        gql = self.gql
+        def answer(query, variables):
+            if "viewer" in query:
+                self.calls.append((" ".join(query.split()), variables))
+                return {"viewer": {"id": "u1", "name": "Ann Lee"}}
+            if "users(first: 5" in query:
+                self.calls.append((" ".join(query.split()), variables))
+                return {"users": {"nodes": users}}
+            return gql(query, variables)
+        p = mock.patch.object(fc.fc_linear, "linear_gql", answer); p.start(); self.addCleanup(p.stop)
+
+    def test_create_assignee_is_sent_in_the_same_issue_create_and_an_unknown_or_ambiguous_user_creates_nothing(self):
+        bob = {"id": "u2", "name": "Bob Ray", "displayName": "bob", "email": "bob@acme.co"}
+        users = [bob]
+        self.with_users(users)
+        self.assertEqual(self.create(assignee="me")[0][0]["assigneeId"], "u1")
+        self.calls.clear()
+        self.assertEqual(self.create(assignee="bob@acme.co")[0][-1]["assigneeId"], "u2")
+        self.calls.clear()
+        self.assertNotIn("assigneeId", self.create()[0][-1])
+        for found, said in (([], "0 users are called 'zed'"), ([bob, {**bob, "id": "u3", "name": "Bob Roy", "email": "r@acme.co"}], "2 users are called 'zed': Bob Ray bob@acme.co, Bob Roy r@acme.co")):
+            users[:] = found
+            self.calls.clear()
+            code, text = self.fails(fc.fc_linear_cmd.verb_create, self.args("create", title="Fix it", assignee="zed"))
+            self.assertEqual(code, 1); self.assertIn(said, text)
+            self.assertFalse([q for q, _ in self.calls if self.CREATE in q])
+
+    def test_assignee_is_refused_on_a_verb_that_would_ignore_it(self):
+        for verb in ("get", "comment", "cancel", "labels"):
+            self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args(verb, "ENG-1", assignee="me"))[1].split(":")[0], "--assignee filters `list`, and sets the assignee on `create` and `update`")
+        self.assertEqual(self.calls, [])
+
     def test_a_body_with_two_compose_blocks_is_refused_and_creates_nothing(self):
         (self.repo / "two.md").write_text("## Goal\n\ng\n\n```compose\nid: 1\ntest: t\n```\n\n```compose\nid: 1\ntest: u\n```\n")
         code, said = self.fails(fc.fc_linear_cmd.cmd_linear, self.args("create", title="Fix it", file=str(self.repo / "two.md")))
@@ -672,7 +706,7 @@ class LinearUpdate(unittest.TestCase):
                          (1, "team Engineering has no label 'deep-dive'; compose linear labels --create deep-dive makes it"))
 
     def test_nothing_to_change_refuses_before_reading_the_issue(self):
-        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                    "or a body: --section, --append, or --description with --file or stdin")
         self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7")), want)
         self.assertEqual(self.calls, [])
@@ -785,6 +819,18 @@ class LinearTypeLabels(unittest.TestCase):
         with mock.patch.object(fc.fc_linear, "linear_blocked_by", return_value=[]), redirect_stdout(io.StringIO()) as out:
             getattr(fc.fc_linear_cmd, f"verb_{verb}")(self.args(verb, *target, **kw))
         return out.getvalue().strip().splitlines()
+
+    def test_update_assignee_sets_it_in_the_issue_update_and_none_clears_it(self):
+        users = [{"id": "u2", "name": "Bob Ray", "displayName": "bob", "email": "bob@acme.co"}]
+        gql = self.gql
+        self.gql = lambda q, v: {"users": {"nodes": users}} if "users(first: 5" in q else gql(q, v)
+        with mock.patch.object(fc.fc_linear, "linear_gql", self.gql):
+            for given, want in (("bob", "u2"), ("none", None)):
+                self.assertEqual(self.updated(assignee=given)[0], {"assigneeId": want})
+            users.clear()
+            self.calls.clear()
+            self.assertIn("0 users are called 'zed'", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", assignee="zed"))[1])
+            self.assertFalse([q for q, _ in self.calls if self.UPDATE in q])
 
     def created(self, *names):
         out = self.run_verb("create", title="Fix it", label=list(names))

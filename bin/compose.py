@@ -187,8 +187,10 @@ def main():
                      "--add-blocked-by": "update only: add a blocker and keep the rest", "--drop-blocked-by": "update only: remove a blocker and keep the rest"}
             for flag, text in multi.items():
                 s.add_argument(flag, action="append", help=text)
-            for flag in ("--parent", "--search", "--state", "--priority", "--title", "--file", "--section", "--expect", "--create", "--into", "--assignee", "--out"):
+            for flag in ("--parent", "--search", "--state", "--priority", "--title", "--file", "--section", "--expect", "--create", "--into", "--out"):
                 s.add_argument(flag)
+            s.add_argument("--assignee", help="list: only issues assigned to this user; create/update: assign the issue to this user, resolved as `assign` does "
+                           "(me, a name, a display name or an email, or none to clear it), an unknown or ambiguous user stops before anything is written")
             s.add_argument("--skip-qa", action="store_true", help="create/update: mark the issue with the team's Skip QA label, when it keeps one: "
                            "nothing a person using the app could test by hand (every task gets it on its own)")
             s.add_argument("--add", help="repos: list this <owner>/<name> in the project's ## Repos section")

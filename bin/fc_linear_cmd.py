@@ -360,6 +360,7 @@ def verb_create(a):
     if "stateId" not in inp and (todo := fc_states.starting(team["states"]["nodes"])):  # no --state: Todo (else Backlog), never the team's default, Triage on some
         inp["stateId"] = todo["id"]
     inp.update(priority(a))
+    inp.update(fc_linearapi.assignee_input(a.assignee, fc_linear.linear_gql))  # an unknown or ambiguous user stops here, before the issue is made
     if a.parent:
         inp["parentId"] = fc_linear.linear_issue(a.parent)["id"]
     try:
@@ -390,8 +391,8 @@ def update(a):
         sys.exit("update needs an issue id")
     writes = writes_body(a, "update")
     add, drop = ids(a.add_blocked_by), ids(a.drop_blocked_by)
-    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.skip_qa or a.priority is not None or a.blocked_by is not None or add or drop):
-        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.skip_qa or a.assignee or a.priority is not None or a.blocked_by is not None or add or drop):
+        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                  "or a body: --section, --append, or --description with --file or stdin")
     if a.title and (why := fc_core.long_title(a.title)):
         sys.exit(f"update: {why}")
@@ -401,7 +402,7 @@ def update(a):
     issue = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id identifier description %s project { id name } team { name states { nodes { id name } } %s } } }"
                                  % (fc_labels.ISSUE_LABELS, fc_labels.TEAM_LABELS), {"id": a.target[0]})["issue"]
     in_scope(issue, a)
-    inp = {}
+    inp = fc_linearapi.assignee_input(a.assignee, fc_linear.linear_gql)  # an unknown or ambiguous user stops before the write
     if a.title:
         inp["title"] = a.title
     if a.parent:
@@ -583,14 +584,8 @@ def verb_doc(a):
 def cmd_linear(a):
     if not fc_config.LINEAR_KEY:
         sys.exit(fc_config.needs_linear_key("compose linear"))
-    if a.action != "update" and (getattr(a, "add_label", None) or getattr(a, "drop_label", None)):
-        sys.exit("--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label")
-    if a.action not in ("create", "update") and getattr(a, "skip_qa", None):
-        sys.exit("--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it")
-    if a.action != "update" and (getattr(a, "add_blocked_by", None) or getattr(a, "drop_blocked_by", None)):
-        sys.exit("--add-blocked-by and --drop-blocked-by change an existing issue: compose linear update <id> takes them, and create takes --blocked-by")
-    if a.action != "cancel" and getattr(a, "quote", None):
-        sys.exit("--quote is the product owner's go for a cancel: compose linear cancel <id> --quote \"<their words>\" --file <reason> takes it")
+    if why := fc_linearapi.flag_refusal(a):
+        sys.exit(why)
     try:
         globals()[f"verb_{a.action.replace('-', '_')}"](a)
     except (RuntimeError, OSError) as e:

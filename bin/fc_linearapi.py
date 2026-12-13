@@ -200,6 +200,36 @@ def user_filter(ref):
     """The Linear filter for the user `ref` names: a name, a display name or an email, whatever its case (`users`, `list --assignee`)."""
     return {"or": [{k: {"eqIgnoreCase": ref}} for k in ("displayName", "name", "email")]}
 
+def assignee(who, gql):
+    """The user `who` names (me, a name, a display name or an email), or None for "none": what `assign` and `--assignee` on create and update resolve
+    through. `gql` is fc_linear.linear_gql, passed in because fc_linear imports this module. Exits on an unknown or ambiguous user."""
+    if who.lower() == "none":
+        return None
+    if who.lower() == "me":
+        return gql("query { viewer { id name } }", {})["viewer"]
+    users = gql("query($f: UserFilter) { users(first: 5, filter: $f) { nodes { id name displayName email } } }", {"f": user_filter(who)})["users"]["nodes"]
+    if len(users) != 1:
+        sys.exit(f"{len(users)} users are called '{who}'" + (": " + ", ".join(f"{u['name']} {u['email']}" for u in users) if users else ": compose linear users --search lists them"))
+    return users[0]
+
+def assignee_input(who, gql):
+    """The `assigneeId` input for `--assignee who` (null for none), or nothing when the flag is not given."""
+    return {"assigneeId": (assignee(who, gql) or {}).get("id")} if who else {}
+
+def flag_refusal(a):
+    """The exit text for a flag the verb `a.action` does not take, or None: a flag a verb ignores must not be accepted as if it worked."""
+    has = lambda *flags: any(getattr(a, f, None) for f in flags)
+    if a.action != "update" and has("add_label", "drop_label"):
+        return "--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label"
+    if a.action not in ("create", "update") and has("skip_qa"):
+        return "--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it"
+    if a.action != "update" and has("add_blocked_by", "drop_blocked_by"):
+        return "--add-blocked-by and --drop-blocked-by change an existing issue: compose linear update <id> takes them, and create takes --blocked-by"
+    if a.action != "cancel" and has("quote"):
+        return "--quote is the product owner's go for a cancel: compose linear cancel <id> --quote \"<their words>\" --file <reason> takes it"
+    if a.action not in ("list", "create", "update") and has("assignee"):
+        return "--assignee filters `list`, and sets the assignee on `create` and `update`: to assign an existing issue, compose linear assign <id> <me|name|email|none>"
+
 UPLOAD_HOST = "uploads.linear.app"  # the one host the key is sent to: an image or a file attached in an issue or a comment
 UPLOAD_LIMIT = 100 * 1024 * 1024
 UPLOAD_HOPS = 4

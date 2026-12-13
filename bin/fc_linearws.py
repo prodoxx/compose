@@ -129,15 +129,7 @@ def verb_assign(a):
         sys.exit("assign takes an issue id and a user: compose linear assign <id> <me|name|email|none>")
     issue = issue_of(a)
     who = a.target[1]
-    if who.lower() == "none":
-        assignee = None
-    elif who.lower() == "me":
-        assignee = fc_linear.linear_gql("query { viewer { id name } }", {})["viewer"]
-    else:
-        users = fc_linear.linear_gql("query($f: UserFilter) { users(first: 5, filter: $f) { nodes { id name displayName email } } }", {"f": fc_linearapi.user_filter(who)})["users"]["nodes"]
-        if len(users) != 1:
-            sys.exit(f"{len(users)} users are called '{who}'" + (": " + ", ".join(f"{u['name']} {u['email']}" for u in users) if users else ": compose linear users --search lists them"))
-        assignee = users[0]
+    assignee = fc_linearapi.assignee(who, fc_linear.linear_gql)
     fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }",
                          {"id": issue["id"], "in": {"assigneeId": assignee and assignee["id"]}})
     print(f"assigned {issue['identifier']} to {assignee['name']}" if assignee else f"unassigned {issue['identifier']}")
