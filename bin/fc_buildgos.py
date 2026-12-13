@@ -17,9 +17,9 @@ def feature_of(proj):
     except (OSError, ValueError, AttributeError):
         return proj.name
 
-def build_gos(proj):
-    """{issue id: {"decision", "quote", "at"}} for each go the product owner gave in their words, {} when there is none or the file does not
-    read. The old single dict reads as a go on the project's feature. Only a go with a quote counts: `record` is called by `compose decide`,
+def file_gos(proj):
+    """{issue id: {"decision", "quote", "at"}} for each go in results/build-go.json, {} when there is none or the file does not read.
+    The old single dict reads as a go on the project's feature. Only a go with a quote counts: `record` is called by `compose decide`,
     which checks the quote."""
     try:
         raw = json.loads((proj / "results" / BUILD_GO_FILE).read_text())
@@ -31,9 +31,29 @@ def build_gos(proj):
         raw = {feature_of(proj): raw}
     return {str(i): g for i, g in raw.items() if isinstance(g, dict) and g.get("quote")}
 
+DECIDED_TAG = re.compile(r'\s*\((?:C\d+; )?product owner, (\d{4}-\d\d-\d\d); said: "(.*)"\)\s*$')  # what `compose decide` ends a line the product owner decided with
+DECISION_ID = re.compile(r"^[\s*_`(\[]*D\d+[\s*_`)\]]*[:=.]?\s*")
+
+def synced_gos(proj):
+    """The same gos, read from the decision lines of the issues in the last sync (results/tasks.json): a project that moved without its
+    results/ still has them on Linear. A line counts when it is live (not struck, so a retracted or replaced go is not revived), names the
+    issue it sits on, and carries the product owner's words in its tag, so a recommendation or a ruling is never read as a go."""
+    out = {}
+    for iid, issue in issues_of(proj).items():
+        for line in fc_change.decision_lines(issue.get("description") or ""):
+            text = DECISION_ID.sub("", line)
+            if (m := NAMES.match(text)) and m.group(1).upper() == iid.upper() and (tag := DECIDED_TAG.search(text)):
+                out[iid] = {"decision": " ".join(text[:tag.start()].split()), "quote": tag.group(2), "at": tag.group(1)}
+    return out
+
+def build_gos(proj):
+    """{issue id: {"decision", "quote", "at"}} for each go the product owner gave in their words: those in results/build-go.json, and
+    those on Linear's decision lines that the file lost (a go in the file stands for its issue)."""
+    return {**synced_gos(proj), **file_gos(proj)}
+
 def record(proj, issue, text, quote):
     """Write the go for `issue` next to the others; a later go for the same issue replaces the earlier one."""
-    gos = build_gos(proj)
+    gos = file_gos(proj)
     gos[issue] = {"decision": text, "quote": quote, "at": time.strftime("%Y-%m-%d %H:%M:%S")}
     fc_core.atomic_write(proj / "results" / BUILD_GO_FILE, json.dumps(gos, indent=2))
 
@@ -113,9 +133,15 @@ def refuse_unless_ready(proj, ident, body, news, gos):
              "Ask the product owner for the tech doc's approval and the go in one question, then record both from their one message: "
              + "; then ".join(fix) + ("; then the go again" if ident not in gaps or len(gaps) > 1 else ""))
 
-def retract(proj, issue, text):
-    """Take back the go for `issue` when `text` is the decision it was recorded from: `compose decide --retract` struck that line."""
-    gos = build_gos(proj)
+def retract(proj, issue, text, body=None):
+    """Take back the go for `issue` when `text` is the decision it was recorded from: `compose decide --retract` struck that line. `body` is
+    the issue's description as it reads now: the last sync keeps the struck line live until the next one, and would give the go back."""
+    gos = file_gos(proj)
     if " ".join(str(gos.get(issue, {}).get("decision", "")).split()) == text.strip():
         del gos[issue]
         fc_core.atomic_write(proj / "results" / BUILD_GO_FILE, json.dumps(gos, indent=2))
+    if body is not None and issue in synced_gos(proj):
+        try:
+            fc_tasks.set_cached_description(proj, issue, body)
+        except (OSError, ValueError, KeyError):
+            pass

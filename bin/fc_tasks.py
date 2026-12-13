@@ -206,7 +206,10 @@ def set_cached_description(proj, issue, text):
     path = proj / "results" / "tasks.json"
     with _cache_lock:  # a sweep on threads records one task's route beside another's: each reads and writes the whole file
         cache = json.loads(path.read_text())
-        cache["issues"][issue]["description"] = text
+        if (cache.get("feature") or {}).get("id") == issue:  # the feature is kept apart from its stories and tasks
+            cache["feature"]["description"] = text
+        if issue in cache.get("issues", {}) or (cache.get("feature") or {}).get("id") != issue:
+            cache["issues"][issue]["description"] = text
         fc_core.atomic_write(path, json.dumps(cache, indent=2))
 
 def load_tasks(proj, required=False, hint=""):

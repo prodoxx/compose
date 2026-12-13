@@ -325,7 +325,7 @@ def cmd_retract(a, proj, quotes):
         new_body = replace_decision(body, cid, f"retracted {time.strftime('%Y-%m-%d')}: {reason}", untag=True)
         write_map(lid, body, new_body)
     struck = STRUCK_TAG.sub("", old)
-    fc_buildgos.retract(proj, ident, re.sub(rf"^[\s*_`(\[]*{cid}[\s*_`)\]]*[:=.]?\s*", "", struck))
+    fc_buildgos.retract(proj, ident, re.sub(rf"^[\s*_`(\[]*{cid}[\s*_`)\]]*[:=.]?\s*", "", struck), new_body)
     try:  # the waiting list follows the map; it never stops a retraction
         for wid in fc_waiting.reconcile_decisions(proj, ident, *decision_state(new_body)):
             print(f"closed {wid} on the waiting list")

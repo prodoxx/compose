@@ -206,6 +206,55 @@ class BuildGo(Base):
         self.decide("we build go-karts in v2", quote="ok")
         self.assertEqual(self.gos(), {})
 
+    def synced(self, body, issue="NEB-1"):
+        """The last sync as a machine that came without results/ has it: Linear's description of `issue`, and no build-go.json."""
+        cache = json.loads((self.proj / "results" / "tasks.json").read_text())
+        (cache["feature"] if issue == "NEB-1" else cache["issues"][issue])["description"] = body
+        (self.proj / "results" / "tasks.json").write_text(json.dumps(cache))
+        (self.proj / "results" / "build-go.json").unlink(missing_ok=True)
+
+    def test_a_go_on_linear_still_starts_the_run_after_results_is_lost(self):
+        """#566: the file is gone and the product owner's go is on the feature, as the sync holds it."""
+        self.go("NEB-1", said="go ahead and build it once planned")
+        self.synced(self.linear.bodies["NEB-1"])
+        self.assertEqual(self.gos()["NEB-1"]["quote"], "go ahead and build it once planned")
+        self.assertEqual(self.gos()["NEB-1"]["decision"], "build go for NEB-1: build it now")
+        self.assertEqual(self.main("run"), ["run"])
+        self.assertEqual(self.main("resume"), ["resume"])
+
+    def test_a_go_on_a_story_read_from_linear_covers_that_story_only(self):
+        self.go("NEB-2")
+        self.synced(self.linear.bodies["NEB-2"], "NEB-2")
+        self.assertEqual(set(self.gos()), {"NEB-2"})
+        self.assertEqual(self.main("run", "--only", "001"), ["run"])
+        self.assertIn("NEB-3", self.refused("run"))
+
+    def test_only_the_product_owners_live_go_on_its_own_issue_is_read_back(self):
+        line = lambda text, tag: f"## Decisions so far\n\n- {text} {tag}\n"
+        owner = '(product owner, 2026-12-09; said: "go")'
+        for body in (line("D4: build go for NEB-1: now", "(yolo recommendation, unconfirmed, 2026-12-09)"),  # not their words
+                     line("D4: build go for NEB-1: now", "(compose ruling, unconfirmed, 2026-12-09)"),
+                     line("D4: build go for NEB-3: now", owner),  # names another issue than the one it sits on
+                     line("D4: ~~build go for NEB-1: now~~", "(retracted 2026-12-10: it was a crew prompt)"),  # struck: retracted
+                     line("~~D4: build go for NEB-1: now~~", f"{owner} (replaced by D5)"),
+                     line("D4: we build go-karts", owner)):
+            self.synced(body)
+            self.assertEqual(self.gos(), {}, body)
+            self.assertIn("has not given the go to build", self.refused("run"))
+
+    def test_a_go_taken_back_stays_taken_back_when_the_last_sync_still_has_the_line(self):
+        self.go("NEB-1")
+        cache = json.loads((self.proj / "results" / "tasks.json").read_text())
+        cache["feature"]["description"] = self.linear.bodies["NEB-1"]  # the sync from before the retraction
+        (self.proj / "results" / "tasks.json").write_text(json.dumps(cache))
+        a = SimpleNamespace(repo=str(self.root), project="shop", answers=[], quote=None, accept_all=False, issue=None, change=None, new=[], replaces=None,
+                            closes=[], drop=[], ruling=False, retract="D2", reason="that was a prompt")
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_linear, "linear_gql", self.linear.gql), \
+                mock.patch.object(fc.fc_linear_cmd, "SETTLE_SECONDS", 0), contextlib.redirect_stdout(io.StringIO()):
+            fc.fc_decide.cmd_decide(a)
+        self.assertEqual(self.gos(), {})
+        self.assertIn("has not given the go to build", self.refused("run"))
+
     def test_away_yolo_night_and_the_factory_start_without_a_go(self):
         for mode in ("away", "yolo", "night"):
             (self.proj / "results" / "yolo.json").write_text(json.dumps({"mode": mode, "since": "2026-12-02 09:00:00", "decisions": []}))
