@@ -65,6 +65,8 @@ More rules apply to the block and the issue around it:
 
 - The `covers:` field names the story's acceptance criteria the task builds by their AC numbers (`covers: AC1, AC3`).
   A criterion's number is its `AC<n>` label, else its place under `## Acceptance criteria`.
+  Where a story labels its criteria `AC<n>`, only the labelled items count.
+  A checkbox (`- [ ]`, `- [x]`) and a dated change note (`* 2026-12-10 Name (QA): ...`) are never criteria, and a plain label line (`User flow`, `**Change notes**`) after a blank line ends the criterion above it instead of joining its text.
   `spec-check` fails a story with a criterion no task names, and a task that names a criterion its story lacks.
   `compose tasks` prints each story's criteria with the tasks that name them, and warns of a criterion with none.
   The roll-up keeps a story In Progress, and names the criterion, while one has no task.

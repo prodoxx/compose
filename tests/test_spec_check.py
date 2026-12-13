@@ -10,6 +10,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
+import fc_ac
 
 SETTLED = "## Not yet specified\n\nNone\n\n### Codebase brief\n\nWhere things live.\n\n## Plan\n\nThe plan."
 STORY = {"id": "ENG-2", "title": "Story", "description": "## Acceptance criteria\n\n* it works", "status": "Todo", "blockedBy": []}
@@ -234,6 +235,21 @@ class SpecCheck(unittest.TestCase):
         story = {**STORY, "id": "ENG-2", "description": STORY["description"].split("## Acceptance criteria")[0]
                  + "## Acceptance criteria\n\n1. Given a user, when they scan, then they see a price.\n"}
         self.assertFalse(has(check([story])["ENG-2"][2], "no bullet"), check([story])["ENG-2"])
+
+    def test_qa_checklists_and_change_notes_are_no_criteria(self):  # #564
+        ac = [f"AC{n}: Given a, When b{n}, Then c" for n in range(1, 4)]
+        body = ("\n".join("* " + c for c in ac) + "\n\nQA additions (user flow, unhappy paths)\n\nUser flow\n\n- [ ] Upload a new resume\n- [x] Press \"Upload\"\n"
+                "**Unhappy paths**\n- [ ] Offline\n\nChange notes\n\n* 2026-12-10 Misty (QA): Added user-flow AC.\n* 2026-12-11 C1 (planner): AC1 follows the design\n")
+        parse = lambda b: fc.fc_tasks.parse_criteria("## Acceptance criteria\n\n" + b + "\n## Next\n")
+        self.assertEqual(parse(body), ac)  # no label line glued onto AC3, no checkbox, no note
+        self.assertEqual([n for n, _ in fc_ac.numbered("## Acceptance criteria\n\n" + body)], [1, 2, 3])
+        story = {**STORY, "id": "ENG-2", "description": "## Acceptance criteria\n\n" + body}
+        r = check([story, {**task("ENG-3", "001", covers="AC1, AC2, AC3"), "parentId": story["id"]}])["ENG-2"]
+        self.assertFalse(has(r[2], "too big", "no task"), r)
+        # a story with no AC labels: the checkbox and the note still never count, and the plain lines still read as before
+        self.assertEqual(parse("* one\n* two\n- [ ] check\n* 2026-12-10 Name (QA): note\n* three"), ["one", "two", "three"])
+        self.assertEqual(parse("* wraps\ncontinues here\n* two"), ["wraps continues here", "two"])
+        self.assertEqual([n for n, _ in fc_ac.numbered("## Acceptance criteria\n* one\n* two\n")], [1, 2])
 
     def test_size_lint_counts_top_level_bullets_only(self):
         sub = "".join(f"  * s{n}\n" for n in range(6))

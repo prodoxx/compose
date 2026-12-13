@@ -288,6 +288,11 @@ CRITERION = re.compile(r"^(?:[-*+]|\d+[.)]|\*\*\d+[.)]\*\*)(?:\s+|$)")  # `- a`,
 GIVEN = re.compile(r"^(?:[*_]+)?Given\b", re.I)
 AC_LINE = re.compile(r"^(?:[*_]+)?AC[ \t]?\d+[*_]*[:.)]")  # `AC1: Given ...` written with no bullet, the way a person types a scenario
 
+NOT_CRITERION = re.compile(r"^(?:\[[ xX]\]|\d{4}-\d{2}-\d{2}\b)")  # a QA checkbox (`[ ] ...`) and a dated change note (`2026-12-10 Name (QA): ...`)
+LABEL = re.compile(r"^(?:\*\*[^*]+\*\*|__[^_]+__)[:.]?$")  # a line that is only bold: a heading in a list
+SCENARIO_STEP = re.compile(r"^(?:[*_]+)?(?:When|Then|And|But)\b")  # the lines of a scenario typed with no bullets
+AC_LABEL = re.compile(r"^(?:[*_]+)?AC[ \t]?\d+")
+
 # A test runner's flag that runs only the tests whose names match: vitest, jest and bun `-t` / `--testNamePattern`, pytest `-k`
 # and `file::name`, go `-run`, mocha and playwright `-g` / `--grep`, node `--test-name-pattern`, dotnet `--filter`, gradle `--tests`.
 NAME_FILTER = re.compile(r"(?:^|\s)(?:-t|-k|-g|-run|--grep|--filter|--tests|--testNamePattern|--test-name-pattern)(?:\s|=)|\S::\S")
@@ -304,33 +309,40 @@ def parse_criteria(text):
     A list with no markers at all is read as plain Given/When/Then lines: each Given starts a criterion, and so does a line
     that opens with its scenario number (`AC1: Given ...`), which keeps the number as part of the criterion."""
     m = re.search(r"## Acceptance criteria\n(.*?)(?:\n## |\n---[ \t]*(?:\n|\Z)|\Z)", text or "", re.S)  # the rule opens the planning and decision log
-    out, base, plain = [], None, False
+    out, base, plain, drop, closed, gap = [], None, False, set(), False, False
     for line in (m.group(1) if m else "").splitlines():
         body = line.strip()
         if not body:
+            gap = True
             continue
+        was_gap, gap = gap, False
         flat = line.expandtabs(4)
         indent = len(flat) - len(flat.lstrip())
         mark, top = CRITERION.match(body), base is None or indent <= base
         if mark and top:
-            base, plain = indent if base is None else base, False
+            base, plain, closed = indent if base is None else base, False, False
             out.append([body[mark.end():].strip()])
+            if NOT_CRITERION.match(out[-1][0]):
+                drop.add(len(out) - 1)
         elif AC_LINE.match(body) and top:
-            base, plain = indent if base is None else base, False
+            base, plain, closed = indent if base is None else base, False, False
             out.append([body])
         elif mark and out:
             out[-1].append(body[mark.end():].strip())
         elif GIVEN.match(body) and top and (plain or not out):
-            base, plain = indent if base is None else base, True
+            base, plain, closed = indent if base is None else base, True, False
             out.append([body])
-        elif out:
+        elif top and out and not closed and (was_gap or LABEL.match(body)) and not SCENARIO_STEP.match(body):
+            closed = True  # a label line ("User flow", "**Change notes**") ends the criterion above it and is no part of its text
+        elif out and not closed:
             out[-1][-1] += " " + body
     def join(parts):
         s = parts[0]
         for p in parts[1:]:
             s += (" " if s.endswith(":") else "; ") + p
         return s
-    return [join(parts) for parts in out]
+    kept = [join(parts) for n, parts in enumerate(out) if n not in drop]
+    return [c for c in kept if AC_LABEL.match(c)] or kept  # a story that labels its criteria `AC<n>` has no others
 
 def scenarios_block(text):
     m = re.search(r"^```scenarios *\n(.*?)^```$", text or "", re.S | re.M)
