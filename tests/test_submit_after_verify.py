@@ -42,6 +42,17 @@ class Setting(unittest.TestCase):
         self.assertIn("force_push", fc.fc_status.submit_line(self.proj))
         self.assertIn("force_push", fc.fc_yolo.push_line({"push": False}, "auto", self.proj))
 
+    def test_an_explicit_false_beats_force_push_and_keeps_the_stack_local(self):  # #562
+        self.cfg('{"submit_after_verify": false, "force_push": true}')
+        self.assertTrue(fc.fc_tasks.force_push(self.proj))  # the standing go for a hand `--update` is kept
+        self.assertFalse(fc.fc_tasks.submit_after_verify(self.proj))
+        self.assertEqual(fc.fc_tasks.verify_submit(self.proj, True), "off")
+        self.assertEqual(fc.fc_tasks.push_stance(self.proj), "ask")
+        self.assertIn("submit_after_verify off", fc.fc_status.submit_line(self.proj))
+        self.assertIn("is false", fc.fc_status.submit_line(self.proj))
+        self.cfg('{"submit_after_verify": true, "force_push": true}')
+        self.assertTrue(fc.fc_tasks.submit_after_verify(self.proj))
+
     def test_the_verify_decides_to_push_after_a_pass_only_with_the_setting_on(self):
         self.assertEqual((fc.fc_tasks.verify_submit(self.proj, True), fc.fc_tasks.verify_submit(self.proj, False)), ("off", "off"))
         self.cfg('{"force_push": true}')
@@ -118,6 +129,13 @@ class AfterVerify(unittest.TestCase):
         self.assertEqual(self.verify(setting=False), 0)
         self.assertEqual(self.stacks, [])
         self.assertEqual(self.record()["submit"], "off")
+
+    def test_an_explicit_false_beside_force_push_submits_nothing_and_says_why(self):  # #562
+        (self.proj / "verify.json").write_text('{"submit_after_verify": false, "force_push": true}')
+        self.assertEqual(self.verify(setting=False), 0)
+        self.assertEqual(self.stacks, [])
+        self.assertEqual(self.record()["submit"], "off")
+        self.assertIn("stays local, because verify.json submit_after_verify is false", self.out.getvalue())
 
     def test_nothing_is_submitted_when_verify_failed(self):
         self.assertEqual(self.verify(exit_code=1, passed=False), 1)

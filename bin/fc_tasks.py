@@ -419,10 +419,17 @@ def force_push(proj):
     of commits compose did not push, never the base, never land."""
     return project_flag(proj, "force_push")
 
+def submit_declined(proj):
+    """verify.json says `submit_after_verify` is exactly false: an explicit no, which `force_push` does not override (a missing key is not one)."""
+    try:
+        return json.loads((proj / "verify.json").read_text()).get("submit_after_verify") is False
+    except (OSError, ValueError, AttributeError):
+        return False
+
 def submit_after_verify(proj):
     """The product owner's standing go for a submit after a passed verify: verify.json `submit_after_verify`, or `force_push`, which
-    covers it."""
-    return project_flag(proj, "submit_after_verify") or force_push(proj)
+    covers it unless `submit_after_verify` is explicitly false (then the stack stays local)."""
+    return project_flag(proj, "submit_after_verify") or (force_push(proj) and not submit_declined(proj))
 
 def standing_push(proj):
     """What a passed verify pushes without asking, one phrase for status, yolo and watch."""

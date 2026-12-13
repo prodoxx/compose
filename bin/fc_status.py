@@ -227,6 +227,7 @@ def submit_line(proj):
     """Whether a passed verify submits the stack without asking (verify.json submit_after_verify), on the project's status."""
     on = fc_tasks.submit_after_verify(proj)
     line = (f"  submit_after_verify on: {fc_tasks.standing_push(proj)}" if on else
+            "  submit_after_verify off: verify.json says submit_after_verify is false, which force_push does not override; the verified stack waits for your go" if fc_tasks.submit_declined(proj) else
             "  submit_after_verify off: the verified stack waits for your go (verify.json submit_after_verify: true turns it on, force_push: true also force-pushes)")
     try:
         vd = json.loads((proj / "results" / "verify.json").read_text())

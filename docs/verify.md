@@ -84,7 +84,7 @@ A task whose base run is unknown there as well is rejected as a regression, with
 With it on, a full `verify` that passes runs `compose stack --submit` itself: a plain push of the layers and one draft PR each, with no `--update` and no `land`.
 Verify's own exit code is unchanged.
 If the submit stops, it is tried no more: a layer that needs `--update` (a force push with `--force-with-lease`) or a base ahead of its remote is reported to the team lead as `needs-user`, any other stop as `blocked`, and the force push stays the product owner's go.
-`force_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go for the force push as well, and turns `submit_after_verify` on with it.
+`force_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go for the force push as well, and turns `submit_after_verify` on with it, unless `submit_after_verify` is `false` in the same file: an explicit `false` wins, a passed verify keeps the stack local (the log says so, and `compose status` shows `submit_after_verify off`), and `force_push` still covers a `compose stack --submit --update` you ask for.
 With it on, the submit after a passing `verify` runs with `--update`, so a layer whose open PR changed is pushed with `--force-with-lease` instead of stopping, and the team lead runs `compose stack --submit --update` for the project without asking.
 It never covers `--overwrite` (commits on GitHub that compose did not push), `land`, or a base ahead of its remote.
 `compose status` shows the setting on the project's lines, and `compose away` and `compose yolo` show it beside `push:`.

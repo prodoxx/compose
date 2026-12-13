@@ -176,6 +176,9 @@ def cmd_verify(a):
         else:
             why = submit_after_verify(a, proj)
         record_submit(proj, vd, why)
+    elif vd.get("submit") == "off" and vd.get("passed") is True and fc_tasks.submit_declined(proj):
+        fc_core.say("verify passed: the stack stays local, because verify.json submit_after_verify is false"
+                    + (" (force_push does not override it; `compose stack --submit --update` pushes it on your go)" if fc_tasks.force_push(proj) else "; `compose stack --submit` pushes it on your go"))
     sys.exit(code)
 
 def layer_commits(repo, proj, trunk):
