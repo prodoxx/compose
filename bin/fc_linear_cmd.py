@@ -204,19 +204,15 @@ def block_kept(a, old):
 SETTLE_SECONDS, SETTLE_POLL = 30, 0.5
 
 def await_write(read, old, new):
-    """Return once `read()` no longer gives `old`, the text a body write replaced; raises LostWrite when what it gives lacks this write's change (#550).
-    Linear can serve a body from before the last write for several seconds, and the next section write starts from that read, so it would put the whole body back without this one. The reads back off, SETTLE_POLL doubling: seven over the whole wait."""
+    """Return once `read()` shows this write: a text that is not `old` and holds its change; raises LostWrite when it does not in SETTLE_SECONDS (#550, #569).
+    Linear can serve a body from before the last write for several seconds, or another writer's body between ours, so a text that is not ours is a reason to read again."""
     old = (old or "").strip()
     if fc_plan.same_markdown(new, old):
         return
-    deadline, pause = time.monotonic() + SETTLE_SECONDS, SETTLE_POLL
-    while (now := (read() or "").strip()) == old:
-        if time.monotonic() >= deadline:
-            print(f"warning: Linear still serves the old text {SETTLE_SECONDS}s after the write: read it again, and write the next change only once it shows", file=sys.stderr)
-            return
-        time.sleep(min(pause, max(0, deadline - time.monotonic())))
-        pause *= 2  # a read is a request out of the key's 2,500 an hour: a write slow to show costs a handful, not one every half second
-    fc_linearlock.check(old, new, now)
+    if (now := fc_linearlock.settle(read, old, new, SETTLE_SECONDS, SETTLE_POLL)) == old:
+        print(f"warning: Linear still serves the old text {SETTLE_SECONDS}s after the write: read it again, and write the next change only once it shows", file=sys.stderr)
+    else:
+        fc_linearlock.check(old, new, now)
 
 def verb_project(a):
     writes = writes_body(a, "project")

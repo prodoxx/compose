@@ -284,6 +284,16 @@ class LinearMarkdown(unittest.TestCase):
         self.assertTrue(fc_plan.same_markdown(ours, theirs))
         self.assertEqual(fc_plan.linear_markdown("- a\n  - b\nlazy\n- c"), "* a\n  * b\nlazy\n* c")  # nesting and a lazy line stay
 
+    def test_linear_stores_a_bare_domain_or_email_as_a_link_with_the_scheme_added_to_its_target(self):
+        # #573: `careers.oracle.com` came back as `[careers.oracle.com](<http://careers.oracle.com>)`
+        for ours, theirs in (("See careers.oracle.com job 347624.", "See [careers.oracle.com](<http://careers.oracle.com>) job 347624."),
+                             ("Seen on jobs.ashbyhq.com/linear/0c7c-2e26.", "Seen on [jobs.ashbyhq.com/linear/0c7c-2e26](<http://jobs.ashbyhq.com/linear/0c7c-2e26>)."),
+                             ("Mail name@example.com now.", "Mail [name@example.com](<mailto:name@example.com>) now."),
+                             ("Open https://example.com/x now.", "Open [https://example.com/x](<https://example.com/x>) now.")):
+            with self.subTest(ours):
+                self.assertTrue(fc_plan.same_markdown(ours, theirs))
+        self.assertFalse(fc_plan.same_markdown("See careers.oracle.com now.", "See [careers.oracle.com](<http://careers.example.com>) now."))  # a link to another place is not the same text
+
     def test_every_text_linear_gave_back_after_a_real_save_is_the_same_text(self):
         # captured from a Linear document: what compose wrote (.ours.md) and what Linear served right after (.theirs.md)
         pairs = sorted((Path(__file__).parent / "linear_roundtrips").glob("*.ours.md"))

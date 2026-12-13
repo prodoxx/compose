@@ -1029,6 +1029,30 @@ class LinearStaleRead(unittest.TestCase):
         self.assertIn("codebase brief", err)
         self.assertNotIn("updated", out.getvalue())
 
+    def read_back(self, *served):
+        """await_write on a write `# Cart ... keep` -> `new plan`, Linear serving `served` one read at a time (the last one for ever)."""
+        old, new = self.stored, self.stored.replace("old", "new plan")
+        texts, reads = list(served), []
+        def read():
+            reads.append(1)
+            return texts.pop(0) if len(texts) > 1 else texts[0]
+        fc.fc_linear_cmd.await_write(read, old, new)
+        return len(reads)
+
+    def test_a_stale_or_another_writers_body_before_this_write_is_not_a_lost_write(self):
+        # #569: the first text that was not `old` decided: an older body, or a planner's body, called a landed write lost
+        old, new = self.stored, self.stored.replace("old", "new plan")
+        older, planner = old.replace("keep", "older"), old + "\n## Planner\n\nmine\n"
+        self.assertEqual(self.read_back(older, new), 2)
+        self.assertEqual(self.read_back(planner, new), 2)
+        self.assertEqual(self.read_back(old, older, planner, new), 4)
+
+    def test_a_write_that_never_shows_is_lost_only_after_the_wait(self):
+        planner = self.stored + "\n## Planner\n\nmine\n"
+        with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "another write replaced this one.*compose decisions"):
+            self.read_back(planner)
+        self.assertEqual(self.clock[0], fc.fc_linear_cmd.SETTLE_SECONDS)
+
     def test_a_section_write_waits_for_another_writer_of_the_issue_and_reads_after_it(self):
         read, gql = threading.Event(), self.gql
         self.STALE_READS = 0

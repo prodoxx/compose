@@ -1,6 +1,6 @@
 """A Linear issue's description is read, changed and written back whole, so two writers at once lose one change (#550). `issue_lock` makes
 compose commands on one machine take turns per issue, and `lost` says which lines of a write are not on the issue when it is read back."""
-import fcntl, hashlib, re
+import fcntl, hashlib, re, time
 from contextlib import contextmanager
 from pathlib import Path
 import fc_plan
@@ -31,4 +31,15 @@ def lost(old, new, now):
 def check(old, new, now):
     """Raise LostWrite when `now`, read back after the write `old` -> `new`, lacks its change."""
     if gone := lost(old, new, now):
-        raise LostWrite(f"another write replaced this one, so its change is not on the issue ({'; '.join(gone[:3])}): read it again with --fresh and repeat the change")
+        raise LostWrite(f"another write replaced this one, so its change is not on the issue ({'; '.join(gone[:3])}): look at the issue before repeating it (`compose linear get <id> --body --fresh`, or `compose decisions`): repeat the change only if it is not there, or it is written twice")
+
+def settle(read, old, new, seconds, poll):
+    """The text `read()` serves once it shows the write `old` -> `new`, else the last it served after `seconds`. A text that is not `new` is not yet a verdict: Linear
+    can serve a body from before the write, or another writer's, for a few reads. The reads back off, `poll` doubling: seven over a 30 s wait."""
+    deadline = time.monotonic() + seconds
+    while True:
+        now = (read() or "").strip()
+        if (now != old and not lost(old, new, now)) or time.monotonic() >= deadline:
+            return now
+        time.sleep(min(poll, max(0, deadline - time.monotonic())))
+        poll *= 2  # a read is a request out of the key's 2,500 an hour: a write slow to show costs a handful, not one every half second

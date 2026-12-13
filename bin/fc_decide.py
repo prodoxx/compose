@@ -237,12 +237,19 @@ def open_reader(ident, body):
         return known[issue]
     return open_on
 
+def same_line(a, b):
+    """Whether two decision lines say the same with the same tag, a `(closes ...)` note and the line's id aside."""
+    return fc_plan.same_words(*(re.sub(r"\(closes [^)]*\)", "", t) for t in (re.sub(r"^D\d+\b", "", a.lstrip("*_`([ ")), b)))
+
 def record_new(body, items):
     """The map with one `- D<n>: <text> (closes <ids>) <tag>` line appended under Decisions so far per (text, closed ids, tag), and the closed
     questions gone from Not yet specified; <n> runs on from the highest D id the section holds, struck lines included. Returns (body, the lines written)."""
     dec = fc_change.map_section(body, DECIDED).splitlines()
     top = max((int(n) for n in re.findall(r"^\s*[-*]\s+(?:~~)?D(\d+)\b", "\n".join(dec), re.M)), default=0)  # Linear saves `- ` items as `* `
     lines = [f"D{top + i}: {' '.join(t.split())}" + (f" (closes {', '.join(ids)})" if ids else "") + f" {tag}" for i, (t, ids, tag) in enumerate(items, 1)]
+    for l in lines:  # a retry of a decide whose write landed (#569): the same text with the same tag is on the map already
+        if twin := next((o for o in fc_change.decision_lines(body) if same_line(o, l.split(": ", 1)[1])), None):
+            sys.exit(f"not recorded: {LINE_ID.match(twin).group(1)} already says this, with the same tag: nothing written (`compose decisions` shows it)")
     dec = [l for l in dec if l.strip()] + [f"- {l}" for l in lines]
     body = fc_plan.replace_section(body, heading_line(body, DECIDED), "\n".join(dec))
     return close_questions(body, [i for _, ids, _ in items for i in ids]), lines

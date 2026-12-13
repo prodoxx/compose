@@ -70,7 +70,7 @@ def dropped_subsections(body, heading, text):
 LINEAR_BULLET, LINEAR_NUMBER = re.compile(r"^([ \t]*)[-+*](?=[ \t])"), re.compile(r"^([ \t]*)\d+[.)](?=[ \t])")
 LINEAR_RULE, LINEAR_HASHES, LINEAR_TASK = re.compile(r"^[ \t]*([-*_])(?:[ \t]*\1){2,}$"), re.compile(r"^(#{1,6} .*?)[ \t]+#+$"), re.compile(r"^([ \t]*\* )\[x\]")
 LINEAR_CODE_SPAN, LINEAR_LINK = re.compile(r"(`+[^`]*`+)"), re.compile(r"\]\(<([^<>\s]*)>\)")
-LINEAR_URL = re.compile(r"\[(https?://[^\]\s]+)\]\(<?\1>?\)|<(https?://[^<>\s]+)>")  # a bare address, which Linear stores as a link to itself
+LINEAR_URL = re.compile(r"\[([^\]\s]+)\]\(<?(?:https?://|mailto:)?\1>?\)|<(https?://[^<>\s]+)>")  # a bare address, which Linear stores as a link to itself (a domain or email with the scheme added to its target)
 LINEAR_STRONG, LINEAR_EM = re.compile(r"(?<![\w\\])__(?=[^\s_])(.*?[^\s_])__(?!\w)"), re.compile(r"(?<![\w\\])_(?=[^\s_])([^_]*[^\s_])_(?!\w)")
 LINEAR_ESCAPE = re.compile(r"\\([!-/:-@\[-`{-~])")
 

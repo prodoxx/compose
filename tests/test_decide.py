@@ -639,6 +639,12 @@ class Decide(unittest.TestCase):
         self.assertIn('compose decide --project shop --quote "<their words>" D5', out)
         self.assertFalse((self.proj / "results" / "yolo.json").exists())
 
+    def test_a_retry_of_a_decision_already_on_the_map_is_refused_not_recorded_twice(self):
+        # #569: a decide that said "not recorded" for a write that landed was repeated, and D39 and D40 were one sentence
+        self.decide(new=["Clerk"], closes=["Q1"], ruling=True)
+        self.linear.writes = []
+        self.refuses("D5 already says this, with the same tag", new=["Clerk"], ruling=True)
+
     def test_a_ruling_is_listed_to_confirm_and_a_quote_makes_it_the_product_owners(self):
         self.decide(new=["Clerk"], closes=["Q1"], ruling=True)
         self.assertIn("Decisions to confirm (2):", self.decisions())
