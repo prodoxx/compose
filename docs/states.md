@@ -116,6 +116,8 @@ stateDiagram-v2
 The final states the CLI writes are `passed`, `already_green`, `failed`, `contradiction`, `unproven`, `broken_base`, the five `rejected_*`, `payment_required`, `interrupted`, `hand_done`, `unchained` and `paused`.
 `merged` and `held` are derived by `status` from the branch, trunk and `hold.json`, never written to a result.
 A design task has no branch: In Review or Done on Linear counts as passed, and it is never merged.
+A project that lost its `results/` (it moved to another machine) gets a `passed` result back for each code task that has none, an unmerged task branch and In Review on Linear (as last synced): `status`, `run`, `resume`, `stack`, `verify` and `watch` write it first, with `base` set to the nearest task branch below it in git (`HEAD` for the bottom one) and `recovered` saying why.
+It is not `hand_done`, it writes nothing to Linear, and it is skipped while a run is live or when a result file exists.
 
 ## The Linear issue
 

@@ -154,6 +154,7 @@ fc_unproven
 fc_regress
 fc_run
 fc_status
+fc_recover
 fc_fleetview
 fc_spec
 fc_sleep
