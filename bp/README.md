@@ -170,6 +170,7 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
 - `bp record <url-substr> <dir>` watches every page tab whose URL holds the substring (`""` is every tab), tabs opened after it starts included, and `--exclude <regex>` drops URLs.
   It never brings a tab to the front, so it can run beside a person or another agent working in the browser.
   Each `index.md` line is `HH:MM:SS 003.png [tab id] url | title`: the tab id is the one `bp list` prints, so a frame traces back to its tab.
+  A folder that already holds frames is continued: the numbering goes on after its highest `NNN.png`, so a second record never overwrites the first one's frames.
   A tab that does not answer a screenshot within 4 seconds (a hidden one may not) is skipped until it does.
   It ends by itself once its browser is gone (`bp kill`, a crash), after opening a lost connection again once, so a record nobody stopped never outlives the browser it watched.
 - A switch (`--headless`, `--closed`, `--install`, `--help`) takes no value, so `bp launch --headless <url>` opens that url.

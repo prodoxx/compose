@@ -1,4 +1,8 @@
-// The pure parts of `bp record`: which tabs it watches and the index.md line of one frame.
+// The parts of `bp record` that need no browser: which tabs it watches, the index.md line of one frame and where its numbering starts.
+import { readdirSync } from 'node:fs';
+
+// The number of the highest NNN.png already in `dir` (0 for none), so a record in a folder with frames goes on after them and never overwrites one.
+export const lastFrame = (dir) => Math.max(0, ...readdirSync(dir).map((f) => Number(/^(\d+)\.png$/.exec(f)?.[1] ?? 0)));
 
 // Every page tab whose URL holds `sel` and does not match `skip` (a RegExp or null), in the order the browser lists them. Tabs opened
 // after `record` starts show up in the next call, so none is pinned and none is brought to the front.

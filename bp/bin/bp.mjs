@@ -4,7 +4,7 @@
 import { writeFileSync, appendFileSync, mkdirSync, existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { recordTabs, recordLine } from './record.mjs';
+import { recordTabs, recordLine, lastFrame } from './record.mjs';
 import path from 'node:path';
 import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
@@ -477,7 +477,7 @@ const cmds = {
   // Watches every page tab that matches, including tabs opened later, with no Target.activateTarget: it must not fight the person
   // working in the browser. A tab is captured on its own (a hidden tab may never answer, so it is skipped while it is still waiting).
   async record([sel, dir], flags) {
-    mkdirSync(dir, { recursive: true }); let b = await connect(); const last = new Map(); const busy = new Set(); let n = 0; const skip = flags.exclude ? new RegExp(flags.exclude) : null;
+    mkdirSync(dir, { recursive: true }); let b = await connect(); const last = new Map(); const busy = new Set(); let n = lastFrame(dir); const skip = flags.exclude ? new RegExp(flags.exclude) : null;
     console.log('recording', sel, '→', dir, '(Ctrl-C to stop)');
     const frame = async (t) => {
       let sessionId;

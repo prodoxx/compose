@@ -153,3 +153,15 @@ test('record watches every matching page tab, honours the substring and --exclud
   assert.equal(recordLine(new Date('2026-01-01T04:05:06Z'), '003.png', tabs[1]), '04:05:06 003.png [CCCC2222] https://jobs.test/post/1 | Job');
 });
 
+
+test('a record in a folder that already has frames numbers after the highest one, so no frame is overwritten', async () => {
+  const { lastFrame } = await import('../bin/record.mjs');
+  const dir = mkdtempSync('/tmp/bpt-');
+  try {
+    assert.equal(lastFrame(dir), 0);
+    for (const f of ['001.png', '002.png', '016.png', 'index.md', 'notes.png', '1000.png']) writeFileSync(path.join(dir, f), 'x');
+    assert.equal(lastFrame(dir), 1000);
+    rmSync(path.join(dir, '1000.png'));
+    assert.equal(lastFrame(dir), 16);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
