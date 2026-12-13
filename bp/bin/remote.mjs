@@ -1,7 +1,7 @@
 // The browser host: a second Mac that shows bp's headed browser, reached over ssh. This file reads the setting, runs ssh, keeps the
 // shared connection and checks the host. bp.mjs calls it; nothing here runs unless a browser host is set.
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync, writeFileSync, rmSync, statSync, readdirSync, existsSync } from 'node:fs';
+import { readFileSync, writeFileSync, rmSync, statSync, readdirSync, existsSync, openSync, closeSync } from 'node:fs';
 import { hostname, userInfo } from 'node:os';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
@@ -201,11 +201,35 @@ const approval = (host, link) => {
 // `-fN` connection with ControlPersist=20 was gone 20 s after it opened, and 20 s after the last command through it.
 const IDLE_S = 30;
 
+// One bp command at a time opens or ends this port's shared connection: every bp process on a port shares one control socket, so two
+// opening at once left a master that nothing could end, and a reconnect ended the connection a launch was still building. The lock is a
+// file holding the pid of its owner; one whose owner is gone is taken over. Re-entrant within a process. BP_LOCK_WAIT (ms) is how long
+// to wait for another command (default 120000), then HostError 4.
+const held = new Set();
+const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+export async function withLock(port, fn) {
+  if (held.has(port)) return fn();
+  const file = `${root()}/bp-lock-${port}`; const wait = Number(process.env.BP_LOCK_WAIT) || 120000; const limit = Date.now() + wait;
+  for (;;) {
+    try { const fd = openSync(file, 'wx'); writeFileSync(fd, String(process.pid)); closeSync(fd); break; } catch (e) {
+      if (e.code !== 'EEXIST') throw e;
+      const owner = Number(readFileSync(file, 'utf8')) || 0;
+      // A file with no pid yet is its owner mid-write: wait, do not take it over.
+      if (owner && !alive(owner)) { rmSync(file, { force: true }); continue; }
+      if (Date.now() > limit) throw new HostError(`another bp command (pid ${owner}) has been opening or ending the connection of port ${port} for ${wait / 1000}s\nwait for it, or remove ${file} if that command is gone, then run the command again`, 4, 'unreachable');
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+  held.add(port);
+  try { return await fn(); } finally { held.delete(port); rmSync(file, { force: true }); }
+}
+
 // Opens the shared connection for this port, which later ssh calls ride on. Resolves true when it opened one, false when a working one
 // was already open. `keep` is for a session: its connection lives until bp kill closes it. Any other connection ends by itself once it
 // is idle (IDLE_S), should bp never close it. Throws HostError 3 `approval` when Tailscale asks for an approval, and 4 `unreachable`
 // when ssh fails or hangs.
-export async function openMaster(host, port, { keep = false } = {}) {
+export const openMaster = (host, port, opts) => withLock(port, () => openMasterLocked(host, port, opts));
+async function openMasterLocked(host, port, { keep = false } = {}) {
   const { control } = paths(port);
   const check = await ssh(['-O', 'check', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS() });
   if (check.code === 0) {
@@ -249,7 +273,8 @@ export async function openMaster(host, port, { keep = false } = {}) {
 }
 
 // Ends the shared connection for this port, if there is one. `opts.last` marks a call of the cleanup when bp gives up.
-export async function closeMaster(host, port, opts = {}) {
+export const closeMaster = (host, port, opts = {}) => (opts.last ? closeMasterLocked(host, port, opts) : withLock(port, () => closeMasterLocked(host, port, opts)));
+async function closeMasterLocked(host, port, opts) {
   const { control } = paths(port);
   await ssh(['-O', 'exit', '-o', `ControlPath=${control}`, host], { timeout: SSH_MS(), last: opts.last });
   opened.delete(control);
@@ -474,7 +499,8 @@ export const lostSession = (host, port, why) => new HostError(`the browser sessi
 // Brings back a session's lost connection: ends what is left of it, opens it again with its two paths, and asks for the SOCKS port the
 // running browser was started with. Throws HostError 4 `lost` when the session file cannot be used or a step fails; an approval request
 // stays HostError 3 with its link, since once it is approved the same command brings the session back.
-export async function reconnect(port) {
+export const reconnect = (port) => withLock(port, () => reconnectLocked(port));
+async function reconnectLocked(port) {
   const file = paths(port).session; const now = hostName();
   let s;
   try { s = loadSession(port); } catch (e) { throw lostSession(now || 'the browser host', port, e.message); }
@@ -482,6 +508,8 @@ export async function reconnect(port) {
   if (host !== now) throw lostSession(host, port, `the browser host is ${now ? `now ${now}` : 'turned off'}`);
   const socks = Number(s.socks);
   if (!Number.isInteger(socks) || socks <= 0) throw lostSession(host, port, `its session file ${file} holds no SOCKS port`);
+  // Whoever held the lock before may have brought the browser back (a launch): then this connection is theirs, and it is left alone.
+  if (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false)) return;
   await closeMaster(host, port);
   try {
     await openMaster(host, port, { keep: true });

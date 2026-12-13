@@ -395,3 +395,47 @@ await m.remote('air', '1', 'true', { timeout: undefined }); console.log(JSON.str
   assert.ok(JSON.parse(r.stdout).includes(30000), `no 30 s timer was set: ${r.stdout}`);
 });
 
+
+// A pid that is certainly gone: a command that has already finished.
+const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
+const lockOf = (w) => `${w.dir}/bp-lock-${w.port}`;
+
+test('a bp command waits for the command that holds the port\'s lock, and opens no connection while it waits', async () => {
+  const w = await world();
+  try {
+    atDesktop(w); hostBuild(w, 9999);
+    writeFileSync(lockOf(w), String(process.pid));  // this test's own process: alive, and not one bp may take over
+    const r = rbp(['host'], w, { BP_HOST: 'air', BP_LOCK_WAIT: '400' });
+    assert.equal(r.status, 4, r.stderr);
+    assert.match(r.stderr, new RegExp(`another bp command \\(pid ${process.pid}\\)`));
+    assert.ok(!sshCalls(w).some((c) => c.argv.includes('-fN')), 'a connection was opened beside the one the lock holder is working on');
+    assert.equal(readFileSync(lockOf(w), 'utf8'), String(process.pid), 'bp took a lock that was not its own');
+  } finally { cleanup(w); }
+});
+
+test('a lock whose command is gone is taken over, and released when the command ends', async () => {
+  const w = await world();
+  try {
+    atDesktop(w); hostBuild(w, 9999);
+    writeFileSync(lockOf(w), String(deadPid()));
+    const r = rbp(['host'], w, { BP_HOST: 'air' });
+    assert.equal(r.status, 0, r.stderr);
+    assert.ok(!existsSync(lockOf(w)), 'bp left its lock behind');
+  } finally { cleanup(w); }
+});
+
+test('a lost connection is not reopened while another command holds the port\'s lock: its connection is left alone', async () => {
+  const w = await world();
+  try {
+    atDesktop(w);
+    const dir = `${w.dir}/bp-session-${MAC}-${w.port}`;
+    writeFileSync(`${w.dir}/bp-remote-${w.port}.json`, JSON.stringify({ host: 'air', port: Number(w.port), control: sock(w), socks: 50123, dir, profile: `${w.dir}/p`, pid: 1 }) + '\n');
+    writeFileSync(sock(w), 'the connection a launch is building');
+    writeFileSync(lockOf(w), String(process.pid));
+    // No browser answers on this port, as when it was just closed: bp list would reopen the connection, which a launch in the middle owns.
+    const r = rbp(['list'], w, { BP_HOST: 'air', BP_LOCK_WAIT: '400' });
+    assert.equal(r.status, 4, r.stderr);
+    assert.ok(!sshCalls(w).some((c) => c.argv.includes('exit') || c.argv.includes('-fN')), 'bp ended or opened a connection it did not own');
+    assert.ok(existsSync(sock(w)), 'the other command\'s connection is gone');
+  } finally { cleanup(w); }
+});

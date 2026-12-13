@@ -111,6 +111,9 @@ With a browser host set:
 - A launch on the working Mac (`--headless`, `BP_HEADLESS=1`, or no browser host) refuses a port that still has a browser host session file and says to run `bp kill` first.
 - When a browser stops answering, bp reopens the connection once, on the same port.
   If that fails, the command exits 4 with reason `lost`.
+- One bp command at a time opens or ends a port's connection: they take the lock `/tmp/bp-lock-<port>` (a file with its owner's pid; one whose owner is gone is taken over) and wait for each other, up to `BP_LOCK_WAIT` ms (default 120000), then exit 4.
+  A launch holds it from opening the connection until the session is written, so a reopening in another command waits, finds the new browser answering and leaves its connection alone.
+- A launch checks that the SOCKS path listens on the host before it prints `up`; if it does not, the launch ends the browser it started and exits 4.
   The page state is gone with the session: `bp kill` then `bp launch` starts a new one.
 
 `bp` never falls back to headless or to a window on the working Mac when the browser host cannot be used.
@@ -135,7 +138,7 @@ It starts no second one for the same browser host while the first is still waiti
 Files on the working Mac, per port:
 
 - `/tmp/bp-remote-<port>.json` is the session file: the host, the connection, the proxy and the session's directory.
-- `/tmp/bp-ssh-<port>.sock` is the shared SSH connection.
+- `/tmp/bp-ssh-<port>.sock` is the shared SSH connection, and `/tmp/bp-lock-<port>` the lock of whoever is opening or ending it.
 
 Files on the browser host:
 
@@ -172,7 +175,8 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
   Each `index.md` line is `HH:MM:SS 003.png [tab id] url | title`: the tab id is the one `bp list` prints, so a frame traces back to its tab.
   A folder that already holds frames is continued: the numbering goes on after its highest `NNN.png`, so a second record never overwrites the first one's frames.
   A tab that does not answer a screenshot within 4 seconds (a hidden one may not) is skipped until it does.
-  It ends by itself once its browser is gone (`bp kill`, a crash), after opening a lost connection again once, so a record nobody stopped never outlives the browser it watched.
+  It ends by itself once its browser is gone (`bp kill`, a crash), and it follows a new browser that answers on the same port.
+  It never reopens the shared connection, which belongs to the `bp launch` or `bp kill` that is changing it, so a record nobody stopped never outlives the browser it watched.
 - A switch (`--headless`, `--closed`, `--install`, `--help`) takes no value, so `bp launch --headless <url>` opens that url.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.
 - `bp goal` hands control to jev's model. State the stopping point in the goal text, and verify the result with `bp form` and a screenshot; a DONE from the model is not proof.

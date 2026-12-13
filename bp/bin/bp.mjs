@@ -6,7 +6,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { recordTabs, recordLine, lastFrame } from './record.mjs';
 import path from 'node:path';
-import { HostError, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, withLock, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -345,8 +345,9 @@ function hostProfile(given, dir) {
   return `${dir}/${rel}`;
 }
 
-async function launchRemote(host, url, flags, ext) {
-  needPort();
+// The whole launch holds the port's lock, so no other bp command opens or ends this port's connection while the launch builds it.
+async function launchRemote(host, url, flags, ext) { needPort(); return withLock(PORT, () => launchRemoteLocked(host, url, flags, ext)); }
+async function launchRemoteLocked(host, url, flags, ext) {
   // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
@@ -378,6 +379,9 @@ async function launchRemote(host, url, flags, ext) {
     };
     const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
+    // The browser's proxy is this listener on the host: a connection that lost it (ended by something else) would show every page as an error while DevTools still answers.
+    const listening = await remote(host, PORT, `nc -z 127.0.0.1 ${socks}`, { timeout: 15000 });
+    if (listening.code !== 0) throw new HostError(`browser host ${host} has no SOCKS path listening on port ${socks}, so every page of the new browser would fail to load\nrun bp kill, then bp launch again`, 4, 'unreachable');
     const session = { host, port: PORT, control: paths(PORT).control, socks, dir, profile, pid: up.pid };
     writeSession(PORT, session);
     // From here the browser and its connection are the session's, for bp kill to end.
@@ -491,9 +495,10 @@ const cmds = {
     };
     for (;;) {
       try { const { targetInfos } = await b.send('Target.getTargets'); for (const t of recordTabs(targetInfos, sel, skip)) if (!busy.has(t.targetId)) { busy.add(t.targetId); frame(t); } } catch (e) {
-        // The browser is gone: end, so a record nobody stopped never outlives the browser it watched. A lost connection is opened again once first.
+        // The browser is gone: follow a new one that answers on the port, else end, so a record nobody stopped never outlives the browser it
+        // watched. It never reopens the shared connection (`again: false`): that belongs to the bp launch or kill that is changing it.
         if (e.closed || !(await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false))) {
-          try { b = await connect(); continue; } catch { console.log(`the browser on :${PORT} is gone; recording ended after ${n} frames`); process.exit(0); }
+          try { b = await connect({ again: false }); continue; } catch { console.log(`the browser on :${PORT} is gone; recording ended after ${n} frames`); process.exit(0); }
         }
       }
       await sleep(Number(flags.interval || 2000));
