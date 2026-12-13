@@ -60,6 +60,7 @@ fc_routejev
 fc_route
 fc_quick
 fc_herdr
+fc_blocks
 fc_fleet
 fc_installs
 fc_stackhold
@@ -95,6 +96,7 @@ fc_manager
 fc_compactor
 fc_crewbrief
 fc_crewpick
+fc_crewname
 fc_crew
 fc_shed
 fc_toolbug
