@@ -101,7 +101,7 @@ def same_verdict(proj, repo, meta, key):
 
 def keep_verdict(proj, repo, tid, key, rows):
     """Keep the task's verdict for the next verify, unless a row is a judge error or has no answer: a failed call is tried again."""
-    if any(r.get("judge_error") or r["choice"] is None for r in rows):
+    if any(r.get("judge_error") or r.get("unjudged") or r["choice"] is None for r in rows):
         return
     f = verdict_file(proj, tid)
     f.parent.mkdir(parents=True, exist_ok=True)
@@ -133,10 +133,10 @@ def report_lines(acc, name):
     lines = []
     for r in acc.get("criteria", []):
         if r["choice"] != "MET":
-            flag = "dismissed" if r.get("dismissed") else "proven  " if r.get("proven_by") else "NOT MET " if r in acc.get("failed", []) else ("unproven" if r in acc.get("suspects", []) else "unclear ")
+            flag = "dismissed" if r.get("dismissed") else "proven  " if r.get("proven_by") else "NOT MET " if r in acc.get("failed", []) else "unjudged" if r.get("unjudged") else ("unproven" if r in acc.get("suspects", []) else "unclear ")
             lines.append(f"           {flag} p_met={r['p_met']:.2f} p_not={r['p_not_met']:.2f} [{r['task']}] {r['criterion'][:110]}" + (f"  id {r['id']}" if r.get("id") else "")
                          + (f"  (note: the task's test passed, ledger event {r['proven_by']})" if r.get("proven_by") else f"  (dismissed by the team lead: {r['dismissed']})" if r.get("dismissed")
-                            else f"  (note: {r['note']})" if r.get("note") else ""))
+                            else f"  (confirm reply unusable, row held, not judged: {r['evidence']})" if r.get("unjudged") else f"  (note: {r['note']})" if r.get("note") else ""))
     if blocking(acc):
         lines += [f"           clear a row by its id: `compose review --project {name} --dismiss <id> --reason \"<why the criterion is met>\"` (kept in dismissed.json and on the ledger),",
                   "           or change the code it names, or have a passing test of the task cover the criterion; a row neither MET, proven by a test nor dismissed is judged again at every verify"]
@@ -144,7 +144,7 @@ def report_lines(acc, name):
 
 def blocking(acc):
     """The rows of the acceptance report that keep it from passing."""
-    return [r for r in [*(acc or {}).get("failed", []), *(acc or {}).get("unclear", [])] if r.get("id")]
+    return [r for r in [*(acc or {}).get("failed", []), *(acc or {}).get("unclear", [])] if r.get("id") and not r.get("unjudged")]
 
 def no_change_note(acc, name):
     """What verify says when its fix round changed nothing for judged criteria: a model's doubt about a criterion is not a line a fixer can edit."""
@@ -243,6 +243,8 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False, metas=None, own=None
                 r["confirmed"], r["evidence"] = False, "no line of the code is quoted as the violation: " + r["evidence"]
         except fc_models.PaymentRequired:
             raise
+        except fc_models.ConfirmError as e:  # the model's reply is not the code's defect: this row alone is held, unproven, with the reply for a person to read
+            r["confirmed"], r["unjudged"], r["evidence"] = False, True, f"{e}; the reply was: {e.reply or '(none)'}"
         except Exception as e:  # noqa: BLE001
             r["confirmed"], r["evidence"], r["judge_error"] = False, str(e), True
         return r
@@ -261,8 +263,9 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False, metas=None, own=None
     errors = [r for r in suspects if r.get("judge_error")]
     for tid, key in keys.items() if repo else ():
         keep_verdict(proj, repo, tid, key, [{k: v for k, v in r.items() if k != "dismissed"} for r in judged if r["task"] == tid])
-    return {"pass": all(r["choice"] == "MET" or r.get("proven_by") or r.get("dismissed") for r in rows), "unclear": unclear, "criteria": rows, "failed": failed, "suspects": suspects, "model": model,
-            **({"error": f"{len(errors)} confirm call(s) failed: {errors[0]['evidence']}"} if errors else {})}
+    # An unjudged row (its confirm reply was unusable) is held and shown, and fails nothing: no fixer can repair a model's reply.
+    return {"pass": all(r["choice"] == "MET" or r.get("proven_by") or r.get("dismissed") or r.get("unjudged") for r in rows), "unclear": unclear, "criteria": rows, "failed": failed, "suspects": suspects, "model": model,
+            **({"error": f"{len(errors)} confirm call(s) failed: [{errors[0]['task']}] {errors[0]['criterion'][:100]}: {errors[0]['evidence']}"} if errors else {})}
 
 def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     """#558: verify's judgement of each story's own criteria at the tip. One request per story (jev_acceptance's, with its confirm call for a NOT_MET, its

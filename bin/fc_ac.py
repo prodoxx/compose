@@ -59,7 +59,7 @@ def unproven(proj, sid, named):
             continue
         if r.get("confirmed"):
             out.append((r["ac"], f"not met at the verified tip {tip} ({str(r.get('evidence') or '')[:80].strip()})"))
-        elif r.get("judge_error") or r.get("choice") is None:
+        elif r.get("judge_error") or r.get("unjudged") or r.get("choice") is None:
             out.append((r["ac"], f"not judged at the verified tip {tip}: verify again"))
         elif data.get("gate"):
             out.append((r["ac"], f"unproven at the verified tip {tip} (UNCLEAR): prove it with a test or dismiss it"))

@@ -407,7 +407,7 @@ class DesignTasks(unittest.TestCase):
         first = {"model": "m", "answers": {"c0": {"choice": "NOT_MET", "probabilities": {"NOT_MET": 0.9}}}}
         again = lambda c: {"model": "m", "answers": {"c0": {"choice": c, "probabilities": {c: 0.9}}}}
         for second, confirm, ok, calls in (("MET", {"violated": False, "evidence": "satisfied"}, True, 2), ("NOT_MET", {"violated": False, "evidence": "satisfied"}, False, 2),
-                                           ("MET", "nope", False, 1)):
+                                           ("MET", "nope", True, 1)):  # an unusable confirm reply holds the row (#572): no re-ask, no verdict from it
             with mock.patch.object(fc.fc_config, "ENV_FILE", self.proj / "none.env"), mock.patch.object(fc.fc_models, "jev_ask", side_effect=[first, again(second)]) as ask, \
                     mock.patch.object(fc.fc_models, "fast_json", return_value=confirm):
                 res = fc.fc_accept.jev_acceptance({}, self.proj, A_GO_DIFF)
@@ -474,13 +474,14 @@ class DesignTasks(unittest.TestCase):
             res = fc.fc_accept.jev_acceptance({}, self.proj, A_GO_DIFF)
         self.assertEqual((res["pass"], res["note"], ask.called), (False, "no acceptance criteria to judge", False))
 
-    def test_acceptance_confirm_unwraps_a_list_and_reports_a_failed_confirm_as_an_error(self):
+    def test_acceptance_confirm_unwraps_a_list_and_holds_a_row_whose_confirm_reply_is_unusable(self):
         reply = {"model": "m", "answers": {"c0": {"choice": "NOT_MET", "probabilities": {"NOT_MET": 0.9}}}}
-        for confirm, failed, error in (([{"violated": True, "evidence": "+package a"}], 1, None), ("nope", 0, True)):
+        for confirm, failed, unjudged in (([{"violated": True, "evidence": "+package a"}], 1, False), ("nope", 0, True)):
             with mock.patch.object(fc.fc_config, "ENV_FILE", self.proj / "none.env"), mock.patch.object(fc.fc_models, "jev_ask", return_value=reply), \
                     mock.patch.object(fc.fc_models, "fast_json", return_value=confirm):
                 res = fc.fc_accept.jev_acceptance({}, self.proj, A_GO_DIFF)
-            self.assertEqual((len(res["failed"]), "confirm call failed" in res.get("error", "") if error else "error" not in res, res["pass"]), (failed, True, False))
+            self.assertEqual((len(res["failed"]), "error" in res, res["pass"], [r.get("unjudged", False) for r in res["unclear"]]), (failed, False, unjudged, [True] if unjudged else []))
+            self.assertIn("nope" if unjudged else "+package a", res["criteria"][0]["evidence"])
 
     def test_tasks_lists_nodes_and_warns_once_per_shared_open_page(self):
         out = io.StringIO()
@@ -975,6 +976,8 @@ class StoryAcceptanceHoldsTheRollUp(unittest.TestCase):
         self.store([met, unclear], gate=True)
         self.assertEqual(self.held(), ("In Progress", ["linear ENG-2: stays In Progress, AC2 unproven at the verified tip abc1234 (UNCLEAR): prove it with a test or dismiss it"]))
         self.store([met, {"choice": None, "judge_error": True}])
+        self.assertIn("AC2 not judged at the verified tip abc1234: verify again", self.held()[1][0])
+        self.store([met, {"choice": "NOT_MET", "confirmed": False, "unjudged": True}])  # its confirm reply was unusable (#572): held without the gate too
         self.assertIn("AC2 not judged at the verified tip abc1234: verify again", self.held()[1][0])
         self.store([met])  # the story gained a criterion's task after that verify
         self.assertIn("AC2 has no verdict at the verified tip abc1234: verify again", self.held()[1][0])

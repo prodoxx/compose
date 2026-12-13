@@ -238,8 +238,9 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
                 i["confirmed"], i["evidence"] = False, "a passing test already proves it: " + proof[:300]
         except fc_models.PaymentRequired:
             raise
-        except fc_models.BadReply:  # the claim went unjudged: the model's reply is not the code's defect, and it must not fail verify
-            i["confirmed"], i["evidence"], i["unjudged"] = False, "confirm unparseable, not judged", True
+        except fc_models.BadReply as e:  # the claim went unjudged: the model's reply is not the code's defect, and it must not fail verify
+            i["confirmed"], i["unjudged"] = False, True
+            i["evidence"] = f"confirm unparseable, not judged ({e}); the reply was: {e.reply or '(none)'}"
         except Exception as e:  # noqa: BLE001
             i["confirmed"], i["evidence"], i["judge_error"] = False, str(e), True
         return i

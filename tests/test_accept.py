@@ -224,6 +224,31 @@ class AcceptanceConfirm(unittest.TestCase):
         with mock.patch.object(fc_accept, "CONFIRM", fc_accept.CONFIRM + " "):
             self.assertNotEqual(fc_accept.verdict_key(meta, crits, self.DIFF), key)
 
+    def test_a_confirm_reply_of_the_wrong_shape_holds_that_row_as_unproven_and_fails_nothing(self):
+        """#572: the reply was `{"evidence": .., "violation": true}` for both asks: a stage error, a failed verify and a fix round that could not mend a model's reply."""
+        bad = {"evidence": "x", "violation": True}
+        with mock.patch.object(fc.fc_models, "fast_json", return_value=bad):
+            res = fc_accept.jev_acceptance({}, self.proj, self.DIFF, repo=self.repo)
+        [row] = res["criteria"]
+        self.assertNotIn("error", res)
+        self.assertEqual((row["task"], row["criterion"], row["confirmed"], row["unjudged"], row.get("judge_error"), res["unclear"], res["failed"], res["pass"]),
+                         ("031", self.CRITERION, False, True, None, [row], [], True))
+        self.assertIn('"violation": true', row["evidence"])  # the raw reply, for a person to read
+        self.assertIn("reply was not a", row["evidence"])
+        self.assertEqual(row["id"], fc.fc_verify.fc_review.acceptance_id(row))  # still dismissable
+        self.assertEqual(fc_accept.blocking(res), [])
+        self.assertTrue(any("unjudged" in l and "[031]" in l and self.CRITERION in l and '"violation"' in l for l in fc_accept.report_lines(res, "feat")))
+        self.assertFalse(fc_accept.verdict_file(self.proj, "031").exists(), "a row that was not judged is asked again, not kept")
+
+    def test_a_confirm_call_that_fails_for_another_reason_still_fails_the_stage_and_names_the_criterion(self):
+        with mock.patch.object(fc.fc_models, "confirm_call", side_effect=RuntimeError("HTTP 500")):
+            res = fc_accept.jev_acceptance({}, self.proj, self.DIFF, repo=self.repo)
+        self.assertEqual(res["error"], f"1 confirm call(s) failed: [031] {self.CRITERION}: HTTP 500")
+
+    def test_payment_required_from_the_confirm_call_still_stops_the_stage(self):
+        with mock.patch.object(fc.fc_models, "confirm_call", side_effect=fc.fc_models.PaymentRequired("openrouter", "402")), self.assertRaises(fc.fc_models.PaymentRequired):
+            fc_accept.jev_acceptance({}, self.proj, self.DIFF, repo=self.repo)
+
     def test_quotes_code(self):
         code = "diff --git a/f b/f\n+  const a = 1;\n-  const b = 2;\n   keep();\n"
         for evidence, ok in (("const a = 1;", True), ("+const a = 1;", True), ("-  const b = 2;", True), ("keep();", True), ("`keep()` runs twice", True), ("const a  =\n 1;", True),

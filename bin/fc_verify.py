@@ -216,7 +216,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
             if gate:
                 findings.append(fc_fixround.Finding(f"[high] acceptance criterion not met (task {r['task']}, p={r['p_not_met']}): {r['criterion']}", "acceptance", task=r["task"]))
         for r in acc.get("unclear", []):
-            if gate:
+            if gate and not r.get("unjudged"):
                 findings.append(fc_fixround.Finding(f"[high] acceptance criterion not proven, judged {r['choice']} and not confirmed as a violation (task {r['task']}): {r['criterion']}", "acceptance", task=r["task"]))
         try:  # each story's own criteria, one request per story; the story stays In Progress at the roll-up while one is not met (#558)
             report["story_acceptance"] = story = fc_accept.story_acceptance(cfg, proj, diff, repo=repo, fresh=getattr(a, "fresh", False))

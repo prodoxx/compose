@@ -562,8 +562,9 @@ class FixScope(unittest.TestCase):
             with mock.patch.object(fc.fc_models, "http_json", http), mock.patch.object(fc.fc_core, "load_env", return_value={"TEXT_MODEL_API_KEY": "k"}):
                 rv = fc.fc_verify.fc_review.llm_review({"perspectives": ["correctness"]}, "return a - b", "plan", "", True)
             i = rv["issues"][0]
-            self.assertEqual((replies, i["confirmed"], i["evidence"], i.get("judge_error"), rv["pass"], "error" in rv),
-                             ([], False, "confirm unparseable, not judged", None, True, False), bad)
+            self.assertEqual((replies, i["confirmed"], i.get("judge_error"), rv["pass"], "error" in rv), ([], False, None, True, False), bad)
+            self.assertTrue(i["evidence"].startswith("confirm unparseable, not judged ("), i["evidence"])
+            self.assertIn(bad[:300], i["evidence"], "the model's reply stays on the row")
 
     def test_review_confirms_only_a_quoted_wrong_line_the_fix_changes(self):
         def review(reply, finding=None, code="build: {\n  fileName: 'x.js',\n}", perspective="spec", cfg=None, users=None):

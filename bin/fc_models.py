@@ -459,16 +459,18 @@ def fast_json(env, system, user, max_tokens=1500, timeout=90, key=None):
     choice = (out.get("choices") or [{}])[0]
     return parse_reply((choice.get("message") or {}).get("content"), choice.get("finish_reason") == "length", max_tokens, key)
 
+REPLY_KEPT = 300  # characters of an unusable reply kept on the error, so a person can see what the model returned
 def parse_reply(content, cut, max_tokens, key):
     """The JSON object in a fast-model reply, as fast_json returns it; `cut` says the reply ran out of tokens."""
     try:
         if not content or not str(content).strip():
             raise EmptyReply("model returned an empty reply")
         return lenient_json(str(content), key)
-    except (EmptyReply, ValueError):
-        if cut:  # the budget ran out before the object closed; a whole object followed by cut-off prose still parses above
-            raise CutOff(f"reply cut off at max_tokens={max_tokens}")
-        raise
+    except (EmptyReply, ValueError) as e:
+        # cut: the budget ran out before the object closed (a whole object followed by cut-off prose still parses above)
+        err = CutOff(f"reply cut off at max_tokens={max_tokens}") if cut else e
+        err.reply = str(content or "")[:REPLY_KEPT]  # what the model said, for the caller that gives up on it
+        raise err
 
 CUT_RETRY = 4  # a reply cut off at its budget is asked again with this many times the budget; the same budget would cut it again
 def fast_json_whole(env, system, user, max_tokens=1500, timeout=90):
@@ -488,7 +490,8 @@ class CutOff(Exception):
     pass
 
 class BadReply(Exception):
-    pass
+    def __init__(self, why, reply=""):
+        super().__init__(why); self.reply = reply  # the model's last reply, cut to REPLY_KEPT characters
 
 def fast_object(env, system, user, shape, key, max_tokens=1500, timeout=90):
     """fast_json for a caller that needs one JSON object holding `key`, described to the model as `shape`. The model sometimes
@@ -498,30 +501,27 @@ def fast_object(env, system, user, shape, key, max_tokens=1500, timeout=90):
     for sysmsg, budget in ((system, max_tokens), (strict, max_tokens * CUT_RETRY)):
         try:
             v = fast_json(env, sysmsg, user, max_tokens=budget, timeout=timeout, key=key)
-        except (EmptyReply, CutOff) as e:
-            why = str(e)
-            continue
-        except ValueError as e:
-            why = f"reply was not valid JSON, possibly cut off ({e})"
+        except (EmptyReply, CutOff, ValueError) as e:
+            why, reply = (f"reply was not valid JSON, possibly cut off ({e})" if isinstance(e, ValueError) else str(e)), getattr(e, "reply", "")
             continue
         if isinstance(v, list) and len(v) == 1:
             v = v[0]
         if isinstance(v, dict) and key in v:
             return v
-        why = f"reply was not a {shape} object"
-    raise BadReply(why)
+        why, reply = f"reply was not a {shape} object", json.dumps(v)[:REPLY_KEPT]
+    raise BadReply(why, reply)
 
-class ConfirmError(Exception):
+class ConfirmError(BadReply):
     pass
 
 def confirm_call(env, system, user, max_tokens=500, key="confirmed", chars=300):
     """The confirm step shared by figma judge, review, and jev acceptance: returns (the boolean `key`, evidence). A reply that is
-    still not an {evidence, key} object after fast_object's retry raises ConfirmError, which the caller records as a judge error
-    and never as a verdict."""
+    still not an {evidence, key} object after fast_object's retry raises ConfirmError, carrying the reply, which the caller records
+    as a judge error or an unjudged row and never as a verdict."""
     try:
         v = fast_object(env, system, user, f'{{"evidence": str, "{key}": bool}}', key, max_tokens=max_tokens)
     except BadReply as e:
-        raise ConfirmError(f"confirm call failed: {e}") from e
+        raise ConfirmError(f"confirm call failed: {e}", e.reply) from e
     return bool(v[key]), str(v.get("evidence", ""))[:chars]
 
 
@@ -584,7 +584,7 @@ def reask_criterion(env, cfg, state, choices, rules, row, label):
     """The one re-ask both judges share: an UNCLEAR verdict, or a NOT_MET the confirm call refuted (confirmed=false, not a
     judge error), is put to Jev once more for that criterion alone, with the confirmer's evidence as context. Only a MET reply
     turns the row MET; both verdicts stay on the row. Anything else, and every judge error, is left as it was and still blocks."""
-    refuted = row["choice"] == "NOT_MET" and row.get("confirmed") is False and not row.get("judge_error")
+    refuted = row["choice"] == "NOT_MET" and row.get("confirmed") is False and not row.get("judge_error") and not row.get("unjudged")
     if row["choice"] != "UNCLEAR" and not refuted:
         return row
     instructions = {"criterion": row["criterion"], "task": row["task"], "rules": rules}

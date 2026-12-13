@@ -119,7 +119,7 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    Each high or medium finding then gets a confirmation call that must quote the wrong line and say how it must read.
    A quote that is not in the code, or a line that must read as it already does, drops the finding, and only confirmed highs fail.
    The reply is read from the first object that holds the verdict, whatever prose or fence surrounds it, and asked once more when it has none.
-   A claim whose reply is still unusable is shown as `unjudged` and dropped, and it does not fail the stage.
+   A claim whose reply is still unusable is shown as `unjudged` with the reply's first 300 characters in its evidence and dropped, and it does not fail the stage.
    Each confirmed finding is printed with an `id` (a hash of its file and its words).
    A finding that is false is dismissed with `compose review --project <name> --dismiss <id>[,<id>] --reason "<why it is false>"`, which runs no review.
    The dismissal is kept in the project's `dismissed.json` and written on the feature issue's ledger as a `review` row with source `dismiss`, and every later `verify` and `review` leaves a finding with that id out (it shows as `dismissed`, with the reason, in the output and in `results/verify.json`, and the review row on the ledger counts it and gets a `dismissed` row of its own).
@@ -138,6 +138,10 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A NOT_MET above the threshold is checked by a second call that reads the same code and answers `{"evidence": str, "violated": bool}`: the lines that break the criterion, then whether they do.
    A criterion the code satisfies, an absent thing that should be absent included, is `violated: false`, and a `violated: true` whose evidence quotes no line of that code is not a violation: the criterion stays `unproven`.
    Failures above the threshold that the second call confirms become findings.
+   A second call whose reply is still not that object after one stricter retry (a `violation` key for `violated`, say) is the model's slip and not a defect of the code: only that row is held.
+   It is printed as `unjudged` with its task, its criterion, and the model's reply (the first 300 characters), is neither a finding nor a reason to fail the stage or to start a fix round, and is asked again at the next verify, since a verdict is kept only when every call answered.
+   A story that has such a row stays In Progress until a verify judges it, with or without `acceptance_gate`.
+   Any other failed second call (the provider is down, say) stays a stage `error` that names the first task and criterion it failed for, and a refused payment still stops the stage.
    Each task's verdict is kept in `results/acceptance/<id>.json` with the commit it judged, keyed by the task's title, criteria, the hunks of its files, and the question the second call is asked, so a verdict kept from another question is judged again.
    The next verify reuses it, and asks jev nothing for that task, while the key matches and `git diff` shows the task's `files` and `protected` unchanged since that commit; it prints `jev    acceptance N of M tasks unchanged since their last verify, not rejudged`.
    Only a settled verdict is reused: every row is MET, proven by a passing test of the task, or dismissed.
