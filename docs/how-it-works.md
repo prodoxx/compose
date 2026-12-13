@@ -198,7 +198,7 @@ When the plan turns out to be wrong, the fleet notices and changes it in the ope
    Everything else keeps running.
 4. Complex or subjective calls, plus anything you settled yourself, reach you through the engineering manager, as text, or on a change page in Lavish when the evidence is visual.
 5. The re-plan is one recorded change, started with `compose change start` and finished with `done`.
-   The old decision is struck through and tagged, the new one sits beside it, and a comment on the feature says what changed and why.
+   The old decision is struck through and tagged, the new one sits beside it, and the change's record in `.compose/<project>/changes/` says what changed and why (it stays local: Linear already shows the issues the change made, canceled or edited).
 
 To reverse a change, run `compose change undo C2`.
 It puts back every issue and layer that change touched, and records the undo as a new change of its own.

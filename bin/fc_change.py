@@ -387,17 +387,10 @@ def change_done(a, proj, repo):
     rec["after"] = {"feature": cache["feature"], "issues": cache.get("issues", {})}
     rec["diff"] = change_diff(rec["before"], rec["after"])
     rec["done_at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+    # the summary stays local: Linear already shows the issues the change made, canceled or edited, and its reflect file is local
+    rec["summary"] = change_comment(rec)
     write_change(proj, rec)
-    body, feature = change_comment(rec), cache["feature"]["id"]
-    print(body)
-    if not fc_linear.linear_ready():
-        print(f"post the comment above on {feature} through Linear")
-        return
-    try:
-        fc_linear.linear_comment(fc_linear.linear_issue(feature), body)
-        print(f"commented on {feature}")
-    except Exception as e:  # noqa: BLE001
-        print(f"linear {feature}: comment failed ({str(e)[:200]}); post the comment above through Linear")
+    print(f"{rec['summary']}\nrecorded in {changes_dir(proj) / (cid + '.json')}")
 
 def undo_edits(rec):
     """[(issue id, {field: value})] that put every issue a change touched back as it was before it. New issues come first, so a
@@ -525,8 +518,8 @@ def unsettle(proj, rec, undone):
             print(f"{tid} ran since {undone}; its paused work stays on {s['paused']['ref']}")
 
 def cmd_change(a):
-    """A change of course as one recorded unit: `start` snapshots Linear as last synced, `done` records what changed and why on
-    the feature, `undo C<n>` puts back what C<n> touched, as a new change."""
+    """A change of course as one recorded unit: `start` snapshots Linear as last synced, `done` records what changed and why in
+    the change record, `undo C<n>` puts back what C<n> touched, as a new change."""
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
     if a.action == "undo" and not a.id:
         sys.exit("usage: compose change undo C<n>")

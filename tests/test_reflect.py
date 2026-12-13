@@ -697,7 +697,8 @@ class Changes(unittest.TestCase):
         out = change(self.proj, self.repo, "done")
         self.assertIn("C1: localStorage is wiped by the sandbox. Superseded: Store drafts in localStorage. "
                       "Canceled 004. New 005. Edited 003. Evidence: none recorded.", out)
-        self.assertIn("post the comment above on ENG-1 through Linear", out)
+        self.assertNotIn("Linear", out)
+        self.assertIn("Edited 003", fc.fc_change.load_change(self.proj, "C1")["summary"])
         self.assertIsNone(fc.fc_change.open_change(self.proj))
         self.assertTrue(fc.fc_change.load_change(self.proj, "C1")["diff"]["feature"])
 
