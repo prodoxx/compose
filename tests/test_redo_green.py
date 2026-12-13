@@ -50,7 +50,7 @@ class RedoGreenOnBase(unittest.TestCase):
                   mock.patch.object(fc.fc_implement.fc_pause, "carry_over", side_effect=Built), mock.patch.object(fc.fc_implement.fc_attempt, "fast_route", return_value=False),
                   mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_implement, "run_test", return_value=subprocess.CompletedProcess("t", 0, "", ""))):  # the red-first run passes on the base
             p.start(); self.addCleanup(p.stop)
-        self.task = {"id": "001", "title": "Dep", "files": ["package.json", "bun.lock"], "protected": [], "model": "m", "body": "", "test": "t"}
+        self.task = {"id": "001", "title": "Dep", "files": ["package.json", "bun.lock"], "protected": ["pkg.test.js"], "model": "m", "body": "", "test": "t"}
 
     def run_task(self):
         return fc.fc_implement.run_task(self.repo, self.proj, self.task, 1)
@@ -90,6 +90,22 @@ class RedoGreenOnBase(unittest.TestCase):
         self.task["files"] = ["pkg.js"]
         self.assertEqual(self.run_task()["status"], "already_green")
         self.assertEqual(self.branches, {})
+
+    def test_a_check_only_task_whose_check_passes_on_head_still_gets_its_turn(self):
+        self.branches.clear(); (self.proj / "results" / "001.json").unlink()
+        self.task["files"], self.task["protected"] = ["pkg.js"], []
+        for flow in ("check-only", None):  # a task with no cached route, or none pinned, is the default check-only too
+            with mock.patch.object(fc.fc_implement.fc_fast, "workflow", return_value=flow), self.assertRaises(Built):  # #561: it ended already_green with 0 attempts
+                self.run_task()
+            self.branches.clear()
+
+    def test_a_check_only_redo_is_built_and_a_protected_test_still_has_to_be_red_first(self):
+        self.task["files"], self.task["protected"] = ["pkg.js"], []
+        with self.assertRaises(Built):
+            self.run_task()
+        self.task["protected"] = ["pkg.test.js"]
+        self.branches["fast/p/001"] = self.tip
+        self.assertEqual(self.run_task()["status"], "passed")  # a protected test that passes on HEAD is vacuous: the redo builds nothing
 
 
 if __name__ == "__main__":

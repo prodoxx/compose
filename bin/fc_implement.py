@@ -223,7 +223,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # A lockfile task builds no installs of its own, and node walks up from the clone into the project worktree's node_modules: whatever
     # an earlier layer adopted there answers for a package this base lacks, so its green run proves nothing (#536).
     leaky = fc_worktree.names_lockfile(meta) and any(Path(d).name == "node_modules" for d in fc_worktree.dep_dirs(repo))
-    state = fc_attempt.base_state(fast, red.returncode, delete, leaky)
+    check_only = not meta["protected"]  # no protected test to be red first (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
+    state = fc_attempt.base_state(fast, red.returncode, delete, leaky, check_only)
     back = state != "go" and kept and fc_layers.restore_branch(repo, proj, branch, set_aside)
     if state == "already_green" and kept:
         fc_core.say(f"{tid} keep    its {prior} result{' and its branch' if back else ''}: the test passes on {base_name}, so the redo built nothing")

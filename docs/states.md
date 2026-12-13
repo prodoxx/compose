@@ -76,7 +76,7 @@ stateDiagram-v2
     }
 
     running --> broken_base: the test fails on the base itself
-    running --> already_green: the test passes before any change
+    running --> already_green: the protected test passes before any change (a check-only task is built all the same)
     running --> unchained: the chain it stacks on no longer rebases
     running --> paused: compose hold mid-turn, work kept on a ref
     paused --> pending: the next pass reads the hold

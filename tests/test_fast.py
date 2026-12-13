@@ -69,6 +69,10 @@ class FastBase(unittest.TestCase):
         self.assertEqual(fc.fc_implement.fc_attempt.base_state(False, 1, []), "go")
         self.assertEqual(fc.fc_implement.fc_attempt.base_state(False, 0, ["old/"]), "go")  # a deleting task has its change to make whatever the test says
 
+    def test_a_check_only_task_is_built_whatever_its_check_says_on_head(self):
+        state = fc.fc_implement.fc_attempt.base_state
+        self.assertEqual([state(False, 0, [], check_only=True), state(False, 1, [], check_only=True)], ["go", "go"])
+
     def test_a_fast_attempt_that_passes_ends_unproven_and_one_that_fails_stays_failed(self):
         end = fc.fc_implement.fc_attempt.final_status
         self.assertEqual([end("passed", True), end("failed", True), end("rejected_scope", True), end("passed", False)], ["unproven", "failed", "rejected_scope", "passed"])
