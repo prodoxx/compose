@@ -297,11 +297,22 @@ def close_teammate(c):
         return close_tab(c["tab"])
     if c.get("pane"):
         return close_pane(c["pane"])
-    ag = next((ag for ag in live_agents() if ag.get("name") == c.get("agent", c["name"]) and ag.get("workspace_id") == c.get("space")), {})
+    close_agent(teammate_blocks(c, live_agents())[0] or {})
+
+def close_agent(ag):
+    """Close the host's agent `ag`: its tab, else its pane."""
     if ag.get("tab_id"):
         close_tab(ag["tab_id"])
     else:
         close_pane(ag.get("pane_id"))
+
+def teammate_blocks(c, agents, space=None):
+    """The one lookup of whether teammate record `c` is running, for `crew start`, `crew list`, `crew stop` and tab_closed over the host's
+    `agents`: (mine, others). `mine` is the agent of the record's name in the record's own space (None: the record's tab is gone, whatever
+    its last report says). `others` are agents of the teammate's name in `space` (the project's, when given) that are not `mine`: a
+    block of an earlier run, or of a record copied from another machine. They are not the record's teammate, but they hold the name."""
+    mine = next((ag for ag in agents if ag.get("name") == c.get("agent", c["name"]) and ag.get("workspace_id") == c.get("space")), None)
+    return mine, [ag for ag in agents if space and ag.get("name") == c["name"] and ag.get("workspace_id") == space and ag is not mine]
 
 def tab_gone(tab):
     """Whether the host says the tab is no longer there. A host that cannot say leaves it open."""
@@ -315,7 +326,7 @@ def tab_closed(c, agents):
     up (`booting`) is not listed until the host registers it, so only the host saying its tab is gone closes it. Until the start has
     made the tab and stored it in the record there is no tab to ask about: it is opening for as long as the start process lives, and
     a start killed outright (a dead `start_pid`, or none recorded) leaves a record that is closed as any other."""
-    if agents is None or any(ag.get("name") == c.get("agent", c["name"]) and ag.get("workspace_id") == c.get("space") for ag in agents):
+    if agents is None or teammate_blocks(c, agents)[0]:
         return False
     if not c.get("booting"):
         return True

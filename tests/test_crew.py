@@ -93,6 +93,71 @@ class Crew(unittest.TestCase):
         self.assertEqual(sorted(notified), [("shop: the engineering manager is blocked", "Framelink token missing  (from shop-designer)"),
                                             ("shop: the engineering manager needs you", "3 stories NEB-4..6; recommendation accept-all  (from shop-planner)")])
 
+    def handtest(self, agents, record=True, last="working", **kw):
+        """`crew start|stop|list` of shop-handtest with herdr listing `agents` (project space w9): (exit, printed lines, herdr calls). #571: the
+        record is another machine's (space wA), a block of the same name is in this project's space."""
+        d = fc.fc_crew.crew_dir(self.proj)
+        if record:
+            (d / "shop-handtest.json").write_text(json.dumps({"name": "shop-handtest", "agent": "shop-handtest", "role": "handtest", "title": "t", "space": "wA", "tab": "wA:t1", "pane": "wA:p1"}))
+            fc.fc_crew.write_report(self.proj, "shop-handtest", last, "x")
+        calls, out = [], []
+        def herdr(*args, **k):
+            calls.append(args)
+            return {"agents": agents} if args[:2] == ("agent", "list") else {"agent": {"agent_status": "working"}} if args[:2] == ("agent", "get") else \
+                {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {}
+        a = type("A", (), {"action": "start", "role": "handtest", "title": "handtest", "brief": "Go.", "force": False, **kw})
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
+                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
+                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print", side_effect=lambda *x, **k: out.append(" ".join(map(str, x)))):
+            try:
+                fc.fc_crew.cmd_crew(a)
+                code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out, calls
+
+    def test_start_closes_an_idle_block_of_its_name_that_is_not_the_records_instead_of_saying_running(self):  # #571
+        stale = {"name": "shop-handtest", "workspace_id": "w9", "pane_id": "w9:p5", "tab_id": "w9:t5", "agent_status": "done"}
+        code, out, calls = self.handtest([stale])
+        self.assertEqual(code, 0)
+        self.assertIn(("tab", "close", "w9:t5"), calls)
+        self.assertTrue(any("closing shop-handtest's earlier block, w9:p5 in w9, status done" in l for l in out))
+        self.assertEqual(next(c for c in calls if c[:2] == ("agent", "start"))[2], "shop-handtest")  # its own name, not shop-handtest-2
+
+    def test_start_names_a_working_block_of_its_name_that_is_not_the_records_and_how_to_close_it(self):  # #571
+        code, out, calls = self.handtest([{"name": "shop-handtest", "workspace_id": "w9", "pane_id": "w9:p5", "agent_status": "working"}])
+        self.assertIn("not this record's teammate (its record names wA): w9:p5 in w9, status working", code)
+        self.assertIn("compose crew stop --project shop --role handtest --force", code)
+        self.assertNotIn("already running", code)
+        self.assertEqual([c for c in calls if c[0] in ("tab", "pane") and c[1] in ("close", "create")], [])
+
+    def test_start_reuses_the_name_of_a_teammate_that_reported_done_and_refuses_one_that_has_not(self):  # #571
+        mine = {"name": "shop-handtest", "workspace_id": "wA", "pane_id": "wA:p1", "tab_id": "wA:t1", "agent_status": "idle"}
+        code, out, calls = self.handtest([mine], last="done")
+        self.assertEqual(code, 0)
+        self.assertIn(("tab", "close", "wA:t1"), calls)
+        code, out, calls = self.handtest([mine], last="working")
+        self.assertIn("shop-handtest is already running; steer it with", code)
+        self.assertNotIn(("tab", "close", "wA:t1"), calls)
+
+    def test_stop_closes_the_record_of_a_teammate_list_shows_ended_without_force(self):  # #571
+        stale = {"name": "shop-handtest", "workspace_id": "w9", "pane_id": "w9:p5", "tab_id": "w9:t5", "agent_status": "done"}
+        code, out, calls = self.handtest([stale], action="stop", force=False)
+        self.assertEqual(code, 0)
+        self.assertTrue(fc.fc_crew.crew_record(self.proj, "shop-handtest").get("closed"))
+        self.assertEqual([c for c in calls if c[1:2] == ("close",)], [])  # nothing of the record's is left to close, and the other block is not its own
+        code, out, calls = self.handtest([stale], action="stop", force=True)
+        self.assertIn(("tab", "close", "w9:t5"), calls)  # --force also closes the block that holds the name
+        live = {**stale, "workspace_id": "wA", "pane_id": "wA:p1", "tab_id": "wA:t1", "agent_status": "working"}
+        code, out, calls = self.handtest([live], action="stop", force=False)  # its own block is there and not done: refused as before
+        self.assertIn("has not reported done", code)
+
+    def test_list_names_the_block_that_holds_the_name_of_an_ended_teammate(self):  # #571
+        stale = {"name": "shop-handtest", "workspace_id": "w9", "pane_id": "w9:p5", "agent_status": "done"}
+        code, out, calls = self.handtest([stale], action="list")
+        self.assertTrue(any("ended" in l and "closed" in l for l in out))
+        self.assertTrue(any("another block of that name is not its own: w9:p5 in w9, status done" in l for l in out))
+
     def test_start_records_who_the_teammate_reports_to(self):
         """The starting process says who the teammate reports to: the engineering manager has no COMPOSE_ROLE, the team lead's tab
         carries `orchestrator`. The record keeps it and the brief names the same one."""
@@ -635,7 +700,7 @@ class Crew(unittest.TestCase):
         def stop(force):
             a = type("A", (), {"action": "stop", "role": "q-1", "force": force})
             with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("builtins.print"), \
-                    mock.patch.object(fc.fc_herdr, "herdr", lambda *args, **kw: closed.append(args)):
+                    mock.patch.object(fc.fc_herdr, "herdr", lambda *args, **kw: closed.append(args) if args[:2] != ("agent", "list") else None):  # the host cannot say: not gone
                 fc.fc_crew.cmd_crew(a)
         with self.assertRaises(SystemExit) as e:
             stop(False)

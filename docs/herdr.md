@@ -79,7 +79,7 @@ compose explore --project <slug> | compose crew start --project <slug> --role ex
 compose architect --project <slug> --change C2 --extra - < notes.md | compose crew start --project <slug> --role architect --title architect --brief -
 compose crew start --project <slug> --role handtest --brief scratch/handtest-task.md   # a --brief that names an existing file is read as the brief
 compose crew list --project <slug>
-compose crew stop --project <slug> --role architect   # refused until it reported done; --force overrides
+compose crew stop --project <slug> --role architect   # refused until it reported done (not when list shows it ended); --force overrides
 compose testcrews --project <slug>                    # one test-writing teammate per task
 compose figma check --project <slug> --figma <url or key>
 compose designer --project <slug> | compose crew start --project <slug> --role designer --title designer --brief -

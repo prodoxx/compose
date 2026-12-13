@@ -172,6 +172,29 @@ def crew_workdir(cwd, wt, name, leased=False):
                  f"starts in the project worktree and works on its own worktree of {theirs.parent} from there.")
     return fc_worktree.repo_worktree(cwd, name)
 
+def block_text(ag):
+    return f"{ag.get('pane_id')} in {ag.get('workspace_id')}, status {ag.get('agent_status')}"
+
+def free_name(proj, rec, name, role, live, space):
+    """`crew start`'s check that nothing of the teammate's name is in the way, by the lookup `list` and `stop` read (fc_fleet.teammate_blocks).
+    An idle block (idle or done) is not running: it is closed, the record's own only once the teammate reported done, so what a person
+    was saying there is never lost. Any other is refused, a stranger's named by block, space and status. `live` without the closed."""
+    slug = Path(proj).name
+    c = json.loads(rec.read_text()) if rec.exists() else {"name": name}
+    last = (crew_reports(proj, name) or [{}])[-1]
+    mine, others = fc_fleet.teammate_blocks(c, live, space)
+    for ag in ([mine] if mine else []) + others:
+        if ag.get("agent_status") in ("idle", "done") and (ag is not mine or last.get("state") == "done"):
+            print(f"closing {name}'s earlier block, {block_text(ag)}: it is not running")
+            fc_fleet.close_agent(ag)
+            live = [x for x in live if x is not ag]
+        elif ag is mine:
+            sys.exit(f"{name} is already running; steer it with: compose crew prompt --project {slug} --role {role} \"...\"")
+        else:
+            sys.exit(f"{name} is held by a block that is not this record's teammate (its record names {c.get('space')}): {block_text(ag)}; "
+                     f"close it with `compose crew stop --project {slug} --role {role} --force` or in the host, then start again")
+    return live
+
 def cmd_crew(a):
     """`crew start` a teammate, a Claude session in the project's space (own tab, named `<slug>-<role>`), and brief it; `crew list` shows
     each with its last report; `crew stop` closes a finished one's tab."""
@@ -184,10 +207,13 @@ def cmd_crew(a):
         for f in sorted(crew_dir(proj).glob("*.json")):
             c = json.loads(f.read_text())
             last = (crew_reports(proj, c["name"]) or [{}])[-1]
-            live = next((ag for ag in agents or [] if ag.get("name") == c.get("agent", c["name"]) and ag.get("workspace_id") == c.get("space")), {})
+            live, others = fc_fleet.teammate_blocks(c, agents or [], fc_fleet.project_space(proj) if agents else None)
+            live = live or {}
             state = "ended" if last.get("state") not in (None, "done") and fc_fleet.tab_closed(c, agents) else last.get("state", "-")
             status = "SUSPENDED" if live.get("pane_id") and fc_fleet.pane_suspended(live["pane_id"]) else live.get("agent_status", "closed")
             print(f"  {c['name']:32} {state:10} {status:8} {(c.get('model', 'claude') + (' ' + c['effort'] if c.get('effort') else '')):32} {c['title'][:30]:30} {last.get('message', '')[:70]}")
+            for ag in [] if live else others:  # the record's own block is gone, but another of its name holds it: crew start names or closes it
+                print(f"      another block of that name is not its own: {block_text(ag)}")
             if status == "blocked":  # name the prompt it waits at, so the lead can answer it with `crew keys`
                 print(f"      waits at: {fc_fleet.dialog(live.get('name', c['name']))}")
         return
@@ -212,10 +238,18 @@ def cmd_crew(a):
         if not rec.exists():
             sys.exit(f"no teammate {name}")
         last = (crew_reports(proj, name) or [{}])[-1]
-        if last.get("state") != "done" and not a.force:  # closing mid-conversation loses what the product owner was saying there
+        c = json.loads(rec.read_text())
+        agents = fc_fleet.agents()
+        gone = fc_fleet.tab_closed(c, agents)  # the same lookup as `list`: a teammate it shows ended has no session left to lose
+        if last.get("state") != "done" and not gone and not a.force:  # closing mid-conversation loses what the product owner was saying there
             sys.exit(f"{name} has not reported done (last: {last.get('state', 'nothing')} {last.get('message', '')!r}); "
                      f"read it with `compose crew read --project {slug} --role {a.role} --lines 60`, or pass --force to close it anyway")
-        fc_fleet.close_teammate(json.loads(rec.read_text()))
+        if not gone:
+            fc_fleet.close_teammate(c)
+        if a.force and agents:  # a block of its name that is not the record's (an earlier run's, a copied record's) is the product owner's say-so too
+            for ag in fc_fleet.teammate_blocks(c, agents or [], fc_fleet.project_space(proj))[1]:
+                print(f"closing {block_text(ag)}")
+                fc_fleet.close_agent(ag)
         crew_closed(proj, name, "crew stop" + (" --force" if a.force else ""))
         print(f"teammate {name} stopped")
         return
@@ -226,8 +260,7 @@ def cmd_crew(a):
         sys.exit("teammate sessions live in the panes of a terminal host (herdr, the Herdr app, or Rex); outside one do the work in this session or with the harness's own subagents")
     agent = name  # the agent name the host registers: `name`, or a numbered one when a stranger outside this space already holds it
     live, space = fc_fleet.live_agents(), fc_fleet.project_space(proj)
-    if any(ag.get("name") == name and ag.get("workspace_id") == space for ag in live):
-        sys.exit(f"{name} is already running; steer it with: compose crew prompt --project {slug} --role {a.role} \"...\"")
+    live = free_name(proj, rec, name, a.role, live, space)
     taken = {ag.get("name") for ag in live}
     for n in range(2, 100):
         if agent not in taken:
