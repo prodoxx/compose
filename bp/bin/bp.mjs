@@ -499,7 +499,7 @@ const cmds = {
         // The browser is gone: follow a new one that answers on the port, else end, so a record nobody stopped never outlives the browser it
         // watched. It never reopens the shared connection (`again: false`): that belongs to the bp launch or kill that is changing it.
         if (e.closed || !(await fetch(`http://127.0.0.1:${PORT}/json/version`, { signal: AbortSignal.timeout(5000) }).then(() => true, () => false))) {
-          try { b = await connect({ again: false }); continue; } catch { console.log(`the browser on :${PORT} is gone; recording ended after ${n} frames`); process.exit(0); }
+          try { b = await connect({ again: false }); continue; } catch { console.error(`error: the browser on :${PORT} is gone and no new one answers there; recording ended after ${n} frames`); process.exit(1); }
         }
       }
       await sleep(Number(flags.interval || 2000));

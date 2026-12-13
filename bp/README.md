@@ -177,6 +177,7 @@ It keeps a `BU_NAME` you set, so the caller can end the browser-harness daemon i
   A folder that already holds frames is continued: the numbering goes on after its highest `NNN.png`, so a second record never overwrites the first one's frames.
   A tab that does not answer a screenshot within 4 seconds (a hidden one may not) is skipped until it does.
   It ends by itself once its browser is gone (`bp kill`, a crash), and it follows a new browser that answers on the same port.
+  When none answers it prints `error: the browser on :<port> is gone and no new one answers there; recording ended after <n> frames` on stderr and exits 1, the exit code of any bp command that fails; stopping it with Ctrl-C or a signal is not a failure of the browser.
   It never reopens the shared connection, which belongs to the `bp launch` or `bp kill` that is changing it, so a record nobody stopped never outlives the browser it watched.
 - A switch (`--headless`, `--closed`, `--install`, `--help`) takes no value, so `bp launch --headless <url>` opens that url.
 - `bp cookies <id> clear` logs the user out of that site. Say so in your report.
