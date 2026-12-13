@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_layers, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
+import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -84,39 +84,7 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
         raise fc_models.RateLimited(usage, busy)
     return session, text, tools, usage
 
-def task_base(repo, proj, meta):
-    """The branch a task builds on. A task whose `after:` names unmerged task branches stacks on top of them (they must form one
-    chain, so each PR shows only its own layer); otherwise it builds on HEAD like any independent task. An already_green dependency
-    has no layer: its code is its own `after:` tasks' code, so those stand in for it."""
-    after_of = lambda m: [x.strip() for x in str(m.get("after") or "").split(",") if x.strip()]
-    after, seen = after_of(meta), set()
-    head = fc_core.sh(["git", "rev-parse", "HEAD"], repo).stdout.strip()
-    unmerged = []
-    while after:
-        dep = after.pop(0)
-        if dep in seen:
-            continue
-        seen.add(dep)
-        b = fc_worktree.task_branch(repo, proj, dep)
-        if fc_core.sh(["git", "rev-parse", "--verify", "-q", b], repo, check=False).returncode != 0:
-            res = proj / "results" / f"{dep}.json"
-            if res.exists() and json.loads(res.read_text()).get("status") == "already_green":
-                after += [d for m in fc_tasks.load_tasks(proj) if m["id"] == dep for d in after_of(m)]
-            continue  # no branch: the dependency was merged (or never ran, which `run` refuses earlier)
-        if fc_core.sh(["git", "merge-base", "--is-ancestor", b, head], repo, check=False).returncode != 0:
-            unmerged.append(b)
-    if not unmerged:
-        return "HEAD", head
-    # The project is one stack: linearize through the last dependency only; a layer above may sit on one being rebuilt now
-    trunk = fc_core.current_branch(repo)
-    with fc_stackhold.stack_hold(proj, "chaining a task onto the layers it follows"):  # read the base before another task's linearize rewrites it
-        chain = fc_layers.linearize(repo, proj, trunk, fc_worktree.stack_worktree(repo, proj, trunk), through=unmerged)
-        missing = [b for b in unmerged if b not in chain]
-        if missing:
-            raise RuntimeError(f"after: {', '.join(missing)} could not be chained: {fc_layers.STACK_STOP or 'rebase conflict'}")
-        # Base on the highest dependency, not the chain top: layers ordered after this task must stay above it in history.
-        base = max(unmerged, key=chain.index)
-        return base, fc_core.sh(["git", "rev-parse", base], repo).stdout.strip()
+task_base = fc_taskbase.task_base  # lives below the test writers' modules, which start from the same base
 
 HANG_HINT = ("The test did not finish within {limit}s, so it hangs: most likely a deadlock (for example a query run while "
              "another query's rows are still open on a single connection) or something waiting forever. Fix the hang.")

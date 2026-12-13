@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -151,7 +151,7 @@ def cmd_run(a):
     unwritten = [m["id"] for m in tasks if fc_briefs.test_open(proj, m["id"]) or m["id"] in fc_briefs.waiting_writers(proj)]
     if unwritten:  # the collect starts the writers that waited for another writer of the same test file
         sys.exit(f"test-writing teammates still to write: {', '.join('tests-' + t for t in unwritten)}; wait for their done reports, then run again")
-    missing = [f"{m['id']} {p}" for m in tasks for p in m.get("protected") or [] if not (repo / p).exists()]
+    missing = [f"{m['id']} {p}" for m in tasks for p in m.get("protected") or [] if not (repo / p).exists() and not fc_taskbase.on_base(proj, m, p)]
     if missing:  # checked here, not in spec-check: the cut is checked before its tests are written
         sys.exit(f"protected tests not on the project branch: {', '.join(missing)}; write them (compose testcrews) or fix `protected:`, then run again")
     if redo:

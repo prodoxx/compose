@@ -1,7 +1,7 @@
 import argparse, fcntl, json, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate
+import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate, fc_taskbase
 
 
 # ---------- groundwork: the boilerplate brief, then one test-writing teammate per task on a shared contract ----------
@@ -363,7 +363,13 @@ def cmd_testcrews(a):
         say_queued()
         return
     fc_fleet.space(proj)  # once, before the parallel starts
-    wts = {m["id"]: test_worktree(proj, m["id"]) for m in metas}  # serially: worktree adds share one lock
+    wts, failed = {}, []
+    for m in metas:  # serially: worktree adds share one lock
+        try:
+            wts[m["id"]] = test_worktree(proj, m["id"])
+        except RuntimeError as e:  # its after: layers do not chain: no base to cut the writer from
+            failed.append(m["id"]); print(f"tests-{m['id']} not started: {e}")
+    metas = [m for m in metas if m["id"] in wts]
     def start(m):
         try:
             fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=f"tests-{m['id']}", title=f"tests {m['id']}",
@@ -371,7 +377,6 @@ def cmd_testcrews(a):
         except (SystemExit, Exception) as e:  # noqa: BLE001  one teammate's failure must not stop the rest, and is never silent
             failed.append(m["id"])
             print(f"tests-{m['id']} not started: {e}")
-    failed = []
     with ThreadPoolExecutor(max_workers=len(metas) or 1) as ex:
         list(ex.map(start, metas))
     if failed:
@@ -425,12 +430,12 @@ def written_files(paths, test, missing):
     ran = [p for p in paths if re.search(rf"(?<![\w-]){re.escape(Path(p).stem)}(?![\w-])", test)]
     return set(ran or paths) | set(missing)
 
-def test_written(meta, wt):
-    """The protected files a task's test writer writes: those not on the project branch yet, and those its test command runs
+def test_written(meta, wt, at="HEAD"):
+    """The protected files a task's test writer writes: those not on `at` (the task's base: the project branch, or its unmerged layer) yet, and those its test command runs
     (named by path, file name, or module), or every one when the command names none. A file already there that the command
     does not run (groundwork's pins, say) is only read."""
     paths = meta.get("protected") or []
-    return written_files(paths, meta.get("test") or "", {p for p in paths if fc_core.sh(["git", "cat-file", "-e", f"HEAD:{p}"], wt, check=False).returncode})
+    return written_files(paths, meta.get("test") or "", {p for p in paths if fc_core.sh(["git", "cat-file", "-e", f"{at}:{p}"], wt, check=False).returncode})
 
 def test_blockers(proj, tasks, starting):
     """The writers each task in `starting` waits for: of the tasks writing one of the files it writes, those whose branch is not
@@ -438,7 +443,7 @@ def test_blockers(proj, tasks, starting):
     it, or each appended to it, and the second collect conflicted; one after another, each starts off the project branch that
     holds the test before it. A task whose own branch is open started long ago and waits for nothing."""
     wt = fc_herdr.project_worktree(proj)
-    return writer_blockers([m["id"] for m in starting], [o["id"] for o in tasks], {o["id"]: test_written(o, wt) for o in tasks},
+    return writer_blockers([m["id"] for m in starting], [o["id"] for o in tasks], {o["id"]: test_written(o, wt, fc_taskbase.base_name(proj, o)) for o in tasks},
                            {m["id"] for m in starting} | set(waiting_writers(proj)), lambda t: test_open(proj, t))
 
 def writer_blockers(starting, ids, written, queued, is_open):
@@ -462,14 +467,15 @@ def test_ready(report):
     return report.get("state") == "done" or (report.get("state") == "working" and "test ready" in report.get("message", "").lower())
 
 def test_worktree(proj, tid):
-    """Each test-writing teammate writes on its own branch in its own worktree off the stubs commit: teammates sharing one
+    """Each test-writing teammate writes on its own branch in its own worktree off its task's base (test_base): teammates sharing one
     branch raced (an amend landed on another teammate's commit). The collect step brings their commits back in task order."""
     wt = fc_herdr.project_worktree(proj)
     branch, held = test_branch(proj, tid), fc_worktree.slots(proj).get(f"tests-{tid}")
     if held and Path(held).exists():
         return Path(held)
+    base = fc_taskbase.test_base(proj, next((m for m in fc_tasks.load_tasks(proj) if m["id"] == tid), {"id": tid}))[1]
     if fc_worktree.use_treehouse():
-        fc_core.sh(["git", "branch", "-f", branch, "HEAD"], wt)
+        fc_core.sh(["git", "branch", "-f", branch, base], wt)
         spare = next((k for k in fc_worktree.slots(proj) if k.startswith("spare-")), None)  # a collected writer's slot, still leased
         if spare:
             path = Path(fc_worktree.slots(proj)[spare])
@@ -481,7 +487,7 @@ def test_worktree(proj, tid):
         path = proj / "worktrees" / f"tests-{tid}"
         if path.exists():
             return path
-        fc_core.sh(["git", "worktree", "add", "-q", "-B", branch, str(path), "HEAD"], wt)
+        fc_core.sh(["git", "worktree", "add", "-q", "-B", branch, str(path), base], wt)
     fc_worktree.ready_checkout(wt, path, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
     return path
 
@@ -494,9 +500,11 @@ def to_pick(picked, log):
     seen = {l.split("\0")[1] for l in picked}
     return [c for c, who in (l.split("\0") for l in log) if who not in seen]
 
-def conflict_line(tid, sha, branch, out):
+def conflict_line(tid, sha, branch, out, onto="the project branch"):
     """The conflict report naming the writer's task, the commit, and the branch kept, with the tail of git's output."""
-    return f"tests-{tid}: {sha[:7]} conflicts with the project branch; its branch {branch} is kept.\n{out[-600:]}"
+    if not sha:  # nothing was picked: there is no layer to pick onto
+        return f"tests-{tid}: nothing collected; {out}. Its branch {branch} is kept"
+    return f"tests-{tid}: {sha[:7]} conflicts with {onto}; its branch {branch} is kept.\n{out[-600:]}"
 
 def foreign_writes(files, tid, tasks):
     """{file: owners} for the `files` a writer of task `tid` committed that another task protects and its own task does not. A test
@@ -540,24 +548,25 @@ def collect_tests_locked(proj, wt, only, force):
             continue
         if fc_testred.gate(proj, by_id[tid], writer):  # a test that cannot load goes back to its writer once
             continue
-        if fc_testred.oversize(proj, by_id[tid], writer, fc_testred.added_lines(wt, branch, by_id[tid].get("protected") or [])):  # so does one far over its budget
+        try:
+            at = fc_taskbase.test_base(proj, by_id[tid])[0]  # the base the writer was cut from; "HEAD" once its after: layers are merged
+        except RuntimeError as e:
+            conflicts.append(conflict_line(tid, "", branch, str(e))); continue
+        if fc_testred.oversize(proj, by_id[tid], writer, fc_testred.added_lines(wt, branch, by_id[tid].get("protected") or [], at)):  # so does one far over its budget
             continue
         # a commit already on the branch is skipped: the same patch, or picked by hand (a cherry-pick keeps the author, the author
         # date, and the subject through a conflict resolution and any later edit, where no patch or content check would match)
         fmt = ["--no-merges", "--date=raw", "--format=%H%x00%an <%ae> %ad %s"]
-        picked = fc_core.sh(["git", "log", *fmt, f"{branch}..HEAD"], wt).stdout.splitlines()
-        ahead = fc_core.sh(["git", "rev-list", "--count", "--no-merges", f"HEAD..{branch}"], wt).stdout.strip()
-        commits = to_pick(picked, fc_core.sh(["git", "log", "--reverse", "--right-only", "--cherry-pick", *fmt, f"HEAD...{branch}"], wt).stdout.splitlines())
+        picked = fc_core.sh(["git", "log", *fmt, f"{branch}..{at}"], wt).stdout.splitlines()
+        ahead = fc_core.sh(["git", "rev-list", "--count", "--no-merges", f"{at}..{branch}"], wt).stdout.strip()
+        commits = to_pick(picked, fc_core.sh(["git", "log", "--reverse", "--right-only", "--cherry-pick", *fmt, f"{at}...{branch}"], wt).stdout.splitlines())
         touched = [f for c in commits for f in fc_core.sh(["git", "show", "--no-renames", "--name-only", "--format=", c], wt).stdout.split()]
         if foreign := foreign_writes(touched, tid, everyone):
             conflicts.append(foreign_line(tid, branch, foreign))
             continue
-        for c in commits:
-            p = fc_core.sh(["git", "cherry-pick", "--allow-empty", c], wt, check=False)
-            if p.returncode:
-                fc_core.sh(["git", "cherry-pick", "--abort"], wt, check=False)
-                conflicts.append(conflict_line(tid, c, branch, p.stdout + p.stderr))
-                break
+        bad = fc_taskbase.pick(proj, wt, at, commits)
+        if bad:
+            conflicts.append(conflict_line(tid, *bad, branch, "the project branch" if at == "HEAD" else f"its layer {at}"))
         else:
             held = fc_worktree.slots(proj).get(f"tests-{tid}")
             if not held and fc_worktree.use_treehouse():  # the record is gone: git still knows where the branch is checked out
@@ -572,7 +581,7 @@ def collect_tests_locked(proj, wt, only, force):
                 fc_core.sh(["git", "worktree", "remove", "--force", str(proj / "worktrees" / f"tests-{tid}")], wt, check=False)
             fc_core.sh(["git", "branch", "-D", branch], wt, check=False)
             if last.get("state") != "done":  # its session ended with its slot: it is finished, not a teammate that went missing
-                fc_crew.write_report(proj, writer, "done", "test collected onto the project branch")
+                fc_crew.write_report(proj, writer, "done", f"test collected onto {'the project branch' if at == 'HEAD' else at}")
             fc_crew.close_collected(proj, writer)  # its tab would stay open and idle until a teardown
             fc_core.say(f"tests-{tid} collected  {len(commits)} commit(s)" + (f", {int(ahead) - len(commits)} already on the branch" if int(ahead) > len(commits) else ""))
     fc_core.sh(["git", "worktree", "prune"], wt, check=False)

@@ -91,9 +91,9 @@ def told_budget(proj, writer):
     hit = re.search(r"^Budget: at most (\d+) lines", f.read_text(), re.M) if f.exists() else None
     return int(hit.group(1)) if hit else None
 
-def added_lines(wt, branch, paths):
-    """Lines the writer's `branch` adds to `paths` past where it left the project branch checked out in `wt`."""
-    out = fc_core.sh(["git", "diff", "--numstat", f"HEAD...{branch}", "--", *paths], wt, check=False).stdout
+def added_lines(wt, branch, paths, at="HEAD"):
+    """Lines the writer's `branch` adds to `paths` past where it left `at` (the project branch checked out in `wt`, or the layer its task builds on)."""
+    out = fc_core.sh(["git", "diff", "--numstat", f"{at}...{branch}", "--", *paths], wt, check=False).stdout
     return sum(int(n) for n, *_ in (l.split("\t") for l in out.splitlines()) if n.isdigit())
 
 def oversize(proj, meta, writer, added):

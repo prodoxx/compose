@@ -42,7 +42,8 @@ class Groundwork(unittest.TestCase):
     def setUp(self):
         self.env = mock.patch.dict(os.environ, ENV); self.env.start(); self.addCleanup(self.env.stop)
         self.repo, _ = repo_with({"server/go.mod": "module x\n", "client/package.json": "{}", "client/yarn.lock": ""})
-        p = mock.patch.object(fc.fc_briefs, "test_written", lambda meta, wt: set(meta.get("protected") or [])); p.start(); self.addCleanup(p.stop)  # none is on the branch yet: git is not asked
+        p = mock.patch.object(fc.fc_briefs, "test_written", lambda meta, wt, at="HEAD": set(meta.get("protected") or [])); p.start(); self.addCleanup(p.stop)  # none is on the branch yet: git is not asked
+        p = mock.patch.object(fc.fc_taskbase, "base_name", lambda proj, meta: "HEAD"); p.start(); self.addCleanup(p.stop)
         self.proj = self.repo / ".compose" / "p"
         (self.proj / "results").mkdir(parents=True)
         tasks = [{"id": "001", "title": "Store", "files": ["server/store.go"], "protected": ["server/store_test.go"],
@@ -909,7 +910,8 @@ class NoTestToWrite(unittest.TestCase):
     def setUp(self):
         self.env = mock.patch.dict(os.environ, ENV); self.env.start(); self.addCleanup(self.env.stop)
         self.repo, _ = repo_with({"README.md": "x\n"})
-        p = mock.patch.object(fc.fc_briefs, "test_written", lambda meta, wt: set(meta.get("protected") or [])); p.start(); self.addCleanup(p.stop)  # none is on the branch yet: git is not asked
+        p = mock.patch.object(fc.fc_briefs, "test_written", lambda meta, wt, at="HEAD": set(meta.get("protected") or [])); p.start(); self.addCleanup(p.stop)  # none is on the branch yet: git is not asked
+        p = mock.patch.object(fc.fc_taskbase, "base_name", lambda proj, meta: "HEAD"); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc.fc_worktree, "task_prefix", return_value="fast/p/"); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc.fc_briefs, "test_open", return_value=False); p.start(); self.addCleanup(p.stop)
         self.proj = self.repo / ".compose" / "p"
