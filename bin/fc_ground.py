@@ -49,9 +49,9 @@ def _feature(feature):
     if not f: sys.exit(f"compose ground: Linear has no issue {feature}")
     return f
 
-def _keep_finding(f, ids, kept, edges):
-    parts = f["subject"].split(" and ")
-    return all(p in kept for p in parts) or (not any(p in ids for p in parts) and any(e["why"] == "replaces" for e in edges))
+def _keep_finding(f, kept):
+    """A stale finding stays when its subject is kept (its canceled parent or merged PR may not be); a conflict, when every item it rests on is."""
+    return f["subject"] in kept if f["kind"] == "stale" else all(i in kept for i in f["ids"])
 
 def build(proj, repo, feature):
     f = _feature(feature)
@@ -63,9 +63,9 @@ def build(proj, repo, feature):
     found = gl.findings(items, every, time.time())
     kept, left = gf.split(items, tree, files, terms, f["project"])
     left += [{"id": n, "kind": "branch", "why": "repo not checked out here"} for n, p in repos.items() if not p]
-    ids, keep = {i["id"] for i in items}, {i["id"] for i in kept}
+    keep = {i["id"] for i in kept}
     edges = [e for e in every if e["from"] in keep and e["to"] in keep]
-    found = [x for x in found if _keep_finding(x, ids, keep, edges)]
+    found = [x for x in found if _keep_finding(x, keep)]
     index = {"feature": feature, "built_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "items": kept, "edges": edges, "failures": failures, "terms": terms, "project": f["project"]}
     d = index_dir(proj, feature)
     shutil.rmtree(d, ignore_errors=True)  # this feature's earlier index only

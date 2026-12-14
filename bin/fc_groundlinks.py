@@ -1,7 +1,7 @@
 """Planning grounding's connections and findings: how the kept tickets, PRs, branches and decisions relate, and which tickets are stale or which work collides.
 Items are fc_groundfilter's dicts; an issue may also carry `parent` (the parent issue id) and `relations` ({linked id: Linear relation type}, default "related"); a merged PR may carry `merged_at`.
 Edge: {from, to, why} with why names | relation:<type> | files | replaces | covers | collides.
-Finding: {kind: stale|conflict, subject, evidence, links, recommendation}."""
+Finding: {kind: stale|conflict, subject, evidence, links, recommendation, ids}; ids are the items it rests on, the first being its subject for a stale one."""
 import re
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -96,7 +96,7 @@ def findings(items, edges, now, stale_days=14):
         adj[e["from"]].append(e)
         adj[e["to"]].append(e)
     def finding(kind, subject, evidence, ids, rec):
-        return {"kind": kind, "subject": subject, "evidence": evidence, "recommendation": rec,
+        return {"kind": kind, "subject": subject, "evidence": evidence, "recommendation": rec, "ids": list(dict.fromkeys(ids)),
                 "links": list(dict.fromkeys(by_id[i]["url"] for i in ids if i in by_id and by_id[i].get("url")))}
     def other(e, i): return by_id.get(e["to"] if e["from"] == i else e["from"], {"kind": ""})
     out = []

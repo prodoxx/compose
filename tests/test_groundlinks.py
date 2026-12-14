@@ -139,6 +139,7 @@ class GroundLinks(unittest.TestCase):
         f = gl.findings([old, new, live], gl.connect([old, new, live]), NOW)
         self.assertEqual([x["kind"] for x in f], ["conflict"])
         self.assertIn("JOB-5", f[0]["evidence"][0] + f[0]["evidence"][-1])
+        self.assertEqual(sorted(f[0]["ids"]), ["JOB-1", "JOB-2", "JOB-5"])
         self.assertEqual(gl.findings([old, new], gl.connect([old, new]), NOW), [])
 
 if __name__ == "__main__": unittest.main()

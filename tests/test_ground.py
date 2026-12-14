@@ -68,6 +68,26 @@ class Ground(unittest.TestCase):
         found = [json.loads(l) for l in (self.proj / "results/ground/JOB-1/findings.jsonl").read_text().splitlines()]
         self.assertEqual([(f["kind"], f["subject"]) for f in found], [("stale", "JOB-2")])
 
+    def decisions(self, text):
+        return [item("issue", "JOB-2", title="notes", text="## Decisions so far\n- ~~D1: store in S3~~" + text), item("issue", "JOB-3", title="notes", text="## Decisions so far\n- D3: store on disk, replaces D1" + text),
+                item("issue", "JOB-5", title="notes", text="## Decisions so far\n- D1: store in S3" + text)]
+
+    def conflicts(self):
+        return [json.loads(l)["kind"] for l in (self.proj / "results/ground/JOB-1/findings.jsonl").read_text().splitlines()]
+
+    def test_a_decision_conflict_between_kept_items_stays(self):
+        self.build([FEATURE, *self.decisions("\nwidget export")])
+        self.assertEqual(self.conflicts(), ["conflict"])
+
+    def test_a_decision_conflict_whose_items_were_left_out_is_dropped(self):
+        self.build([FEATURE, *self.decisions("")])  # no key term in them: all three are left out
+        self.assertEqual(self.conflicts(), [])
+
+    def test_a_decision_conflict_with_one_item_left_out_is_dropped(self):
+        a, b, c = self.decisions("\nwidget export")
+        self.build([FEATURE, a, b, {**c, "text": c["text"].replace("widget export", ""), "title": "other"}])
+        self.assertEqual(self.conflicts(), [])
+
     def test_brief_is_at_most_40_lines_and_counts_the_rest(self):
         items = [FEATURE] + [item("issue", f"JOB-{n}") for n in range(2, 302)]
         index, _ = self.build(items)
