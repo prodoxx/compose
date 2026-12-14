@@ -1,6 +1,6 @@
-import hashlib, json, os, re, shlex, subprocess, sys, tempfile, time
+import hashlib, json, os, re, shlex, sys, time
 from pathlib import Path
-import fc_core, fc_config, fc_herdr, fc_tasks, fc_stackhold, fc_worktree
+import fc_core, fc_config, fc_herdr, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree
 
 
 CONFIG_FILE_RE = re.compile(r"(^|/)(package(-lock)?\.json|[^/]*\.lock|pnpm-lock\.yaml|go\.(mod|sum)|requirements[^/]*\.txt|[^/]*\.(ya?ml|toml|ini)|\.[^/]*rc(\.\w+)?|[^/]*\.config\.\w+)$")
@@ -274,20 +274,28 @@ def commit_facts(repo, c):
             counted += 1 if f in deleted else n
     return files, counted, generated
 
+def learnings_only(repo, c):
+    """Whether commit c touches files and every one is a trail learning, as the commit a planning session leaves on the project branch."""
+    files = commit_facts(repo, c)[0]
+    return bool(files) and all(f.startswith(".trail/learnings/") for f in files)
+
 def group_units(units, budget):
-    """Consecutive units into layers of at most `budget` counted lines, in order. A unit (a task with its tests, or one groundwork
+    """The `learnings` unit as the first layer, alone: a feature's learnings are reviewed and land before its code. Then
+    consecutive units into layers of at most `budget` counted lines, in order. A unit (a task with its tests, or one groundwork
     commit) is never split, so one bigger than the budget is a layer of its own; groundwork and a task never share a layer.
     Consecutive groundwork is the exception to the budget: its commits are the scaffold the rest builds on (an entry page, the
     route and server it loads), nothing says which depend on which, and a cut between them can leave the lower layer unbuildable,
     so a run of groundwork is one layer however long."""
-    layers = []
+    layers = [[u for u in units if u["name"] == "learnings"]]
     for u in units:
-        if layers and (layers[-1][-1]["name"] == "groundwork") == (u["name"] == "groundwork") \
+        if u["name"] == "learnings":
+            continue
+        if layers[-1] and layers[-1][0]["name"] != "learnings" and (layers[-1][-1]["name"] == "groundwork") == (u["name"] == "groundwork") \
                 and (u["name"] == "groundwork" or sum(x["lines"] for x in layers[-1]) + u["lines"] <= budget):
             layers[-1].append(u)
         else:
             layers.append([u])
-    return layers
+    return [l for l in layers if l]
 
 def test_writers(proj, tasks):
     """(task id, first report, last report) of each run of a task's test-writing teammate `tests-NNN`, in epoch seconds, the latest
@@ -311,25 +319,6 @@ def test_writers(proj, tasks):
             spans.append((t, min(run), max(run)))
     return sorted(spans, key=lambda s: -s[1])
 
-def applies_without(repo, c, drop, files):
-    """Whether commit c applies to its parent with the earlier commits `drop` taken out of `files` first: what a cherry-pick of c
-    meets in a layer below theirs. Checked on a scratch index, so the repo's own index and tree are untouched."""
-    with tempfile.TemporaryDirectory() as d:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(d, "index")}
-        git = lambda *a, patch=None: subprocess.run(["git", *a], cwd=repo, input=patch, capture_output=True, env=env).returncode == 0
-        diff = lambda x, *paths: subprocess.run(["git", "diff", "--binary", f"{x}^", x, "--", *paths], cwd=repo, capture_output=True, check=True).stdout
-        return git("read-tree", f"{c}^") and all(git("apply", "--cached", "-R", patch=diff(p, *sorted(files))) for p in reversed(drop)) \
-            and git("apply", "--cached", patch=diff(c))
-
-def supersedes(repo, c, earlier):
-    """Whether commit c takes out a line that one of the `earlier` commits added: it rewrites what they put there, as opposed to adding
-    beside it. Import lines and lines with no word in them (a closing bracket) are shared by unrelated edits and prove nothing."""
-    lines = lambda x, sign: {l[1:].strip() for l in fc_core.sh(["git", "show", "--format=", "--no-renames", x], repo).stdout.splitlines()
-                             if l[:1] == sign and l[:3] != sign * 3}
-    meaningful = lambda l: re.search(r"\w", l) and not l.startswith(("import ", "from "))
-    added = set().union(*(lines(x, "+") for x in earlier))
-    return any(meaningful(l) and l in added for l in lines(c, "-"))
-
 def review_units(repo, proj, base, trunk, chain, held=()):
     """The project's work as ordered units: every commit the project branch carries over `base` that no task owns (groundwork,
     one unit per commit), then each chain task with its acceptance-test commits first and its own commits after. A test commit
@@ -343,7 +332,8 @@ def review_units(repo, proj, base, trunk, chain, held=()):
     them, to the first task at or above it that protects its files; one no task owns is a groundwork unit of its own right
     above the highest one's unit, never inside it. A commit no chain task owns is left out when it was written for a `held` task
     (or has no known writer and only held tasks protect its files); one written for any other task is placed as above. A unit's `owned` says which tasks each of its test commits is for (its writer's
-    task, else every task that protects its files), so build_layers can tell where a task's tests exist."""
+    task, else every task that protects its files), so build_layers can tell where a task's tests exist. Every learnings_only commit,
+    on the project branch or a task branch, is in one `learnings` unit, first, and in no other."""
     protected = {m["id"]: set(m["protected"]) for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj))}
     ids = [b.removeprefix(fc_worktree.task_prefix(repo, proj)) for b in chain]
     def unit(name, commits, key=None):
@@ -357,8 +347,11 @@ def review_units(repo, proj, base, trunk, chain, held=()):
     # slot 2i is task i's unit, 2i+1 the groundwork right above it; placed: (commit, slot, files) of each commit placed in one
     edits = [set(fc_core.sh(["git", "log", "--no-merges", "--name-only", "--no-renames", "--format=", f"{a}..{b}"], repo).stdout.split())
              for a, b in zip([trunk, *chain], chain)]  # the files each chain task's own commits touch
-    ground, slots, placed, writers, of = [], {}, [], test_writers(proj, protected), {}
+    ground, slots, placed, writers, of, learned = [], {}, [], test_writers(proj, protected), {}, []
     for c, at in (l.split() for l in fc_core.sh(["git", "log", "--reverse", "--no-merges", "--format=%H %at", f"{base}..{trunk}"], repo).stdout.splitlines()):
+        if learnings_only(repo, c):
+            learned.append(c)
+            continue
         files = set(commit_facts(repo, c)[0])
         writer = next((t for t, a, b in writers if a <= int(at) <= b and files and files <= protected[t]), None)
         owners = [i for i, t in enumerate(ids) if files and files <= protected.get(t, set()) and writer in (None, t)]
@@ -368,8 +361,8 @@ def review_units(repo, proj, base, trunk, chain, held=()):
         on = [(p, s) for p, s, f in placed if f & files]
         floor = max((s for _, s in on), default=None)
         if not owners and files and any(files <= protected[t] for t in set(protected) - set(ids)):
-            owners = [floor // 2 if on and supersedes(repo, c, [p for p, _ in on]) else next((i for i, e in enumerate(edits) if e & files), len(ids) - 1)]
-        fits = lambda slot: floor is None or slot >= floor or applies_without(repo, c, [p for p, s in on if s > slot], files)
+            owners = [floor // 2 if on and fc_layerapply.supersedes(repo, c, [p for p, _ in on]) else next((i for i, e in enumerate(edits) if e & files), len(ids) - 1)]
+        fits = lambda slot: floor is None or slot >= floor or fc_layerapply.applies_without(repo, c, [p for p, s in on if s > slot], files)
         if owners:
             slot = next((2 * i for i in owners if fits(2 * i)), floor)
             of[c] = [ids[i] for i in owners]
@@ -382,10 +375,13 @@ def review_units(repo, proj, base, trunk, chain, held=()):
             placed.append((c, slot, files))
     units, prev = ground, trunk
     for i, (b, t) in enumerate(zip(chain, ids)):
-        units.append(unit(t, slots.get(2 * i, []) + fc_core.sh(["git", "rev-list", "--reverse", "--no-merges", f"{prev}..{b}"], repo).stdout.split()))
+        own = fc_core.sh(["git", "rev-list", "--reverse", "--no-merges", f"{prev}..{b}"], repo).stdout.split()
+        learned += [c for c in own if learnings_only(repo, c)]  # a learning edited after the tasks were built sits above them
+        units.append(unit(t, slots.get(2 * i, []) + [c for c in own if c not in learned]))
         units += [unit("groundwork", [c], f"groundwork after {t}") for c in slots.get(2 * i + 1, [])]
         prev = b
-    return toolchain_first(repo, units, {m["id"] for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)) if m.get("kind") == "toolchain"})
+    units = toolchain_first(repo, units, {m["id"] for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj)) if m.get("kind") == "toolchain"})
+    return ([unit("learnings", learned)] if learned else []) + units  # learnings touch no code, so their layer applies on the bare base
 
 def toolchain_first(repo, units, toolchain):
     """`units` with each `toolchain` task's unit moved to the bottom, below groundwork, so every layer has the tools verify's checks
@@ -474,15 +470,15 @@ def group_by_record(proj, units, budget, max_prs=None, landed=(), on_base=None):
     units no layer holds yet are grouped as usual into new layers above. `max_prs` caps the groups (None: no cap): while the
     groups outnumber it, the adjacent unrecorded pair of the same kind (both all-groundwork, or both holding tasks) with the
     fewest combined lines folds, the lower pair on a tie, else the adjacent pair of any kind with the fewest; recorded layers
-    never fold. A `landed` layer gets no group: the units its keys hold are on the base already, except a groundwork unit
-    (all of them share one key) that `on_base` says the base lacks: it is new work and goes into a new layer.
+    never fold, nor does the learnings layer. A `landed` layer gets no group: the units its keys hold are on the base already, except a
+    groundwork or learnings unit (each shares one key across rebuilds) that `on_base` says the base lacks: it is new work and goes into a new layer.
     [(recorded branch or None, units, folded)]."""
     rec_file = Path(proj) / "layers.json"
     rec = json.loads(rec_file.read_text()) if rec_file.exists() else {}
     groups, seen = [], set()
     for b, keys in rec.items():
         held = [i for i, u in enumerate(units) if i not in seen and u.get("key", u["name"]) in keys
-                and not (b in landed and u["name"] == "groundwork" and on_base and not on_base(u))]
+                and not (b in landed and u["name"] in ("groundwork", "learnings") and on_base and not on_base(u))]
         seen.update(held)
         if held and b not in landed:
             groups.append((b, [units[i] for i in held], False))
@@ -490,7 +486,8 @@ def group_by_record(proj, units, budget, max_prs=None, landed=(), on_base=None):
     kind = lambda g: "groundwork" if all(u["name"] == "groundwork" for u in g[1]) else "task"
     while max_prs is not None and len(groups) > max_prs:
         pairs = [(0 if kind(a) == kind(b) else 1, sum(u["lines"] for u in a[1]) + sum(u["lines"] for u in b[1]), i)
-                 for i, (a, b) in enumerate(zip(groups, groups[1:])) if a[0] is None and b[0] is None]
+                 for i, (a, b) in enumerate(zip(groups, groups[1:])) if a[0] is None and b[0] is None
+                 and not any(u["name"] == "learnings" for u in a[1] + b[1])]
         if not pairs:
             break
         i = min(pairs)[2]
@@ -560,7 +557,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
                        "commits": [c for cs in units for c in cs], "units": units,
                        **({"fold_cap": max_prs} if folded else {})})
         for u in g:
-            if u["name"] != "groundwork":
+            if u["name"] not in ("groundwork", "learnings"):
                 code_at[u["name"]] = len(layers) - 1
             for ts in u.get("owned", {}).values():
                 test_at.update({t: len(layers) - 1 for t in ts})
@@ -585,8 +582,8 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
 
 def layer_note(l, budget):
     """One layer as a line for the log: what it holds, its size, and the generated files kept out of the count."""
-    names = [t for t in l["tasks"] if t != "groundwork"]
-    held = ([f"groundwork x{l['tasks'].count('groundwork')}"] if "groundwork" in l["tasks"] else []) + ([f"task {', '.join(names)}"] if names else [])
+    names = [t for t in l["tasks"] if t not in ("groundwork", "learnings")]
+    held = (["learnings"] if "learnings" in l["tasks"] else []) + ([f"groundwork x{l['tasks'].count('groundwork')}"] if "groundwork" in l["tasks"] else []) + ([f"task {', '.join(names)}"] if names else [])
     gen = "".join(f"; generated, not counted: {f} ({n} lines)" for f, n in l["generated"].items())
     over = ""
     if l["lines"] > budget:
