@@ -157,6 +157,11 @@ def writes_body(a, verb):
         sys.exit(f"{verb} --file needs --section, --append, or --description")
     return writes
 
+def refuse_repeated_sections(old, text, heading=None):
+    if repeated := fc_plan.repeated_sections(old, text, heading):
+        sys.exit(f"the text repeats {', '.join(repeated)}. Nothing written. "
+                 "Remove the repeated headings or use --description to write the complete body")
+
 def section_body(a, old, text):
     """The body with `--section` written from `text`. A section write replaces the section and its subsections, and never the task's
     compose block, so it refuses what would do either by accident: text that drops a subsection (`--subsections keep` writes the
@@ -165,6 +170,7 @@ def section_body(a, old, text):
     if fc_plan.compose_block_start(lines) is not None and fc_plan.compose_block_start(old.split("\n")) is not None:
         sys.exit(f"{heading}: the text holds a compose block and the issue already has one, and a section write leaves the task's block where it is: "
                  "nothing written; take the block out of the text, or write the whole body with --description, keeping exactly one block")
+    refuse_repeated_sections(old, text, heading)
     if mode == "keep":
         if not text.strip():
             sys.exit(f"--subsections keep writes the section's own text: {heading} needs text (an empty body removes it with its subsections)")
@@ -183,6 +189,8 @@ def new_body(a, old):
     body = read_body(a)
     if a.section:
         return section_body(a, old, body)
+    if a.append:
+        refuse_repeated_sections(old, body)
     new = old.rstrip("\n") + "\n\n" + body.strip() + "\n" if a.append else body
     return one_block(old, new, "--append adds the text after the block the issue has: put the corrected block in the whole body" if a.append else "")
 
