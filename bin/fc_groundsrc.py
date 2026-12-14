@@ -1,0 +1,115 @@
+"""Planning grounding's sources: reads a project's Linear tickets and documents, and the PRs and unmerged branches of every repo it spans,
+and maps each to fc_groundfilter's item dict. Nothing is filtered here: a canceled parent or a closed PR is still returned, so findings can see it.
+Issue items also carry `parent` and `relations` ({related id: Linear relation type}); `links` = parent + every related id. PR items carry `merged_at`.
+An issue's `project` is its Linear project id; a PR's `state_type` is open|merged|closed, a branch's is unmerged."""
+import json, re
+from datetime import datetime, timedelta, timezone
+import fc_core, fc_groundlinks, fc_linear
+
+GH_TIMEOUT = 60
+MERGED_DAYS = 180  # a PR merged longer ago says little about work in flight
+MAX_TERMS = 10  # workspace document searches, one query each
+ISSUE_FIELDS = """identifier title description url archivedAt createdAt updatedAt state { name type } labels { nodes { name } }
+  parent { identifier } project { id } relations { nodes { type relatedIssue { identifier } } }
+  inverseRelations { nodes { type issue { identifier } } }"""
+ISSUES_QUERY = "query($p: ID!, $after: String) { issues(first: 100, after: $after, includeArchived: true, filter: {project: {id: {eq: $p}}}) { pageInfo { hasNextPage endCursor } nodes { %s } } }" % ISSUE_FIELDS
+ISSUE_QUERY = "query($id: String!) { issue(id: $id) { %s } }" % ISSUE_FIELDS
+DOC_FIELDS = "id title url content createdAt updatedAt project { id }"
+DOCS_QUERY = "query($p: String!, $after: String) { project(id: $p) { documents(first: 50, after: $after) { pageInfo { hasNextPage endCursor } nodes { %s } } } }" % DOC_FIELDS
+SEARCH_QUERY = "query($t: String!) { searchDocuments(term: $t, first: 50) { nodes { %s } } }" % DOC_FIELDS
+PR_FIELDS = "number,title,body,headRefName,state,files,url,createdAt,updatedAt,mergedAt"
+
+def _now(): return datetime.now(timezone.utc)
+
+def _stamp(): return _now().isoformat(timespec="seconds")
+
+def _text(s): return fc_core.scrub(s or "")
+
+def _files_in(text):
+    """Paths named in backticks: a token with a / or a file extension, not a URL."""
+    return list(dict.fromkeys(t for t in re.findall(r"`([^`\s]+)`", text or "") if "://" not in t and ("/" in t or re.search(r"\.\w{1,6}$", t))))
+
+def _issue_item(n):
+    parent = (n.get("parent") or {}).get("identifier")
+    rel = {}
+    for r in (n.get("relations") or {}).get("nodes") or []: rel[r["relatedIssue"]["identifier"]] = r["type"]
+    for r in (n.get("inverseRelations") or {}).get("nodes") or []: rel.setdefault(r["issue"]["identifier"], r["type"])
+    desc = _text(n.get("description"))
+    return {"kind": "issue", "id": n["identifier"], "title": _text(n.get("title")), "url": n.get("url") or "", "state": n["state"]["name"], "state_type": n["state"]["type"],
+            "project": (n.get("project") or {}).get("id"), "repo": None, "text": desc, "files": _files_in(desc), "links": list(dict.fromkeys(([parent] if parent else []) + list(rel))),
+            "labels": [l["name"] for l in (n.get("labels") or {}).get("nodes") or []], "created_at": n.get("createdAt") or "", "updated_at": n.get("updatedAt") or "",
+            "archived": bool(n.get("archivedAt")), "read_at": _stamp(), "parent": parent, "relations": rel}
+
+def project_issues(project_id):
+    return [_issue_item(n) for n in fc_linear.linear_pages(ISSUES_QUERY, {"p": project_id}, "issues")]
+
+def issue_item(ident):
+    """One issue mapped like project_issues does, None when Linear has no such issue."""
+    n = fc_linear.linear_gql(ISSUE_QUERY, {"id": ident})["issue"]
+    return _issue_item(n) if n else None
+
+def linked_issues(idents, own_project):
+    """The issues named in `idents` (ids the project's tickets link to) that live in another project or none."""
+    found = (issue_item(i) for i in sorted(idents))
+    return [i for i in found if i and i["project"] != own_project]
+
+def _doc_item(d):
+    text = _text(d.get("content"))
+    return {"kind": "doc", "id": d["id"], "title": _text(d.get("title")), "url": d.get("url") or "", "state": "", "state_type": "", "project": (d.get("project") or {}).get("id"),
+            "repo": None, "text": text, "files": [], "links": list(dict.fromkeys(fc_groundlinks.ID_TOKEN.findall(text))), "labels": [], "created_at": d.get("createdAt") or "",
+            "updated_at": d.get("updatedAt") or "", "archived": False, "read_at": _stamp()}
+
+def documents(project_id, terms):
+    """The project's documents, plus workspace documents whose title contains one of the first MAX_TERMS terms."""
+    docs = {d["id"]: d for d in fc_linear.linear_pages(DOCS_QUERY, {"p": project_id}, "project", "documents")}
+    for t in terms[:MAX_TERMS]:
+        for d in fc_linear.linear_gql(SEARCH_QUERY, {"t": t})["searchDocuments"]["nodes"]:
+            if t.lower() in (d.get("title") or "").lower(): docs.setdefault(d["id"], d)
+    return [_doc_item(d) for d in docs.values()]
+
+def pull_requests(repo, path, since):
+    cmd = ["gh", "pr", "list", "--state", "all", "--json", PR_FIELDS, "--limit", "200"] + ([] if path else ["--repo", repo])
+    out = []
+    for p in json.loads(fc_core.sh(cmd, path, timeout=GH_TIMEOUT).stdout or "[]"):
+        state = (p.get("state") or "").lower()
+        if state == "merged" and p.get("mergedAt") and p["mergedAt"] < since: continue
+        out.append({"kind": "pr", "id": f"PR#{p['number']}", "title": _text(p.get("title")), "url": p.get("url") or "", "state": p.get("state") or "", "state_type": state,
+                    "project": None, "repo": repo, "text": _text(f"{p.get('body') or ''}\n{p.get('headRefName') or ''}"), "files": [f["path"] for f in p.get("files") or []],
+                    "links": [], "labels": [], "created_at": p.get("createdAt") or "", "updated_at": p.get("updatedAt") or "", "archived": False, "read_at": _stamp(),
+                    "merged_at": p.get("mergedAt") or ""})
+    return out
+
+def branches(path, trunk):
+    """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one)."""
+    refs = fc_core.sh(["git", "for-each-ref", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
+    seen, out = set(), []
+    for line in refs.splitlines():
+        ref, _, date = line.partition("\t")
+        name = re.sub(r"^refs/(?:heads|remotes/[^/]+)/", "", ref)
+        if name in seen or name in (trunk, "HEAD"): continue
+        seen.add(name)
+        if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
+        files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split()
+        out.append({"kind": "branch", "id": name, "title": name, "url": "", "state": "unmerged", "state_type": "unmerged", "project": None, "repo": None, "text": "",
+                    "files": files, "links": [], "labels": [], "created_at": "", "updated_at": date, "archived": False, "read_at": _stamp()})
+    return out
+
+def _why(e): return fc_core.scrub(" ".join(str(e).split()))[:300]
+
+def gather(project_id, repos, trunk, terms, tree_ids):
+    """(items, failures): everything every source returns, unfiltered; one failure line per source that raised. Never raises."""
+    items, failures = [], []
+    def read(label, fn):
+        try: return fn()
+        except (Exception, SystemExit) as e:
+            failures.append(f"{label}: {_why(e)}")
+            return []
+    issues = read("linear issues", lambda: project_issues(project_id))
+    own = {i["id"] for i in issues}
+    named = {l for i in issues if i["id"] in tree_ids for l in i["links"]} - own
+    items += issues + read("linear linked issues", lambda: linked_issues(named, project_id)) + read("linear documents", lambda: documents(project_id, terms))
+    since = (_now() - timedelta(days=MERGED_DAYS)).isoformat(timespec="seconds")
+    for repo, path in repos.items():
+        items += read(f"github {repo}", lambda: pull_requests(repo, path, since))
+        if path: items += [{**b, "repo": repo} for b in read(f"git {repo}", lambda: branches(path, trunk))]
+    return items, failures
