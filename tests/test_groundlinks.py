@@ -52,45 +52,52 @@ class GroundLinks(unittest.TestCase):
 
     def test_live_decision_replaces_a_struck_one(self):
         old = item(id="JOB-1", text="## Decisions so far\n- ~~D1: store in S3~~\n- D2: keep it local")
-        new = item(id="JOB-2", text="## Decisions so far\n- D3: store on disk, replaces D1")
-        edges = gl.connect([old, new])
-        self.assertEqual(why(edges, "replaces"), [{"from": "JOB-2", "to": "JOB-1", "why": "replaces"}])
+        new = item(id="JOB-2", text="## Decisions so far\n- D3: store on disk, replaces D1", links=["JOB-1"])
+        self.assertEqual(why(gl.connect([old, new]), "replaces"), [{"from": "JOB-2", "to": "JOB-1", "why": "replaces"}])
+        child = {**new, "links": [], "parent": "JOB-1"}
+        self.assertEqual(why(gl.connect([old, child]), "replaces"), [{"from": "JOB-2", "to": "JOB-1", "why": "replaces"}])
 
-    def test_merged_pr_covers_open_issue_by_name_or_files(self):
+    def test_replaces_needs_the_same_item_or_a_link(self):
+        old = item(id="JOB-1", text="## Decisions so far\n- ~~D1: store in S3~~\n- D2: keep it local")
+        new = item(id="JOB-2", text="## Decisions so far\n- D3: store on disk, replaces D1")
+        self.assertEqual(why(gl.connect([old, new]), "replaces"), [])
+        same = item(id="JOB-3", text="## Decisions so far\n- ~~D1: store in S3~~\n- D3: store on disk, replaces D1")
+        self.assertEqual(why(gl.connect([same]), "replaces"), [{"from": "JOB-3", "to": "JOB-3", "why": "replaces"}])
+        live = item(id="JOB-5", text="## Decisions so far\n- D1: store in S3")
+        f = gl.findings([same, live], gl.connect([same, live]), NOW)
+        self.assertEqual([(x["kind"], x["ids"]) for x in f], [("conflict", ["JOB-3", "JOB-5"])])
+
+    def test_merged_pr_covers_open_issue_only_by_naming_it(self):
         issue4 = item(id="JOB-4", files=["a", "b"], created_at=ago(10))
         edges = gl.connect([item(id="JOB-3"), issue4, pr(9, "JOB-3", state_type="merged", files=["a", "b", "c"], updated_at=ago(2))])
-        self.assertEqual(sorted(e["to"] for e in why(edges, "covers")), ["JOB-3", "JOB-4"])
+        self.assertEqual([e["to"] for e in why(edges, "covers")], ["JOB-3"])
+        self.assertIn({"from": "JOB-4", "to": "PR#9", "why": "files"}, edges)
+        body = gl.connect([item(id="JOB-5"), pr(8, "x", state_type="merged", text="closes job-5\nfeat/x")])
+        self.assertEqual([e["to"] for e in why(body, "covers")], ["JOB-5"])
         done = gl.connect([item(id="JOB-3", state_type="completed"), pr(9, "JOB-3", state_type="merged")])
         self.assertEqual(why(done, "covers"), [])
 
-    def test_covers_by_files_needs_the_pr_to_merge_after_the_issue_was_created(self):
-        def covers(created, merged_at="", updated=""):
-            p = pr(9, "unrelated", state_type="merged", files=["a", "b"], merged_at=merged_at, updated_at=updated)
-            return why(gl.connect([item(id="JOB-4", files=["a", "b"], created_at=created), p]), "covers")
-        self.assertEqual(len(covers(ago(10), merged_at=ago(2))), 1)
-        self.assertEqual(covers(ago(2), merged_at=ago(10)), [])
-        self.assertEqual(len(covers(ago(10), updated=ago(2))), 1)  # no merged_at: updated_at stands in
-        self.assertEqual(covers(ago(2), merged_at=ago(10), updated=ago(1)), [])  # merged_at wins over updated_at
-        self.assertEqual(covers(""), [])
-        self.assertEqual(covers(ago(10)), [])
+    def test_shared_files_never_make_a_ticket_stale(self):
+        items = [item(id="JOB-4", files=["a", "b"], created_at=ago(10)), pr(9, "unrelated", state_type="merged", files=["a", "b"], merged_at=ago(2))]
+        self.assertEqual(gl.findings(items, gl.connect(items), NOW), [])
 
-    def test_covers_by_files_needs_two_shared_files(self):
-        one = item(id="JOB-4", files=["package.json"], created_at=ago(10))
-        p = pr(9, "unrelated", state_type="merged", files=["package.json", "x"], updated_at=ago(2))
-        self.assertEqual(why(gl.connect([one, p]), "covers"), [])
-        named = pr(9, "JOB-4", state_type="merged", files=["x"], updated_at=ago(20))
-        self.assertEqual(len(why(gl.connect([one, named]), "covers")), 1)  # naming the id needs neither guard
+    def test_a_hub_file_makes_no_edges(self):
+        def edges(n): return gl.connect([item(id=f"JOB-{k}", files=["package.json"]) for k in range(n)])
+        self.assertEqual(len(why(edges(8), "files")), 28)
+        self.assertEqual(edges(9), [])
+        hub = [pr(k, f"JOB-{k}", files=["package.json"]) for k in range(9)]
+        self.assertEqual(why(gl.connect([item(id=f"JOB-{k}") for k in range(9)] + hub), "collides"), [])
 
     def test_findings_follow_the_edges_passed_in(self):
         items = [item(id="JOB-1"), item(id="JOB-2"), pr(1, "JOB-1", files=["a"]), pr(2, "JOB-2", files=["a"])]
         self.assertEqual(gl.findings(items, [], NOW), [])
-        old, new = item(id="JOB-1", text="## Decisions so far\n- ~~D1: x~~"), item(id="JOB-2", text="## Decisions so far\n- D2: y, replaces D1")
+        old, new = item(id="JOB-1", text="## Decisions so far\n- ~~D1: x~~"), item(id="JOB-2", text="## Decisions so far\n- D2: y, replaces D1", links=["JOB-1"])
         live = item(id="JOB-3", text="## Decisions so far\n- D1: x")
         self.assertEqual(gl.findings([old, new, live], [], NOW), [])
 
     def test_a_big_project_still_builds(self):
         items = [item(id=f"JOB-{n}", url=f"u/{n}", files=[f"src/{n % 50}/f{n}.ts"], text="## Decisions so far\n" + "\n".join(f"- D{k}: pick {n} {k}" for k in range(3))) for n in range(600)]
-        items += [pr(n, f"JOB-{n}: work", files=[f"src/{n % 50}/f{n}.ts", "src/shared.ts"] if n % 7 == 0 else [f"src/{n % 50}/f{n}.ts"]) for n in range(400)]
+        items += [pr(n, f"JOB-{n}: work", files=[f"src/{n % 50}/f{n}.ts", f"src/shared{n // 50}.ts"] if n % 7 == 0 else [f"src/{n % 50}/f{n}.ts"]) for n in range(400)]
         t = time.time()
         edges = gl.connect(items)
         gl.findings(items, edges, NOW)
@@ -134,7 +141,7 @@ class GroundLinks(unittest.TestCase):
 
     def test_conflict_when_replaced_decision_is_still_live(self):
         old = item(id="JOB-1", text="## Decisions so far\n- ~~D1: store in S3~~")
-        new = item(id="JOB-2", text="## Decisions so far\n- D3: store on disk, replaces D1")
+        new = item(id="JOB-2", text="## Decisions so far\n- D3: store on disk, replaces D1", links=["JOB-1"])
         live = item(id="JOB-5", text="## Decisions so far\n- D1: store in S3")
         f = gl.findings([old, new, live], gl.connect([old, new, live]), NOW)
         self.assertEqual([x["kind"] for x in f], ["conflict"])

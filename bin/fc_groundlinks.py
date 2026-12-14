@@ -1,5 +1,5 @@
 """Planning grounding's connections and findings: how the kept tickets, PRs, branches and decisions relate, and which tickets are stale or which work collides.
-Items are fc_groundfilter's dicts; an issue may also carry `parent` (the parent issue id) and `relations` ({linked id: Linear relation type}, default "related"); a merged PR may carry `merged_at`.
+Items are fc_groundfilter's dicts; an issue may also carry `parent` (the parent issue id) and `relations` ({linked id: Linear relation type}, default "related").
 Edge: {from, to, why} with why names | relation:<type> | files | replaces | covers | collides.
 Finding: {kind: stale|conflict, subject, evidence, links, recommendation, ids}; ids are the items it rests on, the first being its subject for a stale one."""
 import re
@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 import fc_groundfilter as gf
 
 ID_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9]*-\d+")
-MIN_COVER_FILES = 2  # one shared file such as package.json says nothing about covering a ticket
+HUB_FILES = 8  # a file more items than this share (package.json, a router) says nothing about how they relate
 
 def _is_work(i): return i["kind"] in ("pr", "branch")
 
@@ -28,29 +28,30 @@ def _named_issues(work, issue_ids):
     found = {issue_ids[t.upper()] for t in ID_TOKEN.findall(blob) if t.upper() in issue_ids}
     return sorted(found | {l for l in work.get("links") or [] if issue_ids.get(l.upper()) == l})
 
-def _shared(a, b): return sorted(set(a.get("files") or []) & set(b.get("files") or []))
-
 def _file_pairs(items):
-    """Index pairs (i, j), i < j, of items that share a file, found through a file index rather than by comparing every pair."""
+    """Index pairs (i, j), i < j, of items that share a file other than a hub file, found through a file index rather than by comparing every pair."""
     by_file = defaultdict(list)
     for n, i in enumerate(items):
         for f in set(i.get("files") or []): by_file[f].append(n)
-    return sorted({(a, b) for ns in by_file.values() for k, a in enumerate(ns) for b in ns[k + 1:]})
+    return sorted({(a, b) for ns in by_file.values() if len(ns) <= HUB_FILES for k, a in enumerate(ns) for b in ns[k + 1:]})
 
-def _replaced(items):
-    """(replacing item, item holding the struck line): a live decision of one issue or doc names a struck decision of another."""
-    docs = [i for i in items if i["kind"] in ("issue", "doc")]
-    lives = {i["id"]: gf.live_decisions(i.get("text") or "") for i in docs}
-    every = [l for ls in lives.values() for l in ls]
-    # shortcut: an id such as D1 matches across items, since struck_named reads it that way; findings also needs the whole line to be live elsewhere.
-    ys = [y for y in docs if "~~" in (y.get("text") or "") and gf.struck_named(y["text"], every)]
-    return [(x, y) for y in ys for x in docs if x is not y and lives[x["id"]] and gf.struck_named(y["text"], lives[x["id"]])]
+def _shared(a, b): return sorted(set(a.get("files") or []) & set(b.get("files") or []))
+
+def _replaced(items, joined):
+    """(replacing item, item holding the struck line): a live decision of an issue or doc names a struck decision of the same item or of
+    one it is joined to (`joined`: {id: linked ids}); a bare id such as D1 means nothing across unrelated tickets."""
+    docs = {i["id"]: i for i in items if i["kind"] in ("issue", "doc")}
+    out = []
+    for y in (y for y in docs.values() if "~~" in (y.get("text") or "")):
+        for x in (docs[n] for n in [y["id"], *sorted(joined.get(y["id"], ()))] if n in docs):
+            if gf.struck_named(y["text"], gf.live_decisions(x.get("text") or "")): out.append((x, y))
+    return out
 
 def connect(items):
-    edges, seen = [], set()
+    edges, seen, joined = [], set(), defaultdict(set)
     def add(a, b, why):
         key = (frozenset((a, b)), why)
-        if a != b and key not in seen:
+        if (a != b or why == "replaces") and key not in seen:  # an item may replace its own struck decision
             seen.add(key)
             edges.append({"from": a, "to": b, "why": why})
     ids = {i["id"] for i in items}
@@ -64,24 +65,20 @@ def connect(items):
         if w.get("parent"): rel[w["parent"]] = "parent"
         rel.update(w.get("relations") or {})
         for l, t in rel.items():
-            if l in ids: add(w["id"], l, f"relation:{t}")
+            if l in ids:
+                add(w["id"], l, f"relation:{t}")
+                joined[w["id"]].add(l); joined[l].add(w["id"])
     shared = _file_pairs(items)
     for a, b in shared:
         a, b = items[a], items[b]
         ia, ib = set(named.get(a["id"], ())), set(named.get(b["id"], ()))
         if _open_work(a) and _open_work(b) and ia and ib and ia.isdisjoint(ib): add(a["id"], b["id"], "collides")
         else: add(a["id"], b["id"], "files")
-    for x, y in _replaced(items): add(x["id"], y["id"], "replaces")
+    for x, y in _replaced(items, joined): add(x["id"], y["id"], "replaces")
     by_id = {i["id"]: i for i in items}
+    # only naming the ticket covers it: shared files stay a "files" edge, context and never a stale finding
     for p in (i for i in items if i["kind"] == "pr" and i.get("state_type") == "merged"):
-        merged = _ts(p.get("merged_at") or p.get("updated_at"))  # a PR merged before the ticket existed cannot have done it
-        covered = set(named[p["id"]])
-        pf = set(p.get("files") or [])
-        for i in issues:
-            f = set(i.get("files") or [])
-            created = _ts(i.get("created_at"))
-            if len(f) >= MIN_COVER_FILES and f <= pf and merged is not None and created is not None and created < merged: covered.add(i["id"])
-        for n in sorted(covered):
+        for n in named[p["id"]]:
             if _open_issue(by_id[n]): add(p["id"], n, "covers")
     return edges
 

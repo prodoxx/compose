@@ -1,16 +1,32 @@
 """Planning grounding's relevance filter: which tickets, documents, PRs and branches a feature's plan should see, and why the rest is left out.
 Item dict: kind (issue|doc|pr|branch), id, title, url, state, state_type, project, repo, text, files, links, labels, created_at, updated_at, archived, read_at."""
 import re
+from collections import Counter
+from functools import lru_cache
 import fc_change, fc_prd
 
 OTHER_PROJECT = "other project, no link or shared file"
 # Given/When/Then wording and AC numbering are in every ticket with criteria, so they say nothing about relevance.
 CRITERIA_FILLER = {"given", "then", "should", "must", "will", "shall"} | {f"ac{n}" for n in range(1, 100)}
+MAX_SHARE, MAX_TITLE_SHARE = 0.02, 0.10  # a word in more of the project's items than this says nothing about relevance
+MIN_COMMON = 10  # a word in this many items or fewer is never cut as common, so a small project keeps its terms
+MIN_TERMS = 2  # distinct key terms an item must name to be kept by terms alone
+# URLs, ids (ENG-12) and negations (isn't) go whole, and a 's or 're ending goes, so their pieces (https, com, eng, isn) never become words
+NOT_WORDS = re.compile(r"(?:https?://|www\.)\S+|[A-Za-z][A-Za-z0-9]*-\d+|\b[A-Za-z]+n['’]t\b|['’][A-Za-z]+")
 
-def key_terms(feature):
+def _words(text):
+    """Lower-case words of text without URLs and ids; a token with a digit (a hex key, D32) is not a word."""
+    return [w for w in re.findall(r"[a-z0-9]+", NOT_WORDS.sub(" ", text or "").lower()) if not any(c.isdigit() for c in w)]
+
+def key_terms(feature, corpus=()):
+    """The feature's words that say what it is about: from its title, Intent and criteria, minus stop words and the words common in
+    `corpus` (the project's items, without the feature): more than MAX_SHARE of them, or MAX_TITLE_SHARE for a title word."""
     d = feature.get("description") or ""
+    title = set(_words(feature.get("title")))
     text = " ".join([feature.get("title") or "", fc_change.map_section(d, "Intent"), fc_change.map_section(d, "Acceptance criteria")])
-    return list(dict.fromkeys(w for w in re.findall(r"[a-z][a-z0-9]*", text.lower()) if len(w) >= 3 and w not in fc_prd.STOP_WORDS | CRITERIA_FILLER))
+    df = Counter(w for i in corpus for w in set(_words(f"{i.get('title') or ''} {i.get('text') or ''}")))
+    def common(w): return df[w] > max(MIN_COMMON, len(corpus) * (MAX_TITLE_SHARE if w in title else MAX_SHARE))
+    return list(dict.fromkeys(w for w in _words(text) if len(w) >= 3 and w not in fc_prd.STOP_WORDS | CRITERIA_FILLER and not common(w)))
 
 def always_out(item):
     if "duplicate" in _labels(item) or (item.get("state") or "").lower() == "duplicate":  # Linear files Duplicate under canceled, so test it first
@@ -44,9 +60,11 @@ def relevant(item, tree_ids, files, terms, kept_ids):
     elif item.get("id") in tree_ids or links & tree_ids:
         return "linked"
     if kind != "doc" and files & set(item.get("files") or []): return "files"
-    # shortcut: one regex over all terms, rebuilt per item; fine for hundreds of items, hoist it if the index grows past thousands
-    if terms and re.search(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b", f"{title} {item.get('text') or ''}", re.I): return "terms"
+    if terms and len({m.lower() for m in _terms_re(tuple(terms)).findall(f"{title} {item.get('text') or ''}")}) >= min(MIN_TERMS, len(terms)): return "terms"
     return ""
+
+@lru_cache(maxsize=4)
+def _terms_re(terms): return re.compile(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b", re.I)
 
 def split(items, tree_ids, files, terms, own_project):
     """(kept, left_out): kept items in input order; each left-out item is {id, kind, why}.

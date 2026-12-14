@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_core, fc_linear, fc_groundsrc as gs  # noqa: E402
+import fc_core, fc_linear, fc_worktree, fc_groundsrc as gs  # noqa: E402
 
 def node(ident="JOB-3", **kw):
     base = {"identifier": ident, "title": "T", "description": "Edit `src/a.ts` and `docs/x.md`, see `foo` and `https://x.io/a.b`", "url": "u", "archivedAt": "2026-01-01T00:00:00Z",
@@ -84,6 +84,38 @@ class GroundSrc(unittest.TestCase):
             got = gs.branches("/r", "main")
         self.assertEqual([(b["id"], b["files"], b["state_type"]) for b in got], [("f", ["a.py", "b.py"], "unmerged")])
 
+    def test_trunk_is_the_default_branch_else_the_remote_head(self):
+        with mock.patch.object(fc_worktree, "default_branch", return_value="master"):
+            self.assertEqual(gs.trunk("/r"), "master")
+        with mock.patch.object(fc_worktree, "default_branch", return_value=None), mock.patch.object(fc_core, "sh", return_value=done("origin/testing\n")):
+            self.assertEqual(gs.trunk("/r"), "origin/testing")
+        with mock.patch.object(fc_worktree, "default_branch", return_value=None), mock.patch.object(fc_core, "sh", return_value=done(rc=1)):
+            self.assertIsNone(gs.trunk("/r"))
+
+    def test_a_bad_branch_is_skipped_and_counted_once(self):
+        def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if cmd[1] == "for-each-ref": return done("refs/heads/a\td\nrefs/heads/b\td\nrefs/heads/c\td\nrefs/remotes/origin/testing\td\n")
+            if cmd[1] == "merge-base": return done(rc=1)
+            if cmd[-1].endswith(("/a", "/b")): raise RuntimeError("fatal: ambiguous argument")
+            return done("x.py\n")
+        errs = []
+        with mock.patch.object(fc_core, "sh", side_effect=sh):
+            self.assertEqual([b["id"] for b in gs.branches("/r", "origin/testing", errs)], ["c"])
+            with self.assertRaises(RuntimeError): gs.branches("/r", "origin/testing")
+        self.assertEqual(errs, ["skipped 2 branches: fatal: ambiguous argument"])
+
+    def test_gather_reads_each_repos_branches_against_its_own_trunk(self):
+        trunks, seen = {"/a": "main", "/b": "origin/testing"}, []
+        def branches(path, trunk, errors=None):
+            seen.append((path, trunk))
+            if path == "/b": errors.append("skipped 1 branch: bad ref")
+            return []
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=lambda q, v: {"project": {"documents": page([])}} if "documents" in q else {"issues": page([])}), \
+             mock.patch.object(fc_core, "sh", return_value=done("[]")), mock.patch.object(gs, "trunk", side_effect=trunks.get), mock.patch.object(gs, "branches", side_effect=branches):
+            _, failures = gs.gather("P", {"o/a": "/a", "o/b": "/b", "o/c": "/c"}, [], set())
+        self.assertEqual(seen, [("/a", "main"), ("/b", "origin/testing")])
+        self.assertEqual(failures, ["git o/b: skipped 1 branch: bad ref", "git o/c: no trunk branch (origin HEAD, main or master)"])
+
     def test_documents_keep_project_docs_when_a_search_fails(self):
         def gql(q, v):
             if "searchDocuments" in q: raise RuntimeError("boom")
@@ -110,7 +142,7 @@ class GroundSrc(unittest.TestCase):
             if "issues(" in q: return {"issues": page([node()])}
             raise RuntimeError("gone")
         with mock.patch.object(fc_linear, "linear_gql", side_effect=gql):
-            items, failures = gs.gather("P", {}, "main", ["x"], {"JOB-3"})
+            items, failures = gs.gather("P", {}, ["x"], {"JOB-3"})
         self.assertEqual([i["id"] for i in items], ["JOB-3", "d1"])
         self.assertEqual(failures, ["linear linked issues: JOB-1: gone", "linear linked issues: JOB-2: gone", "linear documents: search x: down"])
 
@@ -123,7 +155,7 @@ class GroundSrc(unittest.TestCase):
             if "documents" in q: return {"project": {"documents": page([])}}
             return {"issues": page([old, older_done, older_arch])}
         with mock.patch.object(fc_linear, "linear_gql", side_effect=gql), mock.patch.object(fc_core, "sh", return_value=done(prs)):
-            items, _ = gs.gather("P", {"o/r": None}, "main", [], set())
+            items, _ = gs.gather("P", {"o/r": None}, [], set())
         self.assertEqual([i["id"] for i in items if i["kind"] == "pr"], ["PR#2"])
 
     def test_branches_keep_an_unmerged_remote_hidden_by_a_merged_local(self):
@@ -138,14 +170,14 @@ class GroundSrc(unittest.TestCase):
         def gql(q, v): return {"issues": page([node()])}
         with mock.patch.object(fc_linear, "linear_gql", side_effect=lambda q, v: {"project": {"documents": page([])}} if "documents" in q else gql(q, v)), \
              mock.patch.object(fc_core, "sh", side_effect=OSError("no gh")):
-            items, failures = gs.gather("P", {"owner/name": None}, "main", [], set())
+            items, failures = gs.gather("P", {"owner/name": None}, [], set())
         self.assertEqual(failures, ["github owner/name: no gh"])
         self.assertEqual([i["id"] for i in items], ["JOB-3"])
 
     def test_repo_not_on_this_machine_has_no_branches(self):
         with mock.patch.object(fc_linear, "linear_gql", side_effect=lambda q, v: {"project": {"documents": page([])}} if "documents" in q else {"issues": page([])}), \
              mock.patch.object(fc_core, "sh", return_value=done("[]")) as sh:
-            items, failures = gs.gather("P", {"o/r": None}, "main", [], set())
+            items, failures = gs.gather("P", {"o/r": None}, [], set())
         self.assertEqual((items, failures), ([], []))
         self.assertTrue(all(c[0][0][0] == "gh" for c in sh.call_args_list))
 
@@ -156,7 +188,7 @@ class GroundSrc(unittest.TestCase):
             if "issues(" in q: return {"issues": page([node()])}
             return {"issue": far}
         with mock.patch.object(fc_linear, "linear_gql", side_effect=gql):
-            items, failures = gs.gather("P", {}, "main", [], {"JOB-3"})
+            items, failures = gs.gather("P", {}, [], {"JOB-3"})
         self.assertEqual([i["id"] for i in items], ["JOB-3", "FAR-1", "FAR-1"])  # JOB-1 and JOB-2 are read, the stub answers both
         self.assertEqual(failures, [])
 

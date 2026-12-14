@@ -4,7 +4,7 @@ left-out.jsonl (what was read and left out, with why) and findings.jsonl. One fa
 Linear being down for the feature itself is the only fatal case."""
 import json, re, shutil, sys, time
 from pathlib import Path
-import fc_change, fc_core, fc_groundfilter as gf, fc_groundlinks as gl, fc_groundsrc as gs, fc_herdr, fc_repolist, fc_repos, fc_tasks, fc_trailpack, fc_worktree
+import fc_change, fc_core, fc_groundfilter as gf, fc_groundlinks as gl, fc_groundsrc as gs, fc_herdr, fc_repolist, fc_repos, fc_tasks, fc_trailpack
 
 MAX_LINES = 40
 LINE_CHARS = 160
@@ -44,9 +44,12 @@ def _tree(proj, feature):
     return {i for i in ids if i}
 
 def _feature(feature):
+    missing = f"compose ground: feature {feature} not found in Linear"
     try: f = gs.issue_item(feature)
-    except (Exception, SystemExit) as e: sys.exit(f"compose ground: Linear is not reachable, so the feature {feature} cannot be read: {gs._why(e)}")
-    if not f: sys.exit(f"compose ground: Linear has no issue {feature}")
+    except (Exception, SystemExit) as e:
+        if "not found" in str(e).lower(): sys.exit(missing)  # Linear answers an unknown id with "Entity not found: Issue"
+        sys.exit(f"compose ground: Linear is not reachable, so the feature {feature} cannot be read: {gs._why(e)}")
+    if not f: sys.exit(missing)
     return f
 
 def _keep_finding(f, kept):
@@ -55,10 +58,11 @@ def _keep_finding(f, kept):
 
 def build(proj, repo, feature):
     f = _feature(feature)
-    terms = gf.key_terms({"title": f["title"], "description": f["text"]})
+    feat = {"title": f["title"], "description": f["text"]}
     files = set(gs._files_in(fc_change.map_section(f["text"], "Codebase brief")))
     tree, repos = _tree(proj, feature), _repos(repo)
-    items, failures = gs.gather(f["project"], repos, fc_worktree.default_branch(repo) or "main", terms, tree)
+    items, failures = gs.gather(f["project"], repos, gf.key_terms(feat), tree)  # the document search runs before the project's word counts exist
+    terms = gf.key_terms(feat, [i for i in items if i["id"] != feature])
     every = gl.connect(items)  # over everything read, so a canceled parent is visible; only what touches a kept item is kept below
     found = gl.findings(items, every, time.time())
     kept, left = gf.split(items, tree, files, terms, f["project"])
@@ -135,8 +139,10 @@ def ask(proj, repo, feature, query):
     return out or [f"nothing in the index of {feature} matches {query!r}"]
 
 def _hints(proj, index):
-    try: return fc_trailpack.trail_pack(fc_herdr.project_worktree(proj), " ".join(index["terms"])) or ""
+    """What past sessions learned, one line per learning; the code trail ranks for the terms is not a hint."""
+    try: pack = fc_trailpack.trail_pack(fc_herdr.project_worktree(proj), " ".join(index["terms"])) or ""
     except (Exception, SystemExit): return ""
+    return "\n".join(" ".join(b.split()) for b in fc_trailpack.split(pack)[1])
 
 def end(proj, feature):
     """Commits the session's new trail learnings alone on the project branch (unless .trail is ignored), then deletes the feature's index."""

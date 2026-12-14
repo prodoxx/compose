@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_core, fc_linear, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
+import fc_core, fc_herdr, fc_linear, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
 
 DESC = "## Intent\nShip the widget export.\n\n## Notes\n### Codebase brief\nThe export lives in `src/a.ts`.\n"
 
@@ -13,6 +13,8 @@ def item(kind, ident, state_type="unstarted", **kw):
             "repo": None, "text": "widget export", "files": [], "links": [], "labels": [], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
             "archived": False, "read_at": "2026-12-14T00:00:00+00:00"}
     return {**base, **kw}
+
+PACK = "1. ats-sites.ts · file [symbol]\n2. b.ts · file\n\n" + fc_trailpack.LEARNED + "\nfrom a learning (a.md)\nJOB-3 was judged stale\n"
 
 FEATURE = item("issue", "JOB-1", "started", title="Widget export", text=DESC)
 
@@ -69,7 +71,8 @@ class Ground(unittest.TestCase):
         self.assertEqual([(f["kind"], f["subject"]) for f in found], [("stale", "JOB-2")])
 
     def decisions(self, text):
-        return [item("issue", "JOB-2", title="notes", text="## Decisions so far\n- ~~D1: store in S3~~" + text), item("issue", "JOB-3", title="notes", text="## Decisions so far\n- D3: store on disk, replaces D1" + text),
+        return [item("issue", "JOB-2", title="notes", text="## Decisions so far\n- ~~D1: store in S3~~" + text),
+                item("issue", "JOB-3", title="notes", text="## Decisions so far\n- D3: store on disk, replaces D1" + text, links=["JOB-2"]),
                 item("issue", "JOB-5", title="notes", text="## Decisions so far\n- D1: store in S3" + text)]
 
     def conflicts(self):
@@ -89,7 +92,7 @@ class Ground(unittest.TestCase):
         self.assertEqual(self.conflicts(), [])
 
     def test_brief_is_at_most_40_lines_and_counts_the_rest(self):
-        items = [FEATURE] + [item("issue", f"JOB-{n}") for n in range(2, 302)]
+        items = [FEATURE] + [item("issue", f"JOB-{n}", links=["JOB-1"]) for n in range(2, 302)]
         index, _ = self.build(items)
         out = g.brief(index, [], 0, "")
         lines = out.splitlines()
@@ -147,7 +150,7 @@ class Ground(unittest.TestCase):
 
     def test_build_pages_through_hundreds_of_issues_and_survives_gh_missing(self):
         nodes = [{"identifier": f"JOB-{n}", "title": "widget export", "description": "", "url": "u", "archivedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z",
-                  "state": {"name": "Todo", "type": "unstarted"}, "labels": {"nodes": []}, "parent": None, "project": {"id": "P"}, "relations": {"nodes": []}} for n in range(2, 302)]
+                  "state": {"name": "Todo", "type": "unstarted"}, "labels": {"nodes": []}, "parent": {"identifier": "JOB-1"}, "project": {"id": "P"}, "relations": {"nodes": []}} for n in range(2, 302)]
         def gql(q, v):
             if "searchDocuments" in q or "documents" in q: return {"project": {"documents": {"pageInfo": {"hasNextPage": False}, "nodes": []}}, "searchDocuments": {"nodes": []}}
             at = int(v["after"] or 0)
@@ -161,16 +164,38 @@ class Ground(unittest.TestCase):
     def test_linear_down_for_the_feature_is_the_one_fatal_case(self):
         with mock.patch.object(gs, "issue_item", side_effect=RuntimeError("503")), self.assertRaises(SystemExit) as e:
             g.build(self.proj, self.repo, "JOB-1")
-        self.assertIn("Linear", str(e.exception))
+        self.assertIn("Linear is not reachable", str(e.exception))
+
+    def test_a_feature_linear_does_not_have_is_not_found(self):
+        for fail in (mock.patch.object(gs, "issue_item", return_value=None), mock.patch.object(gs, "issue_item", side_effect=RuntimeError("Entity not found: Issue"))):
+            with fail, self.assertRaises(SystemExit) as e:
+                g.build(self.proj, self.repo, "NEB-884")
+            self.assertEqual(str(e.exception), "compose ground: feature NEB-884 not found in Linear")
+
+    def test_a_big_project_with_common_words_keeps_only_the_related_tickets(self):
+        feat = item("issue", "JOB-1", "started", title="Resume picker", text="## Intent\nOne fast way to pick a resume on the page, like every form you work on.\n")
+        noise = [item("issue", f"JOB-{n}", title=f"Fix the form on page {n}", text="Like every page you work on, one fast form.") for n in range(100, 500)]
+        loners = [item("issue", f"JOB-{n}", title="Resume export", text="one form") for n in range(50, 53)]
+        related = [item("issue", f"JOB-{n}", title="Resume picker polish", text="pick the default resume") for n in range(10, 15)]
+        child = item("issue", "JOB-2", title="Unrelated", text="", links=["JOB-1"])
+        with mock.patch.object(gs, "issue_item", return_value=feat):
+            index, _ = self.build([feat, child, *noise, *loners, *related])
+        self.assertEqual(sorted(i["id"] for i in index["items"]), sorted(["JOB-1", "JOB-2"] + [i["id"] for i in related]))
+        for w in ("one", "fast", "page", "like", "every", "form", "you", "work"): self.assertNotIn(w, index["terms"])
 
     def test_cmd_build_prints_the_brief_and_passes_hints_from_past_sessions(self):
         (self.proj / "linear.json").write_text('{"feature": "JOB-1"}')
         a = mock.Mock(action="build", feature=None, query=None, repo=str(self.repo), project=None)
         with mock.patch.object(fc_core, "project_dir", return_value=self.proj), mock.patch.object(gs, "gather", return_value=([FEATURE], [])), \
-             mock.patch.object(fc_trailpack, "trail_pack", return_value="JOB-3 was judged stale") as tp, mock.patch("builtins.print") as pr:
+             mock.patch.object(fc_trailpack, "trail_pack", return_value=PACK) as tp, mock.patch("builtins.print") as pr:
             g.cmd_ground(a)
         self.assertIn("widget", tp.call_args[0][1])
-        self.assertIn("hint: JOB-3 was judged stale", pr.call_args[0][0])
+        self.assertIn("hint: from a learning (a.md) JOB-3 was judged stale", pr.call_args[0][0])
+        self.assertNotIn("ats-sites", pr.call_args[0][0])
+
+    def test_no_learnings_means_no_hints(self):
+        with mock.patch.object(fc_herdr, "project_worktree", return_value=self.repo), mock.patch.object(fc_trailpack, "trail_pack", return_value="1. ats-sites.ts · file [symbol]\n"):
+            self.assertEqual(g._hints(self.proj, {"terms": ["widget"]}), "")
 
     def end(self, porcelain="", ignored=1):
         (d := self.proj / "results" / "ground" / "JOB-1").mkdir(parents=True)

@@ -21,6 +21,26 @@ class GroundFilter(unittest.TestCase):
     def test_key_terms_with_no_intent_use_the_title(self):
         self.assertEqual(gf.key_terms({"title": "Export to CSV", "description": ""}), ["export", "csv"])
 
+    def test_key_terms_drop_urls_ids_and_words_with_digits(self):
+        f = {"title": "Resume picker", "description": "## Intent\nSee https://www.figma.com/design/z2lh8qlwvrszqb580jqgzz/x and www.example.com, D32 and JOB-871 for layout."}
+        self.assertEqual(gf.key_terms(f), ["resume", "picker", "see", "layout"])
+        self.assertEqual(gf.key_terms({"title": "Submit isn't shown, won’t save the user's resume", "description": ""}), ["submit", "shown", "save", "user", "resume"])
+
+    def test_key_terms_drop_words_common_in_the_corpus(self):
+        def corpus(word, n): return [{"title": "", "text": f"x {word}"} for _ in range(n)]
+        items = corpus("layout", 30) + corpus("picker", 30) + corpus("resume", 150) + corpus("upload", 20) + [{"title": "y", "text": ""}] * 770
+        f = {"title": "Resume picker", "description": "## Intent\nUpload a layout."}
+        # 1000 items: an Intent word survives in at most 2% (20), a title word in under 10% (100)
+        self.assertEqual(gf.key_terms(f, items), ["picker", "upload"])
+        self.assertEqual(gf.key_terms(f, corpus("layout", 5)), ["resume", "picker", "upload", "layout"])  # a small project cuts nothing
+
+    def test_terms_need_two_distinct_key_terms(self):
+        args = (set(), set(), ["resume", "picker", "upload"], set())
+        self.assertEqual(gf.relevant(item(title="Resume bug"), *args), "")
+        self.assertEqual(gf.relevant(item(title="Resume", text="the resume again"), *args), "")
+        self.assertEqual(gf.relevant(item(title="Resume", text="a new Picker"), *args), "terms")
+        self.assertEqual(gf.relevant(item(kind="doc", title="Resume uploads", text="pickers"), *args), "")
+
     def test_always_out(self):
         self.assertEqual(gf.always_out(item(state_type="canceled", state="Canceled")), "canceled")
         self.assertEqual(gf.always_out(item(labels=["Duplicate"])), "duplicate")

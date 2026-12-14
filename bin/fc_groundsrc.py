@@ -4,7 +4,7 @@ Issue items also carry `parent` and `relations` ({related id: Linear relation ty
 An issue's `project` is its Linear project id; a PR's `state_type` is open|merged|closed, a branch's is unmerged."""
 import json, re
 from datetime import datetime, timedelta, timezone
-import fc_core, fc_groundlinks, fc_linear
+import fc_core, fc_groundlinks, fc_linear, fc_worktree
 
 GH_TIMEOUT = 60
 MERGED_DAYS = 180  # how far back merged PRs are read when no open ticket dates the window
@@ -92,25 +92,46 @@ def pull_request(repo, path, number):
     cmd = ["gh", "pr", "view", str(number), "--json", PR_FIELDS] + ([] if path else ["--repo", repo])
     return _pr_item(repo, json.loads(fc_core.sh(cmd, path, timeout=GH_TIMEOUT).stdout))
 
-def branches(path, trunk):
-    """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one)."""
+def trunk(path):
+    """The repo's own trunk: its default branch (origin's HEAD, else main, else master), else origin's HEAD as a remote ref
+    (origin/testing) when no local branch of that name exists; None when there is neither."""
+    b = fc_worktree.default_branch(path)
+    if b: return b
+    p = fc_core.sh(["git", "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], path, check=False)
+    return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
+
+def branches(path, trunk, errors=None):
+    """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one). A branch git cannot read
+    is skipped, and the skipped ones are counted in one line in `errors`; raises on the first when there is no `errors` list."""
     refs = fc_core.sh(["git", "for-each-ref", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
-    seen, out = set(), []
+    seen, out, skipped = set(), [], []
     for line in refs.splitlines():
         ref, _, date = line.partition("\t")
         name = re.sub(r"^refs/(?:heads|remotes/[^/]+)/", "", ref)
-        if name in seen or name in (trunk, "HEAD"): continue
-        if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
+        if name in seen or name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
+        try:
+            if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
+            files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split()
+        except (Exception, SystemExit) as e:
+            if errors is None: raise
+            skipped.append(_why(e))
+            continue
         seen.add(name)  # only once unmerged: a merged local `f` must not hide an unmerged `origin/f`
-        files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split()
         out.append({"kind": "branch", "id": name, "title": name, "url": "", "state": "unmerged", "state_type": "unmerged", "project": None, "repo": None, "text": "",
                     "files": files, "links": [], "labels": [], "created_at": "", "updated_at": date, "archived": False, "read_at": _stamp()})
+    if skipped: errors.append(f"skipped {len(skipped)} branch{'es' if len(skipped) > 1 else ''}: {skipped[0]}")
     return out
+
+def _repo_branches(path, errors):
+    t = trunk(path)
+    if not t: raise RuntimeError("no trunk branch (origin HEAD, main or master)")
+    return branches(path, t, errors)
 
 def _why(e): return fc_core.scrub(" ".join(str(e).split()))[:300]
 
-def gather(project_id, repos, trunk, terms, tree_ids):
-    """(items, failures): everything every source returns, unfiltered; one failure line per source that raised. Never raises."""
+def gather(project_id, repos, terms, tree_ids):
+    """(items, failures): everything every source returns, unfiltered; one failure line per source that raised. Never raises.
+    Each repo's branches are read against that repo's own trunk."""
     items, failures = [], []
     def read(label, fn):
         try: return fn()
@@ -131,5 +152,5 @@ def gather(project_id, repos, trunk, terms, tree_ids):
     since = min(opened) if opened else (_now() - timedelta(days=MERGED_DAYS)).isoformat(timespec="seconds")
     for repo, path in repos.items():
         items += read(f"github {repo}", lambda: pull_requests(repo, path, since))
-        if path: items += [{**b, "repo": repo} for b in read(f"git {repo}", lambda: branches(path, trunk))]
+        if path: items += [{**b, "repo": repo} for b in isolated(f"git {repo}", lambda e: _repo_branches(path, e))]
     return items, failures
