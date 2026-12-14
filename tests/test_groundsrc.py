@@ -68,6 +68,13 @@ class GroundSrc(unittest.TestCase):
         self.assertEqual([(p["id"], p["state_type"]) for p in got], [("PR#2", "merged"), ("PR#3", "open")])
         self.assertEqual((got[0]["merged_at"], got[0]["files"], got[0]["repo"]), ("2026-06-01T00:00:00Z", ["a.py"], "o/r"))
 
+    def test_pull_request_reads_one_by_number(self):
+        with mock.patch.object(fc_core, "sh", return_value=done(json.dumps(pr(7, "MERGED", "2020-01-01T00:00:00Z")))) as sh:
+            got = gs.pull_request("o/r", None, 7)
+        self.assertEqual((got["id"], got["state_type"], got["repo"]), ("PR#7", "merged", "o/r"))
+        self.assertEqual(sh.call_args[0][0][:4], ["gh", "pr", "view", "7"])
+        self.assertIn("--repo", sh.call_args[0][0])
+
     def test_branches_skip_merged_and_read_files(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
             if cmd[1] == "for-each-ref": return done("refs/heads/main\td\nrefs/heads/f\t2026-02-01\nrefs/remotes/origin/f\t2026-02-01\nrefs/remotes/origin/old\td\nrefs/remotes/origin/HEAD\td\n")

@@ -75,17 +75,22 @@ def documents(project_id, terms, errors=None):
             if t.lower() in (d.get("title") or "").lower(): docs.setdefault(d["id"], d)
     return [_doc_item(d) for d in docs.values()]
 
+def _pr_item(repo, p):
+    state = (p.get("state") or "").lower()
+    return {"kind": "pr", "id": f"PR#{p['number']}", "title": _text(p.get("title")), "url": p.get("url") or "", "state": p.get("state") or "", "state_type": state,
+            "project": None, "repo": repo, "text": _text(f"{p.get('body') or ''}\n{p.get('headRefName') or ''}"), "files": [f["path"] for f in p.get("files") or []],
+            "links": [], "labels": [], "created_at": p.get("createdAt") or "", "updated_at": p.get("updatedAt") or "", "archived": False, "read_at": _stamp(),
+            "merged_at": p.get("mergedAt") or ""}
+
 def pull_requests(repo, path, since):
     cmd = ["gh", "pr", "list", "--state", "all", "--json", PR_FIELDS, "--limit", "200"] + ([] if path else ["--repo", repo])
-    out = []
-    for p in json.loads(fc_core.sh(cmd, path, timeout=GH_TIMEOUT).stdout or "[]"):
-        state = (p.get("state") or "").lower()
-        if state == "merged" and p.get("mergedAt") and p["mergedAt"] < since: continue
-        out.append({"kind": "pr", "id": f"PR#{p['number']}", "title": _text(p.get("title")), "url": p.get("url") or "", "state": p.get("state") or "", "state_type": state,
-                    "project": None, "repo": repo, "text": _text(f"{p.get('body') or ''}\n{p.get('headRefName') or ''}"), "files": [f["path"] for f in p.get("files") or []],
-                    "links": [], "labels": [], "created_at": p.get("createdAt") or "", "updated_at": p.get("updatedAt") or "", "archived": False, "read_at": _stamp(),
-                    "merged_at": p.get("mergedAt") or ""})
-    return out
+    prs = json.loads(fc_core.sh(cmd, path, timeout=GH_TIMEOUT).stdout or "[]")
+    return [_pr_item(repo, p) for p in prs if not ((p.get("state") or "").lower() == "merged" and p.get("mergedAt") and p["mergedAt"] < since)]
+
+def pull_request(repo, path, number):
+    """One PR of `repo` mapped like pull_requests does, whatever its age or state."""
+    cmd = ["gh", "pr", "view", str(number), "--json", PR_FIELDS] + ([] if path else ["--repo", repo])
+    return _pr_item(repo, json.loads(fc_core.sh(cmd, path, timeout=GH_TIMEOUT).stdout))
 
 def branches(path, trunk):
     """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one)."""

@@ -1,0 +1,161 @@
+import hermetic  # first: no test sees the real home
+import json, os, sys, tempfile, unittest
+from pathlib import Path
+from unittest import mock
+os.environ["HERDR_ENV"] = ""
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import fc_core, fc_linear, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
+
+DESC = "## Intent\nShip the widget export.\n\n## Notes\n### Codebase brief\nThe export lives in `src/a.ts`.\n"
+
+def item(kind, ident, state_type="unstarted", **kw):
+    base = {"kind": kind, "id": ident, "title": f"{ident} widget export", "url": f"https://x/{ident}", "state": state_type, "state_type": state_type, "project": "P" if kind == "issue" else None,
+            "repo": None, "text": "widget export", "files": [], "links": [], "labels": [], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-12-01T00:00:00Z",
+            "archived": False, "read_at": "2026-12-14T00:00:00+00:00"}
+    return {**base, **kw}
+
+FEATURE = item("issue", "JOB-1", "started", title="Widget export", text=DESC)
+
+def issue_item(ident):
+    return FEATURE if ident == "JOB-1" else None
+
+class Ground(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.proj = self.tmp / "wt" / ".compose" / "feat"
+        self.proj.mkdir(parents=True)
+        self.repo = self.tmp / "wt"
+        for p in (mock.patch.object(gs, "issue_item", side_effect=issue_item), mock.patch.object(fc_worktree, "default_branch", return_value="main"),
+                  mock.patch.object(fc_repolist, "known", return_value=fc_repos.Known("o/r", [("o/r", "")], {"o/r": str(self.repo)}))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def build(self, items, failures=()):
+        with mock.patch.object(gs, "gather", return_value=(items, list(failures))) as gather:
+            return g.build(self.proj, self.repo, "JOB-1"), gather
+
+    def test_build_writes_index_left_out_and_findings_under_results(self):
+        pr = item("pr", "PR#5", "open", files=["src/a.ts"], text="JOB-2")
+        index, gather = self.build([FEATURE, item("issue", "JOB-2"), item("issue", "JOB-3", "canceled"), pr])
+        d = self.proj / "results" / "ground" / "JOB-1"
+        self.assertEqual(sorted(p.name for p in d.iterdir()), ["findings.jsonl", "index.json", "left-out.jsonl"])
+        self.assertEqual(json.loads((d / "index.json").read_text())["feature"], "JOB-1")
+        self.assertEqual(sorted(i["id"] for i in index["items"]), ["JOB-1", "JOB-2", "PR#5"])
+        left = [json.loads(l) for l in (d / "left-out.jsonl").read_text().splitlines()]
+        self.assertEqual([(r["id"], r["why"]) for r in left], [("JOB-3", "canceled")])
+        self.assertEqual(gather.call_args[0][0], "P")
+        self.assertIn({"from": "JOB-2", "to": "PR#5", "why": "names"}, index["edges"])
+
+    def test_build_replaces_only_its_own_feature(self):
+        other = self.proj / "results" / "ground" / "JOB-9"
+        other.mkdir(parents=True)
+        (other / "index.json").write_text("{}")
+        self.build([FEATURE])
+        self.build([FEATURE])
+        self.assertEqual((other / "index.json").read_text(), "{}")
+
+    def test_a_repo_not_checked_out_is_left_out_and_the_build_goes_on(self):
+        with mock.patch.object(fc_repolist, "known", return_value=fc_repos.Known("o/r", [("o/r", ""), ("o/far", "")], {"o/r": str(self.repo)})):
+            index, gather = self.build([FEATURE])
+        self.assertEqual(gather.call_args[0][1], {"o/r": str(self.repo), "o/far": None})
+        left = [json.loads(l) for l in (self.proj / "results/ground/JOB-1/left-out.jsonl").read_text().splitlines()]
+        self.assertIn({"id": "o/far", "kind": "branch", "why": "repo not checked out here"}, left)
+
+    def test_a_canceled_parent_shows_as_a_finding_on_the_kept_child(self):
+        parent = item("issue", "JOB-8", "canceled")
+        child = item("issue", "JOB-2", "started", parent="JOB-8", links=["JOB-8"], updated_at="2026-12-13T00:00:00Z")
+        self.build([FEATURE, parent, child])
+        found = [json.loads(l) for l in (self.proj / "results/ground/JOB-1/findings.jsonl").read_text().splitlines()]
+        self.assertEqual([(f["kind"], f["subject"]) for f in found], [("stale", "JOB-2")])
+
+    def test_brief_is_at_most_40_lines_and_counts_the_rest(self):
+        items = [FEATURE] + [item("issue", f"JOB-{n}") for n in range(2, 302)]
+        index, _ = self.build(items)
+        out = g.brief(index, [], 0, "")
+        lines = out.splitlines()
+        self.assertLessEqual(len(lines), 40)
+        self.assertRegex(lines[0], r"Related open work \(\+\d+ more\)")
+        self.assertTrue(lines[-1].startswith("left out: 0 items (results/ground/JOB-1/left-out.jsonl)"))
+
+    def test_brief_sections_in_order(self):
+        items = [item("issue", "JOB-2"), item("issue", "JOB-3", "completed", text="## Decisions so far\n- use cursor paging"), item("pr", "PR#5", "open"),
+                 item("branch", "feat", "unmerged"), item("doc", "d1", title="PRD", state="", state_type="")]
+        index = {"feature": "JOB-1", "built_at": "t", "items": items, "edges": [], "failures": []}
+        fnd = [{"kind": "stale", "subject": "JOB-2", "evidence": ["parent canceled"], "links": ["https://x/JOB-2"], "recommendation": "Cancel JOB-2."}]
+        out = g.brief(index, fnd, 4, "alpha\nbeta")
+        heads = [l for l in out.splitlines() if not l.startswith(("-", " ", "hint:", "left out:"))]
+        self.assertEqual(heads, ["Related open work", "Done work and the decisions it shipped", "Work in flight on the same files", "Documents that bind the feature",
+                                 "Stale or conflicting", "Hints from past sessions"])
+        self.assertIn("use cursor paging", out)
+        self.assertIn("Cancel JOB-2.", out)
+        self.assertIn("https://x/JOB-2", out)
+
+    def test_brief_names_a_failed_source_first(self):
+        index = {"feature": "JOB-1", "built_at": "t", "items": [], "edges": [], "failures": ["github o/r: boom"]}
+        self.assertIn("github o/r", g.brief(index, [], 0, "").splitlines()[0])
+
+    def test_hints_are_marked(self):
+        index = {"feature": "JOB-1", "built_at": "t", "items": [], "edges": [], "failures": []}
+        self.assertIn("hint: JOB-3 was judged stale", g.brief(index, [], 0, "JOB-3 was judged stale").splitlines())
+
+    def test_ask_matches_and_rebuilds_when_missing(self):
+        pr = item("pr", "PR#5", "open", files=["src/a.ts"], text="JOB-2")
+        issue = item("issue", "JOB-2", files=["src/a.ts"])
+        with mock.patch.object(g, "build", wraps=g.build) as build, mock.patch.object(gs, "gather", return_value=([FEATURE, issue, pr], [])):
+            lines = g.ask(self.proj, self.repo, "JOB-1", "src/a.ts")
+        self.assertEqual(build.call_count, 1)
+        self.assertEqual([l for l in lines if not l.startswith(" ")], [f"issue JOB-2 unstarted JOB-2 widget export https://x/JOB-2 (read 2026-12-14T00:00:00+00:00)",
+                                                                       "pr PR#5 open PR#5 widget export https://x/PR#5 (read 2026-12-14T00:00:00+00:00)"])
+        self.assertIn("  -> PR#5 names", lines)
+
+    def test_ask_fetches_an_unknown_id(self):
+        self.build([FEATURE])
+        late = item("issue", "JOB-77", "canceled")
+        with mock.patch.object(gs, "issue_item", return_value=late) as read:
+            lines = g.ask(self.proj, self.repo, "JOB-1", "JOB-77")
+        self.assertEqual(read.call_count, 1)
+        self.assertTrue(lines[0].startswith("issue JOB-77 canceled"))
+        self.assertIn("JOB-77", [i["id"] for i in json.loads((self.proj / "results/ground/JOB-1/index.json").read_text())["items"]])
+
+    def test_ask_fetches_a_pr_by_number_and_a_document_by_title(self):
+        self.build([FEATURE])
+        with mock.patch.object(gs, "pull_request", return_value=item("pr", "PR#9", "merged")) as one:
+            self.assertTrue(g.ask(self.proj, self.repo, "JOB-1", "PR#9")[0].startswith("pr PR#9 merged"))
+        self.assertEqual(one.call_args[0][2], 9)
+        with mock.patch.object(gs, "documents", return_value=[item("doc", "d1", title="Pricing", state="", state_type="")]):
+            self.assertTrue(g.ask(self.proj, self.repo, "JOB-1", "Pricing")[0].startswith("doc d1"))
+
+    def test_build_pages_through_hundreds_of_issues_and_survives_gh_missing(self):
+        nodes = [{"identifier": f"JOB-{n}", "title": "widget export", "description": "", "url": "u", "archivedAt": None, "createdAt": "2026-01-01T00:00:00Z", "updatedAt": "2026-12-01T00:00:00Z",
+                  "state": {"name": "Todo", "type": "unstarted"}, "labels": {"nodes": []}, "parent": None, "project": {"id": "P"}, "relations": {"nodes": []}} for n in range(2, 302)]
+        def gql(q, v):
+            if "searchDocuments" in q or "documents" in q: return {"project": {"documents": {"pageInfo": {"hasNextPage": False}, "nodes": []}}, "searchDocuments": {"nodes": []}}
+            at = int(v["after"] or 0)
+            return {"issues": {"pageInfo": {"hasNextPage": at + 50 < len(nodes), "endCursor": str(at + 50)}, "nodes": nodes[at:at + 50]}}
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=gql), mock.patch.object(fc_core, "sh", side_effect=OSError("gh: not found")):
+            index = g.build(self.proj, self.repo, "JOB-1")
+        self.assertEqual(len(index["items"]), 300)
+        self.assertEqual(index["failures"], ["github o/r: gh: not found", "git o/r: gh: not found"])
+        self.assertLessEqual(len(g.brief(index, [], 0, "").splitlines()), 40)
+
+    def test_linear_down_for_the_feature_is_the_one_fatal_case(self):
+        with mock.patch.object(gs, "issue_item", side_effect=RuntimeError("503")), self.assertRaises(SystemExit) as e:
+            g.build(self.proj, self.repo, "JOB-1")
+        self.assertIn("Linear", str(e.exception))
+
+    def test_cmd_build_prints_the_brief_and_passes_hints_from_past_sessions(self):
+        (self.proj / "linear.json").write_text('{"feature": "JOB-1"}')
+        a = mock.Mock(action="build", feature=None, query=None, repo=str(self.repo), project=None)
+        with mock.patch.object(fc_core, "project_dir", return_value=self.proj), mock.patch.object(gs, "gather", return_value=([FEATURE], [])), \
+             mock.patch.object(fc_trailpack, "trail_pack", return_value="JOB-3 was judged stale") as tp, mock.patch("builtins.print") as pr:
+            g.cmd_ground(a)
+        self.assertIn("widget", tp.call_args[0][1])
+        self.assertIn("hint: JOB-3 was judged stale", pr.call_args[0][0])
+
+    def test_end_is_not_implemented_yet(self):
+        with self.assertRaises(SystemExit) as e:
+            g.cmd_ground(mock.Mock(action="end"))
+        self.assertIn("not implemented yet", str(e.exception))
+
+if __name__ == "__main__":
+    unittest.main()
