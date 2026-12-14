@@ -93,7 +93,7 @@ def brief(index, findings, left_out, hints):
     """At most MAX_LINES lines: the failed sources, then each non-empty section with as many of its lines as fit (its heading counts the rest), then the hints and the left-out count."""
     feature = index["feature"]
     head = [_one_line(f"Sources that failed (the rest is read): {'; '.join(index['failures'])}", 300)] if index["failures"] else []
-    items = [i for i in index["items"] if i["id"] != feature]
+    items = gf.ranked([i for i in index["items"] if i["id"] != feature])
     secs = [(name, [_line(i) for i in items if test(i)]) for name, test in SECTIONS]
     secs.insert(4, ("Stale or conflicting", [_one_line(f"- {x['kind']} {x['subject']}: {'; '.join(x['evidence'])}. {x['recommendation']} {' '.join(x['links'])}") for x in findings]))
     secs.append(("Hints from past sessions", [_one_line(f"hint: {l}") for l in (hints or "").splitlines() if l.strip()]))
@@ -134,7 +134,7 @@ def ask(proj, repo, feature, query):
             left = [r for r in _read_jsonl(d / "left-out.jsonl") if r["id"] != new["id"]]
             fc_core.atomic_write(d / "left-out.jsonl", _jsonl(left))
     out = []
-    for i in _matches(index, query):
+    for i in gf.ranked(_matches(index, query)):
         out.append(f"{i['kind']} {i['id']} {i['state']} {i['title']} {i['url']} (read {i['read_at']})")
         out += [f"  -> {e['to'] if e['from'] == i['id'] else e['from']} {e['why']}" for e in index["edges"] if i["id"] in (e["from"], e["to"])]
     return out or [f"nothing in the index of {feature} matches {query!r}"]

@@ -113,6 +113,16 @@ class Ground(unittest.TestCase):
         self.assertIn("Cancel JOB-2.", out)
         self.assertIn("https://x/JOB-2", out)
 
+    def test_brief_and_ask_list_the_strongest_first(self):
+        feat = item("issue", "JOB-1", "started", title="Resume picker upload", text="## Intent\nPick a resume.\n")
+        two = item("issue", "JOB-2", title="resume picker", text="", updated_at="2026-12-13T00:00:00Z")
+        three = item("issue", "JOB-3", title="resume picker upload", text="", updated_at="2026-01-01T00:00:00Z")
+        linked = item("issue", "JOB-4", title="other resume", text="", links=["JOB-1"], updated_at="2025-01-01T00:00:00Z")
+        with mock.patch.object(gs, "issue_item", return_value=feat):
+            index, _ = self.build([feat, two, three, linked])
+        self.assertEqual([l.split()[1] for l in g.brief(index, [], 0, "").splitlines() if l.startswith("- ")], ["JOB-4", "JOB-3", "JOB-2"])
+        self.assertEqual([l.split()[1] for l in g.ask(self.proj, self.repo, "JOB-1", "resume") if not l.startswith(" ")], ["JOB-1", "JOB-4", "JOB-3", "JOB-2"])
+
     def test_brief_names_a_failed_source_first(self):
         index = {"feature": "JOB-1", "built_at": "t", "items": [], "edges": [], "failures": ["github o/r: boom"]}
         self.assertIn("github o/r", g.brief(index, [], 0, "").splitlines()[0])

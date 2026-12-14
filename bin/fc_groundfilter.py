@@ -11,6 +11,7 @@ CRITERIA_FILLER = {"given", "then", "should", "must", "will", "shall"} | {f"ac{n
 MAX_SHARE, MAX_TITLE_SHARE = 0.02, 0.10  # a word in more of the project's items than this says nothing about relevance
 MIN_COMMON = 10  # a word in this many items or fewer is never cut as common, so a small project keeps its terms
 MIN_TERMS = 2  # distinct key terms an item must name to be kept by terms alone
+STRENGTH = {"linked": 0, "files": 1, "names kept issue": 2, "terms": 3}  # how strongly a kept item's why ties it to the feature, strongest first
 # URLs, ids (ENG-12) and negations (isn't) go whole, and a contraction ending ('s, 're) goes, so their pieces (https, com, eng, isn) never
 # become words; a quote opening a word ('Pause') is not an apostrophe, so the word stays
 NOT_WORDS = re.compile(r"(?:https?://|www\.)\S+|[A-Za-z][A-Za-z0-9]*-\d+|\b[A-Za-z]+n['’]t\b|(?<=[A-Za-z])['’](?:s|re|ll|ve|d|m|t)\b")
@@ -63,14 +64,25 @@ def relevant(item, tree_ids, files, terms, kept_ids):
     elif item.get("id") in tree_ids or links & tree_ids:
         return "linked"
     if kind != "doc" and files & set(item.get("files") or []): return "files"
-    if terms and len({m.lower() for m in _terms_re(tuple(terms)).findall(f"{title} {item.get('text') or ''}")}) >= min(MIN_TERMS, len(terms)): return "terms"
+    if terms and _score(item, terms) >= min(MIN_TERMS, len(terms)): return "terms"
     return ""
+
+def _score(item, terms):
+    """How many distinct key terms the item names, as whole words."""
+    return len({m.lower() for m in _terms_re(tuple(terms)).findall(f"{item.get('title') or ''} {item.get('text') or ''}")}) if terms else 0
+
+def ranked(items):
+    """Kept items strongest first: by why (linked, files, names a kept issue, terms), then more key terms matched, then most recently updated.
+    An item with no why (one ask read in later) goes last."""
+    newest = sorted(items, key=lambda i: i.get("updated_at") or "", reverse=True)
+    return sorted(newest, key=lambda i: (STRENGTH.get(i.get("why"), len(STRENGTH)), -(i.get("score") or 0)))
 
 @lru_cache(maxsize=4)
 def _terms_re(terms): return re.compile(r"\b(?:" + "|".join(map(re.escape, terms)) + r")\b", re.I)
 
 def split(items, tree_ids, files, terms, own_project):
-    """(kept, left_out): kept items in input order; each left-out item is {id, kind, why}.
+    """(kept, left_out): kept items in input order, each with `why` (its reason, see STRENGTH) and `score` (distinct key terms it names);
+    each left-out item is {id, kind, why}.
     Issues go first, so a PR, branch or document can name an issue that was kept."""
     verdict = {}
     def judge(i, kept_ids):
@@ -84,7 +96,7 @@ def split(items, tree_ids, files, terms, own_project):
     kept_ids = set(tree_ids) | {items[n]["id"] for n, v in verdict.items() if v[0]}
     for n, i in enumerate(items):
         if n not in verdict: verdict[n] = judge(i, kept_ids)
-    kept = [i for n, i in enumerate(items) if verdict[n][0]]
+    kept = [{**i, "why": verdict[n][0], "score": _score(i, terms)} for n, i in enumerate(items) if verdict[n][0]]
     return kept, [{"id": i["id"], "kind": i["kind"], "why": verdict[n][1]} for n, i in enumerate(items) if not verdict[n][0]]
 
 def _decision_items(text):

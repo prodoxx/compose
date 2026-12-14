@@ -85,6 +85,16 @@ class GroundFilter(unittest.TestCase):
         self.assertEqual([i["id"] for i in kept], ["ENG-2", "PR-1"])
         self.assertEqual(out, [{"id": "ENG-3", "kind": "issue", "why": "canceled"}, {"id": "x", "kind": "issue", "why": "not relevant"}])
 
+    def test_kept_items_carry_why_and_score_and_rank_by_strength(self):
+        items = [item(id="ENG-2", title="resume picker", updated_at="2026-12-10"), item(id="ENG-3", title="resume picker upload", updated_at="2026-01-01"),
+                 item(id="ENG-4", title="resume picker", updated_at="2026-12-12"), item(id="ENG-5", files=["a.py"], title="resume picker upload"),
+                 item(id="ENG-6", links=["ENG-1"], updated_at="2025-01-01")]
+        kept, _ = gf.split(items, {"ENG-1"}, {"a.py"}, ["resume", "picker", "upload"], "P")
+        self.assertEqual({i["id"]: (i["why"], i["score"]) for i in kept},
+                         {"ENG-2": ("terms", 2), "ENG-3": ("terms", 3), "ENG-4": ("terms", 2), "ENG-5": ("files", 3), "ENG-6": ("linked", 0)})
+        self.assertEqual([i["id"] for i in gf.ranked(kept)], ["ENG-6", "ENG-5", "ENG-3", "ENG-4", "ENG-2"])
+        self.assertEqual([i["id"] for i in gf.ranked([{"id": "x", "updated_at": ""}, *kept[:1]])], ["ENG-2", "x"])  # fetched by ask, no why: last
+
     def test_struck_line_kept_only_when_a_live_line_names_it(self):
         t = "## Decisions so far\n- ~~D1: use A~~\n- D2: use B, replaces D1\n"
         live = gf.live_decisions(t)
