@@ -73,7 +73,7 @@ def record_built(repo, proj, layers):
     """Remember each layer's tip once its branch is built, with the head last pushed kept. Nothing else moves a layer branch but
     compose: a tip that differs from this is a change somebody made (#548)."""
     old, now = recorded(proj), tips(repo, [l["branch"] for l in layers])
-    write(proj, {l["branch"]: {"built": now[l["branch"]], "tasks": [t for t in l.get("tasks", []) if t != "groundwork"],
+    write(proj, {l["branch"]: {"built": now[l["branch"]], "tasks": [t for t in l.get("tasks", []) if t not in ("groundwork", "learnings")],
                                **({"pushed": old[l["branch"]]["pushed"]} if old.get(l["branch"], {}).get("pushed") else {})} for l in layers if l["branch"] in now})
 
 def accept(repo, proj, branches):

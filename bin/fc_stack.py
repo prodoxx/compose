@@ -24,7 +24,7 @@ def title_prefix(proj):
 def layer_title(repo, proj, l, pos, n, metas, written=None):
     """A layer's PR title names its change: the team lead's `written` title when there is one, else the feature's title for a
     one-PR stack, the story's for a layer that holds every task of one story and no other story's, `Groundwork for <feature
-    title>` for a layer of groundwork only, else its one commit's subject, its stories' titles (`<story>; <story>`) when its
+    title>` for a layer of groundwork only, `Learnings from planning <feature title>` for the learnings layer, else its one commit's subject, its stories' titles (`<story>; <story>`) when its
     tasks span several and they fit, or its first task's title or first commit's subject plus ` and N more tasks` (`commits`).
     With the ticket key, at most TITLE_CHARS characters (cut at a word boundary, ending in `...`), and the ` (pos/n)` suffix
     only when the stack has more than one PR: `pos` is the layer's place among the `n` layers now in the stack (layer_pr), never
@@ -35,7 +35,7 @@ def layer_title(repo, proj, l, pos, n, metas, written=None):
     stories = list(dict.fromkeys(story_of(issues, m) for m in metas if m["id"] in held))
     whole = len(stories) == 1 and None not in stories and all(m["id"] in held for m in metas if story_of(issues, m) in stories)
     named = [title_text(issues[s].get("title") or "") for s in stories if s]
-    tasks = [t for t in l["tasks"] if t != "groundwork"]
+    tasks = [t for t in l["tasks"] if t not in ("groundwork", "learnings")]
     subjects = [fc_core.sh(["git", "log", "-1", "--format=%s", c], repo).stdout.strip() for c in l["commits"]]
     prefix = title_prefix(proj)
     room = TITLE_CHARS - len(prefix)
@@ -45,6 +45,8 @@ def layer_title(repo, proj, l, pos, n, metas, written=None):
         text = clip(title_text(feature["title"]), room)
     elif whole and named[0]:
         text = clip(named[0], room)
+    elif l["tasks"] == ["learnings"]:
+        text = clip(" ".join(["Learnings from planning", title_text(feature.get("title") or "")]).strip(), room)
     elif not tasks and feature.get("title"):
         text = clip(f"Groundwork for {title_text(feature['title'])}", room)
     elif len(subjects) == 1:
@@ -131,9 +133,11 @@ def issue_lines(proj, l, metas, layers):
 def layer_why(proj, l, metas, layers):
     """A layer's `## Why`: what its stories are for, in at most three sentences (their titles, and for a one-story layer the
     first sentence of its description; the feature's when its tasks sit under no story), then its issue_lines. A groundwork
-    layer says what it prepares. At most WHY_CHARS characters, the issue lines kept whole."""
+    layer says what it prepares, the learnings layer what it holds. At most WHY_CHARS characters, the issue lines kept whole."""
     cache = fc_tasks.linear_cache(proj)
     feature, issues = cache.get("feature") or {}, cache.get("issues") or {}
+    if l["tasks"] == ["learnings"]:
+        return [sentence(f"The trail learnings recorded while planning {feature.get('title') or 'this feature'}, reviewed before its code")[:WHY_CHARS]]
     if not any(t != "groundwork" for t in l["tasks"]):
         return [sentence(f"Groundwork for {feature.get('title') or 'the tasks above'}")[:WHY_CHARS]]
     stories = list(dict.fromkeys(story_of(issues, m) for m in metas if m["id"] in l["tasks"]))

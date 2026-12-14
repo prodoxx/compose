@@ -203,6 +203,11 @@ class PrTitle(FakeCommits):
         self.assertEqual(self.title(["groundwork"] * 2, ["Test that the briefs read the section " * 5, "Add the stubs"]), "Groundwork for Stacked [PRs] (1/2)")
         self.assertEqual(self.title(["groundwork"], ["Add the stubs"], 3), "Groundwork for Stacked [PRs] (1/3)")
 
+    def test_the_learnings_layer_is_titled_learnings_from_planning_whatever_its_commits(self):
+        self.assertEqual(self.title(["learnings"], ["Learnings from planning x", "Learnings from planning y"], 3), "Learnings from planning (1/3)")
+        self.linear()
+        self.assertEqual(self.title(["learnings"], ["Learnings from planning x", "Learnings from planning y"], 3), "Learnings from planning Stacked [PRs] (1/3)")
+
     def test_a_title_past_the_cap_is_cut_at_a_word_and_keeps_its_prefix_and_count(self):
         long = "Test that the architect, change, and explore briefs read the section with linear get, then write the whole section back"
         self.assertEqual(self.title(["groundwork"], [long]), "Test that the architect, change, and explore briefs read the section... (1/2)")
@@ -337,6 +342,11 @@ class PrBody(FakeCommits):
         s = self.body(["001"], self.TASK_COMMITS[:1], verify={"passed": True, "rounds": [{"checks": [{"cmd": "make all", "exit": 0}]}]})
         self.assertEqual(s["How it was tested"], ["- Unit tests: the toggle survives a reload", "- Project checks: `make all`", "- compose verify passed",
                          "<details><summary>Commands to rerun</summary>", f"- Build 001: `python3 -m unittest tests.toggle`", "</details>"])
+
+    def test_the_learnings_layer_says_it_holds_the_planning_learnings_with_no_issues_tests_or_tickets(self):
+        s = self.body(["learnings"], [[("Learnings from planning Stacked PRs", [".trail/learnings/a.md"], "")]])
+        self.assertEqual(s["Why"], ["The trail learnings recorded while planning Stacked PRs, reviewed before its code."])
+        self.assertNotIn("Tickets", s)
 
     def test_a_groundwork_layer_says_in_one_sentence_what_it_prepares_with_no_issues_tests_or_tickets(self):
         s = self.body(["groundwork", "groundwork"], [[("Ignore build output", ["a.txt"], "Keeps dist out of review.")], [("Pin the toolchain", ["b.txt"], "")]])

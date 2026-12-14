@@ -1,4 +1,4 @@
-import hashlib, json, os, re, shlex, sys, time
+import json, os, re, shlex, sys, time
 from pathlib import Path
 import fc_core, fc_config, fc_herdr, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree
 
@@ -279,6 +279,20 @@ def learnings_only(repo, c):
     files = commit_facts(repo, c)[0]
     return bool(files) and all(f.startswith(".trail/learnings/") for f in files)
 
+def recorded_learnings(repo, proj, base, landed=()):
+    """The commit_keys of the learnings_only commits that a recorded, unlanded layer other than the learnings layer holds: recorded
+    there before learnings had a layer of their own, they stay in it, so its open PR keeps what it shows."""
+    rec_file = Path(proj) / "layers.json"
+    keys, below = set(), base
+    for b, held in (json.loads(rec_file.read_text()) if rec_file.exists() else {}).items():
+        own = fc_core.sh(["git", "rev-list", "--no-merges", f"{below}..{b}"], repo, check=False)
+        if b in landed or own.returncode:
+            continue
+        below = b
+        if "learnings" not in held:
+            keys |= {fc_layerapply.commit_key(repo, c) for c in own.stdout.split() if learnings_only(repo, c)}
+    return keys
+
 def group_units(units, budget):
     """The `learnings` unit as the first layer, alone: a feature's learnings are reviewed and land before its code. Then
     consecutive units into layers of at most `budget` counted lines, in order. A unit (a task with its tests, or one groundwork
@@ -319,7 +333,7 @@ def test_writers(proj, tasks):
             spans.append((t, min(run), max(run)))
     return sorted(spans, key=lambda s: -s[1])
 
-def review_units(repo, proj, base, trunk, chain, held=()):
+def review_units(repo, proj, base, trunk, chain, held=(), kept=()):
     """The project's work as ordered units: every commit the project branch carries over `base` that no task owns (groundwork,
     one unit per commit), then each chain task with its acceptance-test commits first and its own commits after. A test commit
     is a task's when every file it touches is in that task's `protected:`; when its author date falls in the span of a test
@@ -333,7 +347,9 @@ def review_units(repo, proj, base, trunk, chain, held=()):
     above the highest one's unit, never inside it. A commit no chain task owns is left out when it was written for a `held` task
     (or has no known writer and only held tasks protect its files); one written for any other task is placed as above. A unit's `owned` says which tasks each of its test commits is for (its writer's
     task, else every task that protects its files), so build_layers can tell where a task's tests exist. Every learnings_only commit,
-    on the project branch or a task branch, is in one `learnings` unit, first, and in no other."""
+    on the project branch or a task branch, is in one `learnings` unit, first, and in no other, except one whose commit_key is
+    in `kept` (recorded_learnings), which is placed as any other commit."""
+    learning = lambda c: learnings_only(repo, c) and not (kept and fc_layerapply.commit_key(repo, c) in kept)
     protected = {m["id"]: set(m["protected"]) for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj))}
     ids = [b.removeprefix(fc_worktree.task_prefix(repo, proj)) for b in chain]
     def unit(name, commits, key=None):
@@ -349,7 +365,7 @@ def review_units(repo, proj, base, trunk, chain, held=()):
              for a, b in zip([trunk, *chain], chain)]  # the files each chain task's own commits touch
     ground, slots, placed, writers, of, learned = [], {}, [], test_writers(proj, protected), {}, []
     for c, at in (l.split() for l in fc_core.sh(["git", "log", "--reverse", "--no-merges", "--format=%H %at", f"{base}..{trunk}"], repo).stdout.splitlines()):
-        if learnings_only(repo, c):
+        if learning(c):
             learned.append(c)
             continue
         files = set(commit_facts(repo, c)[0])
@@ -376,7 +392,7 @@ def review_units(repo, proj, base, trunk, chain, held=()):
     units, prev = ground, trunk
     for i, (b, t) in enumerate(zip(chain, ids)):
         own = fc_core.sh(["git", "rev-list", "--reverse", "--no-merges", f"{prev}..{b}"], repo).stdout.split()
-        learned += [c for c in own if learnings_only(repo, c)]  # a learning edited after the tasks were built sits above them
+        learned += [c for c in own if learning(c)]  # a learning edited after the tasks were built sits above them
         units.append(unit(t, slots.get(2 * i, []) + [c for c in own if c not in learned]))
         units += [unit("groundwork", [c], f"groundwork after {t}") for c in slots.get(2 * i + 1, [])]
         prev = b
@@ -406,23 +422,12 @@ def toolchain_first(repo, units, toolchain):
         rest.append(u)
     return low + rest
 
-def commit_key(repo, c):
-    """What names a commit across rebuilds and rebases, which change its hash: its author, author date, and the files it touches."""
-    who = fc_core.sh(["git", "show", "-s", "--format=%an <%ae> %aI", c], repo).stdout.strip()
-    files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
-    return hashlib.sha1("\0".join([who, *sorted(files)]).encode()).hexdigest()[:16]
-
-def rewords(proj):
-    """{commit_key: {"message", "was"}}: the messages `compose reword` chose, applied to the layers every time they are rebuilt."""
-    f = Path(proj) / "rewords.json"
-    return json.loads(f.read_text()) if f.exists() else {}
-
 def layer_message(repo, proj, c, conv=None):
     """(message, why) for the message commit c has in a layer when it differs from its own: the one `compose reword` chose for it,
     else its own with the process scrubbed out when it breaks the commit rules (scrub_message), `why` naming that rule.
     None when its own stands."""
     own = fc_core.sh(["git", "show", "-s", "--format=%B", c], repo).stdout.strip()
-    chosen = rewords(proj).get(commit_key(repo, c))
+    chosen = fc_layerapply.rewords(proj).get(fc_layerapply.commit_key(repo, c))
     if chosen:
         return (chosen["message"], "chosen with compose reword") if chosen["message"] != own else None
     if not (why := message_problem(own, conv)):
@@ -482,6 +487,8 @@ def group_by_record(proj, units, budget, max_prs=None, landed=(), on_base=None):
         seen.update(held)
         if held and b not in landed:
             groups.append((b, [units[i] for i in held], False))
+    if rec and any(u["name"] == "learnings" for i, u in enumerate(units) if i not in seen):
+        fc_core.say("stack  note  the learnings layer sits on top: the stack's layers were already recorded, so no new layer goes below them")
     groups += [(None, g, False) for g in group_units([u for i, u in enumerate(units) if i not in seen], budget)]
     kind = lambda g: "groundwork" if all(u["name"] == "groundwork" for u in g[1]) else "task"
     while max_prs is not None and len(groups) > max_prs:
@@ -506,7 +513,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
     runs on the layer: the lowest one that holds a task's code and every test commit written for it). The layers are built on a detached HEAD and
     the layer branches move only once all of them are built and add up to the same tree as the task chain; else nothing is
     changed, STACK_STOP says why, and it returns None."""
-    units = review_units(repo, proj, base, trunk, chain, held)  # groundwork is layers of its own, never mixed into a task's
+    units = review_units(repo, proj, base, trunk, chain, held, recorded_learnings(repo, proj, base, landed))  # groundwork is layers of its own, never mixed into a task's
     groups = group_by_record(proj, units, budget, max_prs, landed, lambda u: already_on(repo, base, u))
     layers, tips, prev, prefix = [], [], base, layer_prefix(repo, proj)
     code_at, test_at = {}, {}  # task -> index of the layer with its code, and of the last layer with a test commit for it

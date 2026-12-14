@@ -22,7 +22,7 @@ def placements(proj):
     proj = Path(proj)
     read = lambda f: json.loads(f.read_text()) if f.exists() else {}
     layers, prs = read(proj / "layers.json"), read(proj / "results" / "prs.json")
-    out = [(prs[b], b, [t for t in tasks if t != "groundwork"], False) for b, tasks in layers.items() if b in prs]
+    out = [(prs[b], b, [t for t in tasks if t not in ("groundwork", "learnings")], False) for b, tasks in layers.items() if b in prs]
     if out:
         out[-1] = (*out[-1][:3], True)
     return out

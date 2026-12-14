@@ -31,6 +31,18 @@ class Grouping(unittest.TestCase):
                                    landed=["p-layer-01"], on_base=lambda u: False)
         self.assertEqual([(b, [u["name"] for u in g]) for b, g, _ in groups], [("p-layer-02", ["001"]), (None, ["learnings"]), (None, ["002"])])
 
+    def test_new_learnings_on_a_stack_recorded_without_a_learnings_layer_go_on_top_and_say_why(self):
+        proj, out = Path(tempfile.mkdtemp()), []
+        (proj / "layers.json").write_text(json.dumps({"p-layer-01": ["groundwork"], "p-layer-02": ["001"]}))
+        with mock.patch.object(fc.fc_core, "say", out.append):
+            groups = L.group_by_record(proj, [unit("learnings", 5), unit("groundwork", 5), unit("001", 10)], 300)
+        self.assertEqual([(b, [u["name"] for u in g]) for b, g, _ in groups], [("p-layer-01", ["groundwork"]), ("p-layer-02", ["001"]), (None, ["learnings"])])
+        self.assertEqual(out, ["stack  note  the learnings layer sits on top: the stack's layers were already recorded, so no new layer goes below them"])
+        out.clear()
+        with mock.patch.object(fc.fc_core, "say", out.append):
+            L.group_by_record(Path(tempfile.mkdtemp()), [unit("learnings", 5), unit("001", 10)], 300)
+        self.assertEqual(out, [])  # a stack not yet recorded puts it at the bottom, with nothing to say
+
     def test_a_learnings_commit_made_after_the_stack_was_submitted_joins_the_recorded_bottom_layer(self):
         proj = Path(tempfile.mkdtemp())
         (proj / "layers.json").write_text(json.dumps({"p-layer-01": ["learnings"], "p-layer-02": ["001"]}))
@@ -40,7 +52,7 @@ class Grouping(unittest.TestCase):
 
 class Units(unittest.TestCase):
     """review_units on a faked git: trunk carries groundwork `g`; task 001 is `c1`, task 002 is `c2` with learnings commits above it."""
-    def units(self, trunk_log, chain_commits):
+    def units(self, trunk_log, chain_commits, kept=()):
         files = {"g": ["app.ts"], "c1": ["a.ts"], "c2": ["b.ts"], "l1": [".trail/learnings/one.md"], "l2": [".trail/learnings/two.md", ".trail/learnings/one.md"]}
         def sh(cmd, *a, **k):
             out = ""
@@ -56,7 +68,25 @@ class Units(unittest.TestCase):
         tasks = [{"id": "001", "protected": ["a.test.ts"]}, {"id": "002", "protected": ["b.test.ts"]}]
         with mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(fc.fc_tasks, "load_tasks", return_value=tasks), \
              mock.patch.object(fc.fc_worktree, "task_prefix", return_value="p-"):
-            return L.review_units(Path("."), Path("p"), "main", "trunk", ["p-001", "p-002"])
+            return L.review_units(Path("."), Path("p"), "main", "trunk", ["p-001", "p-002"], kept=kept)
+
+    def test_a_learnings_commit_recorded_in_an_older_layer_stays_in_it(self):
+        with mock.patch.object(L.fc_layerapply, "commit_key", lambda repo, c: f"key-{c}"):
+            units = self.units(["l1", "g"], {"trunk..p-001": ["c1"], "p-001..p-002": ["c2", "l2"]}, kept={"key-l1"})
+        self.assertEqual([(u["name"], u["commits"]) for u in units], [("learnings", ["l2"]), ("groundwork", ["l1"]), ("groundwork", ["g"]), ("001", ["c1"]), ("002", ["c2"])])
+
+    def test_recorded_learnings_are_those_a_recorded_layer_other_than_the_learnings_layer_holds(self):
+        proj = Path(tempfile.mkdtemp())
+        (proj / "layers.json").write_text(json.dumps({"p-layer-01": ["groundwork"], "p-layer-02": ["learnings"], "p-layer-03": ["001"], "p-layer-04": ["002"]}))
+        own = {"main..p-layer-01": ["g", "l1"], "p-layer-01..p-layer-02": ["l2"], "p-layer-02..p-layer-03": ["c1", "l3"], "p-layer-03..p-layer-04": ["l4"]}
+        files = {"g": "app.ts", "c1": "a.ts"}
+        def sh(cmd, *a, **k):
+            if cmd[1] == "rev-list":
+                return subprocess.CompletedProcess(cmd, 0, "\n".join(own[cmd[-1]]), "")
+            out = "" if "--diff-filter=D" in cmd else f"1\t0\t{files.get(cmd[-1], '.trail/learnings/x.md')}\n"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        with mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(L.fc_layerapply, "commit_key", lambda repo, c: f"key-{c}"):
+            self.assertEqual(L.recorded_learnings(Path("."), proj, "main", landed=["p-layer-04"]), {"key-l1", "key-l3"})
 
     def test_learnings_added_after_tasks_still_land_at_the_bottom(self):
         units = self.units(["g"], {"trunk..p-001": ["c1"], "p-001..p-002": ["c2", "l1"]})

@@ -1,4 +1,5 @@
-import os, re, subprocess, tempfile
+import hashlib, json, os, re, subprocess, tempfile
+from pathlib import Path
 import fc_core
 
 
@@ -20,3 +21,14 @@ def supersedes(repo, c, earlier):
     meaningful = lambda l: re.search(r"\w", l) and not l.startswith(("import ", "from "))
     added = set().union(*(lines(x, "+") for x in earlier))
     return any(meaningful(l) and l in added for l in lines(c, "-"))
+
+def commit_key(repo, c):
+    """What names a commit across rebuilds and rebases, which change its hash: its author, author date, and the files it touches."""
+    who = fc_core.sh(["git", "show", "-s", "--format=%an <%ae> %aI", c], repo).stdout.strip()
+    files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
+    return hashlib.sha1("\0".join([who, *sorted(files)]).encode()).hexdigest()[:16]
+
+def rewords(proj):
+    """{commit_key: {"message", "was"}}: the messages `compose reword` chose, applied to the layers every time they are rebuilt."""
+    f = Path(proj) / "rewords.json"
+    return json.loads(f.read_text()) if f.exists() else {}

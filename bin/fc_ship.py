@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
+import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -211,7 +211,7 @@ def cmd_reword(a):
         return
     fc_update.refuse_while_verifying(proj, repo)
     every = [c for _, cs in layers for c in cs]
-    chosen = dict(fc_layers.rewords(proj))
+    chosen = dict(fc_layerapply.rewords(proj))
     for item in a.set:
         sha, _, message = item.partition("=")
         hits = [c for c in every if sha and c.startswith(sha)]
@@ -222,7 +222,7 @@ def cmd_reword(a):
         if why:
             fc_core.say(f"reword FAIL  {message.splitlines()[0] if message.strip() else '(empty)'!r}: {why}")
             sys.exit(1)
-        chosen[fc_layers.commit_key(repo, hits[0])] = {"message": message.strip(), "was": subject(hits[0])}
+        chosen[fc_layerapply.commit_key(repo, hits[0])] = {"message": message.strip(), "was": subject(hits[0])}
     fc_core.atomic_write(Path(proj) / "rewords.json", json.dumps(chosen, indent=2))
     if not fc_stack.register_stack(repo, proj, trunk):
         fc_core.say("reword the choice is kept, but the layers were not rebuilt" + (f": {fc_layers.STACK_STOP}" if fc_layers.STACK_STOP else ""))

@@ -65,7 +65,7 @@ class FakedLayerMessage(Faked):
     def test_a_reword_chosen_with_compose_reword_wins_and_a_clean_message_gives_none(self):
         self.assertIsNone(self.message("c2"))
         for c in ("c1", "c2"):
-            (self.proj / "rewords.json").write_text(json.dumps({fc.fc_layers.commit_key(self.root, c): {"message": "Add the first thing", "was": "x"}}))
+            (self.proj / "rewords.json").write_text(json.dumps({fc.fc_layers.fc_layerapply.commit_key(self.root, c): {"message": "Add the first thing", "was": "x"}}))
             self.assertEqual(self.message(c), ("Add the first thing", "chosen with compose reword"))
 
 
