@@ -137,9 +137,19 @@ class Ground(unittest.TestCase):
         with mock.patch.object(g, "build", wraps=g.build) as build, mock.patch.object(gs, "gather", return_value=([FEATURE, issue, pr], [])):
             lines = g.ask(self.proj, self.repo, "JOB-1", "src/a.ts")
         self.assertEqual(build.call_count, 1)
-        self.assertEqual([l for l in lines if not l.startswith(" ")], [f"issue JOB-2 unstarted JOB-2 widget export https://x/JOB-2 (read 2026-12-14T00:00:00+00:00)",
+        self.assertEqual([l for l in lines if not l.startswith(" ")], [f"issue JOB-1 started Widget export https://x/JOB-1 (read 2026-12-14T00:00:00+00:00)",  # its codebase brief names the file
+                                                                       f"issue JOB-2 unstarted JOB-2 widget export https://x/JOB-2 (read 2026-12-14T00:00:00+00:00)",
                                                                        "pr PR#5 open PR#5 widget export https://x/PR#5 (read 2026-12-14T00:00:00+00:00)"])
         self.assertIn("  -> PR#5 names", lines)
+
+    def test_ask_matches_an_item_holding_every_word_of_the_query_in_any_order(self):
+        one = item("issue", "JOB-2", title="Pick a file", text="The Upload button opens the RESUME picker.", links=["JOB-1"])
+        two = item("issue", "JOB-3", title="Resume picker", files=["src/upload.ts"], text="", links=["JOB-1"])
+        half = item("issue", "JOB-4", title="Resume parser", text="", links=["JOB-1"])
+        self.build([FEATURE, one, two, half])
+        found = lambda q: sorted(l.split()[1] for l in g.ask(self.proj, self.repo, "JOB-1", q) if not l.startswith(" "))
+        self.assertEqual(found("resume picker upload"), ["JOB-2", "JOB-3"])
+        self.assertEqual(found("Upload Resume"), ["JOB-2", "JOB-3"])
 
     def test_ask_fetches_an_unknown_id(self):
         self.build([FEATURE])

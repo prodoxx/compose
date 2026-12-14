@@ -343,7 +343,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
     if "### Codebase brief" not in desc:
         gaps.append("no `### Codebase brief` section")
     if "### Grounding brief" not in desc:
-        gaps.append("no `### Grounding brief` section")
+        gaps.append("no `### Grounding brief` section: run `compose ground build` and write it under the feature's Notes")
     if "## Plan" not in desc:
         gaps.append("no `## Plan` section")
     by_issue = {t["linear"]: t["id"] for t in tasks}

@@ -111,7 +111,7 @@ The CLI also refreshes the `Ready` marks after every roll-up, `sync`, the end of
 ### 0a. Put the work in a project, in its own worktree: read sections/0a.md
 
 ### 0e. Explore an existing repo first: read sections/0e.md
-No Intent, plan, story or task is written until the codebase brief (in a repo with code) and the grounding brief from `compose ground build` are both in the feature's Notes.
+No Intent, plan, story or task is written until the codebase brief (one line in an empty repo) and the grounding brief from `compose ground build` are both in the feature's Notes.
 
 ### 0b. Shape the feature with the product owner: read sections/0b.md
 Shaping is the superpowers:brainstorming skill itself, invoked and followed as written with only 0b's changes, and the conversation is the engineering manager's; inside a terminal host the team lead writes the Intent itself only when the request leaves nothing non-trivial open, and otherwise reports `needs-user "shape <issue>: <what is missing>"` (0h).

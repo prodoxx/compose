@@ -118,8 +118,10 @@ class SpecCheck(unittest.TestCase):
     def test_a_feature_without_a_grounding_brief_fails_spec_check(self):
         without = SETTLED.replace("### Grounding brief\n\nWhat Linear holds.\n\n", "")
         ok, _, gaps = check([task("ENG-3", "001")], without)["ENG-1"]
-        self.assertEqual((ok, gaps), (False, ["no `### Grounding brief` section"]))
+        self.assertEqual((ok, gaps), (False, ["no `### Grounding brief` section: run `compose ground build` and write it under the feature's Notes"]))
         self.assertEqual(check([task("ENG-3", "001")], SETTLED)["ENG-1"][2], [])
+        empty = SETTLED.replace("Where things live.", "Empty repo: no code yet.")  # 0e: a new or empty repo's team lead writes this one line
+        self.assertEqual(check([task("ENG-3", "001")], empty)["ENG-1"][2], [])
 
     def test_a_section_saying_none_passes_bare_or_as_a_bullet_in_both_sections(self):  # #552: fc_linear.open_questions already read these as no questions
         for name in ("Not yet specified", "Open questions"):

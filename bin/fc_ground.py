@@ -117,8 +117,10 @@ def _fetch(repo, index, query, matched):
     return None if matched else next((d for d in gs.documents(index["project"], []) if d["title"] == q), None)
 
 def _matches(index, q):
-    q = q.strip().lower()
-    return [i for i in index["items"] if q == i["id"].lower() or q in i["title"].lower() or any(q in f.lower() for f in i["files"])]
+    """The items that hold every word of the query, in any order and case, in their id, title, files or text."""
+    words = q.lower().split()
+    hay = lambda i: "\n".join([i["id"], i["title"], *i["files"], i.get("text") or ""]).lower()
+    return [i for i in index["items"] if words and all(w in hay(i) for w in words)]
 
 def ask(proj, repo, feature, query):
     d = index_dir(proj, feature)

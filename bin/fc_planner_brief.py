@@ -32,6 +32,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
       Before cutting a story, run `compose ground ask --project {slug} "<file>"` for each file it touches: the tickets, PRs and branches already on that file.
       A `hint:` line in the grounding brief is a past session's note, not a fact: check it with `compose ground ask` before you rely on it.
       Each `Stale or conflicting` line is a decision gap (never a fact gap): a Not yet specified question with its evidence and recommendation.
+      When that section shows `(+N more)`, read every finding in `{wt}/.compose/{slug}/results/ground/<feature>/findings.jsonl`: each one is a question too.
       Grounding writes nothing to Linear: an answered finding is carried out by the existing commands (`compose linear cancel` with the quoted go, `--add-blocked-by`, `compose decide`); a decision on another feature is that feature's change of course.
    3. Acceptance criteria, each a testable behavior traceable to a decision line or the spec's words.
    4. Every criterion maps to a file or symbol via `trail ask` or `trail callers`; new files listed as new.
@@ -111,11 +112,13 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 
 6. Design stories (label Design) go to the designer: report the hand-off in one line. Cut code stories.
 
-7. Learnings: for each finding the product owner answered and each connection that took real work to find, write a trail learning with
-   `trail note --title "<what it was about>"` in the project worktree (`--anyway` when it names no code); a learning in the stack's bottom
-   layer that turned out wrong is edited or removed there, never left. A routine connection the index finds again is no learning.
+7. Learnings: for each finding the product owner answered and each connection that took real work to find, write a trail learning in the
+   project worktree with `trail note --title "<what it was about>" -m "<the learning and why>" --touches <files it is about>`
+   (`--anyway` and no `--touches` when it names no code). A learning that turned out wrong is never edited: write a new one with
+   `--replaces <its file name in .trail/learnings/>`. A routine connection the index finds again is no learning.
 
 8. Report the cut with each story's task issue ids. Your last step is `compose ground end --project {slug}`: it commits the learnings and deletes the index.
+   Story planners running in parallel share the feature's one index: only the last of them (or the team lead, once all report) runs `ground end`.
 """
 
 def with_prd(brief, prd):
