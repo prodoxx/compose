@@ -118,6 +118,18 @@ class GroundSrc(unittest.TestCase):
         self.assertEqual([(b["id"], b["state_type"], b["files"]) for b in got], [("far", "unrelated", []), ("c", "unmerged", ["x.py"])])
         self.assertEqual(errs, [])
 
+    def test_a_merge_base_error_is_a_branch_failure_not_unrelated(self):
+        def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if cmd[1] == "for-each-ref": return done("refs/heads/bad\td\nrefs/heads/c\td\n")
+            if cmd[1] == "merge-base" and cmd[2] != "--is-ancestor" and cmd[-1].endswith("bad"):
+                return subprocess.CompletedProcess([], 128, "", "fatal: Not a valid object name refs/heads/bad\n")
+            if cmd[1] == "merge-base": return done(rc=1 if cmd[2] == "--is-ancestor" else 0)
+            return done("x.py\n")
+        errs = []
+        with mock.patch.object(fc_core, "sh", side_effect=sh):
+            self.assertEqual([b["id"] for b in gs.branches("/r", "main", errs)], ["c"])
+        self.assertEqual(errs, ["skipped 1 branch: fatal: Not a valid object name refs/heads/bad"])
+
     def test_gather_reads_each_repos_branches_against_its_own_trunk(self):
         trunks, seen = {"/a": "main", "/b": "origin/testing"}, []
         def branches(path, trunk, errors=None):

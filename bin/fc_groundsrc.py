@@ -112,7 +112,9 @@ def branches(path, trunk, errors=None):
         if name in seen or name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
         try:
             if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
-            related = fc_core.sh(["git", "merge-base", trunk, ref], path, timeout=GH_TIMEOUT, check=False).returncode == 0
+            base = fc_core.sh(["git", "merge-base", trunk, ref], path, timeout=GH_TIMEOUT, check=False)
+            if base.returncode not in (0, 1): raise RuntimeError(f"git merge-base {trunk} {ref}\n{base.stderr}")  # 1 is no merge base; 128 a bad ref
+            related = base.returncode == 0
             files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split() if related else []
         except (Exception, SystemExit) as e:
             if errors is None: raise
