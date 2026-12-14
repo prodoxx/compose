@@ -138,12 +138,28 @@ def _hints(proj, index):
     try: return fc_trailpack.trail_pack(fc_herdr.project_worktree(proj), " ".join(index["terms"])) or ""
     except (Exception, SystemExit): return ""
 
+def end(proj, feature):
+    """Commits the session's new trail learnings alone on the project branch (unless .trail is ignored), then deletes the feature's index."""
+    wt = fc_herdr.project_worktree(proj)
+    if not fc_core.sh(["git", "check-ignore", "-q", ".trail"], wt, check=False).returncode: msg = "learnings stay local: .trail is ignored"
+    else:
+        # -uall lists each new file, not a new folder as one line
+        files = [l for l in fc_core.sh(["git", "status", "--porcelain", "-uall", "--", ".trail/learnings"], wt).stdout.splitlines() if l.strip()]
+        if files:
+            fc_core.sh(["git", "add", "--", ".trail/learnings"], wt)
+            fc_core.sh(["git", "commit", "-m", f"Learnings from planning {feature}", "--", ".trail/learnings"], wt)
+        msg = f"committed {len(files)} learnings" if files else "no new learnings"
+    shutil.rmtree(index_dir(proj, feature), ignore_errors=True)
+    return msg
+
 def cmd_ground(a):
-    if a.action == "end": sys.exit("compose ground end: not implemented yet")
     proj = fc_core.project_dir(a)
     link = proj / "linear.json"
     feature = a.feature or (json.loads(link.read_text()).get("feature") if link.exists() else "")
     if not feature: sys.exit(f'compose ground: pass --feature, or put {{"feature": "<issue id>"}} in {link}')
+    if a.action == "end":
+        print(end(proj, feature))
+        return
     if a.action == "ask":
         if not a.query: sys.exit("compose ground ask: pass the question, such as a file path, an issue id or PR#<n>")
         print("\n".join(ask(proj, a.repo, feature, a.query)))

@@ -172,10 +172,44 @@ class Ground(unittest.TestCase):
         self.assertIn("widget", tp.call_args[0][1])
         self.assertIn("hint: JOB-3 was judged stale", pr.call_args[0][0])
 
-    def test_end_is_not_implemented_yet(self):
-        with self.assertRaises(SystemExit) as e:
-            g.cmd_ground(mock.Mock(action="end"))
-        self.assertIn("not implemented yet", str(e.exception))
+    def end(self, porcelain="", ignored=1):
+        (d := self.proj / "results" / "ground" / "JOB-1").mkdir(parents=True)
+        (d / "index.json").write_text("{}")
+        cmds = []
+        def sh(cmd, cwd, **kw):
+            cmds.append(cmd)
+            return mock.Mock(returncode=ignored if cmd[1] == "check-ignore" else 0, stdout=porcelain if cmd[1] == "status" else "")
+        with mock.patch.object(fc_core, "sh", side_effect=sh):
+            out = g.end(self.proj, "JOB-1")
+        self.assertFalse(d.exists())
+        return out, cmds
+
+    def test_end_commits_only_learnings_and_deletes_the_index(self):
+        out, cmds = self.end("?? .trail/learnings/a.md\n M .trail/learnings/b.md\n")
+        self.assertEqual(out, "committed 2 learnings")
+        self.assertEqual([c for c in cmds if c[1] == "add"], [["git", "add", "--", ".trail/learnings"]])
+        self.assertIn(["git", "commit", "-m", "Learnings from planning JOB-1", "--", ".trail/learnings"], cmds)
+
+    def test_end_with_ignored_trail_commits_nothing(self):
+        out, cmds = self.end(ignored=0)
+        self.assertEqual(out, "learnings stay local: .trail is ignored")
+        self.assertEqual([c[1] for c in cmds], ["check-ignore"])
+
+    def test_end_with_no_new_learnings(self):
+        out, cmds = self.end("")
+        self.assertEqual(out, "no new learnings")
+        self.assertNotIn("commit", [c[1] for c in cmds])
+
+    def test_end_without_an_index_is_not_an_error(self):
+        with mock.patch.object(fc_core, "sh", return_value=mock.Mock(returncode=1, stdout="")):
+            self.assertEqual(g.end(self.proj, "JOB-1"), "no new learnings")
+
+    def test_cmd_end_uses_the_feature_in_linear_json(self):
+        (self.proj / "linear.json").write_text('{"feature": "JOB-1"}')
+        with mock.patch.object(fc_core, "project_dir", return_value=self.proj), mock.patch.object(g, "end", return_value="no new learnings") as e, mock.patch("builtins.print") as pr:
+            g.cmd_ground(mock.Mock(action="end", feature=None))
+        e.assert_called_once_with(self.proj, "JOB-1")
+        pr.assert_called_with("no new learnings")
 
 if __name__ == "__main__":
     unittest.main()
