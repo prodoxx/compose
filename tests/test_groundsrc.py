@@ -77,6 +77,56 @@ class GroundSrc(unittest.TestCase):
             got = gs.branches("/r", "main")
         self.assertEqual([(b["id"], b["files"], b["state_type"]) for b in got], [("f", ["a.py", "b.py"], "unmerged")])
 
+    def test_documents_keep_project_docs_when_a_search_fails(self):
+        def gql(q, v):
+            if "searchDocuments" in q: raise RuntimeError("boom")
+            return {"project": {"documents": page([{"id": "d1", "title": "PRD"}])}}
+        errs = []
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=gql):
+            self.assertEqual([d["id"] for d in gs.documents("P", ["a", "b"], errs)], ["d1"])
+            with self.assertRaises(RuntimeError): gs.documents("P", ["a"])
+        self.assertEqual(errs, ["search a: boom", "search b: boom"])
+
+    def test_linked_issues_keep_the_rest_when_one_fails(self):
+        def gql(q, v):
+            if v["id"] == "JOB-8": raise RuntimeError("boom")
+            return {"issue": node(v["id"], project={"id": "Q"})}
+        errs = []
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=gql):
+            self.assertEqual([i["id"] for i in gs.linked_issues({"JOB-8", "JOB-9"}, "P", errs)], ["JOB-9"])
+        self.assertEqual(errs, ["JOB-8: boom"])
+
+    def test_gather_reports_isolated_failures_and_keeps_the_rest(self):
+        def gql(q, v):
+            if "searchDocuments" in q: raise RuntimeError("down")
+            if "documents" in q: return {"project": {"documents": page([{"id": "d1", "title": "PRD"}])}}
+            if "issues(" in q: return {"issues": page([node()])}
+            raise RuntimeError("gone")
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=gql):
+            items, failures = gs.gather("P", {}, "main", ["x"], {"JOB-3"})
+        self.assertEqual([i["id"] for i in items], ["JOB-3", "d1"])
+        self.assertEqual(failures, ["linear linked issues: JOB-1: gone", "linear linked issues: JOB-2: gone", "linear documents: search x: down"])
+
+    def test_gather_reads_merged_prs_back_to_the_oldest_open_issue(self):
+        old = node("JOB-3", createdAt="2026-03-01T00:00:00Z", archivedAt=None)
+        older_done = node("JOB-4", createdAt="2020-01-01T00:00:00Z", archivedAt=None, state={"name": "Done", "type": "completed"})
+        older_arch = node("JOB-5", createdAt="2020-01-01T00:00:00Z")
+        prs = json.dumps([pr(1, "MERGED", "2026-02-01T00:00:00Z"), pr(2, "MERGED", "2026-04-01T00:00:00Z")])
+        def gql(q, v):
+            if "documents" in q: return {"project": {"documents": page([])}}
+            return {"issues": page([old, older_done, older_arch])}
+        with mock.patch.object(fc_linear, "linear_gql", side_effect=gql), mock.patch.object(fc_core, "sh", return_value=done(prs)):
+            items, _ = gs.gather("P", {"o/r": None}, "main", [], set())
+        self.assertEqual([i["id"] for i in items if i["kind"] == "pr"], ["PR#2"])
+
+    def test_branches_keep_an_unmerged_remote_hidden_by_a_merged_local(self):
+        def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if cmd[1] == "for-each-ref": return done("refs/heads/f\td\nrefs/remotes/origin/f\td\n")
+            if cmd[1] == "merge-base": return done(rc=0 if cmd[3] == "refs/heads/f" else 1)
+            return done("a.py\n")
+        with mock.patch.object(fc_core, "sh", side_effect=sh):
+            self.assertEqual([b["id"] for b in gs.branches("/r", "main")], ["f"])
+
     def test_gather_survives_a_failing_source(self):
         def gql(q, v): return {"issues": page([node()])}
         with mock.patch.object(fc_linear, "linear_gql", side_effect=lambda q, v: {"project": {"documents": page([])}} if "documents" in q else gql(q, v)), \
