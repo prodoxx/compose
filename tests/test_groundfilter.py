@@ -50,6 +50,7 @@ class GroundFilter(unittest.TestCase):
         self.assertEqual(gf.always_out(item(archived=True)), "archived")
         self.assertEqual(gf.always_out(item(kind="pr", state_type="closed")), "closed unmerged")
         self.assertEqual(gf.always_out(item(kind="branch", state_type="merged")), "merged branch")
+        self.assertEqual(gf.always_out(item(kind="branch", state_type="unrelated")), "no merge base with trunk")
         self.assertEqual(gf.always_out(item()), "")
         self.assertEqual(gf.always_out(item(state="Done", state_type="completed")), "")
         self.assertEqual(gf.always_out(item(kind="pr", state_type="merged")), "")

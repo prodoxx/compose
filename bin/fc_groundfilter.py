@@ -40,6 +40,8 @@ def always_out(item):
         return "closed unmerged"
     if item.get("kind") == "branch" and item.get("state_type") == "merged":
         return "merged branch"
+    if item.get("kind") == "branch" and item.get("state_type") == "unrelated":
+        return "no merge base with trunk"
     return ""
 
 def _leading_id(title):

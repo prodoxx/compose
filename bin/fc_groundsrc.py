@@ -1,7 +1,7 @@
 """Planning grounding's sources: reads a project's Linear tickets and documents, and the PRs and unmerged branches of every repo it spans,
 and maps each to fc_groundfilter's item dict. Nothing is filtered here: a canceled parent or a closed PR is still returned, so findings can see it.
 Issue items also carry `parent` and `relations` ({related id: Linear relation type}); `links` = parent + every related id. PR items carry `merged_at`.
-An issue's `project` is its Linear project id; a PR's `state_type` is open|merged|closed, a branch's is unmerged."""
+An issue's `project` is its Linear project id; a PR's `state_type` is open|merged|closed, a branch's is unmerged, or unrelated when it shares no history with its repo's trunk."""
 import json, re
 from datetime import datetime, timedelta, timezone
 import fc_core, fc_groundlinks, fc_linear, fc_worktree
@@ -101,8 +101,9 @@ def trunk(path):
     return p.stdout.strip() if p.returncode == 0 and p.stdout.strip() else None
 
 def branches(path, trunk, errors=None):
-    """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one). A branch git cannot read
-    is skipped, and the skipped ones are counted in one line in `errors`; raises on the first when there is no `errors` list."""
+    """Local and remote branches not merged into trunk (a branch on both sides is read once, the local one). A branch with no merge base
+    shares no history with trunk, so it is returned unrelated, with no files, for the filter to leave out. A branch git cannot read
+    is skipped, and the skipped ones are counted in one line in `errors` (git's last line); raises on the first when there is no `errors` list."""
     refs = fc_core.sh(["git", "for-each-ref", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
     seen, out, skipped = set(), [], []
     for line in refs.splitlines():
@@ -111,13 +112,14 @@ def branches(path, trunk, errors=None):
         if name in seen or name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
         try:
             if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
-            files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split()
+            related = fc_core.sh(["git", "merge-base", trunk, ref], path, timeout=GH_TIMEOUT, check=False).returncode == 0
+            files = fc_core.sh(["git", "diff", "--name-only", f"{trunk}...{ref}"], path, timeout=GH_TIMEOUT).stdout.split() if related else []
         except (Exception, SystemExit) as e:
             if errors is None: raise
-            skipped.append(_why(e))
+            skipped.append(_why(next(iter(str(e).strip().splitlines()[-1:]), "")))
             continue
         seen.add(name)  # only once unmerged: a merged local `f` must not hide an unmerged `origin/f`
-        out.append({"kind": "branch", "id": name, "title": name, "url": "", "state": "unmerged", "state_type": "unmerged", "project": None, "repo": None, "text": "",
+        out.append({"kind": "branch", "id": name, "title": name, "url": "", "state": "unmerged", "state_type": "unmerged" if related else "unrelated", "project": None, "repo": None, "text": "",
                     "files": files, "links": [], "labels": [], "created_at": "", "updated_at": date, "archived": False, "read_at": _stamp()})
     if skipped: errors.append(f"skipped {len(skipped)} branch{'es' if len(skipped) > 1 else ''}: {skipped[0]}")
     return out
