@@ -15,7 +15,7 @@ class GroundFilter(unittest.TestCase):
         f = {"title": "Resume picker: upload a new resume", "description": "## Intent\nPick a resume.\n## Acceptance criteria\n- AC1: Given a file, When uploaded, Then it is the default"}
         t = gf.key_terms(f)
         for w in ("resume", "picker", "upload", "default"): self.assertIn(w, t)
-        for w in ("the", "a"): self.assertNotIn(w, t)
+        for w in ("the", "a", "given", "then", "ac1"): self.assertNotIn(w, t)
         self.assertEqual(len(t), len(set(t)))
 
     def test_key_terms_with_no_intent_use_the_title(self):
@@ -42,6 +42,8 @@ class GroundFilter(unittest.TestCase):
         self.assertEqual(gf.relevant(item(kind="pr", links=["ENG-5"]), *args), "names kept issue")
         self.assertEqual(gf.relevant(item(kind="pr", title="resume"), *args), "")
         self.assertEqual(gf.relevant(item(kind="doc", title="ENG-5 notes"), *args), "linked")
+        self.assertEqual(gf.relevant(item(kind="doc", title="ENG-5: notes"), *args), "linked")
+        self.assertEqual(gf.relevant(item(kind="doc", title="ENG-50 notes"), *args), "")  # ENG-5 is not a prefix match of ENG-50
         self.assertEqual(gf.relevant(item(kind="doc", title="PRD"), *args), "linked")
         self.assertEqual(gf.relevant(item(kind="doc", title="Q3 delivery plan"), *args), "linked")
         self.assertEqual(gf.relevant(item(kind="doc", title="Resume notes"), *args), "terms")

@@ -4,11 +4,13 @@ import re
 import fc_change, fc_prd
 
 OTHER_PROJECT = "other project, no link or shared file"
+# Given/When/Then wording and AC numbering are in every ticket with criteria, so they say nothing about relevance.
+CRITERIA_FILLER = {"given", "then", "should", "must", "will", "shall"} | {f"ac{n}" for n in range(1, 100)}
 
 def key_terms(feature):
     d = feature.get("description") or ""
     text = " ".join([feature.get("title") or "", fc_change.map_section(d, "Intent"), fc_change.map_section(d, "Acceptance criteria")])
-    return list(dict.fromkeys(w for w in re.findall(r"[a-z][a-z0-9]*", text.lower()) if len(w) >= 3 and w not in fc_prd.STOP_WORDS))
+    return list(dict.fromkeys(w for w in re.findall(r"[a-z][a-z0-9]*", text.lower()) if len(w) >= 3 and w not in fc_prd.STOP_WORDS | CRITERIA_FILLER))
 
 def always_out(item):
     if "duplicate" in _labels(item) or (item.get("state") or "").lower() == "duplicate":  # Linear files Duplicate under canceled, so test it first
@@ -23,6 +25,11 @@ def always_out(item):
         return "merged branch"
     return ""
 
+def _leading_id(title):
+    """The issue id a title starts with as a whole token (ENG-12 for "ENG-12 notes"), else ""."""
+    m = re.match(r"[A-Za-z][A-Za-z0-9]*-\d+(?![\w-])", title)
+    return m.group(0) if m else ""
+
 def _labels(item):
     return {l.lower() for l in item.get("labels") or []}
 
@@ -32,7 +39,7 @@ def relevant(item, tree_ids, files, terms, kept_ids):
         if files & set(item.get("files") or []): return "files"
         return "names kept issue" if links & kept_ids else ""
     if kind == "doc":
-        if title.strip() == "PRD" or title.lower().endswith("delivery plan") or any(title.startswith(i) for i in kept_ids | tree_ids) or links & tree_ids:
+        if title.strip() == "PRD" or title.lower().endswith("delivery plan") or _leading_id(title) in kept_ids | tree_ids or links & tree_ids:
             return "linked"
     elif item.get("id") in tree_ids or links & tree_ids:
         return "linked"
@@ -59,19 +66,18 @@ def split(items, tree_ids, files, terms, own_project):
     kept = [i for n, i in enumerate(items) if verdict[n][0]]
     return kept, [{"id": i["id"], "kind": i["kind"], "why": verdict[n][1]} for n, i in enumerate(items) if not verdict[n][0]]
 
-def _decision_items(text, struck):
-    body = fc_change.map_section(text, "Decisions so far") or text or ""
-    items = [m.group(1) for m in map(fc_change.LIST_ITEM.match, body.splitlines()) if m]
-    return [l for l in items if ("~~" in l) == struck]
+def _decision_items(text):
+    """The Decisions so far list items of a map, or of the whole text when it has no such heading."""
+    return fc_change.decision_items(text if fc_change.map_section(text, "Decisions so far") else "## Decisions so far\n" + (text or ""))
 
 def live_decisions(text):
-    """The live lines of the Decisions so far list (the whole text when it has no such heading), without the struck-through ones."""
-    return _decision_items(text, False)
+    """The live lines of the Decisions so far list, without the struck-through ones."""
+    return [l for l in _decision_items(text) if "~~" not in l]
 
 def struck_named(text, live):
     """The struck-through decisions a live line still names (by its id such as D1, else by its whole text): history a live decision leans on."""
     out = []
-    for l in _decision_items(text, True):
+    for l in (l for l in _decision_items(text) if "~~" in l):
         s = " ".join(re.findall(r"~~(.+?)~~", l)).strip()
         key = re.match(r"[A-Za-z]+-?\d+\b", s)
         if s and any(re.search(rf"\b{re.escape(key.group(0))}\b", x) if key else s in x for x in live): out.append(s)

@@ -22,10 +22,13 @@ def map_section(description, name):
 
 LIST_ITEM = re.compile(r"^\s*(?:[-*]|\d+[.)])\s+(.*\S)")
 
+def decision_items(description):
+    """Every list item of the map's Decisions so far, struck-through ones included."""
+    return [m.group(1) for m in map(LIST_ITEM.match, map_section(description, "Decisions so far").splitlines()) if m]
+
 def decision_lines(description):
     """The live lines of the map's Decisions so far: its list items, without the struck-through ones a change superseded."""
-    items = [m.group(1) for m in map(LIST_ITEM.match, map_section(description, "Decisions so far").splitlines()) if m]
-    return [l for l in items if "~~" not in l]
+    return [l for l in decision_items(description) if "~~" not in l]
 
 def changes_dir(proj):
     return proj / "results" / "changes"
