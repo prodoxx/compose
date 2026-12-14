@@ -55,7 +55,9 @@ A provider that runs out of credit halts the run, and [workspaces.md](workspaces
 ## Finding the way
 
 In a repo that already has code, an explore teammate maps it through trail first and adds a short codebase brief to the feature.
-Questions and planning both wait for that brief.
+Then `compose ground build` gathers what the team already knows about the feature, in any repo, new or old: related tickets open and done, the decisions they shipped, documents that bind it, and PRs and branches on the same files.
+It adds a grounding brief of at most 40 lines to the feature, keeps a temporary index that shaping and planning query with `compose ground ask`, and lists stale tickets and conflicts it found.
+Questions and planning both wait for these briefs.
 
 When your request already says everything that matters (a small, clear change), the team lead writes the feature's Intent, Constraints and My calls to the feature issue from your brief and the codebase brief, in one pass, and the planner starts at once; you steer from its first report.
 Every choice it made for you is listed under "My calls" so you can check it while reading, and every decision you make is recorded with your words through `compose decide`, as a numbered line under the feature issue's "Decisions so far".
@@ -106,6 +108,9 @@ Planning never waits for you, and building does: no implementer starts until you
 A design approval or "looks good" is not that word; the team lead asks once when the plan is ready, naming the story or feature and any tech doc still waiting for your approval, and asking for both at once.
 `compose run` refuses until your answer is recorded (away, yolo, and the factory are your choice not to be asked).
 Then it cuts the task issues under each story, and the team lead reviews that cut before anything is dispatched.
+Before cutting, it asks the grounding index about each story's files.
+A stale ticket or a conflict grounding found comes to you as a question with its evidence and a recommendation, and nothing changes in Linear until you answer.
+The planner saves what took real work to find as trail learnings, and its last step, `compose ground end`, commits them as the bottom layer of the feature's stack and deletes the index.
 
 Handed a story, the planner writes that story's tasks only.
 Handed a task, it lints and re-splits it, and that task is dispatched alone.

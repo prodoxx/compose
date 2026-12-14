@@ -9,7 +9,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 1. Level sets the job (ticket label, else parent chain):
    - Project link: list epics and features with counts; ask which to continue (needs-user).
    - Epic: one planner per feature, in parallel. An epic whose features cannot be named yet goes back to shaping (0b): report needs-user and stop. Link a feature blocked by another feature only when it needs that feature's code.
-   - Feature: check it has `## Intent` (none: report `blocked "<id>: no Intent; the team lead writes it (0b)"`), `## Open questions` empty, the `### Codebase brief` in its Notes, and a `## Plan`.
+   - Feature: check it has `## Intent` (none: report `blocked "<id>: no Intent; the team lead writes it (0b)"`), `## Open questions` empty, the `### Codebase brief` and `### Grounding brief` in its Notes, and a `## Plan`.
      No plan: write it with `compose linear update <id> --section "## Plan" --file <path>`: a header (Goal,
      Architecture, Global constraints, Review focus: the five inputs most likely to bite a user, each pinned by
      a test), a file map, then numbered steps, each with files touched, the exact signature it adds, the test
@@ -28,7 +28,11 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 
 2. Spec check per story, cheapest gaps first:
    1. `## Intent` present, Open questions empty.
-   2. `### Codebase brief` in the feature's Notes; without it no file may be named.
+   2. `### Codebase brief` and `### Grounding brief` in the feature's Notes; without them no file may be named. No grounding brief: run `compose ground build --project {slug}` and write it as sections/0e.md says.
+      Before cutting a story, run `compose ground ask --project {slug} "<file>"` for each file it touches: the tickets, PRs and branches already on that file.
+      A `hint:` line in the grounding brief is a past session's note, not a fact: check it with `compose ground ask` before you rely on it.
+      Each `Stale or conflicting` line is a decision gap (never a fact gap): a Not yet specified question with its evidence and recommendation.
+      Grounding writes nothing to Linear: an answered finding is carried out by the existing commands (`compose linear cancel` with the quoted go, `--add-blocked-by`, `compose decide`); a decision on another feature is that feature's change of course.
    3. Acceptance criteria, each a testable behavior traceable to a decision line or the spec's words.
    4. Every criterion maps to a file or symbol via `trail ask` or `trail callers`; new files listed as new.
       The learnings `trail ask` prints above the code are past sessions' notes on this repo: read them, and put a watch-out that touches a task's files in that task's brief as a fact (implementers never read trail notes).
@@ -107,7 +111,11 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 
 6. Design stories (label Design) go to the designer: report the hand-off in one line. Cut code stories.
 
-7. Report the cut with each story's task issue ids.
+7. Learnings: for each finding the product owner answered and each connection that took real work to find, write a trail learning with
+   `trail note --title "<what it was about>"` in the project worktree (`--anyway` when it names no code); a learning in the stack's bottom
+   layer that turned out wrong is edited or removed there, never left. A routine connection the index finds again is no learning.
+
+8. Report the cut with each story's task issue ids. Your last step is `compose ground end --project {slug}`: it commits the learnings and deletes the index.
 """
 
 def with_prd(brief, prd):

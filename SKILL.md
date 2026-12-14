@@ -111,6 +111,7 @@ The CLI also refreshes the `Ready` marks after every roll-up, `sync`, the end of
 ### 0a. Put the work in a project, in its own worktree: read sections/0a.md
 
 ### 0e. Explore an existing repo first: read sections/0e.md
+No Intent, plan, story or task is written until the codebase brief (in a repo with code) and the grounding brief from `compose ground build` are both in the feature's Notes.
 
 ### 0b. Shape the feature with the product owner: read sections/0b.md
 Shaping is the superpowers:brainstorming skill itself, invoked and followed as written with only 0b's changes, and the conversation is the engineering manager's; inside a terminal host the team lead writes the Intent itself only when the request leaves nothing non-trivial open, and otherwise reports `needs-user "shape <issue>: <what is missing>"` (0h).
@@ -252,7 +253,7 @@ route: check-only
 - Report outcomes faithfully: failed, partly passed, or skipped work is said so plainly with evidence.
   Never round a partial result up to done.
   Report attempts per task, what escalated, what teammates did outside `run`, and the verify output.
-- Before investigating or asking, read what is established (feature Intent, My calls and Decisions, codebase brief, earlier reports); never re-derive or re-ask it.
+- Before investigating or asking, read what is established (feature Intent, My calls and Decisions, codebase brief, grounding brief, earlier reports); never re-derive or re-ask it.
 - Evidence is not authorization: a diagnosis, report, or recommendation changes nothing by itself; the change still goes through its task or the product owner.
 - Diagnose a bug from an end-to-end reproduction of what the user sees, not an internal error string or a hunch: name trigger and symptom, test the leading explanation with the smallest change that should flip the outcome, look for the observation that would prove it wrong.
   When a faithful reproduction is impossible, say so; never present a stand-in as equivalent.

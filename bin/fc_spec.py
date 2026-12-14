@@ -342,6 +342,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             gaps.append(f"`## {name}` holds {held}: {fix}")
     if "### Codebase brief" not in desc:
         gaps.append("no `### Codebase brief` section")
+    if "### Grounding brief" not in desc:
+        gaps.append("no `### Grounding brief` section")
     if "## Plan" not in desc:
         gaps.append("no `## Plan` section")
     by_issue = {t["linear"]: t["id"] for t in tasks}

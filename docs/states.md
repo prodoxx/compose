@@ -13,8 +13,9 @@ It starts as a brief and ends when its stack merges.
 stateDiagram-v2
     [*] --> Brief: you hand compose a Linear link or an idea
     Brief --> Explore: the repo has code
-    Brief --> Intent: the repo is empty
-    Explore --> Intent: codebase brief on the feature
+    Brief --> Grounding: the repo is empty
+    Explore --> Grounding: codebase brief on the feature
+    Grounding --> Intent: grounding brief on the feature
     Intent --> Shaping: you ask, needs-shaping label, a policy names its files, or a guess is hard to reverse
     Intent --> Planning: Intent, Constraints and My calls written in one pass
     Shaping --> Planning: you approve the design

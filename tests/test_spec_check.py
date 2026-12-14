@@ -12,7 +12,7 @@ for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost"
 _spec.loader.exec_module(fc)
 import fc_ac
 
-SETTLED = "## Not yet specified\n\nNone\n\n### Codebase brief\n\nWhere things live.\n\n## Plan\n\nThe plan."
+SETTLED = "## Not yet specified\n\nNone\n\n### Codebase brief\n\nWhere things live.\n\n### Grounding brief\n\nWhat Linear holds.\n\n## Plan\n\nThe plan."
 STORY = {"id": "ENG-2", "title": "Story", "description": "## Acceptance criteria\n\n* it works", "status": "Todo", "blockedBy": []}
 # What `compose tasks` printed before file_clashes was pulled out of it, plus the route column.
 MAP = """
@@ -104,15 +104,22 @@ class SpecCheck(unittest.TestCase):
     def test_fail_line_exits_1_and_bad_stdin_names_the_shape(self):
         lines, e = self.run_cli(json.dumps(data([], "## Not yet specified\n\n- which color?")))
         self.assertEqual(e.code, 1)
-        self.assertRegex(lines[0], r"^FAIL ENG-1 feature: [^;]+; [^;]+; [^;]+$")
+        self.assertRegex(lines[0], r"^FAIL ENG-1 feature: [^;]+; [^;]+; [^;]+; [^;]+$")
         self.assertIn(fc.fc_tasks.SYNC_SHAPE, str(self.run_cli("not json")[1]))
 
     def test_each_feature_gap_alone(self):
         for desc, kw in ((SETTLED.replace("None", "- which color?"), "Not yet specified"),
                          (SETTLED.replace("### Codebase brief", "### Brief"), "Codebase brief"),
+                         (SETTLED.replace("### Grounding brief", "### Brief"), "Grounding brief"),
                          (SETTLED.replace("## Plan", ""), "Plan")):
             ok, level, gaps = check([task("ENG-3", "001")], desc)["ENG-1"]
             self.assertEqual((ok, level, len(gaps), has(gaps, kw)), (False, "feature", 1, True), desc)
+
+    def test_a_feature_without_a_grounding_brief_fails_spec_check(self):
+        without = SETTLED.replace("### Grounding brief\n\nWhat Linear holds.\n\n", "")
+        ok, _, gaps = check([task("ENG-3", "001")], without)["ENG-1"]
+        self.assertEqual((ok, gaps), (False, ["no `### Grounding brief` section"]))
+        self.assertEqual(check([task("ENG-3", "001")], SETTLED)["ENG-1"][2], [])
 
     def test_a_section_saying_none_passes_bare_or_as_a_bullet_in_both_sections(self):  # #552: fc_linear.open_questions already read these as no questions
         for name in ("Not yet specified", "Open questions"):
@@ -163,7 +170,7 @@ class SpecCheck(unittest.TestCase):
               "## Decided by the product owner\n\n- D1\n\n## My calls\n\n- SQLite\n\n## Left to the builder\n\n- names\n\n## Open questions\n\n"
               "## Decisions so far\n\n- D1: one store (product owner, 2026-10-25; said: \"one\")\n"
               "- D2: the design on ENG-1 is approved (product owner, 2026-10-25; said: \"go\")\n\n"
-              "### Codebase brief\n\nWhere things live.\n\n## Plan\n\nThe plan.")
+              "### Codebase brief\n\nWhere things live.\n\n### Grounding brief\n\nWhat Linear holds.\n\n## Plan\n\nThe plan.")
 
     def test_a_brainstormed_design_without_not_yet_specified_is_settled(self):
         ok, level, gaps = check([task("ENG-3", "001")], self.DESIGN)["ENG-1"]
