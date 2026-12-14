@@ -47,7 +47,7 @@ def _feature(feature):
     missing = f"compose ground: feature {feature} not found in Linear"
     try: f = gs.issue_item(feature)
     except (Exception, SystemExit) as e:
-        if "not found" in str(e).lower(): sys.exit(missing)  # Linear answers an unknown id with "Entity not found: Issue"
+        if "entity not found" in str(e).lower(): sys.exit(missing)  # Linear answers an unknown id with "Entity not found: Issue"
         sys.exit(f"compose ground: Linear is not reachable, so the feature {feature} cannot be read: {gs._why(e)}")
     if not f: sys.exit(missing)
     return f
@@ -61,8 +61,9 @@ def build(proj, repo, feature):
     feat = {"title": f["title"], "description": f["text"]}
     files = set(gs._files_in(fc_change.map_section(f["text"], "Codebase brief")))
     tree, repos = _tree(proj, feature), _repos(repo)
-    items, failures = gs.gather(f["project"], repos, gf.key_terms(feat), tree)  # the document search runs before the project's word counts exist
-    terms = gf.key_terms(feat, [i for i in items if i["id"] != feature])
+    def terms_for(corpus): return gf.key_terms(feat, [i for i in corpus if i["id"] != feature])
+    items, failures = gs.gather(f["project"], repos, terms_for, tree)
+    terms = terms_for(items)
     every = gl.connect(items)  # over everything read, so a canceled parent is visible; only what touches a kept item is kept below
     found = gl.findings(items, every, time.time())
     kept, left = gf.split(items, tree, files, terms, f["project"])

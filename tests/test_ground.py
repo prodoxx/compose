@@ -171,6 +171,15 @@ class Ground(unittest.TestCase):
             with fail, self.assertRaises(SystemExit) as e:
                 g.build(self.proj, self.repo, "NEB-884")
             self.assertEqual(str(e.exception), "compose ground: feature NEB-884 not found in Linear")
+        for down in ("404 Not Found from proxy", "trail: command not found"):
+            with mock.patch.object(gs, "issue_item", side_effect=RuntimeError(down)), self.assertRaises(SystemExit) as e:
+                g.build(self.proj, self.repo, "NEB-884")
+            self.assertIn("Linear is not reachable", str(e.exception))
+
+    def test_the_document_search_uses_the_cut_key_terms(self):
+        _, gather = self.build([FEATURE])
+        corpus = [FEATURE] + [item("issue", f"JOB-{n}", title="ship it", text="ship") for n in range(2, 40)]
+        self.assertEqual(gather.call_args[0][2](corpus), ["widget", "export"])
 
     def test_a_big_project_with_common_words_keeps_only_the_related_tickets(self):
         feat = item("issue", "JOB-1", "started", title="Resume picker", text="## Intent\nOne fast way to pick a resume on the page, like every form you work on.\n")

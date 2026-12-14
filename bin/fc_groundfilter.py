@@ -11,8 +11,9 @@ CRITERIA_FILLER = {"given", "then", "should", "must", "will", "shall"} | {f"ac{n
 MAX_SHARE, MAX_TITLE_SHARE = 0.02, 0.10  # a word in more of the project's items than this says nothing about relevance
 MIN_COMMON = 10  # a word in this many items or fewer is never cut as common, so a small project keeps its terms
 MIN_TERMS = 2  # distinct key terms an item must name to be kept by terms alone
-# URLs, ids (ENG-12) and negations (isn't) go whole, and a 's or 're ending goes, so their pieces (https, com, eng, isn) never become words
-NOT_WORDS = re.compile(r"(?:https?://|www\.)\S+|[A-Za-z][A-Za-z0-9]*-\d+|\b[A-Za-z]+n['’]t\b|['’][A-Za-z]+")
+# URLs, ids (ENG-12) and negations (isn't) go whole, and a contraction ending ('s, 're) goes, so their pieces (https, com, eng, isn) never
+# become words; a quote opening a word ('Pause') is not an apostrophe, so the word stays
+NOT_WORDS = re.compile(r"(?:https?://|www\.)\S+|[A-Za-z][A-Za-z0-9]*-\d+|\b[A-Za-z]+n['’]t\b|(?<=[A-Za-z])['’](?:s|re|ll|ve|d|m|t)\b")
 
 def _words(text):
     """Lower-case words of text without URLs and ids; a token with a digit (a hex key, D32) is not a word."""

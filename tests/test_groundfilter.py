@@ -25,6 +25,8 @@ class GroundFilter(unittest.TestCase):
         f = {"title": "Resume picker", "description": "## Intent\nSee https://www.figma.com/design/z2lh8qlwvrszqb580jqgzz/x and www.example.com, D32 and JOB-871 for layout."}
         self.assertEqual(gf.key_terms(f), ["resume", "picker", "see", "layout"])
         self.assertEqual(gf.key_terms({"title": "Submit isn't shown, won’t save the user's resume", "description": ""}), ["submit", "shown", "save", "user", "resume"])
+        self.assertEqual(gf.key_terms({"title": "Show the 'Pause' button and the ‘Resume’ label, they're 'Next fill'", "description": ""}),
+                         ["show", "pause", "button", "resume", "label", "they", "next", "fill"])
 
     def test_key_terms_drop_words_common_in_the_corpus(self):
         def corpus(word, n): return [{"title": "", "text": f"x {word}"} for _ in range(n)]

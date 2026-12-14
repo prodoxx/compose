@@ -129,8 +129,9 @@ def _repo_branches(path, errors):
 
 def _why(e): return fc_core.scrub(" ".join(str(e).split()))[:300]
 
-def gather(project_id, repos, terms, tree_ids):
+def gather(project_id, repos, terms_for, tree_ids):
     """(items, failures): everything every source returns, unfiltered; one failure line per source that raised. Never raises.
+    Workspace documents are searched with terms_for(the project's issues read), so the search uses key terms cut by the project's word counts.
     Each repo's branches are read against that repo's own trunk."""
     items, failures = [], []
     def read(label, fn):
@@ -146,7 +147,7 @@ def gather(project_id, repos, terms, tree_ids):
         got = read(label, lambda: fn(errs))
         failures.extend(f"{label}: {e}" for e in errs)
         return got
-    items += issues + isolated("linear linked issues", lambda e: linked_issues(named, project_id, e)) + isolated("linear documents", lambda e: documents(project_id, terms, e))
+    items += issues + isolated("linear linked issues", lambda e: linked_issues(named, project_id, e)) + isolated("linear documents", lambda e: documents(project_id, terms_for(issues), e))
     # merged PRs are read back to the oldest open ticket's creation; with no open ticket, MERGED_DAYS back
     opened = [i["created_at"] for i in issues if i["state_type"] not in ("completed", "canceled") and not i["archived"] and i["created_at"]]
     since = min(opened) if opened else (_now() - timedelta(days=MERGED_DAYS)).isoformat(timespec="seconds")
