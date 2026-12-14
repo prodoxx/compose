@@ -608,6 +608,54 @@ class LinearUpdate(unittest.TestCase):
         self.assertEqual(self.write("## Constraints\n\nnew\n", section="## Constraints")[0], 0)
         self.assertEqual(self.write(twice + "\n" + block, description=True)[0], 1)
 
+    def test_section_write_refuses_following_sections_even_with_the_expected_hash(self):
+        old = "## Notes\n\nold\n\n## Decisions so far\n\nD1\n\n## Not yet specified\n"
+        self.issue["description"] = old
+        text = old.replace("old", "new", 1)
+        code, said, sent = self.write(text, section="## Notes", expect=fc_plan.section_hash(old, "## Notes"))
+        self.assertEqual((code, sent), (1, None))
+        self.assertIn("## Decisions so far", said)
+        self.assertIn("## Not yet specified", said)
+        self.assertFalse(any("issueUpdate" in query for query, _ in self.calls))
+
+    def test_append_refuses_a_heading_the_body_already_has(self):
+        self.issue["description"] = "## Notes\n\nnotes\n\n## Decisions so far\n\nD1\n"
+        code, said, sent = self.write("## Decisions so far\n\nD2", append=True)
+        self.assertEqual((code, sent), (1, None))
+        self.assertIn("## Decisions so far", said)
+
+    def test_section_rename_cannot_reuse_an_outside_heading(self):
+        code, said, sent = self.write("## Notes\n\nreplacement", section="## Plan")
+        self.assertEqual((code, sent), (1, None))
+        self.assertIn("## Notes", said)
+
+    def test_section_write_checks_sibling_and_parent_headings(self):
+        self.issue["description"] = "## Plan\n\n### First\n\nfirst\n\n### Second\n\nsecond\n\n## Notes\n\nnotes\n"
+        for heading in ("### Second", "## Notes"):
+            with self.subTest(heading=heading):
+                code, said, sent = self.write("### First\n\nnew\n\n" + heading + "\n\ncopy", section="### First")
+                self.assertEqual((code, sent), (1, None))
+                self.assertIn(heading, said)
+
+    def test_section_write_keeps_its_own_headings_and_ignores_fenced_headings(self):
+        self.issue["description"] = "## Plan\n\nold\n\n### Steps\n\nstep\n\n## Notes\n\nkeep\n"
+        text = "## Plan\n\nnew\n\n### Steps\n\nstep\n\n```md\n## Notes\n```"
+        code, _, sent = self.write(text, section="## Plan")
+        self.assertEqual(code, 0)
+        self.assertIn(text, sent)
+        self.assertTrue(sent.endswith("## Notes\n\nkeep\n"))
+
+    def test_append_allows_a_new_section_and_heading_text_inside_a_fence(self):
+        text = "## New section\n\n```md\n## Notes\n```"
+        code, _, sent = self.write(text, append=True)
+        self.assertEqual(code, 0)
+        self.assertIn(text, sent)
+
+    def test_new_duplicate_headings_in_one_write_are_refused(self):
+        code, said, sent = self.write("## New section\n\na\n\n## New section\n\nb", append=True)
+        self.assertEqual((code, sent), (1, None))
+        self.assertIn("## New section", said)
+
     def test_an_unchanged_body_write_says_so_instead_of_updated(self):
         code, said, sent = self.write("## Plan\n\nold\n", section="## Plan")
         self.assertEqual((code, said, sent), (0, "unchanged ENG-7: the body already reads as written, so nothing was sent", None))

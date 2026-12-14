@@ -50,6 +50,24 @@ def section_span(lines, heading):
     stops = [i for i in (compose_block_start(lines), log_start(lines)) if i is not None and i > start]
     return start, section_end(lines, heading, start, min(stops, default=len(lines)))
 
+def repeated_sections(old, text, heading=None):
+    """Headings in the new text that collide with preserved sections or each other, outside fenced code.
+    A section write checks its level and higher. Appending text checks every level."""
+    lines = old.split("\n")
+    span = section_span(lines, heading) if heading else None
+    seen = {lines[i].strip() for i, _ in headings(lines)
+            if span is None or i < span[0] or i >= span[1]}
+    limit, repeated = heading_level(heading) if heading else 6, []
+    incoming = text.split("\n")
+    for i, level in headings(incoming):
+        if level > limit:
+            continue
+        name = incoming[i].strip()
+        if name in seen and name not in repeated:
+            repeated.append(name)
+        seen.add(name)
+    return repeated
+
 def block_inside(body, heading):
     """Whether the task's `compose` block sits inside the section as a reader sees it, between its heading and the next heading
     of its level, though `section_span` stops short of it: a section write keeps the block, so it stays after a write."""
