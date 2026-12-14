@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import os, sys, unittest
+import os, sys, time, unittest
 from datetime import datetime, timezone
 from pathlib import Path
 os.environ["HERDR_ENV"] = ""
@@ -57,10 +57,45 @@ class GroundLinks(unittest.TestCase):
         self.assertEqual(why(edges, "replaces"), [{"from": "JOB-2", "to": "JOB-1", "why": "replaces"}])
 
     def test_merged_pr_covers_open_issue_by_name_or_files(self):
-        edges = gl.connect([item(id="JOB-3"), item(id="JOB-4", files=["a"]), pr(9, "JOB-3", state_type="merged", files=["a", "b"])])
+        issue4 = item(id="JOB-4", files=["a", "b"], created_at=ago(10))
+        edges = gl.connect([item(id="JOB-3"), issue4, pr(9, "JOB-3", state_type="merged", files=["a", "b", "c"], updated_at=ago(2))])
         self.assertEqual(sorted(e["to"] for e in why(edges, "covers")), ["JOB-3", "JOB-4"])
         done = gl.connect([item(id="JOB-3", state_type="completed"), pr(9, "JOB-3", state_type="merged")])
         self.assertEqual(why(done, "covers"), [])
+
+    def test_covers_by_files_needs_the_pr_to_merge_after_the_issue_was_created(self):
+        def covers(created, merged_at="", updated=""):
+            p = pr(9, "unrelated", state_type="merged", files=["a", "b"], merged_at=merged_at, updated_at=updated)
+            return why(gl.connect([item(id="JOB-4", files=["a", "b"], created_at=created), p]), "covers")
+        self.assertEqual(len(covers(ago(10), merged_at=ago(2))), 1)
+        self.assertEqual(covers(ago(2), merged_at=ago(10)), [])
+        self.assertEqual(len(covers(ago(10), updated=ago(2))), 1)  # no merged_at: updated_at stands in
+        self.assertEqual(covers(ago(2), merged_at=ago(10), updated=ago(1)), [])  # merged_at wins over updated_at
+        self.assertEqual(covers(""), [])
+        self.assertEqual(covers(ago(10)), [])
+
+    def test_covers_by_files_needs_two_shared_files(self):
+        one = item(id="JOB-4", files=["package.json"], created_at=ago(10))
+        p = pr(9, "unrelated", state_type="merged", files=["package.json", "x"], updated_at=ago(2))
+        self.assertEqual(why(gl.connect([one, p]), "covers"), [])
+        named = pr(9, "JOB-4", state_type="merged", files=["x"], updated_at=ago(20))
+        self.assertEqual(len(why(gl.connect([one, named]), "covers")), 1)  # naming the id needs neither guard
+
+    def test_findings_follow_the_edges_passed_in(self):
+        items = [item(id="JOB-1"), item(id="JOB-2"), pr(1, "JOB-1", files=["a"]), pr(2, "JOB-2", files=["a"])]
+        self.assertEqual(gl.findings(items, [], NOW), [])
+        old, new = item(id="JOB-1", text="## Decisions so far\n- ~~D1: x~~"), item(id="JOB-2", text="## Decisions so far\n- D2: y, replaces D1")
+        live = item(id="JOB-3", text="## Decisions so far\n- D1: x")
+        self.assertEqual(gl.findings([old, new, live], [], NOW), [])
+
+    def test_a_big_project_still_builds(self):
+        items = [item(id=f"JOB-{n}", url=f"u/{n}", files=[f"src/{n % 50}/f{n}.ts"], text="## Decisions so far\n" + "\n".join(f"- D{k}: pick {n} {k}" for k in range(3))) for n in range(600)]
+        items += [pr(n, f"JOB-{n}: work", files=[f"src/{n % 50}/f{n}.ts", "src/shared.ts"] if n % 7 == 0 else [f"src/{n % 50}/f{n}.ts"]) for n in range(400)]
+        t = time.time()
+        edges = gl.connect(items)
+        gl.findings(items, edges, NOW)
+        self.assertLess(time.time() - t, 2)
+        self.assertTrue(why(edges, "collides"))
 
     def test_stale_when_merged_pr_covers_it(self):
         items = [item(id="JOB-3", url="u/3"), pr(9, "JOB-3: ship it", state_type="merged")]
