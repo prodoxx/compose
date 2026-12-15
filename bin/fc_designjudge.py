@@ -106,7 +106,8 @@ def judge_task(env, repo, proj, meta, fresh=False):
     code = task_code(repo, meta)
     if not code.strip():
         return {**out, "note": "none of its files is in the repo: no code to compare"}
-    facts = [(node, fc_designmatch.elements(doc)) for node, doc in docs]
+    left_out = fc_review.dismissed_nodes(proj, meta["id"])  # before the model and CONFIRMS: a backdrop must not crowd out what the task builds
+    facts = [(node, els) for node, doc in docs if (els := fc_designmatch.without(fc_designmatch.elements(doc), left_out))]
     key = hashlib.sha256(json.dumps([[n, fc_designmatch.facts_text(els)] for n, els in facts] + [code, MATCH, CONFIRM], separators=(",", ":")).encode()).hexdigest()
     f = verdict_file(proj, meta["id"])
     try:
@@ -181,11 +182,15 @@ def stage(repo, proj, cfg, a, report, findings):
     for t in tasks:
         if t.get("note"):
             print(f"           skipped   [{t['task']}] {t['note']}")
+    for d in fc_review.read_dismissed(proj):
+        if d.get("node") and any(d["file"] == f"design of task {t['task']}" for t in tasks):
+            print(f"           left out  {d['file']}: {d['note']}  (dismissed by the team lead: {d['reason']})")
     for r in rows:
         if r.get("confirmed") or r.get("dismissed"):
             print(f"           {'dismissed' if r.get('dismissed') else 'mismatch '} {row_line(r)}  id {r['id']}" + (f"  (dismissed by the team lead: {r['dismissed']})" if r.get("dismissed") else ""))
     if failed:
-        print(f"           a false mismatch is dismissed with its id and a reason: compose review --project {name} --dismiss <id> --reason \"<why the code carries it>\"")
+        print(f"           a false mismatch is dismissed with its id and a reason: compose review --project {name} --dismiss <id> --reason \"<why the code carries it>\"; "
+                  f"a frame of the node that is not the task's to build, with everything under it: compose review --project {name} --only <task> --dismiss-node <node id> --reason \"<why>\"")
     for m in metas:
         if m["id"] in unmeasured:
             print(f"           unmeasured [{m['id']}] the rendered build was not measured against node {nodes(m)}, only its code was read: an e2e case that reaches "

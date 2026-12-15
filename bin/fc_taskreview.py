@@ -2,7 +2,7 @@
 
 import json, re, sys, time
 from pathlib import Path
-import fc_core, fc_tasks, fc_worktree, fc_models, fc_ledger, fc_review, fc_verify
+import fc_core, fc_tasks, fc_worktree, fc_models, fc_ledger, fc_review, fc_verify, fc_designmatch
 
 
 def resolve(repo, ref):
@@ -38,6 +38,22 @@ def review_event(proj, meta, sha, rv):
     return fc_ledger.event(run, sha, [meta["id"]] if meta else [], ids, "review", "review", result, None,
                            f"{len(rv['confirmed'])} confirmed of {len(rv['issues'])} raised" + (f", {len(rv['dismissed'])} dismissed by the team lead" if rv.get("dismissed") else ""))
 
+def frames(a, proj):
+    """{id: finding} of the frames `--dismiss-node` names in the Figma nodes of the one task `--only` names: each is an element of the node
+    as compose read it, and never the node itself, which would leave the task with no design to compare."""
+    metas = [m for m in fc_tasks.load_tasks(proj) if m["id"] in fc_core.task_ids(a.only)]
+    if len(metas) != 1 or not metas[0].get("figma_nodes"):
+        sys.exit("review --dismiss-node needs --only <id>, one task with figma_nodes: the same frame may be another task's to build")
+    els = [el for _, doc in fc_designmatch.task_docs(proj, metas[0]) for el in fc_designmatch.elements(doc)]
+    known, out = {el["id"]: el for el in els}, {}
+    for node in (x.strip().replace("-", ":") for x in a.dismiss_node.split(",") if x.strip()):
+        if node not in known or known[node]["parent"] is None:
+            sys.exit(f"review: {node} is " + ("the whole node of" if node in known else "no element of the Figma nodes of") + f" task {metas[0]['id']}; its frames are\n"
+                     + "\n".join(f"  {el['id']} {fc_designmatch.label(el)}" for el in els if el["depth"] == 1))
+        finding = fc_review.node_finding(metas[0]["id"], node, fc_designmatch.label(known[node]))
+        out[fc_review.finding_id(finding)] = finding
+    return out
+
 def cmd_dismiss(a, proj, repo):
     """`review --dismiss <id>[,<id>] --reason "<why>"`: the team lead's word that a confirmed finding is false, or that an acceptance
     criterion verify left neither MET nor proven by a test (its row prints an id) is met. It is kept in the
@@ -46,8 +62,14 @@ def cmd_dismiss(a, proj, repo):
     reason = " ".join((a.reason or "").split())
     if not reason:
         sys.exit("review --dismiss needs --reason <why the finding is false>: the reason is kept with the dismissal, on the ledger and in the project's dismissed.json")
-    known = fc_review.last_confirmed(proj)
-    ids = [x.strip() for x in a.dismiss.split(",") if x.strip()]
+    if getattr(a, "dismiss_node", None):
+        if a.dismiss:
+            sys.exit("review takes --dismiss or --dismiss-node, not both")
+        known = frames(a, proj)
+        ids = list(known)
+    else:
+        known = fc_review.last_confirmed(proj)
+        ids = [x.strip() for x in a.dismiss.split(",") if x.strip()]
     found = {i: [k for k in known if k == i or (len(i) >= 4 and k.startswith(i))] for i in ids}
     bad = [i for i, ks in found.items() if len(ks) != 1]
     if bad:
@@ -71,7 +93,7 @@ def cmd_dismiss(a, proj, repo):
 
 def cmd_review(a):
     proj = fc_core.project_dir(a); repo = Path(a.repo).resolve()
-    if getattr(a, "dismiss", None):
+    if getattr(a, "dismiss", None) or getattr(a, "dismiss_node", None):
         return cmd_dismiss(a, proj, repo)
     only = fc_core.task_ids(a.only)
     if not only and not a.range:

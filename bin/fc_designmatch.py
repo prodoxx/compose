@@ -1,7 +1,7 @@
 """A code task's Figma nodes as facts a build is held to: each element's fill, stroke, radius, padding, gap and type, read from the
 Framelink JSON `run` kept, and `compose figma match`, which measures the page a bp browser shows against them (#496)."""
 import json, os, re, subprocess, sys
-import fc_core, fc_tasks, fc_figmanodes, fc_framelink
+import fc_core, fc_tasks, fc_figmanodes, fc_framelink, fc_review
 
 
 TOL_PX = 1.0       # of a padding, gap, radius, stroke weight or line height: a rounded rem is not a mismatch
@@ -140,6 +140,17 @@ def elements(doc):
             visit(k, me, depth + 1)
     for n in doc.get("nodes") or []:
         visit(n, None, 0)
+    return out
+
+def without(els, nodes):
+    """The elements of elements() less each one whose id is in `nodes` and everything under it."""
+    out, at, gone = [], {}, set()  # at: an element's old place -> its new one
+    for i, el in enumerate(els):
+        if el["id"] in nodes or el["parent"] in gone:
+            gone.add(i)
+            continue
+        at[i] = len(out)
+        out.append({**el, "parent": at.get(el["parent"])})
     return out
 
 def shown(el):
@@ -472,7 +483,7 @@ def figma_match(a, proj):
     stem = meta["id"] or "-".join(n.replace(":", "-") for n in meta["figma_nodes"])[:80]
     out, bad, short, whole = proj / "results" / "design" / f"{stem}.match.txt", False, [], []
     for node, doc in docs:
-        els = elements(doc)
+        els = without(elements(doc), fc_review.dismissed_nodes(proj, meta["id"]))
         rows, stats, dom = max(((*compare(els, dom), dom) for dom in doms), key=lambda t: t[1]["texts"][0])  # the page that shows most of the node's words
         found, of = stats["texts"]
         bad = bad or found * 2 < of or not of or bool(rows)

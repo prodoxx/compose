@@ -163,7 +163,7 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A criterion reworded on Linear is a new row with a new id.
    When a fix round changes nothing for criteria that block (`acceptance_gate`), verify says so and names the dismissal, before it ends with "Unresolved after the fix budget".
    A verdict that judged nothing (a judge error, an unusable reply) is never kept, and `--fresh` rejudges every task.
-   **Story criteria (#558).** One more request per story, after the tasks, judges the story's own criteria: those a built code task names in its `covers:` line, each against the own changes of the tasks that name it, with the same confirmation call and re-ask for a NOT_MET, the same kept verdicts and the same dismissal ids (the task is `story-<issue id>`).
+   **Story criteria (#558).** One more request per story, after the tasks, judges the story's own criteria: those a built code task names in its `covers:` line, each against the stack's own diff of the files of the tasks that name it, so a line a later task replaced is never judged (the line that holds a story names the commit and the branch that was judged: the stack top, not the layer branch that is submitted), with the same confirmation call and re-ask for a NOT_MET, the same kept verdicts and the same dismissal ids (the task is `story-<issue id>`).
    A criterion only a design or an unbuilt task names is `skipped`.
    The rows replace the last verify's in `results/story_acceptance.json`, with the commit judged and whether `acceptance_gate` was on; a verify that judges no story (or whose story judge failed) removes the file.
    The roll-up (`run`, `resume`, the end of verify, `clean`) reads it: a story stays In Progress, and says which criterion and why, while one of its criteria is a NOT_MET the confirm call confirmed, was not judged, or has no row because the story changed since, and not dismissed, proven or MET.
@@ -181,6 +181,8 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A row must name an element of the node, a value its facts hold, and a line the code holds, or it is dropped; a second call must then confirm it, like a review finding.
    A confirmed mismatch fails the stage whatever `acceptance_gate` says, since no test covers the look, and goes to the fix round with the design's value.
    Each one is printed with an `id` (a hash of its task, element and property), and `compose review --project <name> --dismiss <id> --reason "<why the code carries it>"` dismisses a false one.
+   When the node holds more than the task builds (a page drawn as a backdrop), `compose review --project <name> --only <task> --dismiss-node <node id> --reason "<why>"` leaves that frame and everything under it out, here and in `compose figma match`, once for every later verify.
+   Each verify prints what was left out, and the node itself cannot be left out.
    A node that cannot be read, or a model that cannot be asked, is a `TOOL ERROR` and fails the stage: a design nobody compared is no pass.
    The verdict is kept in `results/design/<id>.json`, keyed by the node's facts, the code and the questions, and reused while they are the same; `--fresh` asks again.
    The stage reads code, not pixels.

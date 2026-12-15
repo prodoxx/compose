@@ -120,6 +120,7 @@ fc_figmanodes
 fc_figmashots
 fc_figmascope
 fc_framelink
+fc_review
 fc_designmatch
 fc_figmatree
 fc_figma
@@ -143,7 +144,6 @@ fc_reader
 fc_implement
 fc_shrink
 fc_jev
-fc_review
 fc_accept
 fc_designjudge
 fc_reroute

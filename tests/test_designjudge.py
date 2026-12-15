@@ -119,6 +119,25 @@ class Stage(unittest.TestCase):
         self.stage(fresh=True)
         self.assertEqual(len(self.asked), 3)
 
+    def test_a_frame_that_is_not_the_tasks_to_build_is_left_out_with_everything_under_it(self):
+        """#592: each verify raised other elements of the page drawn around what the task builds, and no dismissal covered more than one."""
+        def dismiss(nodes, only="012"):
+            a = SimpleNamespace(repo=str(self.repo), project="p", only=only, range=None, dismiss=None, dismiss_node=nodes, reason="the job site's page")
+            with mock.patch.object(dj.fc_core, "project_dir", return_value=self.proj), mock.patch.object(dj.fc_tasks, "load_tasks", return_value=self.tasks), \
+                    mock.patch.object(dj.fc_core, "sh", return_value=SimpleNamespace(stdout="f" * 40, returncode=0)), contextlib.redirect_stdout(io.StringIO()):
+                fc.fc_taskreview.cmd_review(a)
+        for nodes, only, why in (("7-21", "012", "the whole node of"), ("9:9", "012", "no element of"), ("7:24", None, "one task with figma_nodes")):
+            with self.subTest(nodes), self.assertRaisesRegex(SystemExit, why):
+                dismiss(nodes, only)
+        self.assertEqual(fc_review.read_dismissed(self.proj), [])
+        dismiss("7-24")
+        self.raised = [{"id": "7:24", "property": "element", "design": "", "code": "", "why": "not built"}, {"id": "7:25", "property": "element", "design": "", "code": "", "why": "not built"}]
+        ok, report, _, _ = self.stage()
+        self.assertNotIn("7:24", self.asked[0]); self.assertNotIn("7:25", self.asked[0])
+        self.assertIn("7:22", self.asked[0])
+        self.assertEqual((ok, report["mismatches"]), (True, []))
+        self.assertEqual(fc_review.dismissed_nodes(self.proj, "013"), set())  # another task's to build still
+
     def test_skip_review_says_the_build_was_not_compared_instead_of_passing_in_silence(self):
         ok, report, _, out = self.stage(skip_review=True)
         self.assertTrue(ok)

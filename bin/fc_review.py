@@ -46,6 +46,14 @@ def design_id(row):
     """The id of a design mismatch, what `review --dismiss` takes."""
     return finding_id(design_finding(row))
 
+def node_finding(tid, node, name):
+    """The dismissable finding that stands for a whole frame of a task's Figma node and everything under it (#592): not this task's to build."""
+    return {"file": f"design of task {tid}", "line": None, "severity": "high", "note": f"everything under {name}", "task": tid, "phase": "design", "node": node}
+
+def dismissed_nodes(proj, tid):
+    """The ids of the frames the team lead said are not task `tid`'s to build (`review --dismiss-node`)."""
+    return {d["node"] for d in read_dismissed(proj) if d.get("node") and d.get("file") == f"design of task {tid}"}
+
 def e2e_case_text(case):
     """What makes an e2e case this case, in words: its driver, assert, goal and url (not its env, setup or secrets), whitespace aside."""
     return "; ".join(f"{k}: {' '.join(str(case[k]).split())}" for k in ("driver", "assert", "goal", "url") if case.get(k)) or "(no driver, assert, goal or url)"
@@ -74,7 +82,7 @@ def read_dismissed(proj):
 def keep_dismissal(proj, finding, reason):
     """Keep the dismissal of `finding` with its reason (a second one for the same id replaces the first); returns the record."""
     record = {"id": finding_id(finding), "file": finding.get("file"), "line": finding.get("line"), "note": finding.get("note"), "severity": finding.get("severity"),
-              "reason": " ".join(reason.split()), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+              "reason": " ".join(reason.split()), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **({"node": finding["node"]} if finding.get("node") else {})}
     fc_core.atomic_write(dismissed_file(proj), json.dumps([d for d in read_dismissed(proj) if d["id"] != record["id"]] + [record], indent=2))
     return record
 
