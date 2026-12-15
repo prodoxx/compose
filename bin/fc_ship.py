@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
+import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -203,7 +203,7 @@ def cmd_reword(a):
     subject = lambda c: fc_core.sh(["git", "show", "-s", "--format=%s", c], repo).stdout.strip()
     prefix = fc_layers.layer_prefix(repo, proj)
     show = lambda: [print(f"  {b.removeprefix(prefix)}  {c[:9]}  {subject(c)}"
-                          + (f"   <- {why}" if (why := fc_layers.message_problem(fc_core.sh(['git', 'show', '-s', '--format=%B', c], repo).stdout, conv)) else ""))
+                          + (f"   <- {why}" if (why := fc_message.message_problem(fc_core.sh(['git', 'show', '-s', '--format=%B', c], repo).stdout, conv)) else ""))
                     for b, cs in layers for c in cs]
     if not a.set:
         show()
@@ -218,7 +218,7 @@ def cmd_reword(a):
         if len(hits) != 1:
             fc_core.say(f"reword FAIL  {sha!r} names {len(hits)} commits of the stack; `compose reword --project {proj.name}` lists them")
             sys.exit(1)
-        why = "" if a.as_is else fc_layers.message_problem(message, conv)
+        why = "" if a.as_is else fc_message.message_problem(message, conv)
         if why:
             fc_core.say(f"reword FAIL  {message.splitlines()[0] if message.strip() else '(empty)'!r}: {why}")
             sys.exit(1)

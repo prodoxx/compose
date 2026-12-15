@@ -16,14 +16,14 @@ CONV = {"types": ["feat", "fix", "chore", "test", "docs", "refactor", "build", "
 
 class CommitConvention(unittest.TestCase):
     def test_task_commit_type_follows_what_the_task_changes(self):
-        msg = lambda title, files: fc.fc_layers.commit_message({"title": title, "files": files}, CONV)
+        msg = lambda title, files: fc.fc_layers.fc_message.commit_message({"title": title, "files": files}, CONV)
         self.assertEqual(msg("001 Save resumes", ["src/store.js"]), "feat: Save resumes")
         self.assertEqual(msg("002 Fix the empty upload", ["src/store.js"]), "fix: Fix the empty upload")
         self.assertEqual(msg("003 Add lodash", ["package.json", "package-lock.json"]), "chore: Add lodash")
         self.assertEqual(msg("004 Explain setup", ["README.md"]), "docs: Explain setup")
 
     def test_no_convention_keeps_plain_messages(self):
-        self.assertEqual(fc.fc_layers.commit_message({"title": "001 Save resumes", "files": ["a.js"]}), "Save resumes")
+        self.assertEqual(fc.fc_layers.fc_message.commit_message({"title": "001 Save resumes", "files": ["a.js"]}), "Save resumes")
         self.assertEqual(fc.fc_verify.fix_message("Save in one transaction", ["a.js"]), "Save in one transaction")
 
     def test_fix_message_drops_lines_about_the_tool_but_keeps_compose_files(self):
@@ -38,7 +38,7 @@ class CommitConvention(unittest.TestCase):
         self.assertEqual(fc.fc_core.typed("Add lodash", "deps", {"types": ["feat"]}), "Add lodash")
 
     def test_message_problem_names_the_process_and_leaves_plain_words_alone(self):
-        bad = fc.fc_layers.message_problem
+        bad = fc.fc_layers.fc_message.message_problem
         for m in ("Add search (task 004)", "Wire compose verify into CI", "Land wave 2 of the work", "Fix what the teammate broke", "Close the Linear issue first",
                   "Add search\n\nCo-authored-by: A <a@b.c>", "001: Add search", "", "compose's retry loop", "Apply the fix round 2 result"):
             self.assertTrue(bad(m), m)
@@ -49,19 +49,19 @@ class CommitConvention(unittest.TestCase):
         self.assertEqual(bad("feat(api)!: add search", CONV), "")
 
     def test_a_task_title_that_names_the_process_gives_update_files_in_the_commit(self):
-        msg = lambda title, files, conv=None: fc.fc_layers.commit_message({"title": title, "files": files}, conv)
+        msg = lambda title, files, conv=None: fc.fc_layers.fc_message.commit_message({"title": title, "files": files}, conv)
         self.assertEqual(msg("Task 001", ["src/a.js", "src/b.js"]), "Update src/a.js, src/b.js")
         self.assertEqual(msg("Wire compose run into CI", ["ci.yml"], CONV), "chore: Update ci.yml")
         self.assertEqual(msg("Cover the toggle", ["tests/toggle.test.js"], CONV), "test: Cover the toggle")
 
     def test_a_task_title_with_a_role_word_still_names_the_change(self):
-        msg = lambda title, files: fc.fc_layers.commit_message({"title": title, "files": files})
+        msg = lambda title, files: fc.fc_layers.fc_message.commit_message({"title": title, "files": files})
         self.assertEqual(msg("herdr implementer runs a local model in pi", ["bin/fc_implement.py"]), "herdr implementer runs a local model in pi")
         self.assertEqual(msg("Setup probes a local implementer without an OpenRouter key", ["bin/fc_defaults.py"]), "Setup probes a local implementer without an OpenRouter key")
         self.assertEqual(msg("Show the team lead which teammates are idle", ["a.py"]), "Show the team lead which teammates are idle")
 
     def test_scrub_message_keeps_what_describes_the_change_and_drops_the_process(self):
-        scrub = fc.fc_layers.scrub_message
+        scrub = fc.fc_layers.fc_message.scrub_message
         self.assertEqual(scrub("task 001: add search\n\nDone by the implementer.\nIndex the title.", ["a.js"]), "add search\n\nIndex the title.")
         self.assertEqual(scrub("Wave 2 groundwork for compose run", ["src/a.js"]), "Update a.js")
         self.assertEqual(scrub("tests for task 003", ["tests/a.test.js", "tests/b.test.js"]), "Add tests in a.test.js, b.test.js")

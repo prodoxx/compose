@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_drift, fc_prrisk, fc_ghstack
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -54,7 +54,7 @@ def layer_title(repo, proj, l, pos, n, metas, written=None):
     elif len(stories) > 1 and None not in stories and all(named) and len("; ".join(named)) <= room:
         text = "; ".join(named)
     else:
-        names = {m["id"]: fc_layers.commit_message(m) for m in metas}
+        names = {m["id"]: fc_message.commit_message(m) for m in metas}
         first, more, unit = (names.get(tasks[0], tasks[0]), len(tasks) - 1, "task") if tasks else (subjects[0], len(subjects) - 1, "commit")
         tail = f" and {more} more {unit}{'s' if more > 1 else ''}" if more else ""
         text = clip(first, room - len(tail)) + tail
@@ -187,7 +187,7 @@ def layer_body(repo, proj, l, metas, layers=(), written=None, risk=()):
             changed += [subject(c) for c in commits]
             continue
         own = [c for c in commits if not set(fc_layers.commit_facts(repo, c)[0]) <= set(m["protected"])]
-        changed.append(subject(own[0]) if own else fc_layers.commit_message(m))
+        changed.append(subject(own[0]) if own else fc_message.commit_message(m))
     why, changed = ([*written[0], *issue_lines(proj, l, metas, list(layers))], written[1]) if written else \
         (layer_why(proj, l, metas, list(layers)), [f"- {x}" for x in changed])
     tested = how_tested(repo, tasks, read("verify"), written[2] if written else [])
@@ -510,7 +510,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
     stack, stack_base = ([l["branch"] for l in layers], base) if layers else (linear, trunk)
     # A stack from an earlier wave is rebuilt with the grown chain: every existing stack that holds any of these branches is
     # unstacked locally (GitHub side untouched), then one init registers the whole chain.
-    for b in linear + stack:
+    for b in fc_ghstack.tracked(wt, linear + stack):
         fc_core.sh(["git", "checkout", "-q", b], wt, check=False)
         if gh("view", "--json").returncode == 0:
             gh("unstack", "--local")

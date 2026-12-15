@@ -1,9 +1,7 @@
 import json, os, re, shlex, sys, time
 from pathlib import Path
-import fc_core, fc_config, fc_herdr, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree
+import fc_core, fc_herdr, fc_layerapply, fc_message, fc_tasks, fc_stackhold, fc_worktree
 
-
-CONFIG_FILE_RE = re.compile(r"(^|/)(package(-lock)?\.json|[^/]*\.lock|pnpm-lock\.yaml|go\.(mod|sum)|requirements[^/]*\.txt|[^/]*\.(ya?ml|toml|ini)|\.[^/]*rc(\.\w+)?|[^/]*\.config\.\w+)$")
 
 def layer_prefix(repo, proj):
     """Review layer branches are `<prefix>layer-NN`, named from the task prefix: the prefix recorded in verify.json (written when
@@ -19,67 +17,6 @@ def layer_branches(repo, proj):
     """The project's layer branches, bottom first. Only `<prefix>layer-<digits>` is a layer: a backup such as `layer-01-prerebase` is not."""
     prefix = layer_prefix(repo, proj)
     return sorted((r for r in fc_worktree.heads(repo) if re.fullmatch(rf"{re.escape(prefix)}layer-\d+", r)), key=lambda r: int(r.rsplit("layer-", 1)[1]))
-
-COMPOSE_COMMANDS = "verify|run|stack|resume|status|clean|sync|init|done|watch|crew|change|linear|report|reword|land|doctor|setup|update|cli|skill|project|tasks?|waves?"
-PROCESS_RE = re.compile(
-    rf"(?<![\w./-])compose(?=\s+(?:{COMPOSE_COMMANDS})\b)|\bby compose\b|(?<![\w./-])compose['’]s\b|`compose`"
-    r"|\bwaves?\b(?=\s*[-#]?\d)|\b(?:this|next|last|first|second|third|each|every|previous) wave\b"
-    r"|\btasks?[ -]?#?\d{2,3}\b|\blinear (?:issues?|tickets?|stor(?:y|ies)|tasks?|comments?|project)\b"
-    r"|\b(?:fix|verify|review) rounds?(?=\s*[-#]?\d)|^co-authored-by:", re.I | re.M)
-ROLE_RE = re.compile(r"\bteammates?\b|\bimplementers?\b|\bteam lead\b", re.I)  # narration in a body ("done by the implementer"), plain nouns in a task title
-
-def typed_subject(subject, conv):
-    """Whether a subject starts with one of the convention's types (`feat:`, `fix(api):`, `feat!:`); True when there is no convention."""
-    return not conv or bool(re.match(r"(?:%s)(?:\([^)]*\))?!?: \S" % "|".join(map(re.escape, conv["types"])), subject))
-
-def message_problem(message, conv=None, title=False):
-    """Why a commit message breaks the commit rules, or "" when it keeps them: it names the process (compose and its commands,
-    waves, task ids, teammates, implementers, the team lead, Linear issues, a numbered verify or fix round, a co-author trailer), or the
-    repo declares a commit convention (verify.json `commit_convention`) and the subject starts with none of its types. A task
-    title (`title=True`) may use the role words (implementer, teammate, team lead): in a title they name a part of the code."""
-    subject = (message or "").strip().split("\n")[0]
-    if not subject:
-        return "the message is empty"
-    if (hit := PROCESS_RE.search(message) or (not title and ROLE_RE.search(message))):
-        return f"it mentions the process (`{hit.group(0).strip()}`); a commit describes the change itself, in plain words"
-    if re.match(r"\s*\d{3}[:.\s-]", subject):
-        return "it starts with a task id; a commit describes the change itself, in plain words"
-    if not typed_subject(subject, conv):
-        return f"it has no type prefix; the repo's commit convention starts with one of {', '.join(conv['types'])}"
-    return ""
-
-def commit_kind(files, subject=""):
-    """What a commit changes, as fc_core.typed knows it: test (tests only), docs, deps (dependency or config files only), fix (a
-    subject that starts with Fix), else feat."""
-    tests = bool(files) and all(re.search(r"(^|/)(tests?|__tests__)/|[._-](test|spec)\.|(^|/)test_", f) for f in files)
-    return ("test" if tests else "docs" if files and all(fc_config.DOC_RE.search(f) for f in files)
-            else "deps" if files and all(CONFIG_FILE_RE.search(f) for f in files) else "fix" if re.match(r"fix\b", subject, re.I) else "feat")
-
-def scrub_message(message, files, conv=None):
-    """A message that keeps the commit rules, for a commit whose own does not: the task id cut off the subject, the body lines
-    that name the process dropped, a type prefix added when the convention wants one; when no subject is left, `Update <files>`
-    (`Add tests in <files>` for tests only). The message itself when it already keeps the rules."""
-    if not message_problem(message, conv):
-        return message
-    first, *rest = message.strip().split("\n")
-    subject = re.sub(r"^\s*(?:tasks?[ -]?#?)?\d{3}[:.\s-]*", "", first).strip()
-    kind = commit_kind(files, subject)
-    if not subject or PROCESS_RE.search(subject) or ROLE_RE.search(subject):
-        names = ", ".join(Path(f).name for f in files[:3]) or "files"
-        subject = f"Add tests in {names}" if kind == "test" else f"Update {names}"
-    if not typed_subject(subject, conv):
-        subject = fc_core.typed(subject, kind, conv)
-    return "\n".join([subject, *(l for l in rest if not PROCESS_RE.search(l) and not ROLE_RE.search(l))]).rstrip()
-
-def commit_message(meta, conv=None):
-    """A task's commit says what changed, in the task title's words: no tool name, task id, or process (a title that names the
-    process gives `Update <files>`). With a commit convention it starts with the type of the change: docs or dependency/config
-    files only, else fix for a "Fix ..." title, else feat."""
-    title = re.sub(r"^\s*\d{3}[:.\s-]*", "", meta.get("title") or "").strip()
-    files = meta.get("files") or []
-    msg = title if title and not message_problem(title, title=True) else "Update " + ", ".join(files or ["files"])
-    return fc_core.typed(msg, commit_kind(files, title), conv)
-
 
 def chain_order(repo, proj):
     """Branches bottom to top, in stack_order (deps, then id), except that ancestry wins: a branch whose tip already contains
@@ -176,6 +113,29 @@ def replaced_tip(repo, proj, branch):
     tips = [t for b, t in fc_worktree.replaced_tips(repo, proj) if b == branch]
     return fc_core.sh(["git", "rev-list", "--no-walk", *tips], repo).stdout.split()[0] if len(tips) > 1 else "".join(tips)
 
+def old_tips(repo, branch):
+    """Every tip the branch's reflog holds."""
+    return dict.fromkeys(fc_core.sh(["git", "log", "-g", "--format=%H", branch, "--"], repo, check=False).stdout.split())
+
+class Above(dict):
+    """{commit: its parents} for the commits `b` holds that `trunk` does not, read with one git call; `depth`: how many of them each one stands on, itself included."""
+    def __init__(self, repo, trunk, b):
+        super().__init__((c, ps) for c, *ps in (l.split() for l in fc_core.sh(["git", "rev-list", "--topo-order", "--parents", b, f"^{trunk}"], repo).stdout.splitlines()))
+        self.depth = {}
+        for c in reversed(self):
+            under = [p for p in self[c] if p in self]
+            self.depth[c] = len(self.below(c)) if len(under) > 1 else self.depth[under[0]] + 1 if under else 1
+
+    def below(self, c):
+        """`c` and the commits under it that the trunk does not hold; none for a commit of the trunk."""
+        out, todo = set(), [c]
+        while todo:
+            x = todo.pop()
+            if x in self and x not in out:
+                out.add(x)
+                todo += self[x]
+        return out
+
 def linearize(repo, proj, trunk, wt, through=(), rebuild=()):
     with fc_stackhold.stack_hold(proj, "rebasing the layers"):
         return _linearize(repo, proj, trunk, wt, through, rebuild)
@@ -194,38 +154,38 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
     replaced = fc_worktree.replaced_tips(repo, proj)
     prefix = fc_worktree.task_prefix(repo, proj)
     tips = list(replaced)  # (branch, a tip it no longer has): rebuilt layers, plus every layer this pass rebases
-    before = {}  # branch -> its tip before this pass rebased it
+    before, now, had = {}, {}, {trunk: old_tips(repo, trunk)}  # branch -> its tip before this pass rebased it, its tip in the chain, every tip it had
     contains = lambda anc, b: fc_core.sh(["git", "merge-base", "--is-ancestor", anc, b], repo, check=False).returncode == 0
-    waiting = set(through)
+    waiting, grounded = set(through), set()  # grounded: the layers whose own tip is a commit of the trunk
     for b in chain:
         if through and b not in through:  # held back: not in the chain, so the ones above it carry none of its commits
             continue
+        above = contains(prev, b)
+        # What b adds over the trunk, read once: asking git about each layer below it, for each layer, took most of an hour on a long chain (#584).
+        own = Above(repo, trunk, b) if replaced or not above else {}
         # A replaced layer's old commits are dropped even while it is not back in the chain (still running, failed, or moved
         # above b by a re-plan): b may already sit on prev and carry them.
-        stale = [t for rb, t in replaced if rb != b and contains(t, b) and not contains(t, prev)]
-        if stale or not contains(prev, b):
+        stale = [t for rb, t in replaced if rb != b and t in own and not contains(t, prev)]
+        if stale or not above:
             # b still carries the old commits of what it was built on: a layer below that was rebuilt or rebased, a layer still
             # chained as it was but now below a new one, or the trunk itself when it was rewritten (rebased onto a moved main).
             # Replay only b's own commits: start above the deepest tip it was built on whose work the chain already holds, or
             # that is being rebuilt: one recorded in this pass (a replaced layer, or a layer rebased just now), a chained layer
-            # as it is now, or one in the reflog of a layer below (fork-point), which holds a rewrite made before this pass,
-            # by hand or by a redo whose replaced ref is gone, the commit it shares with the layer it goes onto, or one in the trunk's reflog; without any, a plain rebase.
+            # as it is now, or one in the reflog of a layer below (b may sit on the old tip of any of them), which holds a rewrite made
+            # before this pass, by hand or by a redo whose replaced ref is gone, or one in the trunk's reflog, the base of a layer cut on the trunk.
             # A reflog tip that the layer's own tip sits below is no rewrite: the layer was moved back (its commits moved up
             # by hand to b), so those commits are b's own now.
-            old = [(t, "the old base recorded in this pass") for rb, t in tips if (rb in linear or t in stale) and contains(t, b)]
-            old += [(x, f"{x}, the chained layer it sits on") for x in linear if contains(x, b)]
-            for x in dict.fromkeys([prev, *linear]):  # b may sit on the old tip of any layer below, not only the one it is going onto
-                fork = fc_core.sh(["git", "merge-base", "--fork-point", x, b], repo, check=False).stdout.strip()
-                start = before.get(x) or fc_core.sh(["git", "rev-parse", x], repo).stdout.strip()
-                old += [(fork, f"the old base from the reflog of {x}")] if fork and (fork == start or not contains(start, fork)) else []
-            # The deepest commit that b and prev share is a base the chain holds whatever was rewritten: a layer cut from the same
+            old = [(t, "the old base recorded in this pass") for rb, t in tips if t in own and (rb in linear or t in stale)]
+            old += [(now[x], f"{x}, the chained layer it sits on") for x in linear if now[x] in own]
+            for x in reversed(linear):
+                start = before.get(x) or now[x]
+                old += [(t, f"the old base from the reflog of {x}") for t in had[x] if t in own and (t == start or not (x in grounded or start in own and start in own.below(t)))]
+            old += [(t, f"the old base from the reflog of {trunk}") for t in had[trunk] if t in own]
+            # The commit that b and prev share is a base the chain holds whatever was rewritten: a layer cut from the same
             # parent as prev (one that `through` left out of `linear`, so it is no candidate above) replays only its own commits.
             shared = fc_core.sh(["git", "merge-base", prev, b], repo, check=False).stdout.strip()
             old += [(shared, f"the commit it shares with {prev}")] if shared else []
-            # The trunk's old tips are the base of a layer cut on the trunk itself.
-            fork = fc_core.sh(["git", "merge-base", "--fork-point", trunk, b], repo, check=False).stdout.strip()
-            old += [(fork, f"the old base from the reflog of {trunk}")] if fork else []
-            upstream, source = max(old, key=lambda o: int(fc_core.sh(["git", "rev-list", "--count", f"{trunk}..{o[0]}"], repo).stdout)) if old else (prev, "no old base found: a plain rebase")
+            upstream, source = max(old, key=lambda o: own.depth.get(o[0], 0)) if old else (prev, "no old base found: a plain rebase")
             before[b] = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
             tips.append((b, before[b]))
             drop = already_in_base(repo, prev, b, upstream)
@@ -249,19 +209,26 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
                 break
         linear.append(b)
         prev = b
+        now[b], had[b] = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip(), old_tips(repo, b)
+        if contains(before.get(b) or now[b], trunk):
+            grounded.add(b)
         waiting.discard(b)
         if through and not waiting:
             break
     fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
     for rb, t in replaced:  # an old tip no layer carries any more is done with
-        if not any(contains(t, b) for b in chain):
+        if not set(chain) & set(fc_core.sh(["git", "for-each-ref", "--contains", t, "--format=%(refname:lstrip=2)", f"refs/heads/{prefix}*"], repo, check=False).stdout.split()):
             fc_core.sh(["git", "update-ref", "-d", f"refs/compose/replaced/{proj.name}/{rb.removeprefix(prefix)}/{t}"], repo, check=False)
     return linear
 
 REVIEW_LAYER_LINES = 300  # verify.json `review_layer_lines` changes it
+_facts = {}  # full commit hash -> its commit_facts: a commit never changes, and a stack asks several times about each (#584)
+
 def commit_facts(repo, c):
     """(files, changed lines, {generated file: lines}) of one commit. Lockfiles are not counted: nobody reads them. A file the
     commit deletes whole counts one line, as `branch_budget` sizes a task branch: the change is the deletion, not its content."""
+    if c in _facts:
+        return _facts[c]
     deleted = set(fc_core.sh(["git", "show", "--diff-filter=D", "--name-only", "--no-renames", "--format=", c], repo).stdout.splitlines())
     files, counted, generated = [], 0, {}
     for l in fc_core.sh(["git", "show", "--numstat", "--no-renames", "--format=", c], repo).stdout.splitlines():
@@ -272,6 +239,8 @@ def commit_facts(repo, c):
             generated[f] = generated.get(f, 0) + n
         else:
             counted += 1 if f in deleted else n
+    if len(c) == 40:
+        _facts[c] = files, counted, generated
     return files, counted, generated
 
 def learnings_only(repo, c):
@@ -430,10 +399,10 @@ def layer_message(repo, proj, c, conv=None):
     chosen = fc_layerapply.rewords(proj).get(fc_layerapply.commit_key(repo, c))
     if chosen:
         return (chosen["message"], "chosen with compose reword") if chosen["message"] != own else None
-    if not (why := message_problem(own, conv)):
+    if not (why := fc_message.message_problem(own, conv)):
         return None
     files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
-    return scrub_message(own, files, conv), why
+    return fc_message.scrub_message(own, files, conv), why
 
 ALREADY = "already in the layer"
 

@@ -72,6 +72,7 @@ fc_keys
 fc_perms
 fc_steps
 fc_layerapply
+fc_message
 fc_layers
 fc_drift
 fc_blockers

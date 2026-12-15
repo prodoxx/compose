@@ -36,6 +36,14 @@ def pr_fields(wt, b, fields):
     v = subprocess.run(["gh", "pr", "view", b, "--json", fields], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
     return json.loads(v.stdout) if v.returncode == 0 else None
 
+def tracked(wt, branches):
+    """The ones of `branches` that gh stack may hold in a stack on this machine, read from its state files (the repository's, and this worktree's
+    from before version 0.2): asking `gh stack view` about each task branch of a long chain takes minutes (#584). All of them when there is no file."""
+    c = fc_core.checkout(wt)
+    files = [f for f in {c.common / "gh-stack", c.git_dir / "gh-stack"} if f.is_file()] if c else []
+    text = "".join(f.read_text() for f in files)
+    return [b for b in branches if not files or json.dumps(b) in text]
+
 def held_stacks(wt, numbers):
     """The stacks GitHub holds that contain one of the PRs `numbers`, as its API gives them ({"number", "pull_requests"}); none when it cannot say."""
     out, seen = [], set()

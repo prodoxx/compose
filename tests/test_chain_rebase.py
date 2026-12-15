@@ -14,8 +14,8 @@ L = fc.fc_layers
 class Dag:
     """A repository as a commit graph that answers the git calls `_linearize` makes, and records its rebases. A commit named with a
     trailing ' is a copy of the one without: the same patch-id under another hash. Compose runs no git in a test (tests/hermetic.py)."""
-    def __init__(self, commits, tips, forks=None, conflicts=None):
-        self.commits, self.tips, self.forks, self.conflicts = commits, dict(tips), forks or {}, conflicts or {}
+    def __init__(self, commits, tips, reflog=None, conflicts=None):
+        self.commits, self.tips, self.reflog, self.conflicts = commits, dict(tips), reflog or {}, conflicts or {}
         self.rebases, self.calls = [], []
 
     def anc(self, c):
@@ -37,9 +37,6 @@ class Dag:
         g = cmd[1:]
         if g[0] == "merge-base" and g[1] == "--is-ancestor":
             rc = 0 if self.tips.get(g[2], g[2]) in self.anc(g[3]) else 1
-        elif g[0] == "merge-base" and g[1] == "--fork-point":
-            out = self.forks.get((g[2], g[3]), "")
-            rc = 0 if out else 1
         elif g[0] == "merge-base":
             out = self.base(g[1], g[2])
         elif g[0] == "rev-parse":
@@ -47,6 +44,8 @@ class Dag:
         elif g[0] == "rev-list" and g[1] == "--count":
             a, _, b = g[2].partition("..")
             out = str(len(self.anc(b) - self.anc(a)))
+        elif g[0] == "rev-list" and "--parents" in g:  # what a branch adds over the trunk, newest first
+            out = "\n".join(" ".join([c, *self.commits[c]]) for c in sorted(self.anc(g[-2]) - self.anc(g[-1][1:]), key=lambda c: -len(self.anc(c))))
         elif g[0] == "rev-list":  # --no-merges up..b
             a, _, b = g[2].partition("..")
             out = "\n".join(sorted(self.anc(b) - self.anc(a)))
@@ -78,6 +77,8 @@ class Dag:
             self.on = g[2]
         elif g[0] == "diff":
             out = " ".join(self.conflicts.get((self.on, self.rebases[-1]["onto"]), ()))
+        elif g[0] == "log" and g[1] == "-g":
+            out = "\n".join(self.reflog.get(g[3], []))
         elif g[0] == "log":
             out = "abc1234 the layer's own change"
         return subprocess.CompletedProcess(cmd, rc, out + ("\n" if out else ""), "")
@@ -95,14 +96,14 @@ class Chain(unittest.TestCase):
     def test_a_layer_cut_from_the_same_parent_as_the_one_below_it_replays_only_its_own_commit(self):
         """#472: 308 and 309 sit on the layer 307, which `through` leaves out of the chain; the old base is 307's tip, not the trunk's."""
         dag = Dag({"T": [], "L1": ["T"], "L2": ["L1"], "P": ["L2"], "B1": ["P"], "B2": ["P"]},
-                  {"main": "T", "l1": "L1", "l2": "L2", "l3": "P", "b1": "B1", "b2": "B2"}, forks={("main", "b2"): "T"})
+                  {"main": "T", "l1": "L1", "l2": "L2", "l3": "P", "b1": "B1", "b2": "B2"}, reflog={"main": ["T"]})
         linear, _ = self.linearize(dag, ["l1", "l2", "l3", "b1", "b2"], through=["b1", "b2"])
         self.assertEqual(linear, ["b1", "b2"])
         self.assertEqual([(r["b"], r["onto"], r["upstream"]) for r in dag.rebases], [("b2", "b1", "P")])  # not the trunk's T: that replays L1, L2 and P
 
     def test_a_layer_whose_trunk_was_rewritten_still_starts_above_the_trunks_old_tip(self):
         """The shared commit of prev and the layer is older than the trunk's old tip: the old tip stays the deeper base."""
-        dag = Dag({"R": [], "OLD": ["R"], "NEW": ["R"], "A": ["OLD"]}, {"main": "NEW", "a": "A"}, forks={("main", "a"): "OLD"})
+        dag = Dag({"R": [], "OLD": ["R"], "NEW": ["R"], "A": ["OLD"]}, {"main": "NEW", "a": "A"}, reflog={"main": ["NEW", "OLD"]})
         linear, _ = self.linearize(dag, ["a"])
         self.assertEqual((linear, [(r["onto"], r["upstream"]) for r in dag.rebases]), (["a"], [("main", "OLD")]))
 
@@ -124,6 +125,17 @@ class Chain(unittest.TestCase):
         dag = Dag({"T": [], "c1": ["T"], "d1": ["T"]}, {"main": "T", "p1": "c1", "d": "d1"})
         self.linearize(dag, ["p1", "d"])
         self.assertEqual([(r["onto"], r["upstream"], r["interactive"], r["drop"]) for r in dag.rebases], [("p1", "T", False, [])])
+
+    def test_each_layer_above_a_change_costs_the_same_however_long_the_chain_is(self):
+        """#584: each layer asked git about every layer below it, so a fix low in a chain of some hundred tasks took over half an hour to submit."""
+        def asked(n):
+            commits = {"T": [], "c0": ["T"], "fix": ["c0"], **{f"c{i}": [f"c{i - 1}"] for i in range(1, n)}}
+            dag = Dag(commits, {"main": "T", "p0": "fix", **{f"p{i}": f"c{i}" for i in range(1, n)}}, reflog={"p0": ["fix", "c0"]})
+            chain = [f"p{i}" for i in range(n)]
+            self.assertEqual(self.linearize(dag, chain)[0], chain)
+            self.assertEqual([r["upstream"] for r in dag.rebases], [f"c{i}" for i in range(n - 1)])  # each replays only its own commit
+            return len(dag.calls)
+        self.assertEqual(asked(21) - asked(11), asked(31) - asked(21))
 
     def test_the_todo_editor_removes_only_the_picks_of_the_dropped_commits(self):
         todo = Path(tempfile.mkdtemp()) / "todo"

@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
+import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -509,7 +509,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         elif formatted:
             fc_core.say(f"{tid} format  {', '.join(formatted)}")
         fc_core.sh(["git", "add", "-A"], wt)
-        fc_core.sh(["git", "commit", "-qm", fc_layers.commit_message(meta, fc_core.commit_convention(proj))], wt, check=False)
+        fc_core.sh(["git", "commit", "-qm", fc_message.commit_message(meta, fc_core.commit_convention(proj))], wt, check=False)
         fc_core.sh(["git", "fetch", "-q", str(wt), f"{branch}:{branch}"], repo)  # the task branch now exists in the main repo: a layer for review, never merged here
         if fc_worktree.names_lockfile(meta):
             fc_worktree.adopt_installs(repo, wt)

@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import json, os, subprocess, unittest
+import json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -64,6 +64,14 @@ class Restack(unittest.TestCase):
         with mock.patch.object(G.subprocess, "run", GitHub({"a": (4, "OPEN"), "b": (5, "CLOSED")}, {}).run), mock.patch.object(G.fc_core, "say", said.append):
             G.say_dropped(Path("."), ["a", "b", "never-submitted"])
         self.assertEqual((len(said), "gh pr close 4" in said[0]), (1, True))
+
+    def test_only_the_branches_gh_stack_holds_here_are_asked_about_and_all_of_them_without_its_file(self):
+        """#584: `gh stack view` ran once for each task branch of the chain."""
+        common = Path(tempfile.mkdtemp()).resolve()
+        with mock.patch.object(G.fc_core, "checkout", return_value=fc.fc_core.Checkout((common, common / "wt", common))):
+            self.assertEqual(G.tracked(Path("."), ["p-1", "p-layer-1"]), ["p-1", "p-layer-1"])
+            (common / "gh-stack").write_text(json.dumps({"stacks": [{"branches": [{"branch": "p-layer-1"}, {"branch": "p-10"}]}]}))
+            self.assertEqual(G.tracked(Path("."), ["p-1", "p-layer-1"]), ["p-layer-1"])
 
 
 if __name__ == "__main__":
