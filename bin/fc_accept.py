@@ -270,11 +270,11 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False, metas=None, own=None
 def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     """#558: verify's judgement of each story's own criteria at the tip. One request per story (jev_acceptance's, with its confirm call for a NOT_MET, its
     re-ask, its kept verdicts and its dismissal ids), as one pseudo task per story whose criteria are those a built code task names in `covers:` and whose
-    code is the own changes of the tasks that name them. A criterion only a design or an unbuilt task names gets a `skipped` row. The rows are kept in
+    code is the stack's own diff of those tasks' files, never a sum of each task's change: a later task may have replaced what an earlier one added (#593). A criterion only a design or an unbuilt task names gets a `skipped` row. The rows are kept in
     results/story_acceptance.json with the commit judged and the gate, replacing the last verify's: fc_ac.hold reads it at every roll-up. Advisory like
     a task's criteria without `acceptance_gate`: it never fails verify, the roll-up holds the story."""
     built = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.built_tasks(proj))}
-    metas, uses, numbers, stored = [], {}, {}, {}
+    metas, numbers, stored = [], {}, {}
     for sid, story, kids in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {}):
         acs, tasks = fc_ac.trace(story["description"], kids)
         cover = {n: [t for t, v in tasks.items() if n in (v or ()) and t in built] for n, _ in acs}
@@ -285,19 +285,17 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
             metas.append({"id": tid, "title": story.get("title", ""), "files": sorted({f for t in used for f in built[t]["files"]}),
                           "protected": sorted({f for t in used for f in built[t]["protected"]}), "body": "## Acceptance criteria\n" + "".join(f"- {text}\n" for _, text in judged)})
             numbers.update({(tid, text): n for n, text in judged})
-            uses[tid] = used
     f = proj / "results" / fc_ac.STORE
     if not stored:  # no story to judge: a verdict of an older tip is none for this one
         f.unlink(missing_ok=True)
         return {"pass": True, "criteria": [], "failed": [], "unclear": []}
-    own = own_changes(repo, proj, cfg, built) if repo and metas else {}
-    owns = {tid: "\n".join(own[t] for t in used) for tid, used in uses.items() if all(t in own for t in used)}
-    acc = jev_acceptance(cfg, proj, diff, repo=repo, fresh=fresh, metas=metas, own=owns) if metas else {"pass": True, "criteria": [], "failed": [], "unclear": []}
+    acc = jev_acceptance(cfg, proj, diff, repo=repo, fresh=fresh, metas=metas, own={}) if metas else {"pass": True, "criteria": [], "failed": [], "unclear": []}
     for r in acc["criteria"]:
         stored[r["task"].removeprefix("story-")]["rows"].append({**r, "ac": numbers[(r["task"], r["criterion"])]})
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip() if repo else ""
+    branch = fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip() if repo else ""
     f.parent.mkdir(parents=True, exist_ok=True)
-    fc_core.atomic_write(f, json.dumps({"commit": sha, "gate": bool(cfg.get("acceptance_gate", False)), "stories": stored}, indent=2))
+    fc_core.atomic_write(f, json.dumps({"commit": sha, "branch": branch, "gate": bool(cfg.get("acceptance_gate", False)), "stories": stored}, indent=2))
     met = sum(r["choice"] == "MET" for r in acc["criteria"])
     if acc["criteria"]:
         fc_core.say(f"jev    story acceptance {met}/{len(acc['criteria'])} story criteria met, {len(acc.get('failed', []))} not met" + (" (a story with one stays In Progress)" if acc.get("failed") else ""))

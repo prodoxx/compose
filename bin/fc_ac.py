@@ -53,7 +53,7 @@ def unproven(proj, sid, named):
         dismissed = {d["id"] for d in json.loads((proj / "dismissed.json").read_text()) if d.get("reason")}
     except (OSError, ValueError, TypeError, KeyError):
         dismissed = set()
-    out, tip = [], str(data.get("commit") or "")[:7]
+    out, tip = [], str(data.get("commit") or "")[:7] + (f" of {data['branch']}" if data.get("branch") else "")  # the stack top verify stood on, not the layer branch that is submitted
     for r in rows:
         if r.get("choice") == "MET" or r.get("skipped") or r.get("proven_by") or r.get("dismissed") or r.get("id") in dismissed:
             continue
