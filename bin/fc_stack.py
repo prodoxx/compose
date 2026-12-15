@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_drift, fc_prrisk
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_drift, fc_prrisk, fc_ghstack
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -310,33 +310,6 @@ def stale_pr_files(proj, layers):
     return [f".compose/{Path(proj).name}/pr/{f.name} matches no layer, so no PR uses it; the layers' files are {', '.join(f'{x}.md' for x in names)}"
             for f in sorted((Path(proj) / "pr").glob("*.md")) if f.stem not in names]
 
-def gh_pr_text(wt, b):
-    """The title and body of the PR on branch b, or None when it has none."""
-    v = subprocess.run(["gh", "pr", "view", b, "--json", "title,body"], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    return json.loads(v.stdout) if v.returncode == 0 else None
-
-def write_pr_text(proj, wt, b, before, title, body):
-    """Write a layer's generated title and body on its PR only when the CLI owns the text: the PR was just created (before is None),
-    or its text still equals what the CLI wrote last time (recorded in pr_text.json). A person's or reviewer's edit, and any PR
-    from before the record existed, keeps its text; the whole text is regenerated or none of it."""
-    rec_file = Path(proj) / "pr_text.json"
-    rec = json.loads(rec_file.read_text()) if rec_file.exists() else {}
-    last = rec.get(b)
-    if before is not None and not (last and (before["title"], before["body"].strip()) == (last["title"], last["body"].strip())):
-        return False
-    r = subprocess.run(["gh", "pr", "edit", b, "--title", title, "--body", body], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-    if r.returncode == 0:
-        fc_core.atomic_write(rec_file, json.dumps({**rec, b: {"title": title, "body": body}}, indent=2))
-    return r.returncode == 0
-
-def write_risk(wt, b, before, risk):
-    """Set the Risk Assessment of the PR on branch b, whose text a person or a reviewer owns now (write_pr_text left it), to `risk` and
-    nothing else of its body: the level is compose's, and the layer changed since the one that stands there. True when the PR was edited."""
-    body = fc_prrisk.with_risk(before["body"], risk)
-    if body == before["body"]:
-        return False
-    return subprocess.run(["gh", "pr", "edit", b, "--body", body], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL).returncode == 0
-
 def layer_base(repo, proj, trunk):
     """The branch the layers sit on: the review base (fc_worktree.review_base), else the trunk; the trunk itself when it is not
     the project's branch or the review base is gone."""
@@ -566,30 +539,41 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         return []
     if submit:
         fc_core.sh(["git", "checkout", "-q", stack[-1]], wt, check=False)
-        before = {b: gh_pr_text(wt, b) for b in stack}  # which PRs exist, and their text, before this submit touches anything
+        before = {b: fc_ghstack.gh_pr_text(wt, b) for b in stack}  # which PRs exist, and their text, before this submit touches anything
         if layers:  # every layer whose own diff changed since it was judged is judged again, so no PR keeps the level of what it no longer holds
             fc_prrisk.refresh(repo, proj, layers, pr_names(layers), fc_tasks.code_tasks(fc_tasks.load_tasks(proj)))
+        dropped = [b for b in (json.loads(rec_file.read_text()) if rec_file.exists() else {}) if b not in landed and b not in stack] if layers else []
+        if why := fc_ghstack.restack(wt, stack, fc_layers.layer_prefix(repo, proj)):
+            fc_layers.STACK_STOP = why
+            fc_core.say(f"stack  STOP  {why}")
+            fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
+            return []
         q = gh("submit", "--auto")
         fc_core.say(f"submit {'ok  ' if q.returncode == 0 else 'FAIL'}  {(q.stdout + q.stderr).strip()[-400:]}")
-        if q.returncode == 0 and layers:
+        if q.returncode:
+            fc_layers.STACK_STOP = f"gh stack submit failed: {(q.stderr or q.stdout).strip()[-300:]}"
+        elif layers:
             fc_layers.record_layers(proj, layers)
             fc_drift.record_pushed(repo, proj, stack)
-        prs = {}
+        prs, bases = {}, {}
         for b in stack if q.returncode == 0 else []:  # a real GitHub stack is one PR per layer, each on the layer below
-            v = subprocess.run(["gh", "pr", "view", b, "--json", "number,baseRefName,url"], cwd=wt, capture_output=True, text=True, stdin=subprocess.DEVNULL)
-            pr = json.loads(v.stdout) if v.returncode == 0 else None
+            pr = fc_ghstack.pr_fields(wt, b, "number,baseRefName,url")
             fc_core.say(f"submit {'PR #%d on %s  %s' % (pr['number'], pr['baseRefName'], pr['url']) if pr else 'NO PR for'}  {b}")
             lay = next((l for l in layers or [] if l["branch"] == b), None)
             if pr:
-                prs[b] = pr["number"]
+                prs[b], bases[b] = pr["number"], (pr["number"], pr["baseRefName"])
             if pr and lay:
                 title, body, source = layer_pr(repo, proj, lay, fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
                 fc_core.say(f"pr     {b}  {title}  [{source}]")
-                if not write_pr_text(proj, wt, b, before[b], title, body) and before[b] is not None:  # text a person edited keeps the edit; its Risk Assessment is still compose's
-                    if write_risk(wt, b, before[b], fc_prrisk.risk_lines(repo, proj, pr_names(layers)[layers.index(lay)], lay)):
+                if not fc_ghstack.write_pr_text(proj, wt, b, before[b], title, body) and before[b] is not None:  # text a person edited keeps the edit; its Risk Assessment is still compose's
+                    if fc_ghstack.write_risk(wt, b, before[b], fc_prrisk.risk_lines(repo, proj, pr_names(layers)[layers.index(lay)], lay)):
                         fc_core.say(f"pr     {b}  Risk Assessment updated, the rest of the text is yours")
         if prs:
             f = proj / "results" / "prs.json"
-            fc_core.atomic_write(f, json.dumps({**(json.loads(f.read_text()) if f.exists() else {}), **prs}, indent=2))
+            fc_core.atomic_write(f, json.dumps({**{b: n for b, n in (json.loads(f.read_text()) if f.exists() else {}).items() if b not in dropped}, **prs}, indent=2))
+            fc_ghstack.say_dropped(wt, dropped)
+            if why := fc_ghstack.wrong_bases(bases, stack, stack_base):
+                fc_layers.STACK_STOP = why
+                fc_core.say(f"stack  STOP  {why}")
     fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)  # free the branches for the user's checkout
-    return [stack]
+    return [] if submit and fc_layers.STACK_STOP else [stack]

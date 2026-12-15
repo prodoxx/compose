@@ -59,8 +59,8 @@ if a[:2] == ["pr", "edit"]: json.dump({"title": a[a.index("--title") + 1] if "--
         return json.loads((self.dir / "pr.json").read_text())
 
     def sync(self, title, body):
-        before = fc.fc_stack.gh_pr_text(self.dir, "b")
-        return fc.fc_stack.write_pr_text(self.dir, self.dir, "b", before, title, body)
+        before = fc.fc_stack.fc_ghstack.gh_pr_text(self.dir, "b")
+        return fc.fc_stack.fc_ghstack.write_pr_text(self.dir, self.dir, "b", before, title, body)
 
     def test_text_is_written_on_a_new_pr_and_on_one_the_cli_wrote_but_never_over_an_edit(self):
         self.assertTrue(self.sync("t1", "b1"))
@@ -79,12 +79,12 @@ if a[:2] == ["pr", "edit"]: json.dump({"title": a[a.index("--title") + 1] if "--
     def test_a_pr_whose_text_a_person_edited_keeps_the_edit_and_still_gets_the_layers_current_risk(self):
         body = "## What changed\n- Add it\n\n## Risk Assessment\n\u2705 Low: Old.\n\n## Tickets\n- x\n\nQA note: do not merge on Friday."
         (self.dir / "pr.json").write_text(json.dumps({"title": "hand", "body": body}))
-        before = fc.fc_stack.gh_pr_text(self.dir, "b")
+        before = fc.fc_stack.fc_ghstack.gh_pr_text(self.dir, "b")
         self.assertFalse(self.sync("t", "b"))
-        self.assertTrue(fc.fc_stack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))
+        self.assertTrue(fc.fc_stack.fc_ghstack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))
         self.assertEqual(self.pr(), {"title": "hand", "body": body.replace("\u2705 Low: Old.", "\U0001f6a8 High: It drops the table.")})
-        before = fc.fc_stack.gh_pr_text(self.dir, "b")
-        self.assertFalse(fc.fc_stack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))  # already so: no edit
+        before = fc.fc_stack.fc_ghstack.gh_pr_text(self.dir, "b")
+        self.assertFalse(fc.fc_stack.fc_ghstack.write_risk(self.dir, "b", before, ["\U0001f6a8 High: It drops the table."]))  # already so: no edit
 
 
 class FakeCommits(unittest.TestCase):

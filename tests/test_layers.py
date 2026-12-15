@@ -418,10 +418,10 @@ class FakedRegister(unittest.TestCase):
         self.chain, self.layers = self.ORDER[:1], [{"branch": "compose/p-layer-01", "base": "main", "tasks": ["001"], "keys": ["001"], "units": [[]], "lines": 5, "generated": {}}]
         calls = []
         run = lambda cmd, **kw: SimpleNamespace(stdout=json.dumps({"number": 7, "baseRefName": "main", "url": "u"}), stderr="", returncode=0)
-        for target, name, fake in ((subprocess, "run", run), (fc.fc_stack, "gh_pr_text", lambda wt, b: before), (fc.fc_layers, "record_layers", lambda *a: None),
+        for target, name, fake in ((subprocess, "run", run), (fc.fc_stack.fc_ghstack, "restack", lambda *a: ""), (fc.fc_stack.fc_ghstack, "gh_pr_text", lambda wt, b: before), (fc.fc_layers, "record_layers", lambda *a: None),
                                    (fc.fc_stack, "layer_pr", lambda *a: ("title", "body", "generated")), (fc.fc_stack.fc_prrisk, "risk_lines", lambda *a: ["✅ Low: Now."]),
-                                   (fc.fc_stack.fc_prrisk, "refresh", lambda *a: calls.append(("refresh", a[3]))), (fc.fc_stack, "write_pr_text", lambda *a: calls.append(("text",)) or wrote),
-                                   (fc.fc_stack, "write_risk", lambda wt, b, was, risk: calls.append(("risk", was["body"], risk)) or True)):
+                                   (fc.fc_stack.fc_prrisk, "refresh", lambda *a: calls.append(("refresh", a[3]))), (fc.fc_stack.fc_ghstack, "write_pr_text", lambda *a: calls.append(("text",)) or wrote),
+                                   (fc.fc_stack.fc_ghstack, "write_risk", lambda wt, b, was, risk: calls.append(("risk", was["body"], risk)) or True)):
             patch = mock.patch.object(target, name, fake)
             patch.start(); self.addCleanup(patch.stop)
         self.register(submit=True)
