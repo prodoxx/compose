@@ -275,7 +275,7 @@ class TimedLoadWait(unittest.TestCase):
             r = fc.fc_implement.timed(f"echo ran > {marker}; true || pytest", os.getcwd(), 10)
         self.assertEqual((loads, marker.exists(), r.returncode), ([False] * 4, True, 0))  # four reads held or just released, none after the start
         waits = [m for m in said if "waiting until" in m]
-        self.assertEqual(len(waits), 1); self.assertIn("is above 12.0: waiting until it falls below 8.0", waits[0])
+        self.assertEqual(len(waits), 1); self.assertIn("is above 12.0: waiting until the load falls below 8.0", waits[0])
 
     def test_a_one_file_or_name_filter_run_never_waits_hyphenated_names_included(self):
         """#538: user-list.test.mjs and a bare `vitest run user-list` were read as suites and waited at the load gate."""
