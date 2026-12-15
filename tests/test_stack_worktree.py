@@ -136,6 +136,14 @@ class BranchNames(unittest.TestCase):
         self.assertEqual(fc.fc_worktree.task_branches(self.repo, self.proj), {"compose/p-001": "compose/p-002", "compose/p-002": None})
         self.assertEqual(fc.fc_worktree.stack_order(self.repo, self.proj), ["compose/p-002", "compose/p-001"])
 
+    def test_the_stack_keeps_the_order_its_submitted_layers_name_and_puts_new_tasks_above_them(self):
+        """#582, #584: a new task with a lower id went below the submitted ones, took their commits into its layer and rebased them all."""
+        tasks = [{"id": t} for t in ("001", "002", "003", "005", "006")] + [{"id": "004", "after": "006"}]
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
+        (self.proj / "layers.json").write_text(json.dumps({"compose/p-layer-01": ["groundwork", "003", "002"], "compose/p-layer-02": ["004", "gone"]}))
+        self.refs = [f"refs/heads/compose/p-{t['id']}" for t in tasks]
+        self.assertEqual([b[-3:] for b in fc.fc_worktree.stack_order(self.repo, self.proj)], ["003", "002", "006", "004", "001", "005"])  # 006 is new, and 004 needs it
+
 
 class ReviewGate(unittest.TestCase):
     def test_confirmed_review_findings_fail_verify(self):

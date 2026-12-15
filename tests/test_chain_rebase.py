@@ -226,6 +226,8 @@ class AlreadyApplied(unittest.TestCase):
             self.assertEqual(said, ["stack  note  t1 'the subject' is on layer 1's base already; left out of the layer"])
             units[0]["commits"], same[:] = ["t1"], [1]  # nothing of its own and the tree is the layer below: the base holds it all
             self.assertEqual(build(), [])
+            units[0]["commits"] = []  # a task that changed nothing gets no layer either (#582)
+            self.assertEqual(build(), [])
 
 
 class SetAside(unittest.TestCase):

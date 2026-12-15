@@ -157,14 +157,13 @@ def task_branches(repo, proj):
         out[b] = base if base in branches else None
     return out
 
-def layer_order(tasks):
-    """The ids of `tasks` bottom to top as one stack: a task after its `after:` tasks among them, a `kind: toolchain` task (it sets
-    up the tools verify's checks run) before the rest, then by id. A task whose `after:` task has a higher id is placed right above
-    that task, never after the whole pass over the ids, so a story's tasks stay together when a later story's tasks have ids in
-    between. The one rule the chain (stack_order, then chain_order) and `compose tasks` share, so the order a planner reviews is
-    the order the stack gets."""
-    metas = {m["id"]: m for m in tasks}
-    ids = sorted(metas, key=lambda t: (metas[t].get("kind") != "toolchain", t))
+def layer_order(tasks, recorded=()):
+    """The ids of `tasks` bottom to top as one stack: a task after its `after:` tasks among them, those a submitted layer holds (`recorded`, in the
+    layers' order) before new ones, a `kind: toolchain` task (the tools verify's checks run) before the rest, then by id. A task whose `after:`
+    task sorts later is placed right above that task, never after the whole pass, so a story's tasks stay together when a later story's
+    ids are in between. `compose tasks` shows this order, so the order a planner reviews is the one a new stack gets (stack_order, then chain_order)."""
+    metas, at = {m["id"]: m for m in tasks}, {t: i for i, t in enumerate(recorded)}
+    ids = sorted(metas, key=lambda t: (at.get(t, len(at)), metas[t].get("kind") != "toolchain", t))
     order, placed = [], set()
     def place(tid):
         placed.add(tid)  # before its dependencies, so a cycle in `after:` ends here instead of looping
@@ -179,16 +178,16 @@ def layer_order(tasks):
     return order
 
 def stack_order(repo, proj, tasks=None):
-    """All unmerged task branches of the project as one chain, bottom to top, in layer_order: a task after its `after:` tasks,
-    then by id. One feature, one stack: every task is a layer, so a reviewer reads one layer's diff at a time. Once tasks are
-    synced, a branch whose task is gone from the sync (canceled by a re-plan or an undo) is no layer; its branch is left alone.
-    `tasks`: the synced tasks when the caller holds them already, else they are read here."""
+    """All unmerged task branches of the project as one chain, bottom to top, in layer_order with the layers layers.json records: the layers keep
+    their tasks, so a chain in another order would put one task's commits in another's layer (#582), and a new task below them would
+    rebase every one of them (#584). Once tasks are synced, a branch whose task is gone from the sync (canceled by a re-plan or an undo)
+    is no layer; its branch is left alone. `tasks`: the synced tasks when the caller holds them already, else they are read here."""
     bases = task_branches(repo, proj)
     metas = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.load_tasks(proj) if tasks is None else tasks)}
-    synced = (proj / "results" / "tasks.json").exists()
-    prefix = task_prefix(repo, proj)
+    synced, f, prefix = (proj / "results" / "tasks.json").exists(), proj / "layers.json", task_prefix(repo, proj)
     ids = [t for t in (b.removeprefix(prefix) for b in bases) if t in metas or not synced]
-    return [task_branch(repo, proj, t) for t in layer_order([metas.get(t, {"id": t}) for t in ids])]
+    recorded = [t for keys in json.loads(f.read_text()).values() for t in keys] if f.exists() else []
+    return [task_branch(repo, proj, t) for t in layer_order([metas.get(t, {"id": t}) for t in ids], recorded)]
 
 TREEHOUSE_INSTALL = "curl -fsSL https://kunchenguid.github.io/treehouse/install.sh | sh"
 

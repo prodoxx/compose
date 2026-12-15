@@ -532,7 +532,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
     for i, (rec_branch, g, folded) in enumerate(groups, 1):  # a new layer is numbered above the landed ones, and never takes a recorded name
         branch = rec_branch or next(f"{prefix}layer-{n:02d}" for n in range(i + len(landed), 1000) if f"{prefix}layer-{n:02d}" not in recorded)
         fc_core.sh(["git", "checkout", "-q", "--detach", prev], wt)
-        units, left_out = [], False
+        units = []
         for u in g:
             units.append([])
             for c in u["commits"]:
@@ -542,7 +542,6 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
                 conflicts = cherry_pick_same(wt, c, message)
                 if conflicts == ALREADY:  # its change is in the layer below or in this layer already: nothing to place
                     fc_core.say(f"stack  note  {c[:7]} {first_line(c)!r} is on layer {i}'s base already; left out of the layer")
-                    left_out = True
                     continue
                 if conflicts is not None:
                     files = ", ".join(conflicts) or "no file git names"
@@ -554,7 +553,8 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
                         stop(f"{c[:7]} does not apply on layer {i} (conflicts in {files}); {kept}")
                     return None
                 units[-1].append(fc_core.sh(["git", "rev-parse", "HEAD"], wt).stdout.strip())
-        if (landed or left_out) and len(set(fc_core.sh(["git", "rev-parse", "HEAD", prev], wt).stdout.split())) == 1:  # nothing over the layer below: the base holds it
+        if len(set(fc_core.sh(["git", "rev-parse", "HEAD", prev], wt).stdout.split())) == 1:  # nothing over the layer below: the base holds it, or its tasks changed nothing
+            fc_core.say(f"stack  note  {', '.join(dict.fromkeys(u['name'] for u in g))} adds nothing over the layers below, so it gets no layer")
             continue
         gen = {}
         for u in g:
