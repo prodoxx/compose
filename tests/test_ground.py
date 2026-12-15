@@ -27,7 +27,8 @@ class Ground(unittest.TestCase):
         self.proj = self.tmp / "wt" / ".compose" / "feat"
         self.proj.mkdir(parents=True)
         self.repo = self.tmp / "wt"
-        for p in (mock.patch.object(gs, "issue_item", side_effect=issue_item), mock.patch.object(fc_worktree, "default_branch", return_value="main"),
+        for p in (mock.patch("time.time", return_value=1797206400.0),  # 2026-12-14, when the items were read: a started one goes stale by its age
+                  mock.patch.object(gs, "issue_item", side_effect=issue_item), mock.patch.object(fc_worktree, "default_branch", return_value="main"),
                   mock.patch.object(fc_repolist, "known", return_value=fc_repos.Known("o/r", [("o/r", "")], {"o/r": str(self.repo)}))):
             p.start()
             self.addCleanup(p.stop)
