@@ -67,8 +67,10 @@ class Ledger:
 
 LEDGER = Ledger()
 
+GIT = ["git", "-c", "maintenance.autoDetach=false"]  # git's own upkeep ends before the command returns: detached, it holds MERGE_RR.lock while the next command needs it (#590)
+
 def sh(cmd, cwd, timeout=None, check=True, env=None):
-    p = subprocess.run(cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True,
+    p = subprocess.run([*GIT, *cmd[1:]] if cmd[:1] == ["git"] else cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True,
                        timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     if check and p.returncode:
         raise RuntimeError(f"{cmd}\n{p.stdout}\n{p.stderr}")

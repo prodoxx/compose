@@ -39,7 +39,7 @@ class Checks(unittest.TestCase):
             self.assertIs(C.gh_authed(), want)
         self.assertFalse(C.rerere_set())
         for out, want in (("false", False), ("true", True)):
-            self.fake("git", f'[ "$*" = "config --global --get rerere.enabled" ] || exit 9\necho {out}')
+            self.fake("git", f'case "$*" in *"config --global --get rerere.enabled") echo {out};; *) exit 9;; esac')
             self.assertIs(C.rerere_set(), want)
 
     def test_jev_and_chromium(self):
