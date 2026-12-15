@@ -88,6 +88,7 @@ With a browser host set:
   A relative `--profile` lives in the session directory on the browser host and is removed with it by `bp kill`, so a throwaway run leaves nothing there.
   It may not be the session directory itself (`.` or `./`), climb out of it (`..`), or be named `owner`, `ext`, `uploads` or `start.log`.
   An absolute path, or one starting with `~/` (the browser host's home), persists.
+  An absolute path the browser host's user cannot make there, such as one in this Mac's home, is refused before any browser starts.
   With no `--profile`, the profile persists at `/tmp/bp-profile-<mac>-<port>`.
   `<mac>` is a stable id of the working Mac: its login name plus a short hash of its hardware UUID, not its short host name, which changes with the network.
 - `--ext <dir>` (or `BP_EXT`) is a directory on the working Mac.

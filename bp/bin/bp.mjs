@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { recordTabs, recordLine, lastFrame } from './record.mjs';
 import { formText } from './form.mjs';
 import path from 'node:path';
-import { HostError, withLock, endStrays, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, withLock, endStrays, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, needProfile, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -365,6 +365,7 @@ async function launchRemoteLocked(host, url, flags, ext) {
   try {
     const facts = await checkHost(host, PORT);
     await needFreeHostPort(host);
+    await needProfile(host, PORT, profile);
     checked = true;
     // A connection found open with no session of this Mac behind it (the port is free there) may be one that ends by itself when idle,
     // or one that still carries a dead session's two paths. The session gets a connection of its own.

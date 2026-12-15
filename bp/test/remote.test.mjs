@@ -396,6 +396,24 @@ await m.remote('air', '1', 'true', { timeout: undefined }); console.log(JSON.str
 });
 
 
+test('an absolute --profile the browser host cannot make is refused by name, and one it can make is not', async () => {
+  const w = await world();
+  try {
+    const locked = path.join(w.remoteHome, 'locked'); mkdirSync(locked); chmodSync(locked, 0o555);
+    const file = path.join(w.remoteHome, 'file'); writeFileSync(file, '');
+    const code = `const m = await import(${JSON.stringify(path.resolve(import.meta.dirname, '../bin/remote.mjs'))});
+for (const p of JSON.parse(process.argv[1])) console.log(await m.needProfile('air', ${JSON.stringify(w.port)}, p).then(() => 'ok', (e) => e.message));`;
+    const ask = [`${locked}/me/it's a profile`, `${file}/p`, `${w.remoteHome}/new/p`, w.remoteHome, '~/p'];
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e', code, JSON.stringify(ask)], { encoding: 'utf8', timeout: 30000, env: bpEnv(w, {}) });
+    assert.equal(r.status, 0, r.stderr);
+    const [inLocked, inFile, ...fine] = r.stdout.trim().split('\n');
+    assert.ok(inLocked.includes("it's a profile") && inLocked.includes('browser host air') && inLocked.includes(`${locked} is not`), inLocked);
+    assert.ok(inFile.includes(`${file} is not`), inFile);
+    assert.deepEqual(fine, ['ok', 'ok', 'ok']);
+  } finally { chmodSync(path.join(w.remoteHome, 'locked'), 0o755); cleanup(w); }
+});
+
+
 // A pid that is certainly gone: a command that has already finished.
 const deadPid = () => spawnSync(process.execPath, ['-e', '0']).pid;
 const lockOf = (w) => `${w.dir}/bp-lock-${w.port}`;

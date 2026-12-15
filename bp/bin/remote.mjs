@@ -309,6 +309,15 @@ export async function remote(host, port, script, opts = {}) {
   return r;
 }
 
+// Refuses an absolute profile path the host cannot hold: Chromium makes the missing directories itself, so the nearest one that exists
+// has to be writable there. A path of the working Mac's home is the usual case; Chromium only says it "did not open the debug port".
+export async function needProfile(host, port, profile) {
+  if (!profile.startsWith('/')) return;
+  const r = await remote(host, port, `p=${shq(profile)}; while [ ! -e "$p" ]; do p=$(dirname "$p"); done; [ -d "$p" ] && [ -w "$p" ] || echo "refused=$p"`);
+  const at = (r.stdout.match(/^refused=(.*)$/m) || [])[1];
+  if (at) throw new Error(`--profile (or BP_PROFILE) ${JSON.stringify(profile)} is a path on browser host ${host}, not on this Mac, and it cannot be made there: ${at} is not a directory its user can write to. Give a relative path for a profile that goes with the session, or one under ~/ for a profile that stays on the browser host`);
+}
+
 // Runs `work` and gives it `ms` in all. When the time is up, everything this command has open is closed (giveUp) and this throws
 // HostError 4 `unreachable` saying the check did not finish; a failure of `work` that the closing itself caused is reported the same way.
 export async function within(ms, host, work) {
