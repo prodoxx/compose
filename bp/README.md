@@ -37,7 +37,7 @@ bp launch http://localhost:5173 --viewport 390x844   # the profile persists at /
 bp list                                           # find the page id
 bp snap <id> --out shots/home.png                 # interactive elements with coordinates
 bp clicktext <id> "^Sign in$"                     # or: bp click <id> 1008 301
-bp form <id>                                      # which fields are filled
+bp form <id>                                      # which fields are filled; a react-select counts by the value it shows
 bp record localhost:5173 shots/flow --interval 2000 &   # a screenshot on every change, in every matching tab, while a human walks a flow
 bp kill                                           # stop the Chromium on this port
 ```

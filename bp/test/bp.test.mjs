@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import path from 'node:path';
 import { requireSeal } from '../fixtures/sealed.mjs';
+import { formText } from '../bin/form.mjs';
 
 // No test in this file ends a process: not the test, not a stand-in, not bp while it is under test. Whatever a test starts ends by
 // itself. A launch, a browser a test would have to stop, a command that hangs until bp gives up: none of that is tested here; it is
@@ -164,4 +165,31 @@ test('a record in a folder that already has frames numbers after the highest one
     rmSync(path.join(dir, '1000.png'));
     assert.equal(lastFrame(dir), 16);
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Just enough of a page for formText: elements with a class, a parent and a text, and the `[class*="..."]` lists it looks them up by.
+const el = (cls, children = [], props = {}) => {
+  const e = { cls, children, parentElement: null, type: 'text', value: '', getBoundingClientRect: () => ({ height: 20 }), ...props };
+  e.innerText = props.innerText ?? children.map((c) => c.innerText).join('');
+  for (const c of children) c.parentElement = e;
+  const is = (x, sel) => [...sel.matchAll(/\[class\*="([^"]+)"\]/g)].some((m) => x.cls.includes(m[1]));
+  e.closest = (sel) => (is(e, sel) ? e : e.parentElement?.closest(sel) ?? null);
+  e.querySelector = (sel) => { for (const c of children) { const hit = is(c, sel) ? c : c.querySelector(sel); if (hit) return hit; } return null; };
+  return e;
+};
+
+test('form reports a react-select by the value it shows, with and without a class prefix', () => {
+  const inputs = [];
+  const field = (name, control, ...shown) => {
+    const input = el('', [], { name }); inputs.push(input);
+    el(control, [el('value-box', [...shown, el('input-box', [input])])]);
+  };
+  const named = 'select__control css-13cymwt-control'; const plain = 'css-13cymwt-control';
+  field('one', named, el('select__single-value css-1dimb5e-singleValue', [], { innerText: 'Yes' }));
+  field('none', named, el('select__placeholder css-1jqq78o-placeholder', [], { innerText: 'Select...' }));
+  field('plain', plain, el('css-1dimb5e-singleValue', [], { innerText: 'No' }));
+  field('many', plain, el('css-1p3m7a8-multiValue', [], { innerText: 'Red' }), el('css-1p3m7a8-multiValue', [], { innerText: 'Blue' }));
+  inputs.push(el('form-control', [], { name: 'native' }), el('', [], { name: 'typed', value: 'abc' }), el('', [], { name: 'tick', type: 'checkbox', value: 'on', checked: false }));
+  assert.deepEqual(formText({ querySelectorAll: () => inputs }).split('\n'), ['fields 7 filled 4', 'text "one" => [filled 3]', 'text "none" => [empty]', 'text "plain" => [filled 2]',
+    'text "many" => [filled 7]', 'text "native" => [empty]', 'text "typed" => [filled 3]', 'checkbox "tick" => false']);
 });
