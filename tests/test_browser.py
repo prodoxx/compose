@@ -555,6 +555,15 @@ class Implementers(unittest.TestCase):
                 with self.subTest(name, value=value):
                     self.assertEqual(env.get("BP_HOST"), value)
 
+    def test_a_command_under_compose_timed_gets_the_browser_host(self):
+        self.cfg.write_text(json.dumps({"browser_host": "air"}))
+        timed = mock.Mock(return_value=subprocess.CompletedProcess("x", 0, "", ""))
+        with mock.patch.object(fc.fc_implement, "timed", timed), self.assertRaises(SystemExit):
+            fc.fc_implement.cmd_timed(["5", "--", "bp launch"])
+        env = timed.call_args[1]["env"]
+        self.assertEqual(env.get("BP_HOST"), "air")
+        self.assertNotEqual(Path(env["COMPOSE_CONFIG"]), self.cfg)
+
     def test_a_claude_code_call_that_cannot_run_a_command_gets_no_browser_host(self):
         self.cfg.write_text(json.dumps({"browser_host": "air"}))
         run = mock.Mock(return_value=mock.Mock(stdout='{"result": "ok"}', stderr="", returncode=0))

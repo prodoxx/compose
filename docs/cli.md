@@ -169,6 +169,7 @@ A Mac that is not on the tailnet works too, by any name ssh accepts.
 Running `browser <machine>` again later is the repair path: it shows which step no longer passes.
 Implementers use the browser host too.
 They run with a config of their own, so compose passes the browser host to each implementer it starts as `BP_HOST`, and a `BP_HOST` you set yourself wins over it.
+A command under `compose timed` gets it the same way.
 Verify's e2e stage never uses the browser host: its browser, setup, cases, drivers and asserts all run with an empty `BP_HOST`, so its browser is on this Mac.
 On a browser host, a relative `bp launch --profile <path>` lives inside that session's directory there and is removed with it by `bp kill`.
 An absolute path, or one that starts with `~/`, stays on the browser host, so use one for a login that must outlast the session.

@@ -131,12 +131,13 @@ def cmd_timed(argv):
     """`compose timed <seconds> -- <command>`: what teammates run tests and commands through, so a hang fails fast.
     One argument is a shell line; several are the command's own arguments, quoted so sh passes each through unchanged.
     The command gets the caller's env as it is, keys included: no config is applied here, so every key in it is the caller's
-    own, not one the CLI exported. Only COMPOSE_CONFIG is a scratch one, and the output is still scrubbed.
+    own, not one the CLI exported. Only COMPOSE_CONFIG is a scratch one, with the browser host it would hide passed on as BP_HOST, and the
+    output is still scrubbed.
     The caller's stdin goes on to the command (`< file` reaches it), unless it is a terminal: a test must not wait on the keyboard."""
     if len(argv) < 3 or argv[1] != "--":
         sys.exit("usage: compose timed <seconds> -- <command>")
     cmd = argv[2] if len(argv) == 3 else shlex.join(argv[2:])
-    r = timed(cmd, os.getcwd(), int(argv[0]), env={**os.environ, "COMPOSE_CONFIG": fc_core.scratch_config()},
+    r = timed(cmd, os.getcwd(), int(argv[0]), env={**os.environ, "COMPOSE_CONFIG": fc_core.scratch_config(), **fc_config.browser_host_env()},
               stdin=subprocess.DEVNULL if sys.stdin is None or sys.stdin.isatty() else sys.stdin, check=False, bound_wait=True)
     sys.stdout.write(r.stdout); sys.stderr.write(r.stderr if r.stderr.endswith("\n") or not r.stderr else r.stderr + "\n")
     sys.exit(r.returncode)
