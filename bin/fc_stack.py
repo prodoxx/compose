@@ -1,6 +1,6 @@
 """The stack: the review layers registered as one gh stack, and each layer's PR title and body, written by the team lead or
 generated from its commits and stories."""
-import json, os, re, subprocess, sys
+import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
 import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_drift, fc_prrisk
 
@@ -227,13 +227,17 @@ def how_tested(repo, tasks, verify, said=()):
         lines += ["", "<details><summary>Commands to rerun</summary>", "", *rerun, "", "</details>"]
     return lines
 
+NAME_CHARS = 200  # a longer PR text file name is its ends and a hash, which leaves room for `-2.md` in the 255 bytes a file name may have
+
 def pr_names(layers):
     """Each layer's PR text file name, from what it holds (`001-002`, `groundwork`, `groundwork-after-003`), so a renumbered
     layer keeps its file and a regrouped one no longer matches it. Only groundwork split over the budget repeats a name: the
-    higher layers get `-2`, `-3`."""
+    higher layers get `-2`, `-3`. A name over NAME_CHARS is its first and last key and a hash of them all (#580)."""
     held, names = [], []
     for l in layers:
-        held.append("-".join(dict.fromkeys(k.replace(" ", "-") for k in l.get("keys", l["tasks"]))))
+        keys = list(dict.fromkeys(k.replace(" ", "-") for k in l.get("keys", l["tasks"])))
+        name = "-".join(keys)
+        held.append(name if len(name) <= NAME_CHARS else f"{keys[0]}-to-{keys[-1]}-{hashlib.sha1(name.encode()).hexdigest()[:8]}")
         n = held.count(held[-1])
         names.append(f"{held[-1]}-{n}" if n > 1 else held[-1])
     return names

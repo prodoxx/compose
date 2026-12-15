@@ -49,6 +49,15 @@ class StackLimit(unittest.TestCase):
         self.assertEqual(fc.fc_layers.layer_note(g, 300), "groundwork x1: 400 lines; over the 300-line budget, a commit is never split")
 
 
+class PrFileName(unittest.TestCase):
+    def test_a_layer_of_many_tasks_gets_a_file_name_that_can_be_written_and_changes_with_its_tasks(self):
+        """#580: 247 task ids joined are over the 255 characters a file name may have."""
+        ids = [str(n) for n in range(2000, 2247)]
+        (a, b, short) = fc.fc_stack.pr_names([{"tasks": ids}, {"tasks": [*ids[:5], *ids[6:]]}, {"tasks": ["001", "002"]}])
+        self.assertEqual((short, a[:13], len(f"{a}.md") < 50, a != b), ("001-002", "2000-to-2246-", True, True))
+        self.assertEqual(fc.fc_stack.pr_names([{"tasks": ids}]), [a])  # the same tasks, the same file
+
+
 class StackCap(unittest.TestCase):
     def test_the_cap_is_ten_unless_set_and_the_workspace_beats_the_top_level(self):
         cap = lambda cfg, top=None, ws=None: fc.fc_stack.stack_cap(cfg, fc.fc_config.settings({**(top or {}), **({"workspace": "w", "workspaces": {"w": ws}} if ws else {})})[1])
