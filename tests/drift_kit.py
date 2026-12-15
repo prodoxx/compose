@@ -36,6 +36,12 @@ class Git:
             rc = 0 if self.refs.get(g[2], g[2]) in self.anc(g[3]) else 1
         elif g[0] == "merge-base":
             out = self.base(g[1], g[2])
+        elif g[0] == "merge-tree":  # a commit's "squashed_in": the commit that holds its whole change already, so merging it there changes nothing
+            out = f"tree-{g[-2]}" if self.commits[g[-1]].get("squashed_in") == g[-2] else "tree-merged"
+        elif g[0] == "rev-parse" and g[-1].endswith("^{tree}"):
+            out = f"tree-{g[-1].removesuffix('^{tree}')}"
+        elif g[0] == "show" and ("--numstat" in g or "--name-only" in g):
+            out = "" if "--diff-filter=D" in g else f"1\t0\t{self.commits[g[-1]].get('file', 'app.ts')}"
         elif g[0] == "rev-parse":
             want = [a for a in g[1:] if not a.startswith("-")][0]
             out = self.refs.get(want, want if want in self.commits else "")

@@ -338,6 +338,72 @@ class Adopt(unittest.TestCase):
         self.assertIn("chore: groundwork", self.adopt())
         self.assertEqual(self.git.refs["compose/p"], "g")
 
+    def layers(self):
+        return json.loads((self.proj / "layers.json").read_text())
+
+    def test_the_layers_a_task_was_moved_to_by_hand_are_recorded_and_the_file_keeps_its_age(self):
+        """#579: the next stack put 003 back into the layer it had been in."""
+        (self.proj / "layers.json").write_text(json.dumps({"compose/p-layer-00": ["000"], "compose/p-layer-01": ["001"], "compose/p-layer-02": ["002", "003"]}))
+        os.utime(self.proj / "layers.json", (5000, 5000))
+        c = self.commit
+        self.git.commits.update({"y1": c("N", 100, "feat: one"), "y3": c("y1", 300, "feat: three"), "y2": c("y3", 200, "feat: two")})
+        self.NAMES = self.NAMES[:2]
+        self.git.refs.update({"compose/p-layer-01": "y3", "compose/p-layer-02": "y2"})
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual(self.layers(), {"compose/p-layer-00": ["000"], "compose/p-layer-01": ["001", "003"], "compose/p-layer-02": ["002"]})
+        self.assertEqual((self.proj / "layers.json").stat().st_mtime, 5000)  # the submit it tells about is as old as it was
+
+    def test_groundwork_keeps_its_layer_and_the_project_branch_holds_it(self):
+        c = self.commit
+        self.git.commits.update({"g": c("A", 50, "chore: groundwork"), "h": {**c("N", 50, "chore: groundwork")}})
+        self.git.commits["c1"]["parents"], self.git.commits["x1"]["parents"] = ["g"], ["h"]
+        self.git.refs.update({"compose/p": "g", "compose/p-layer-01": "h", "compose/p-layer-02": "x1", "compose/p-layer-03": "fix"})
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual((self.git.refs["compose/p"], self.git.refs["compose/p-001"]), ("h", "x1"))
+        self.assertEqual(self.layers(), {"compose/p-layer-01": ["groundwork"], "compose/p-layer-02": ["001"], "compose/p-layer-03": ["002", "003"]})
+
+    def test_a_task_that_changed_nothing_follows_the_task_it_stands_on_and_one_in_no_layer_is_named(self):
+        self.git.refs["compose/p-005"] = "c2"
+        self.order[2:2] = ["compose/p-005"]
+        self.order.append("compose/p-004")
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual((self.git.refs["compose/p-005"], self.git.refs["compose/p-004"]), ("x2", "c4"))
+        self.assertIn("left as before: compose/p-004;", self.said[-2])
+
+    def test_a_task_branch_reset_to_the_same_commits_under_other_hashes_follows_too(self):
+        """#578: 002 was reset from another machine, so it holds commits 1 and 2 under other hashes than 001 and 003 do."""
+        self.git.commits.update({"m1": self.commit("A", 100, "feat: one"), "m2": self.commit("m1", 200, "feat: two")})
+        self.git.refs["compose/p-002"] = "m2"
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual([self.git.refs[b] for b in self.TASKS], ["x1", "x2", "fix"])
+
+    def lower(self):
+        """The project was built on the branch `lower` (commits b1, b2), squash merged into main as N; its layers were rebased onto main."""
+        c = self.commit
+        self.git.commits.update({"b1": c("A", 10, "feat: lower"), "b2": {**c("b1", 20, "feat: lower too"), "squashed_in": "N"}})
+        self.git.commits["c1"]["parents"] = ["b2"]
+        self.git.refs.update({"compose/p": "b2", "lower": "b2"})
+
+    def test_the_commits_of_a_base_that_was_squash_merged_need_no_copy(self):
+        self.lower()
+        self.assertEqual(self.adopt(), "")
+        self.assertEqual((self.git.refs["compose/p"], self.git.refs["compose/p-001"]), ("N", "x1"))
+
+    def test_commits_under_the_project_that_the_new_base_lacks_still_stop(self):
+        self.lower()
+        self.git.commits["b2"]["squashed_in"] = ""
+        self.assertIn("b1 feat: lower; b2 feat: lower too", self.adopt())
+        self.assertEqual(self.git.refs["compose/p"], "b2")
+
+    def test_layers_rebased_off_the_review_base_stop_and_name_the_setting(self):
+        """#578: the project branch went back to the old fork point on main."""
+        self.lower()
+        with mock.patch.object(fc.fc_stack, "layers_on", lambda *a: "lower"):
+            why = self.adopt()
+        self.assertIn("the layers do not stand on lower any more", why)
+        self.assertIn("`review_base` in verify.json", why)
+        self.assertEqual(self.git.refs["compose/p"], "b2")
+
     def test_a_branch_another_worktree_holds_is_named_and_nothing_moves(self):
         with mock.patch.object(fc.fc_worktree, "branch_holder", lambda repo, b, besides: "/elsewhere" if b == "compose/p-002" else ""):
             self.assertEqual(self.adopt(), "compose/p-002 is checked out at /elsewhere: free it first; nothing was moved")
