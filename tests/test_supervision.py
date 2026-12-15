@@ -354,13 +354,26 @@ class WatchMemory(unittest.TestCase):
     def test_a_wake_whose_only_event_is_a_load_line_still_prints_it_after_the_settle(self):
         """The load log hands each line out once: a watch that waits for the rest of its burst must not look again and find nothing to print."""
         out, env = [], {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
-        lines = iter([["event tell='load cleared: 1.0 on 8 cores, below 4.0'"]])
+        lines = iter([["event load=released avg=1.0 low=4.0"]])
         a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.5, interval=0.01, stall=10_000, settle=0.01, rewake=False)
         with mock.patch.object(fc.fc_watch, "load_events", lambda proj, key: next(lines, [])), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap()), \
                 mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print", out.append):
             with contextlib.suppress(SystemExit):
                 fc.fc_watch.cmd_watch(a)
-        self.assertTrue(any("load cleared" in line for line in out), out)
+        self.assertTrue(any("load=released" in line for line in out), out)
+
+    def test_resumed_and_load_warning_lines_wait_for_the_next_wake_and_travel_with_it_as_one_line(self):
+        """#586: two dozen sessions resuming one at a time woke the engineering manager two dozen times."""
+        for attention in (False, True):
+            with self.subTest(attention=attention):
+                out, env = [], {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
+                lines = iter([["event shed=resumed pid=1 kind=teammate project=a"], ["event tell='load cleared: 1.0 on 8 cores, below 4.0'"], ["event shed=resumed pid=2 kind=teammate project=b"],
+                              ["event load=released avg=1.0 low=4.0"]])
+                a = SimpleNamespace(repo=".", now=False, from_=None, timeout=5, interval=0.01, stall=10_000, settle=0, rewake=False, attention=attention)
+                with mock.patch.object(fc.fc_watch, "load_events", lambda proj, key: next(lines)), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap()), \
+                        mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print", out.append):
+                    fc.fc_watch.cmd_watch(a)
+                self.assertEqual([line.split("] ", 1)[1] for line in out], ["event tell='load cleared: 1.0 on 8 cores, below 4.0'", "event load=released avg=1.0 low=4.0", "event shed=resumed n=2 project=a,b"])
 
     def later(self):
         snap = wsnap("passed")
@@ -1899,7 +1912,7 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
         (Path.home() / ".compose" / "load.json").write_text(json.dumps({"held": True, "since": 1.0, "n": 2, "warn": False, "claimed": [], "memory": 2, "log": [
             {"n": 1, "at": 1.0, "kind": "held", "avg": 6.0, "why": "load", "limits": theirs}, {"n": 2, "at": 2.0, "kind": "held", "avg": 6.0, "why": "memory", "level": 2, "limits": theirs}]}))
         self.assertEqual(self.events(), ["event load=held avg=6.0 high=1000.0 cores=8  (load 6.0 above 1000.0; compose starts nothing new until the load falls below 999.0)",
-                                         "event load=held avg=6.0 high=1000.0 cores=8  (memory pressure level 2; compose starts nothing new until the load falls below 999.0)"])
+                                         "event load=held avg=6.0 high=1000.0 cores=8  (memory pressure level 2; compose starts nothing new until the memory pressure clears and the load is below 999.0)"])
 
     def test_a_session_with_the_load_gate_off_gets_no_load_lines(self):
         fc.fc_watch.watch_save(self.proj, "m", load_n=0)

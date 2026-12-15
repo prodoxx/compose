@@ -184,7 +184,8 @@ def load_lines():
     low = f"{lim['low']:.1f}"
     fmt = lambda t: time.strftime("%H:%M", time.localtime(t))
     if s["held"]:
-        out = [f"load: {s['avg']:.1f} on {os.cpu_count()} cores, held since {fmt(s['since'])}: nothing new starts until it falls below {low}"]
+        out = [f"load: {s['avg']:.1f} on {os.cpu_count()} cores, held since {fmt(s['since'])}"
+               + (f" by memory pressure level {s['memory']}: nothing new starts until {fc_load.ends(s, lim['low'])}" if (s.get("memory") or 0) >= 2 else f": nothing new starts until it falls below {low}")]
     else:
         rel = [e for e in s["log"] if e["kind"] == "released"]
         out = [f"load: {s['avg']:.1f} on {os.cpu_count()} cores, released at {fmt(rel[-1]['at'])} (below {low})"] if rel and time.time() - rel[-1]["at"] < 600 else []
@@ -196,7 +197,7 @@ def load_lines():
         if n:
             out.append(f"shed: freed {n} since {fmt(shed['hold']['at'])}")
         if shed["hot"]:
-            out.append(f"shed: hottest not started by compose: {shed['hot']['command']} (pid {shed['hot']['pid']}, {shed['hot']['cpu']:.0f}% cpu), left alone")
+            out.append(f"shed: hottest not started by compose: {shed['hot']['command']} (pid {shed['hot']['pid']}, {str(shed['hot']['gb']) + ' GB' if 'gb' in shed['hot'] else format(shed['hot']['cpu'], '.0f') + '% cpu'}), left alone")
     if shed["paused"]:
         out.append(f"shed: paused {len(shed['paused'])}: " + ", ".join(f"{e['kind']} {e['pid']} ({e['project']})" for e in sorted(shed["paused"], key=lambda e: e["at"])))
     return out

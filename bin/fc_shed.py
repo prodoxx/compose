@@ -3,6 +3,7 @@ from pathlib import Path
 import fc_worktree, fc_crew, fc_load, fc_started
 
 EMPTY = {"hold": None, "freed": [], "hot": None, "paused": []}
+STUCK_EVERY = 600  # seconds between two tells that memory pressure holds sessions paused
 PAUSE_STEP, RESUME_STEP = 60, 10  # seconds between two pauses, and between two resumes: a session paused for load comes back soon after it falls
 
 def home():
@@ -33,6 +34,21 @@ def tree(pid, table):
 def hottest(table, ours):
     rows = [r for r in table if r[0] not in ours]
     return max(rows, key=lambda r: r[2]) if rows else None
+
+def largest(ours):
+    """(pid, GB, name) of the process outside `ours` that holds the most memory, else None: what to quit when memory pressure holds."""
+    out = subprocess.run(["ps", "-A", "-o", "pid=,rss=,comm="], capture_output=True, text=True).stdout
+    rows = [(int(p[0]), int(p[1]) / 1048576, os.path.basename(p[2])) for p in (line.split(None, 2) for line in out.splitlines())
+            if len(p) == 3 and int(p[0]) not in ours]
+    return max(rows, key=lambda r: r[1]) if rows else None
+
+def fold(lines):
+    """`lines` with several `shed=resumed` ones told as one (#586): what resumed is a count, not a wake each."""
+    back = [l for l in lines if l.startswith("event shed=resumed pid=")]
+    if len(back) < 2:
+        return lines
+    names = ",".join(sorted({l.split(" project=", 1)[1] for l in back}))
+    return [l for l in lines if l not in back] + [f"event shed=resumed n={len(back)} project={names}"]
 
 def alive(pid):
     try:
@@ -116,7 +132,11 @@ def tick():
                 fc_started.forget(r["pid"])
                 s["freed"].append({"pid": r["pid"], "kind": r["kind"], "project": name, "why": why, "at": time.time()})
                 lines.append(f"event shed=freed pid={r['pid']} kind={r['kind']} project={name} why={why}")
-            if s["hot"] is None and (row := hottest(rows, ours)):
+            memory = (st["memory"] or 0) >= 2
+            if s["hot"] is None and memory and (big := largest(ours)):
+                s["hot"] = {"pid": big[0], "gb": round(big[1], 1), "command": big[2]}
+                lines.append(f"event shed=hot pid={big[0]} memory={big[1]:.1f}GB command={big[2]} (not started by compose, left alone)")
+            elif s["hot"] is None and (row := hottest(rows, ours)):
                 cmd = os.path.basename(row[3].split()[0])
                 s["hot"] = {"pid": row[0], "cpu": row[2], "command": cmd}
                 lines.append(f"event shed=hot pid={row[0]} cpu={row[2]:.0f} command={cmd} (not started by compose, left alone)")
@@ -131,10 +151,16 @@ def tick():
                         signal_tree(pids, signal.SIGSTOP)
                         s["paused"].append({"pid": r["pid"], "kind": r["kind"], "project": name, "at": now})
                         s["step_at"] = now
-                        lines.append(f"event shed=paused pid={r['pid']} kind={r['kind']} project={name}  (resumes in reverse once the load falls below {low:.1f})")
+                        lines.append(f"event shed=paused pid={r['pid']} kind={r['kind']} project={name}  (resumes in reverse once {fc_load.ends(st, low)})")
                         break
+            if memory and s["paused"] and now - (s.get("stuck_at") or 0) >= STUCK_EVERY:
+                s["stuck_at"], big = now, largest(ours)
+                tell = (f"memory pressure level {st['memory']} holds {len(s['paused'])} session(s) stopped: they are not working, and a stopped session keeps its memory, so this may not clear by itself. "
+                        + (f"The largest process compose did not start is {big[2]} (pid {big[0]}, {big[1]:.1f} GB): quit it, or close finished teammates" if big else "Quit a large app, or close finished teammates"))
+                fc_crew.desktop_notify("compose: memory", tell)
+                lines.append(f"event tell={tell!r}")
         else:
-            s["hold"] = s["hot"] = None
+            s["hold"] = s["hot"] = s["stuck_at"] = None
             now, step, low = time.time(), s.get("step_at"), fc_load.limits()["low"]
             if s["paused"] and st["avg"] < low and (step == s["paused"][-1]["at"] or now - step >= RESUME_STEP):
                 e = s["paused"].pop()

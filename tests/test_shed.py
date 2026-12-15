@@ -148,6 +148,22 @@ class ShedMemory(unittest.TestCase):
     def test_warn_frees_and_holds_but_pauses_only_after_120s(self):
         self.assertEqual((self.go(1000, 2), self.pids("freed"), fc_shed.state()["hold"]["at"]), ([], [500], 1000.0))
         self.assertEqual([self.go(t, 2) for t in (1119, 1130, 1180)], [[], self.sig(400), []])
+    def test_memory_pressure_names_the_largest_foreign_process_and_tells_again_while_sessions_stay_stopped(self):
+        """#585: the manager read stopped teammates as busy, and nothing named the process whose memory held them."""
+        self.level = 2
+        with mock.patch.object(fc_shed, "largest", return_value=(900, 8.04, "Big App")) as largest:
+            def lines(t):
+                self.now, self.avg = t, 1.0
+                return fc_shed.tick()
+            self.assertIn("event shed=hot pid=900 memory=8.0GB command=Big App (not started by compose, left alone)", lines(1000))
+            first = lines(1130)
+            self.assertTrue(any("shed=paused pid=400" in l and "the memory pressure clears" in l for l in first), first)
+            told = [[l for l in got if l.startswith("event tell=")] for got in (first, lines(1140), lines(1700), lines(1731))]
+            self.assertEqual([len(t) for t in told], [1, 0, 0, 1])
+            self.assertTrue("Big App (pid 900, 8.0 GB)" in told[0][0] and "1 session(s) stopped" in told[0][0] and "2 session(s) stopped" in told[3][0], told)
+            self.assertTrue({100, 200, 400} <= largest.call_args.args[0])
+        self.assertFalse(fc.fc_watch.is_info(told[0][0]))  # it wakes the manager
+        self.assertEqual(fc.fc_watch.watch_filter(told[0], "hw", ["hw-lead"]), told[0])
     def test_critical_after_a_young_warn_hold_pauses_at_once(self):
         self.assertEqual((self.go(1000, 2), self.go(1010, 4)), ([], self.sig(400)))
     def test_a_tree_running_verify_is_never_paused_at_critical(self):

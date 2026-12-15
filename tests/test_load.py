@@ -119,7 +119,7 @@ class LoadWait(unittest.TestCase):
 
     def test_held_says_once_polls_until_release_and_returns_the_wait(self):
         waited, said, upd = self.run_wait([13.0, 13.5, 12.0, 9.0, 7.0])
-        self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 8.0"])
+        self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until the load falls below 8.0"])
         self.assertEqual((upd.call_count, self.sleep.call_args_list), (5, [mock.call(fc_load.WAIT_POLL)] * 4))
         self.assertGreaterEqual(waited, 0.0)
 
@@ -127,7 +127,7 @@ class LoadWait(unittest.TestCase):
         said = []
         with mock.patch.object(fc_config, "load_marks", return_value={"high": 12, "low": 6}), mock.patch.object(fc_load, "update", side_effect=[{"held": True, "avg": 13.0}, {"held": False}]):
             fc_load.wait(said.append)
-        self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until it falls below 6.0"])
+        self.assertEqual(said, ["load 13.0 on 8 cores is above 12.0: waiting until the load falls below 6.0"])
 
     def test_a_wait_with_a_limit_gives_up_when_the_limit_is_spent_and_says_so_by_its_return(self):
         said, t = [], [0.0]

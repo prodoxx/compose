@@ -149,7 +149,7 @@ def load_lines(proj, key):
     for e in new:
         lim = e.get("limits", fc_load.limits())  # the marks of the process that wrote the entry
         if e["kind"] == "held":
-            lines.append(f"event load={e['kind']} avg={e['avg']:.1f} high={lim['high']:.1f} cores={lim['cores']}  ({fc_load.reason(e, lim)}; compose starts nothing new until the load falls below {lim['low']:.1f})")
+            lines.append(f"event load={e['kind']} avg={e['avg']:.1f} high={lim['high']:.1f} cores={lim['cores']}  ({fc_load.reason(e, lim)}; compose starts nothing new until {fc_load.ends(e, lim['low'])})")
         elif e["kind"] == "released":
             lines.append(f"event load={e['kind']} avg={e['avg']:.1f} low={lim['low']:.1f}")
         elif e["kind"] == "warn":
@@ -357,8 +357,10 @@ def owner_lines(slug, before, after, push=None):
     return [f"event tell={line!r}" for line in out]
 
 def is_info(e):
-    """A progress ping that wakes nobody alone: a teammate's `working` report, but not a ready one (fc_briefs.ready_message: a test writer's
+    """A progress ping that wakes nobody alone: a session back from a load pause, a load warning or its end (the desktop was told), or a teammate's `working` report, but not a ready one (fc_briefs.ready_message: a test writer's
     `test ready`, which the team lead collects, a design builder's `design ready`, which it reviews). It travels with the next wake, or alone after INFO_HOLD."""
+    if e.startswith(("event shed=resumed ", "event tell='load ")):
+        return True
     m = re.match(r"event crew=\S+ state=working message=(.*)$", e)
     return bool(m) and not fc_briefs.ready_message(m.group(1))
 
@@ -479,14 +481,14 @@ def cmd_watch(a, rewake=False):
             cfg = {}
         limit = a.stall if a.stall is not None else (cfg.get("stall_seconds") or STALL_SECONDS)
         settle, held_since = getattr(a, "settle", 0), None
-        agents, tick = Agents(), time.time()
+        agents, tick, kept = Agents(), time.time(), []  # kept: lines handed out once that a held wake has yet to tell
         woke = watch_mem(proj, key).get("woke")  # the last sleep this watcher saw: a run found dead after it is the sleep's
         power_seen, power_tick = watch_mem(proj, key).get("power_seen"), 0.0  # the last battery stop this watcher announced
         scope = lambda snap: watch_scope(proj, snap)
         def look(after, stalls):
             lines = watch_events(before, after) + (owner_lines(proj.name, before, after, fc_tasks.push_stance(proj)) if not os.environ.get("COMPOSE_ROLE") else [])
             direct, others = scope(after)
-            return yolo_mark(proj, watch_filter(lines + stalls, proj.name, sources or lead_sources(proj, others), direct, others))
+            return yolo_mark(proj, watch_filter(lines + fc_shed.fold(stalls), proj.name, sources or lead_sources(proj, others), direct, others))
         while True:
             time.sleep(a.interval)
             if rewake and os.getppid() != parent:
@@ -498,7 +500,7 @@ def cmd_watch(a, rewake=False):
             if woke_was != woke:
                 woke = woke_was
                 watch_save(proj, key, woke=woke)
-            stalls = slept + watch_stalls(proj, after, limit, key=key, woke=woke, agent_limit=cfg.get("agent_stall_seconds")) + load_events(proj, key) \
+            stalls = kept + slept + watch_stalls(proj, after, limit, key=key, woke=woke, agent_limit=cfg.get("agent_stall_seconds")) + load_events(proj, key) \
                 + fc_manager.owner_lines(proj, watching=True)  # lines handed out once: kept for the settle's second look
             if now - power_tick >= POWER_EVERY:
                 power_tick = now
@@ -510,7 +512,7 @@ def cmd_watch(a, rewake=False):
             if ev and all(is_info(e) or quiet and not (URGENT.search(e) or ATTENTION.search(e)) for e in ev):  # progress alone: it waits for a wake to travel with, `before` stays put
                 held_since = held_since or time.time()
                 if quiet or time.time() - held_since < INFO_HOLD:  # a quiet watch holds it until something needs attention
-                    ev = []
+                    ev, kept = [], stalls
             if ev:
                 if settle and not any(URGENT.search(e) for e in ev):  # the rest of the burst joins this wake
                     time.sleep(settle)

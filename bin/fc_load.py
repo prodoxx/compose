@@ -18,6 +18,11 @@ def reason(e, lim):
     return f"memory pressure level {e['level']}" if e.get("why") == "memory" else f"load {e['avg']:.1f} above {lim['high']:.1f}"
 
 
+def ends(e, low):
+    """What ends a hold, in the words of its line: the memory pressure clearing as well when the state or entry `e` says memory holds it (#585)."""
+    return f"the memory pressure clears and the load is below {low:.1f}" if e.get("why") == "memory" or (e.get("memory") or 0) >= 2 else f"the load falls below {low:.1f}"
+
+
 def off(force=False):
     return bool(force) or os.environ.get("COMPOSE_NO_LOAD") == "1"
 
@@ -109,8 +114,8 @@ def wait(say, force=False, limit=None):
     if not s["held"]:
         return 0.0
     lim = limits()
-    say(f"load {s['avg']:.1f} on {lim['cores']} cores is above {lim['high']:.1f}: "
-        f"waiting until it falls below {lim['low']:.1f}")
+    why = f"memory pressure level {s['memory']}" if (s.get("memory") or 0) >= 2 else f"load {s['avg']:.1f} on {lim['cores']} cores is above {lim['high']:.1f}"
+    say(f"{why}: waiting until {ends(s, lim['low'])}")
     while not limit or time.time() - t0 < limit:
         time.sleep(WAIT_POLL)
         if not update()["held"]:
