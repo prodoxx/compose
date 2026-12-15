@@ -608,6 +608,17 @@ class LinearUpdate(unittest.TestCase):
         self.assertEqual(self.write("## Constraints\n\nnew\n", section="## Constraints")[0], 0)
         self.assertEqual(self.write(twice + "\n" + block, description=True)[0], 1)
 
+    def test_a_write_that_would_leave_a_section_twice_is_refused(self):
+        """#588: the text for ## Notes ran on into the sections after it, and the issue ended with two decision lists."""
+        self.issue["description"] = "## Notes\n\nold\n\n### A\n\na\n\n## Decisions so far\n\n* D1: x\n\n### A\n\nb\n"
+        for body, kw in (("## Notes\n\nnew\n\n### A\n\na\n\n## Decisions so far\n\n* D1: x\n\n### A\n\nb\n", {"section": "## Notes"}),
+                         ("new\n\n### A\n\na\n\n## Notes\n\nagain\n", {"section": "## Notes"}), ("## Decisions so far\n\n* D2: y\n", {"append": True})):
+            with self.subTest(body):
+                code, said, sent = self.write(body, **kw)
+                self.assertEqual((code, sent), (1, None), said)
+        code, said, sent = self.write("## Notes\n\nnew\n\n### A\n\na\n\n## Open\n\no\n", section="## Notes")  # a subheading another section has too, and a section the issue lacks
+        self.assertEqual((code, sent), (0, "## Notes\n\nnew\n\n### A\n\na\n\n## Open\n\no\n\n## Decisions so far\n\n* D1: x\n\n### A\n\nb\n"), said)
+
     def test_an_unchanged_body_write_says_so_instead_of_updated(self):
         code, said, sent = self.write("## Plan\n\nold\n", section="## Plan")
         self.assertEqual((code, said, sent), (0, "unchanged ENG-7: the body already reads as written, so nothing was sent", None))

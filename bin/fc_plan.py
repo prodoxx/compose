@@ -67,6 +67,21 @@ def dropped_subsections(body, heading, text):
     kept = {new[i].strip() for i, _ in headings(new)}
     return [lines[i] for i, _ in headings(lines) if span[0] < i < span[1] and lines[i].strip() not in kept]
 
+def repeated_headings(body, text, heading=None):
+    """The headings in `text` that a write of it would leave on the issue twice (#588): with `heading`, the section `text` replaces, those of its
+    level or higher that the body holds outside that section or the text holds twice; without one, `text` is appended and its top-level headings count."""
+    lines, new = body.split("\n"), text.strip().split("\n")
+    found = [(i, n) for i, n in headings(new)]
+    if not found:
+        return []
+    level = heading_level(heading) if heading else min(n for _, n in found)
+    span = section_span(lines, heading) if heading else None
+    there = {lines[i].strip() for i, _ in headings(lines) if not (span and span[0] <= i < span[1])}
+    tops = [new[i].strip() for i, n in found if n <= level]
+    if heading and not (found[0][0] == 0 and found[0][1] == level):  # replace_section writes the section's own heading above the text
+        tops.insert(0, heading.strip())
+    return [h for at, h in enumerate(tops) if h in there or h in tops[:at]]
+
 LINEAR_BULLET, LINEAR_NUMBER = re.compile(r"^([ \t]*)[-+*](?=[ \t])"), re.compile(r"^([ \t]*)\d+[.)](?=[ \t])")
 LINEAR_RULE, LINEAR_HASHES, LINEAR_TASK = re.compile(r"^[ \t]*([-*_])(?:[ \t]*\1){2,}$"), re.compile(r"^(#{1,6} .*?)[ \t]+#+$"), re.compile(r"^([ \t]*\* )\[x\]")
 LINEAR_CODE_SPAN, LINEAR_LINK = re.compile(r"(`+[^`]*`+)"), re.compile(r"\]\(<([^<>\s]*)>\)")
