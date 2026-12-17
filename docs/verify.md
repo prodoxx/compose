@@ -91,6 +91,12 @@ It never covers `--overwrite` (commits on GitHub that compose did not push), `la
 The verify decides once whether it pushes, and records that in `results/verify.json` as `submit`: `running` while its own submit is in progress (with `submit_pid`, so a dead process never reads as running), then `pushed` or `stopped: <why>`, or `off` when it was not going to push.
 The watch's `verify passed` line and `compose status` read that record, never the setting as it is now: they say `verified and pushed`, `push stopped: <why>`, or `nothing pushed (submit_after_verify was off when this verify ran)`.
 A `verify.json` written by older compose code has no `submit`, so the line says that verify recorded no push decision, and `compose status` says that the last passed verify did not submit the stack while the setting is on now, and to run `compose stack --submit`.
+`early_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push each layer of the stack as a ready PR while `compose run` still builds the rest, and to force push it with `--force-with-lease` when a fix below it rewrote it.
+A layer goes up once every task in it has passed and the layer passes its own checks, bottom up, and only when every layer below it is on GitHub already or goes in the same push.
+It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, or `land`.
+The first push that goes through starts `compose reviews`, which handles the AI reviewers' comments on the project's PRs until every PR is merged or closed.
+Without it `run` says once that early push is off, and the layers go up at `compose stack --submit`.
+`ai_reviewers` (a list of bot logins, such as `["copilot-pull-request-reviewer", "greptile-apps"]`) names the AI reviewers of this project, in place of the ones compose detects on the repo's recent PRs; a name that is not a known AI reviewer is dropped with a line, so a person's login never gets a reply or a fix.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
 With it on GitHub, every full `verify` pushes the stack and writes the tables on its PRs, so `submit_after_verify` adds nothing.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.

@@ -402,6 +402,13 @@ class InterruptedRun(unittest.TestCase):
         self.assertTrue(len(watch) == 1 and "INTERRUPTED" in watch[0] and "`compose resume`" in watch[0], watch)
         self.assertEqual((status, digest), ((True, True), "run interrupted"))
 
+    def test_status_names_each_escalated_review_thread(self):
+        recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task\nowns the line"},
+                "t2": {"pr": 7, "bot": "greptile-apps", "path": "b.py", "line": 9, "outcome": "fixed"}}
+        (self.proj / "results" / "reviews.json").write_text(json.dumps(recs))
+        lines = [l for l in fc.fc_status.digest(self.repo, self.proj).split("; ") if l.startswith("review ")]
+        self.assertEqual(lines, ["review PR #7 greptile-apps escalated a.py:3: no task owns the line"])
+
     def test_a_task_that_failed_or_whose_result_cannot_be_read_still_counts_as_left(self):
         self.finish("899", "900")
         self.finish("901", status="failed")

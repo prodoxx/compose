@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_cost, fc_core, fc_load, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting
+import fc_cost, fc_core, fc_load, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews
 
 
 def project_head(repo, proj):
@@ -176,6 +176,7 @@ def digest(repo, proj):
     out += [f"waits on you: {i['id']} {i['line'][:100]}" for i in items if i["stops"]]
     if more := sum(1 for i in items if not i["stops"]):
         out.append(f"{more} more waiting")
+    out += fc_reviews.escalated(proj)
     return "; ".join(out)
 
 def load_lines():

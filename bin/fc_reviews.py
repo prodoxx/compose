@@ -114,6 +114,10 @@ def judge(repo, proj, t, layer=None):
         env["TEXT_MODEL"] = fc_config.REVIEW_MODEL
     return fc_review.confirm_claim(env, cfg, plan, diff, docs, True, {"severity": "medium", "file": t["path"], "line": t["line"], "note": t.get("last") or t["body"]})
 
+def escalated(proj):
+    """One line per escalated thread, for `status` and the start of a run: they are kept in reviews.json for the team lead, who may not be listening."""
+    return [f"review PR #{r['pr']} {r['bot']} escalated {r['path']}:{r['line']}: {' '.join(str(r.get('why') or '').split())[:200]}" for r in state(proj).values() if r.get("outcome") == "escalated"]
+
 def digest(text):
     return hashlib.sha1(text.encode()).hexdigest()
 

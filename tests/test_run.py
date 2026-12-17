@@ -105,10 +105,12 @@ R = fc.fc_run
 
 
 class RunLoadGate(unittest.TestCase):
-    def go(self, script, tasks=("001",), force=False, block=None, env=False):
+    def go(self, script, tasks=("001",), force=False, block=None, env=False, reviews=None):
         """Runs the queue loop; `script` is the held flag for each load reading (the last one repeats). Returns (starts, hold lines, readings)."""
         proj = Path(tempfile.mkdtemp()) / ".compose" / "p"
         (proj / "results").mkdir(parents=True)
+        if reviews:
+            (proj / "results" / "reviews.json").write_text(json.dumps(reviews))
         metas = [{"id": t, "model": STANDARD, **({"after": tasks[0]} if t != tasks[0] else {})} for t in tasks]
         calls, starts, lines = [], [], []
         def update(avg=None):
@@ -133,7 +135,16 @@ class RunLoadGate(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             R.run_tasks(proj.parent.parent, proj, metas, a)
         self.assertEqual(e.exception.code, 0)
+        self.lines = lines
         return starts, [l for l in lines if "holding new task starts" in l], calls
+
+    def test_a_run_says_the_escalated_threads_at_its_start(self):
+        recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task owns the line"},
+                "t2": {"pr": 8, "bot": "copilot", "path": "b.py", "line": 9, "outcome": "invalid"}}
+        self.go([False], reviews=recs)
+        said = [l for l in self.lines if l.startswith("review ")]
+        self.assertEqual(said, ["review PR #7 greptile-apps escalated a.py:3: no task owns the line"])
+        self.assertLess(next(i for i, l in enumerate(self.lines) if l.startswith("run start")), self.lines.index(said[0]))
 
     def test_a_held_run_with_nothing_running_waits_then_starts_after_the_release(self):
         starts, holds, calls = self.go([True, True, True, False])

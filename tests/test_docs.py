@@ -58,6 +58,18 @@ class Docs(unittest.TestCase):
                              ("sections/0f.md", "factory=spans"), ("SKILL.md", "## Repos"), ("docs/workspaces.md", "repos.json")):
             self.assertIn(needle, (ROOT / path).read_text(), path)
 
+    def test_the_docs_describe_early_push_and_the_review_watcher(self):
+        for path, needles in (("docs/cli.md", ("`early_push`", "`ai_reviewers`", "`reviews`")), ("docs/verify.md", ("`early_push`", "`ai_reviewers`")),
+                              ("sections/5.md", ("early_push", "compose reviews")), ("SKILL.md", ("early_push", "compose reviews"))):
+            text = (ROOT / path).read_text()
+            for needle in needles:
+                self.assertIn(needle, text, path)
+
+    def test_no_shipped_text_says_compose_opens_draft_prs_or_that_a_submit_waits_for_a_say_so_it_has_not_got(self):
+        self.assertNotRegex((ROOT / "sections" / "5.md").read_text(), r"(?i)draft PR")
+        self.assertNotRegex((ROOT / "README.md").read_text(), r"(?i)draft pull request")
+        self.assertNotIn("as draft PRs", (ROOT / "SKILL.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -97,7 +97,7 @@ The engineering manager relays their questions to you, and you can answer there 
 Run `/compose:away [words]` before you leave, and the engineering manager answers each question with its recommendation instead of waiting for you.
 Your words pre-answer the questions they name, taken exactly as written and never stretched by analogy.
 Every answer it takes is logged and stays marked unconfirmed in the feature's Decisions so far until you confirm it, and a billing halt still notifies you.
-`/compose:away --push` also gives permission in advance to submit the verified stack as draft pull requests.
+`/compose:away --push` also gives permission in advance to submit the verified stack as pull requests.
 When you are back, `/compose:away off` prints a digest of your instructions, what was decided for you (to confirm or change in one ask), what waits on you, what failed, what is done, and the cost.
 `/compose:yolo [words]` works the same but stays on until you send `yolo:off`, and your other messages steer it without ending it.
 `/compose:away digest` or `/compose:yolo digest` prints the digest and leaves it on.
