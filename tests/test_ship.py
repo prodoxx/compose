@@ -138,6 +138,7 @@ class FakedGateRun(unittest.TestCase):
         (self.proj / "verify.json").write_text(json.dumps({"checks": ["c"]}))
         self.layers = [{"branch": f"compose/p-layer-0{i}", "tested": []} for i in (1, 2, 3)]
         self.at, self.runs, self.results, self.said = "", [], {}, []
+        self.moved, self.diff_of = {}, {}  # per branch: how often it was rebased (its tip moves), and the text of its own diff (a fix changes it)
         for target, name, fake in ((fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append), (fc.fc_core, "main_checkout", lambda r: r),
                                    (fc.fc_stack, "layer_base", lambda *a: "main"), (fc.fc_layergate, "run_check", self.run_check), (fc.fc_layergate, "ready", lambda *a, **k: None),
                                    (fc.fc_layergate, "layer_commands", lambda proj, l, checks, top: list(checks)), (fc.fc_layergate, "at_root", lambda cmds, roots, wt: cmds),
@@ -147,8 +148,16 @@ class FakedGateRun(unittest.TestCase):
 
     def sh(self, cmd, cwd=None, **kw):
         if cmd[1] == "checkout":
-            self.at = cmd[-1].removeprefix("tip-")
-        return SimpleNamespace(stdout={"rev-parse": f"tip-{cmd[-1]}", "merge-base": "basecommit"}.get(cmd[1], ""), stderr="", returncode=0)
+            self.at = cmd[-1].removeprefix("tip-").split("@")[0]
+        branch = cmd[-1].split("..")[-1]
+        return SimpleNamespace(stdout={"rev-parse": f"tip-{cmd[-1]}" + ("@%d" % self.moved[cmd[-1]] if self.moved.get(cmd[-1]) else ""), "merge-base": "basecommit",
+                                       "diff": self.diff_of.get(branch, f"diff of {branch}")}.get(cmd[1], ""), stderr="", returncode=0)
+
+    def rewrite_layer(self, n):
+        """A fix commit on layer n: its own diff changes, and every layer from it up is rebased, so their tips move but their own diffs do not."""
+        self.diff_of[self.layers[n - 1]["branch"]] = f"fixed diff of layer {n}"
+        for l in self.layers[n - 1:]:
+            self.moved[l["branch"]] = self.moved.get(l["branch"], 0) + 1
 
     def run_check(self, wt, c):
         self.runs.append((self.at, c))
@@ -215,10 +224,26 @@ class FakedGateRun(unittest.TestCase):
         self.assertEqual(self.check(), "")
         self.assertEqual(len(self.runs), 3)
         self.assertEqual(self.check(), "")
-        self.assertEqual(len(self.runs), 3)
-        self.assertEqual(len([l for l in self.said if "unchanged since its checks passed" in l]), 3)
+        self.assertEqual(len(self.runs), 3)  # the top is no memo's: only its tree, still green from the first run, keeps it from running (fc_green)
+        self.assertEqual(len([l for l in self.said if "own diff unchanged since its checks passed" in l]), 2)
         self.assertEqual(self.check(fresh=True), "")
         self.assertEqual(len(self.runs), 6)
+
+    def test_a_fix_below_runs_only_its_layer_and_the_top(self):
+        self.assertEqual(self.check(), "")
+        self.runs.clear()
+        self.rewrite_layer(1)
+        self.assertEqual(self.check(), "")
+        self.assertEqual(self.ran(), ["layer-01", "layer-03"])
+        self.assertTrue(any("compose/p-layer-02" in l and "own diff unchanged since its checks passed" in l for l in self.said), self.said)
+
+    def test_the_top_layer_never_takes_the_memo_of_its_own_diff(self):
+        self.assertEqual(self.check(), "")
+        self.said.clear()
+        self.assertEqual(self.check(), "")
+        top = [l for l in self.said if "compose/p-layer-03" in l]
+        self.assertFalse(any("own diff unchanged" in l for l in top), top)
+        self.assertEqual(len([l for l in top if "not rerun" in l]), 1)  # the same tree it was green on: fc_green takes it, not the memo
 
 
 class FakedLayerDecisions(unittest.TestCase):
@@ -226,6 +251,7 @@ class FakedLayerDecisions(unittest.TestCase):
         seen = {"b1": "s1", "b2": "s2:base:top"}
         for branch, fresh, want in (("b1", False, True), ("b2", False, True), ("b3", False, False), ("b1", True, False)):
             self.assertEqual(fc.fc_layergate.unchanged_layer(seen, branch, "s1" if branch == "b1" else "s2", "s2:base:top", fresh), want, (branch, fresh))
+        self.assertFalse(fc.fc_layergate.unchanged_layer(seen, "b1", "s1", "s1:base:top", top=True))
         self.assertFalse(fc.fc_layergate.unchanged_layer(seen, "b1", "changed", "changed:base:top"))
 
     def test_a_failing_check_waits_below_the_top_for_a_script_it_names_and_is_refused_when_it_names_no_test(self):

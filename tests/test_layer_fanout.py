@@ -108,7 +108,8 @@ class LayersSideBySide(unittest.TestCase):
         del self.said[:], self.leased[:]
         self.assertEqual(self.gate(6), [])
         self.assertEqual((len(self.runs), self.leased), (2, []))  # nothing to run, nothing leased
-        self.assertEqual(sum("unchanged since its checks passed" in l for l in self.said), 3)
+        self.assertEqual(sum("own diff unchanged since its checks passed" in l for l in self.said), 2)  # the top takes no memo, its green tree is why it does not run
+        self.assertEqual(sum("not rerun" in l and "layer 3 of 3" in l for l in self.said), 1)
         self.assertFalse(any("layers start" in l for l in self.said))
 
     def test_layers_that_fail_the_same_command_run_it_on_the_base_once(self):
