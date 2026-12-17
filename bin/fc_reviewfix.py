@@ -27,6 +27,18 @@ def changed_nothing(wt, base):
     both = fc_core.sh(["git", "diff", "--name-only", base], wt, check=False).stdout + fc_core.sh(["git", "ls-files", "--others", "--exclude-standard"], wt, check=False).stdout
     return not both.strip()
 
+def onto_tip(repo, wt, branch, base):
+    """Move the fix's commits in the clone `wt` (base..HEAD, `base` the branch tip it started from) onto the branch's tip in `repo` when a
+    lower fix rebased the branch meanwhile, so landing it is a fast-forward. The clone is --shared, so it reads that tip already.
+    The reason when they do not apply (the clone is left as it was), else None."""
+    tip = fc_core.sh(["git", "rev-parse", "--verify", "-q", branch], repo, check=False).stdout.strip()
+    if not tip or tip == base:
+        return None
+    if fc_core.sh(["git", "rebase", "-q", "--onto", tip, base], wt, check=False).returncode:
+        fc_core.sh(["git", "rebase", "--abort"], wt, check=False)
+        return f"the fix does not apply on {branch}'s tip, which moved under it"
+    return None
+
 def hand(repo, proj, tids):
     """Start the implementers of the tasks `tids` again from their own branch tips, with the comments in their briefs, in ONE
     `compose run --only <ids> --redo`: with a run live on the project it hands them to that run's queue, else it is the run (two such

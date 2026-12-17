@@ -517,9 +517,14 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             fc_core.say(f"{tid} format  {', '.join(formatted)}")
         fc_core.sh(["git", "add", "-A"], wt)
         fc_core.sh(["git", "commit", "-qm", fc_message.commit_message(meta, fc_core.commit_convention(proj))], wt, check=False)
-        fc_core.sh(["git", "fetch", "-q", str(wt), f"{branch}:{branch}"], repo)  # the task branch now exists in the main repo: a layer for review, never merged here
-        if fc_worktree.names_lockfile(meta):
-            fc_worktree.adopt_installs(repo, wt)
+        if review and (moved := fc_reviewfix.onto_tip(repo, wt, branch, base)):
+            status = "failed"  # the comments stay pending: the watcher escalates it
+            log.append({"error": moved})
+            fc_core.say(f"{tid} review  {moved}")
+        else:
+            fc_core.sh(["git", "fetch", "-q", str(wt), f"{branch}:{branch}"], repo)  # the task branch now exists in the main repo: a layer for review, never merged here
+            if fc_worktree.names_lockfile(meta):
+                fc_worktree.adopt_installs(repo, wt)
     status = fc_attempt.final_status(status, fast)
     diff = fc_core.sh(["git", "diff", base, "--stat"], wt, check=False).stdout
     total = round(time.time() - started, 1)

@@ -67,6 +67,13 @@ class ReviewFix(unittest.TestCase):
 
     def test_a_review_fix_whose_turn_changed_nothing_ends_failed_and_keeps_the_comments(self):
         (self.proj / "results" / "004.review.md").write_text("rename x")
+        result = self.quiet_run()
+        self.assertEqual(result["status"], "failed")
+        self.assertIn({"error": "the review fix changed nothing"}, result["log"])
+        self.assertEqual(fc.fc_implement.fc_reviewfix.pending(self.proj, "004"), "rename x")
+
+    def quiet_run(self):
+        """run_task through a whole attempt whose implementer turn passes, everything around it quiet."""
         impl = fc.fc_implement
         self.task["files"] = ["a.js"]
         quiet = [(impl.fc_libapi, "section", ""), (impl.fc_trailpack, "trail_pack", ""), (impl.fc_reads, "resolve", ([], [])), (impl.fc_reads, "grounding", ([], "")),
@@ -79,10 +86,28 @@ class ReviewFix(unittest.TestCase):
                 stack.enter_context(mock.patch.object(mod, name, return_value=value))
             for mod, name in ((impl.fc_readguard, "write_guard"), (impl.fc_green, "record"), (impl.fc_linear, "linear_event"), (impl.fc_fleet, "label")):
                 stack.enter_context(mock.patch.object(mod, name))
-            result = self.run_task()
+            return self.run_task()
+
+    def test_a_review_fix_whose_branch_moved_under_it_lands_on_the_new_tip_or_ends_failed(self):
+        rf, calls, rc = fc.fc_implement.fc_reviewfix, [], {"rebase": 1}
+        def sh(cmd, cwd=None, check=True, **k):
+            calls.append(cmd)
+            out = {"rev-parse": "tip2\n"}.get(cmd[1], "")
+            return subprocess.CompletedProcess(cmd, rc.get(cmd[1], 0) if cmd[1:3] != ["rebase", "--abort"] else 0, out, "")
+        with mock.patch.object(fc.fc_core, "sh", sh):
+            self.assertIsNone(rf.onto_tip("repo", "wt", "fast/p/004", "tip2"))  # the tip it started from: nothing to move
+            self.assertEqual([c[1] for c in calls], ["rev-parse"])
+            self.assertIn("moved under it", rf.onto_tip("repo", "wt", "fast/p/004", "tip1"))  # a lower fix rebased it and the fix conflicts
+            self.assertIn(["git", "rebase", "-q", "--onto", "tip2", "tip1"], calls)
+            self.assertEqual(calls[-1], ["git", "rebase", "--abort"])
+            rc["rebase"] = 0
+            self.assertIsNone(rf.onto_tip("repo", "wt", "fast/p/004", "tip1"))  # its commits now sit on the new tip: the fetch fast-forwards
+        (self.proj / "results" / "004.review.md").write_text("rename x")
+        with mock.patch.object(rf, "changed_nothing", return_value=False), mock.patch.object(rf, "onto_tip", return_value="the fix does not apply on fast/p/004's tip, which moved under it"):
+            result = self.quiet_run()
         self.assertEqual(result["status"], "failed")
-        self.assertIn({"error": "the review fix changed nothing"}, result["log"])
-        self.assertEqual(impl.fc_reviewfix.pending(self.proj, "004"), "rename x")
+        self.assertIn({"error": "the fix does not apply on fast/p/004's tip, which moved under it"}, result["log"])
+        self.assertFalse([c for c in self.cmds if c[:2] == ["git", "fetch"]])  # the moved branch is left as it is
 
     def test_a_fix_that_changed_nothing_is_told_so(self):
         out = {("git", "diff"): "", ("git", "ls-files"): ""}
