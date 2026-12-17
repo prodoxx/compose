@@ -103,7 +103,7 @@ def queue_tasks(proj, tasks):
             fc_core.say(f"{tid} waits   for the live run (pid {pid}) to finish it; it runs again if it does not pass")
             while still_open(proj, tid, pid):
                 time.sleep(QUEUE_POLL)
-        if tid in (fc_tasks.run_marker(proj) or now)["tasks"] and (why := not fc_reviewfix.pending(proj, tid) and fc_tasks.task_finished(proj, m)):  # a review fix reopens a passed task
+        if tid in (fc_tasks.run_marker(proj) or now)["tasks"] and (why := fc_reviewfix.stands(proj, tid, fc_tasks.task_finished(proj, m))):
             fc_core.say(f"{tid} keep    {why} in the live run (pid {pid})")
         else:
             new.append(m)
@@ -311,7 +311,7 @@ def run_tasks(repo, proj, tasks, a):
             for f in sorted(queue.glob("*.json")):
                 m = json.loads(f.read_text())
                 f.unlink()
-                if m["id"] in pending or m["id"] in running.values() or any(r["id"] == m["id"] and r["status"] == "passed" for r in results) and not fc_reviewfix.pending(proj, m["id"]):
+                if m["id"] in pending or m["id"] in running.values() or (any(r["id"] == m["id"] and r["status"] == "passed" for r in results) and not fc_reviewfix.pending(proj, m["id"])):  # a review fix reopens a task that passed here
                     continue  # still in the run, or passed in it
                 results[:] = [r for r in results if r["id"] != m["id"]]  # one the run ended earlier: this is its retry
                 tasks[:] = [x for x in tasks if x["id"] != m["id"]]

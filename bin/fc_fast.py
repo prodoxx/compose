@@ -2,8 +2,10 @@
 
 
 def workflow(proj, meta):
-    """The task's routed workflow from its issue description in the sync cache; None without a route."""
-    import fc_routerec, fc_tasks
+    """The task's routed workflow from its issue description in the sync cache (a review fix is always fix-then-regression-test); None without a route."""
+    import fc_routerec, fc_tasks, fc_reviewfix
+    if fc_reviewfix.pending(proj, meta["id"]):  # a review fix proves itself like a bug fix: a test that fails on the branch tip and passes after it
+        return "fix-then-regression-test"
     issue = fc_tasks.linear_cache(proj).get("issues", {}).get(meta.get("linear"))
     if not issue:
         return None

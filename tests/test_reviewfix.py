@@ -40,7 +40,7 @@ class ReviewFix(unittest.TestCase):
         for p in (mock.patch.object(fc.fc_core, "sh", self.sh), mock.patch.object(fc.fc_worktree, "task_prefix", return_value="fast/p/"),
                   mock.patch.object(fc.fc_worktree, "ready_checkout"), mock.patch.object(fc.fc_implement, "task_base", return_value=("HEAD", "base1")),
                   mock.patch.object(fc.fc_implement.fc_pause, "clear_clone"), mock.patch.object(fc.fc_implement.fc_pause, "carry_over", return_value=[]),
-                  mock.patch.object(fc.fc_implement.fc_attempt, "fast_route", return_value=False), mock.patch.object(fc.fc_libapi, "section", section),
+                  mock.patch.object(fc.fc_libapi, "section", section),
                   mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_implement, "run_test", return_value=subprocess.CompletedProcess("t", 0, "", ""))):
             p.start(); self.addCleanup(p.stop)
         self.task = {"id": "004", "title": "T", "files": ["a.js"], "protected": ["a.test.js"], "model": "m", "body": "Do the thing.", "test": "t"}
@@ -51,9 +51,29 @@ class ReviewFix(unittest.TestCase):
     def test_a_pending_review_fix_keeps_the_branch_and_adds_the_comments_to_the_brief(self):
         (self.proj / "results" / "004.review.md").write_text("rename x to y")
         with mock.patch.object(fc.fc_worktree, "replace_branch", side_effect=AssertionError("the branch was replaced")), self.assertRaises(Built):
-            self.run_task()  # finished and green on the tip, and still given its turn
+            self.run_task()  # finished and green on the tip, and still given its turn: a review fix is never ended already_green
         self.assertTrue(self.words[0].startswith("Do the thing.\n\n## Review comments to fix\nrename x to y"))
         self.assertIn(["git", "checkout", "-q", "-b", "fast/p/004", "tip004"], self.cmds)  # from the branch tip, not its lower layer
+
+    def test_a_review_fix_proves_itself_as_a_fix_then_regression_test_and_a_done_task_is_not_reopened(self):
+        fast = fc.fc_implement.fc_fast.workflow
+        self.assertIsNone(fast(self.proj, self.task))
+        (self.proj / "results" / "004.review.md").write_text("fix")
+        self.assertEqual(fast(self.proj, self.task), "fix-then-regression-test")  # the regression test must fail on the tip and pass after the fix
+        self.assertTrue(fc.fc_implement.fc_attempt.fast_route("", False, lambda: fast(self.proj, self.task)))
+        with mock.patch.object(fc.fc_worktree, "replace_branch", side_effect=AssertionError("replaced")):  # Done on Linear still stops it: the stored result comes back, no attempt
+            self.assertEqual(fc.fc_implement.run_task(self.repo, self.proj, {**self.task, "linear_state": "Done"}, 1)["status"], "passed")
+        self.assertEqual(self.words, [])
+
+    def test_a_fix_that_changed_nothing_is_told_so(self):
+        out = {("git", "diff"): "", ("git", "ls-files"): ""}
+        sh = lambda cmd, cwd=None, check=True, **k: subprocess.CompletedProcess(cmd, 0, out[tuple(cmd[:2])], "")
+        with mock.patch.object(fc.fc_core, "sh", sh):
+            self.assertTrue(fc.fc_implement.fc_reviewfix.changed_nothing("wt", "tip"))
+            out[("git", "ls-files")] = "tests/new.test.js\n"  # an added test is a change
+            self.assertFalse(fc.fc_implement.fc_reviewfix.changed_nothing("wt", "tip"))
+            out[("git", "ls-files")], out[("git", "diff")] = "", "a.js\n"
+            self.assertFalse(fc.fc_implement.fc_reviewfix.changed_nothing("wt", "tip"))
 
     def test_without_a_review_fix_a_redo_replaces_the_branch_as_before(self):
         os.environ["COMPOSE_REDO"] = "1"
@@ -81,7 +101,7 @@ class ReviewFix(unittest.TestCase):
         with mock.patch.object(fc.fc_implement.fc_reviewfix.subprocess, "Popen") as popen, mock.patch.object(fc.fc_core, "say"):
             fc.fc_implement.fc_reviewfix.hand(self.repo, self.proj, "004")
         cmd, kw = popen.call_args.args[0], popen.call_args.kwargs
-        self.assertEqual(cmd[1:2] and cmd[-8:], ["run", "--repo", str(self.repo), "--project", "p", "--only", "004", "--redo"])
+        self.assertEqual(cmd[-8:], ["run", "--repo", str(self.repo), "--project", "p", "--only", "004", "--redo"])
         self.assertTrue(cmd[1].endswith("compose.py"))
         self.assertTrue(kw["start_new_session"] and kw["stdin"] == subprocess.DEVNULL and kw["stderr"] == subprocess.STDOUT)
         self.assertEqual(Path(kw["stdout"].name), self.proj / "results" / "reviewfix-004.log")
@@ -93,6 +113,41 @@ class ReviewFix(unittest.TestCase):
         with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=True), mock.patch.object(fc.fc_run, "preflight"), mock.patch.object(fc.fc_core, "say"):
             fc.fc_run.queue_tasks(self.proj, [m])
         self.assertTrue((self.proj / "results" / "run-queue" / "004.json").exists())
+
+    def regress(self, proven):
+        res = {"id": "004", "title": "t", "status": "unproven", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "fast/p/004", "log": []}
+        (self.proj / "results" / "004.review.md").write_text("fix")
+        import fc_regress, fc_regproof, fc_regwriter
+        proof = {"commit": "abc1234", "command": "true", "paths": ["t.js"], "proven": proven, "base": ("fail_expected", True), "tip_exit": 0 if proven else 1, "base_output": ""}
+        with mock.patch.object(fc_regwriter, "start_writer"), mock.patch.object(fc_regwriter, "wait_ready", return_value=("abc1234", "true")), mock.patch.object(fc_regproof, "prove", return_value=proof), \
+             mock.patch.object(fc_regproof, "record_proof", return_value=True), mock.patch.object(fc_regress, "pin_test"), mock.patch.object(fc_regress, "end_writer"), mock.patch.object(fc.fc_linear, "linear_event"):
+            return fc_regress.regress(self.repo, self.proj, {"id": "004", "title": "t", "body": ""}, res)
+
+    def test_the_comments_are_archived_when_the_fixs_regression_test_is_proven_and_stay_when_it_is_not(self):
+        self.assertEqual(self.regress(False)["status"], "unproven")
+        self.assertEqual(fc.fc_implement.fc_reviewfix.pending(self.proj, "004"), "fix")
+        self.assertEqual(self.regress(True)["status"], "passed")
+        self.assertEqual(fc.fc_implement.fc_reviewfix.pending(self.proj, "004"), "")
+
+    def test_a_task_that_passed_in_the_live_run_is_adopted_again_while_its_review_file_exists(self):
+        import fc_ledger, fc_costevent
+        started, proj = [], self.proj
+        def run_task(repo, proj, task, attempts):
+            started.append(task["id"])
+            if len(started) == 1:  # the watcher writes the comments and `run --only 004 --redo` hands the task over while the run goes on
+                (proj / "results" / "004.review.md").write_text("fix")
+                (proj / "results" / "run-queue").mkdir(exist_ok=True)
+                fc.fc_core.atomic_write(proj / "results" / "run-queue" / "004.json", json.dumps({**task, "id": "004"}))
+            else:
+                fc.fc_implement.fc_reviewfix.done(proj, "004")
+            return {"id": "004", "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "b", "log": []}
+        tasks = [{**self.task, "id": "004", "after": ""}]
+        with mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), \
+             mock.patch.object(fc.fc_run, "triage", lambda *x: None), mock.patch.object(fc.fc_run, "reflect_task"), mock.patch.object(fc.fc_linear, "linear_reconcile"), mock.patch.object(fc.fc_implement, "run_task", run_task), \
+             mock.patch.object(fc.fc_implement.fc_fast, "run_events", return_value=[]), mock.patch.object(fc_costevent, "run_event", return_value=None), mock.patch.object(fc_ledger, "record_task"), mock.patch.object(fc.fc_run, "QUEUE_POLL", 0.05), \
+             mock.patch("builtins.print"), self.assertRaises(SystemExit):
+            fc.fc_run.run_tasks(self.repo, self.proj, tasks, mock.Mock(trunk="trunk", attempts=1, parallel=1, no_stack=True, redo=False))
+        self.assertEqual(started, ["004", "004"])
 
     def test_the_comments_are_archived_once_the_fix_passes(self):
         f = self.proj / "results" / "004.review.md"

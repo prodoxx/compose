@@ -160,7 +160,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # resolves edits of existing files there. A clone has its own .git, so nothing can leak. Shared objects keep it cheap.
     fc_pause.clear_clone(proj, tid, wt)  # a clone a failed pause snapshot kept is moved aside, never deleted
     fc_core.sh(["git", "worktree", "prune"], repo, check=False)
-    why = not tag and not review and fc_tasks.task_finished(proj, meta, redo=bool(os.environ.get("COMPOSE_REDO")))
+    why = not tag and fc_reviewfix.stands(proj, meta["id"], fc_tasks.task_finished(proj, meta, redo=bool(os.environ.get("COMPOSE_REDO"))))
     if why:
         # A passed layer may already have a PR, and a hand-done one carries a teammate's commit. Never replace either silently;
         # `--redo` says the user wants it rebuilt.
@@ -195,7 +195,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # A lockfile task builds no installs of its own, and node walks up from the clone into the project worktree's node_modules: whatever
     # an earlier layer adopted there answers for a package this base lacks, so its green run proves nothing (#536).
     leaky = fc_worktree.names_lockfile(meta) and any(Path(d).name == "node_modules" for d in fc_worktree.dep_dirs(repo))
-    check_only = not meta["protected"] or bool(review)  # no protected test to be red first, or a review fix, which starts on a green tip (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
+    check_only = not meta["protected"]  # no protected test to be red first (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
     state = fc_attempt.base_state(fast, red.returncode, delete, leaky, check_only)
     back = state != "go" and kept and fc_layers.restore_branch(repo, proj, branch, set_aside)
     if state == "already_green" and kept:
@@ -500,6 +500,10 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         fc_core.say(f"{tid} note: main checkout has other uncommitted changes (left alone): {', '.join(others)[:160]}")
     if fc_pause.ends_paused(status, tid):  # a hold during the last test or checks that did not pass pauses too
         return fc_pause.paused_result(repo, proj, meta, wt, base, base_name, log, spent(), cost, started, fc_tasks.held(proj).get(tid, {}).get("reason", ""))
+    if status == "passed" and review and fc_reviewfix.changed_nothing(wt, base):
+        status = "failed"  # the comments stay pending: the watcher escalates a fix that did nothing
+        log.append({"error": "the review fix changed nothing"})
+        fc_core.say(f"{tid} review  the review fix changed nothing")
     if status == "passed":
         fc_core.sh(["git", "add", "-A"], wt)
         changed = [f for f in fc_core.sh(["git", "diff", "--cached", "--name-only", base], wt, check=False).stdout.split() if f in meta["files"]]
@@ -534,8 +538,6 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     if status not in ("passed", "unproven", "already_green") and not reset_files and not tag:  # what a miss taught, for the planner, the toolsmith and the trail
         result["retrospective"] = fc_retro.record(proj, meta, result)
     fc_core.atomic_write(res, json.dumps(result, indent=2))
-    if review and status == "passed":
-        fc_reviewfix.done(proj, tid)
     if not reset_files and not tag:
         fc_linear.linear_event(proj, meta, status if status in ("passed", "unproven") else "failed", result)
     return result

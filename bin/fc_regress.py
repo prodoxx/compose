@@ -9,6 +9,7 @@ import fc_herdr
 import fc_linear
 import fc_regproof
 import fc_regwriter
+import fc_reviewfix
 import fc_tasks
 import fc_unproven
 import fc_worktree
@@ -100,6 +101,7 @@ def regress(repo, proj, meta, result, attempts=1):
     if passed and proof and proof["proven"] and saved is True:
         pin_test(proj, meta, proof["paths"], proof["command"])
         end_writer(repo, proj, tid)
+        fc_reviewfix.done(proj, tid)  # a review fix with a proven test: its comments are answered
         out["status"] = "passed"
     else:
         out["status"] = "unproven"

@@ -7,6 +7,15 @@ def pending(proj, tid):
     f = proj / "results" / f"{tid}.review.md"
     return f.read_text() if f.exists() else ""
 
+def stands(proj, tid, why):
+    """`why` (task_finished's reason a task needs no more work) unless it only says the result passed or was done by hand: a pending review reopens a finished layer, never a Done or Canceled one."""
+    return None if why and why.startswith("its result") and pending(proj, tid) else why
+
+def changed_nothing(wt, base):
+    """Whether the checkout holds no change against `base` (the branch tip the fix started from), new files included."""
+    both = fc_core.sh(["git", "diff", "--name-only", base], wt, check=False).stdout + fc_core.sh(["git", "ls-files", "--others", "--exclude-standard"], wt, check=False).stdout
+    return not both.strip()
+
 def hand(repo, proj, tid):
     """Start the task's implementer again from its own branch tip, with the comments in its brief, as `compose run --only <id> --redo` does.
     One detached command covers both cases: with a run live on the project it hands the task to that run's queue, else it is the run.

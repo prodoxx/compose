@@ -45,6 +45,7 @@ fc_routecost
 fc_tierpin
 fc_retro
 fc_costevent
+fc_reviewfix
 fc_fast
 fc_figmaauth
 fc_claude
@@ -144,7 +145,6 @@ fc_ground
 fc_pause
 fc_attempt
 fc_reader
-fc_reviewfix
 fc_implement
 fc_shrink
 fc_jev
