@@ -87,7 +87,12 @@ def publish(repo, proj):
     return ok
 
 def ready(repo, proj):
-    """Mark each open draft PR of the stack ready for review, after every submit; True when none is left a draft."""
+    """Mark each open draft PR of the stack ready for review, once per project: the drafts compose opened before PRs opened ready.
+    results/ready-sweep.json records a sweep that read every PR, and later submits skip it, so a PR a person set back to draft stays one.
+    True when none is left a draft."""
+    done = Path(proj) / "results" / "ready-sweep.json"
+    if done.exists():
+        return True
     ok = True
     for n, b, _, _ in placements(proj):
         v = gh(["pr", "view", str(n), "--json", "isDraft,state"], repo)
@@ -107,4 +112,6 @@ def ready(repo, proj):
             fc_core.say(f"pr     #{n} ({b}) not marked ready: {(p.stderr or p.stdout).strip()[-200:]}")
         else:
             fc_core.say(f"pr     #{n} ({b}) ready for review")
+    if ok and placements(proj):
+        fc_core.atomic_write(done, json.dumps({"swept": True}))
     return ok

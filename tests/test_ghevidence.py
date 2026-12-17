@@ -193,6 +193,14 @@ class Publish(unittest.TestCase):
         self.assertTrue(fc_ghevidence.ready(self.repo, self.proj))
         self.assertEqual([a for a, _ in self.gh.calls if a[:2] == ["pr", "ready"]], [["pr", "ready", "12"]])
 
+    def test_the_ready_sweep_runs_once_so_a_draft_a_person_set_stays_a_draft(self):
+        self.gh.drafts = {12}
+        self.assertTrue(fc_ghevidence.ready(self.repo, self.proj))
+        self.gh.calls.clear()
+        self.gh.drafts = {12}  # a person set it back to draft
+        self.assertTrue(fc_ghevidence.ready(self.repo, self.proj))
+        self.assertEqual(self.gh.calls, [])
+
 
 class SubmitMarksReady(unittest.TestCase):
     """After every submit that went through, the drafts compose opened before PRs opened ready are marked ready, for any project."""
