@@ -160,6 +160,7 @@ fc_e2e
 fc_verify
 fc_taskreview
 fc_ship
+fc_reviews
 fc_earlypush
 fc_prove
 fc_regwriter

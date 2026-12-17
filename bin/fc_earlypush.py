@@ -1,7 +1,7 @@
 """Early push: a project with verify.json `early_push: true` pushes its finished layers as ready PRs while `compose run` still builds the rest."""
-import importlib, threading
+import threading
 from types import SimpleNamespace
-import fc_core, fc_ship, fc_tasks
+import fc_core, fc_reviews, fc_ship, fc_tasks
 
 def on(proj):
     """verify.json `early_push` is exactly true."""
@@ -66,10 +66,6 @@ class Pusher:
             if why:
                 fc_ship.report_stop(self.proj, "early push", "layers not pushed", why)
             elif not self.reviewing:
-                try:
-                    fc_reviews = importlib.import_module("fc_reviews")  # not built yet, so no import line for the rank check; a later task makes it a plain import
-                except ImportError:
-                    return
                 fc_reviews.start(self.repo, self.proj)
                 self.reviewing = True
         except Exception as e:

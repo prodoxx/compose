@@ -79,7 +79,7 @@ class Pusher(unittest.TestCase):
         self.config(early_push=True)
         reviews = mock.Mock()
         with mock.patch.object(fc_earlypush.fc_ship, "submit_quietly", side_effect=["stopped", "", ""]) as m, \
-                mock.patch.dict("sys.modules", fc_reviews=reviews):
+                mock.patch.object(fc_earlypush, "fc_reviews", reviews):
             p = self.pusher()
             for n in (1, 2, 3): self.passes(p, m, n)
             p.close()
@@ -91,7 +91,7 @@ class Pusher(unittest.TestCase):
         reviews.start.side_effect = [RuntimeError("boom"), None]
         self.report_stop.side_effect = RuntimeError("report broke")
         with mock.patch.object(fc_earlypush.fc_ship, "submit_quietly", side_effect=["stopped", "", "", ""]) as m, \
-                mock.patch.dict("sys.modules", fc_reviews=reviews):
+                mock.patch.object(fc_earlypush, "fc_reviews", reviews):
             p = self.pusher()
             for n in (1, 2, 3, 4): self.passes(p, m, n)
             p.close()
