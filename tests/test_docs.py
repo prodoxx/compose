@@ -66,7 +66,8 @@ class Docs(unittest.TestCase):
                 self.assertIn(needle, text, path)
 
     def test_no_shipped_text_says_compose_opens_draft_prs_or_that_a_submit_waits_for_a_say_so_it_has_not_got(self):
-        self.assertNotRegex((ROOT / "sections" / "5.md").read_text(), r"(?i)draft PR")
+        for p in (ROOT / "sections").glob("*.md"):
+            self.assertNotRegex(p.read_text(), r"(?i)draft PR|as drafts", p.name)
         self.assertNotRegex((ROOT / "README.md").read_text(), r"(?i)draft pull request")
         self.assertNotIn("as draft PRs", (ROOT / "SKILL.md").read_text())
 

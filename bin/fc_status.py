@@ -316,6 +316,7 @@ def render_status(repo, projects):
         if line := fc_manager.project_line(proj, agents):
             out.append(line)
         out.extend(in_flight(repo, proj))
+        out.extend("  " + l for l in fc_reviews.escalated(proj))
         ready = proj / "results" / "ready.json"
         if ready.exists():
             out.append("  " + fc_linear.ready_line(json.loads(ready.read_text())))
