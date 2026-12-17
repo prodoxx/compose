@@ -129,5 +129,20 @@ class ReviewPlan(unittest.TestCase):
         self.assertEqual((diff, plan.count("# Task")), (big, 3))
 
 
+class ConfirmClaim(unittest.TestCase):
+    CLAIM = {"severity": "medium", "file": "a.py", "line": 1, "note": "n"}
+
+    def judge(self, wrong):
+        reply = {"requirement": "r", "wrong_line": wrong, "fixed_line": "x = 2", "proof": "", "confirmed": True}
+        with mock.patch.object(fc_review.fc_models, "fast_object", return_value=reply):
+            return fc_review.confirm_claim({}, {}, "plan", "+x = 1\n", "", True, dict(self.CLAIM))
+
+    def test_a_claim_is_confirmed_alone_only_when_its_wrong_line_is_quoted_from_the_diff(self):
+        self.assertTrue(self.judge("x = 1")["confirmed"])
+        got = self.judge("y = 9")
+        self.assertFalse(got["confirmed"])
+        self.assertIn("not a quote", got["evidence"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -164,6 +164,49 @@ def review_packs(cfg, diff, plan, docs_text, tests_pass, dismissed=(), plan_of=N
     return {"pass": all(r["pass"] for r in got), "issues": [i for r in got for i in r["issues"]], "confirmed": [i for r in got for i in r["confirmed"]],
             "malformed": sum(r.get("malformed", 0) for r in got), "packs": len(packs), **({"dismissed": skipped} if skipped else {}), **({"error": "; ".join(errors)[:600]} if errors else {})}
 
+def flat(s):
+    return " ".join(str(s).split())
+
+def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told=""):
+    """One independent call judges one claim: it must name the line that breaks a requirement and how it must read, or the claim is
+    dropped. Returns the claim with `confirmed`, `evidence`, `fix`, and `unjudged` or `judge_error` when it went unjudged. `told` is
+    what the call is told was dismissed. Raises fc_models.PaymentRequired."""
+    docs = docs_text[:20000] if claim.get("perspective") == "docs" else ""
+    try:
+        # The verdict comes last, so the model compares the line with the requirement before it decides.
+        v = fc_models.fast_object(
+            env, "You are verifying one code-review claim against the actual code, the plan, and the design context. Fill the fields "
+            'in order. "requirement": the words of the plan, design context, or docs the claim says are broken, copied verbatim; for a '
+            'crash, data loss, or security hole, one sentence naming it. "wrong_line": the line of the code or docs that breaks it, '
+            'copied verbatim, nothing else. "fixed_line": that line as it must read to meet the requirement ("" if it must go). '
+            '"confirmed": true only if wrong_line really breaks the requirement. If the code already does what the requirement says, '
+            "the claim's own text says the code is correct, or the claim contradicts the plan or the design context, confirmed is "
+            "false. If the claim is wrong, speculative, contradicted by passing tests, or about style, reject it. "
+            '"proof": the name of a test in the code, copied verbatim, whose assertions already prove the code does what the claim says it '
+            'does not ("" if no test does). ' + SIMPLICITY_BAR,
+            told + (f"DESIGN CONTEXT (authoritative):\n{cfg.get('review_context')}\n\n" if cfg.get("review_context") else "") +
+            f"PLAN AND CRITERIA:\n{plan[:15000]}\n\nCLAIM: [{claim['severity']}] {claim['file']}{':' + str(claim['line']) if claim.get('line') else ''}: {claim['note']}\n\n"
+            f"CODE (may be cut off at the end; truncation is not evidence):\n{diff[:150000]}\n\n" + (f"DOCS:\n{docs}\n\n" if docs else "")
+            + ("The tests currently pass." if tests_pass else ""),
+            '{"requirement": str, "wrong_line": str, "fixed_line": str, "proof": str, "confirmed": bool}', "confirmed")
+        wrong, claim["fix"] = str(v.get("wrong_line") or ""), str(v.get("fixed_line") or "")
+        claim["confirmed"], claim["evidence"] = bool(v["confirmed"]), wrong[:300]
+        if claim["confirmed"] and (not flat(wrong) or flat(wrong) not in flat(diff + "\n" + docs)):
+            claim["confirmed"], claim["evidence"] = False, "evidence is not a quote from the code: " + wrong[:300]
+        elif claim["confirmed"] and flat(claim["fix"]) == flat(wrong):
+            claim["confirmed"], claim["evidence"] = False, "the line as it must read is the line as it is: " + wrong[:300]
+        proof = flat(v.get("proof") or "")
+        if claim["confirmed"] and tests_pass and proof and proof in flat(diff + "\n" + docs):  # a claim a passing test disproves is no finding, however it reads
+            claim["confirmed"], claim["evidence"] = False, "a passing test already proves it: " + proof[:300]
+    except fc_models.PaymentRequired:
+        raise
+    except fc_models.BadReply as e:  # the claim went unjudged: the model's reply is not the code's defect, and it must not fail verify
+        claim["confirmed"], claim["unjudged"] = False, True
+        claim["evidence"] = f"confirm unparseable, not judged ({e}); the reply was: {e.reply or '(none)'}"
+    except Exception as e:  # noqa: BLE001
+        claim["confirmed"], claim["evidence"], claim["judge_error"] = False, str(e), True
+    return claim
+
 def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
     """Parallel fast-model reviews, one per perspective, then a confirmation pass on each high or medium finding.
     Only confirmed findings count. Fails on any confirmed high. `dismissed`: the team lead's dismissals (read_dismissed): a finding
@@ -207,7 +250,6 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
         return {"pass": False, "issues": raw, "confirmed": [], "malformed": malformed,
                 "error": f"no review perspective returned a result ({len(failed)} of {len(wanted)} failed): {failed[0]}"}
     # Confirmation pass: an independent call must name the line that breaks a requirement and how it must read, or the claim is dropped.
-    flat = lambda s: " ".join(str(s).split())
     def told_of(i):
         """What the confirm call is told was dismissed: the claims on the same file first (a reworded claim is most likely there), then the latest others, 20 in all."""
         mine = [d for d in dismissed if str(d.get("file")).removeprefix("./") == str(i.get("file")).removeprefix("./")][-20:]
@@ -221,41 +263,7 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
         if (d := by_id.get(finding_id(i))) is not None:  # the team lead judged this claim false: no call, no finding
             i["confirmed"], i["dismissed"], i["evidence"] = False, d["reason"], "dismissed by the team lead: " + d["reason"]
             return i
-        docs = docs_text[:20000] if i.get("perspective") == "docs" else ""
-        try:
-            # The verdict comes last, so the model compares the line with the requirement before it decides.
-            v = fc_models.fast_object(
-                env, "You are verifying one code-review claim against the actual code, the plan, and the design context. Fill the fields "
-                'in order. "requirement": the words of the plan, design context, or docs the claim says are broken, copied verbatim; for a '
-                'crash, data loss, or security hole, one sentence naming it. "wrong_line": the line of the code or docs that breaks it, '
-                'copied verbatim, nothing else. "fixed_line": that line as it must read to meet the requirement ("" if it must go). '
-                '"confirmed": true only if wrong_line really breaks the requirement. If the code already does what the requirement says, '
-                "the claim's own text says the code is correct, or the claim contradicts the plan or the design context, confirmed is "
-                "false. If the claim is wrong, speculative, contradicted by passing tests, or about style, reject it. "
-                '"proof": the name of a test in the code, copied verbatim, whose assertions already prove the code does what the claim says it '
-                'does not ("" if no test does). ' + SIMPLICITY_BAR,
-                told_of(i) + (f"DESIGN CONTEXT (authoritative):\n{cfg.get('review_context')}\n\n" if cfg.get("review_context") else "") +
-                f"PLAN AND CRITERIA:\n{plan[:15000]}\n\nCLAIM: [{i['severity']}] {i['file']}{':' + str(i['line']) if i.get('line') else ''}: {i['note']}\n\n"
-                f"CODE (may be cut off at the end; truncation is not evidence):\n{diff[:150000]}\n\n" + (f"DOCS:\n{docs}\n\n" if docs else "")
-                + ("The tests currently pass." if tests_pass else ""),
-                '{"requirement": str, "wrong_line": str, "fixed_line": str, "proof": str, "confirmed": bool}', "confirmed")
-            wrong, i["fix"] = str(v.get("wrong_line") or ""), str(v.get("fixed_line") or "")
-            i["confirmed"], i["evidence"] = bool(v["confirmed"]), wrong[:300]
-            if i["confirmed"] and (not flat(wrong) or flat(wrong) not in flat(diff + "\n" + docs)):
-                i["confirmed"], i["evidence"] = False, "evidence is not a quote from the code: " + wrong[:300]
-            elif i["confirmed"] and flat(i["fix"]) == flat(wrong):
-                i["confirmed"], i["evidence"] = False, "the line as it must read is the line as it is: " + wrong[:300]
-            proof = flat(v.get("proof") or "")
-            if i["confirmed"] and tests_pass and proof and proof in flat(diff + "\n" + docs):  # a claim a passing test disproves is no finding, however it reads
-                i["confirmed"], i["evidence"] = False, "a passing test already proves it: " + proof[:300]
-        except fc_models.PaymentRequired:
-            raise
-        except fc_models.BadReply as e:  # the claim went unjudged: the model's reply is not the code's defect, and it must not fail verify
-            i["confirmed"], i["unjudged"] = False, True
-            i["evidence"] = f"confirm unparseable, not judged ({e}); the reply was: {e.reply or '(none)'}"
-        except Exception as e:  # noqa: BLE001
-            i["confirmed"], i["evidence"], i["judge_error"] = False, str(e), True
-        return i
+        return confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, i, told_of(i))
     with ThreadPoolExecutor(max_workers=3) as ex:
         issues = list(ex.map(confirm, raw))
     confirmed = [i for i in issues if i["confirmed"]]
