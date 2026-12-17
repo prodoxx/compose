@@ -883,6 +883,51 @@ class Turn(unittest.TestCase):
         self.product_plan.side_effect = None; self.product_plan.return_value = None
         self.assertEqual([l.split("  ")[0] for l in ft.turn(self.repo, self.state, 100.0)], ["event factory=bootstrap"])
 
+class ByLabel(unittest.TestCase):
+    """With factory.labels set, the turn builds the project's labeled tickets, each as its own project, and reads no plan."""
+    def setUp(self):
+        self.repo, self.state, self.verified, self.leads = Path("/repo"), json.loads(json.dumps(st.EMPTY)), False, {f"p-NEB-{n}": "lead" for n in range(1, 6)}
+        self.tickets = {i: {"id": i, "title": i, "state": state, "description": "", "labels": ["Bug"], "blockers": []}
+                        for i, state in (("NEB-3", "Todo"), ("NEB-1", "Backlog"), ("NEB-2", "In Progress"), ("NEB-4", "Todo"))}
+        self.tickets["NEB-5"] = {**self.tickets["NEB-4"], "id": "NEB-5", "description": "```compose\nid: 001\n```"}
+        def dispatch(repo, plan, e, kind, state, now):
+            self.assertEqual(plan["features"][e["feature"]]["stories"][0]["id"], e["id"])
+            state["dispatched"][e["id"]] = {"feature": e["feature"], "project": "p-" + e["id"], "kind": kind, "at": now}
+            return f"event factory=dispatched story={e['id']} kind={kind}"
+        for mod, name, m in ((ft.fc_delivery, "labelled", lambda repo, labels: dict(self.tickets)), (ft.fc_load, "held", lambda: False),
+                             (ft.fc_delivery, "plan_and_reconcile", unittest.mock.Mock(side_effect=AssertionError("the plan is not read"))),
+                             (ft, "dispatch", dispatch), (ft, "story_verified", lambda repo, rec: self.verified),
+                             (ft, "leads_or_none", lambda repo: dict(self.leads))):
+            pa = unittest.mock.patch.object(mod, name, m); pa.start(); self.addCleanup(pa.stop)
+        pa = unittest.mock.patch.dict(ft.fc_config.FACTORY, {"labels": ["bug"], "day_tickets": 2}); pa.start(); self.addCleanup(pa.stop)
+
+    def test_open_labeled_tickets_start_side_by_side_up_to_the_pace_oldest_first(self):
+        self.assertEqual(ft.turn(self.repo, self.state, 1.0), ["event factory=dispatched story=NEB-1 kind=ticket", "event factory=dispatched story=NEB-3 kind=ticket"])
+        self.assertEqual(ft.turn(self.repo, self.state, 2.0), [])  # the pace is full; NEB-2 is someone's, NEB-5 is a task
+
+    def test_a_verified_ticket_keeps_its_record_and_gives_its_place_up(self):
+        ft.turn(self.repo, self.state, 1.0)
+        self.verified, self.leads = True, {}
+        lines = ft.turn(self.repo, self.state, 2.0)
+        self.assertEqual([l.split("  ")[0] for l in lines], ["event factory=verified story=NEB-1 project=p-NEB-1", "event factory=verified story=NEB-3 project=p-NEB-3",
+                                                             "event factory=dispatched story=NEB-4 kind=ticket"])
+        self.assertTrue(self.state["dispatched"]["NEB-1"]["verified"])
+        self.verified = False
+        self.assertEqual([l.split("  ")[0] for l in ft.turn(self.repo, self.state, 3.0)], ["event factory=lead-lost story=NEB-4 project=p-NEB-4", "event factory=dispatched story=NEB-4 kind=ticket"])  # the verified two are left alone
+
+    def test_a_ticket_that_is_finished_or_lost_its_label_is_dropped(self):
+        ft.turn(self.repo, self.state, 1.0)
+        del self.tickets["NEB-1"]
+        self.assertIn("event factory=dropped story=NEB-1  (it is finished, canceled, or no longer carries a factory label)", ft.turn(self.repo, self.state, 2.0))
+        self.assertNotIn("NEB-1", self.state["dispatched"])
+
+    def test_the_ticket_prompt_points_its_lead_at_0t_and_its_project_is_not_scoped_to_stories(self):
+        self.assertIn("Read sections/0t.md", ft.lead_prompt("NEB-1", "NEB-1", "Crash on save", ft.TICKET))
+        with tempfile.TemporaryDirectory() as d, unittest.mock.patch.object(ft.fc_core, "all_projects", lambda repo: {"crash-on-save": (Path(d), Path(d))}):
+            ft._new_project(self.repo, {"features": {}}, "NEB-1", "Crash on save", None)
+            self.assertEqual(json.loads((Path(d) / "linear.json").read_text()), {"feature": "NEB-1"})
+
+
 class Verbs(unittest.TestCase):
     def setUp(self):
         import argparse, fcntl, time

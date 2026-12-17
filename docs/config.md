@@ -95,6 +95,8 @@ Everything else you edit by hand.
 | `evidence` | `"linear"` or `"github"` | `"linear"` | Where the `## Evidence` tables are written: the Linear issues, or the stack's GitHub pull requests, which then stay drafts until a verify passes. The evidence rows themselves always stay local, in the project's `results/evidence.jsonl`. A project's `verify.json` `evidence` beats it, see [Evidence on GitHub](verify.md#evidence-on-github). |
 | `linear_states` | a map of compose's state to the team's name, or a list of names | none | The team's own names for the Linear states compose works by, see [Linear state names](workspaces.md#linear-state-names). |
 | `linear_skip_qa` | `{"label": <name>, "always": [<label names>]}`, both optional | `{"label": "Skip QA", "always": ["Task"]}` | The label for work manual testers skip, and the labels whose issues always take it, see [Skip QA](workspaces.md#skip-qa). |
+| `factory.labels` | a label name, or a list of label names | none (off) | Makes the factory build by label: only the unfinished tickets of the repo's Linear project that carry one of these labels, each in its own project, side by side, through to green pull requests, see [The factory builds by label](#the-factory-builds-by-label). |
+| `factory.day_tickets` | a whole number of 1 or more | `2` | How many tickets the factory builds at once by day; `compose factory pace <n>` changes it for the running factory. |
 | `notify.ntfy` | an `http://` or `https://` topic URL | none (off) | Sends a phone notification for a gate only you can clear, see [Phone notifications](#phone-notifications). |
 | `fleet.background` | `"auto"`, `true` or `false` | `"auto"` | Whether agents run in the background, with no pane drawn: `"auto"` turns it on in the Herdr app and Rex, see [Background agents](#background-agents). |
 | `fleet.foreground` | a list of role names | `["orchestrator"]` | The roles that always get a pane: teammate roles, `implementer`, or `verify`. |
@@ -288,12 +290,37 @@ A workspace is one set of keys plus optional overrides.
 A name under `workspaces` holds the same keys as the top level, and the active one is merged over the top level one level deep:
 
 - For a plain value (`parallel`, `claude_parallel`, `verify_parallel`, `branch_prefix`, `max_stack_prs`), the workspace's value replaces the top-level one.
-- For `models`, `env`, `providers`, `notify`, `linear_states` and `linear_skip_qa`, the workspace's entries replace the top-level entries of the same name, and the top-level entries it does not name stay.
+- For `models`, `env`, `providers`, `notify`, `factory`, `linear_states` and `linear_skip_qa`, the workspace's entries replace the top-level entries of the same name, and the top-level entries it does not name stay.
 - That is one level only.
   A workspace's `models.crew` replaces the whole top-level `models.crew`, and a workspace's `providers.ollama` replaces the whole top-level `providers.ollama`, so give it its own `base_url` and `models`.
 
 A `workspace` naming an entry that is not under `workspaces` stops every command.
 The key commands, the names and the billing rules are in [workspaces.md](workspaces.md).
+
+## The factory builds by label
+
+`factory.labels` turns the factory into a queue of labeled tickets.
+It is read from the active workspace, so each workspace has its own labels, and a workspace without the key keeps the factory on the product delivery plan.
+
+```json
+{
+  "workspaces": {
+    "work": { "factory": { "labels": ["bug", "qa finds"], "day_tickets": 4 } }
+  }
+}
+```
+
+- A label name matches in any letter case, and one name may be written without the list: `"labels": "bug"`.
+- Each turn the factory reads the repo's Linear project and starts every ticket in Todo, Backlog or Planning that carries one of the labels, oldest first.
+- Every ticket is its own project, with its own worktree, team lead and stack, so tickets build side by side.
+  `factory.day_tickets` caps how many build at once (`night_tickets` at night), and a verified ticket gives its place up.
+- Its team lead plans it, builds it, verifies it, opens its pull requests ready for review, fixes what an AI reviewer found when the finding is valid, answers it when it is not, and reports done when every pull request is green.
+  It never merges.
+- The label is your standing go for that ticket: to build it, to push its stack, to force-push its changed layers with a lease, and to mark its pull requests ready.
+- The PRD, the product delivery plan, the readiness judge and the planning offers are not used in this mode.
+- A running factory reads the config when it starts: after a change, run `compose factory stop` and `compose factory start`.
+
+The team lead's steps are in `sections/0t.md`.
 
 ## Env
 

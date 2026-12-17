@@ -15,6 +15,9 @@ STORIES_QUERY = """query($ids: [ID!], $after: String) { issues(first: 50, after:
 # The project's most recently updated issue and its documents' update times: a write to any of them changes this.
 STAMP_QUERY = """query($slug: String!) { projects(filter: {slugId: {eq: $slug}}) { nodes { issues(first: 1, orderBy: updatedAt, includeArchived: true) {
   nodes { id updatedAt } } documents(first: 50) { pageInfo { hasNextPage } nodes { id updatedAt } } } } }"""
+# The filter is a variable, so any number of label names reaches Linear without being written into the query text.
+LABELLED_QUERY = """query($f: IssueFilter, $after: String) { issues(first: 50, after: $after, filter: $f) {
+  pageInfo { hasNextPage endCursor } nodes { id %s url } } }""" % fc_linear.LINEAR_TREE_FIELDS
 DOCS_QUERY = """query($p: String!, $after: String) { project(id: $p) { documents(first: 50, after: $after) {
   pageInfo { hasNextPage endCursor } nodes { id title url } } } }"""
 DOC_QUERY = "query($id: String!) { document(id: $id) { id title url content } }"
@@ -74,6 +77,13 @@ def read_product(repo, tracks=None):
     for s in _paged(STORIES_QUERY, {"ids": open_}, lambda r: r["issues"]) if open_ else []:
         features[s["parent"]["identifier"]]["stories"].append(_issue(s))
     return {"project": proj, "doc": doc, "tracks": tracks, "features": features}
+
+def labelled(repo, labels):
+    """The project's unfinished issues (not Done, not Canceled) that carry one of `labels`, in any letter case, by id."""
+    proj = fc_linear_cmd.linear_project(repo)
+    f = {"project": {"id": {"eq": proj["id"]}}, "state": {"type": {"nin": ["completed", "canceled"]}},
+         "labels": {"some": {"or": [{"name": {"eqIgnoreCase": l}} for l in labels]}}}
+    return {i["id"]: i for i in map(_issue, _paged(LABELLED_QUERY, {"f": f}, lambda r: r["issues"]))}
 
 def product_plan(repo):
     """The product read from Linear, or None when its document is missing or names no track."""

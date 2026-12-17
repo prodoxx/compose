@@ -9,4 +9,5 @@ When `$ARGUMENTS` is `stop --hold <why>`, run `compose factory stop --hold "<why
 When `$ARGUMENTS` is `stop --now`, run `compose factory stop --now` and show its output as is.
 When `$ARGUMENTS` starts with `night`, `day`, or `digest`, run `compose factory $ARGUMENTS` with any `--stop-when "<words>"` quoted as one argument, show its output as is, and follow sections/0n.md.
 With no arguments, do not ask which project as 0j does for a bare project link: the factory works on the repo's Linear project from step 0, so run `compose factory start` and follow sections/0f.md.
+With `factory.labels` set in the config, the factory builds the project's labeled tickets instead of the delivery plan (sections/0t.md): say which labels in your first line.
 In this session, never write code, stories, or tasks yourself.

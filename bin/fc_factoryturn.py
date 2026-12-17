@@ -107,11 +107,16 @@ def pick(entries, plan, state, free, judge, own=None):
     return out
 
 CLI_TIMEOUT = 1800  # crew start waits while the machine is loaded
+TICKET = "ticket"  # the kind of a ticket built for its label (`factory.labels`): its own project and team lead, no feature above it
 HOW = {"build": "Its tasks are cut: run them through the 3b gate.",
        "cut": "It has no tasks yet: start the planner for this story only (0j, story), then run its tasks through the 3b gate."}
 
 def lead_prompt(story, feature, title, kind):
-    """The prompt that hands one story to a feature's team lead."""
+    """The prompt that hands one story to a feature's team lead, or one labeled ticket to its own (sections/0t.md is that lead's whole job)."""
+    if kind == TICKET:
+        return (f"factory: build ticket {story} ({title}), picked by its label. Read sections/0t.md and follow it: plan it as one story with its tasks "
+                "directly under it, run them through the 3b gate, verify, open its pull requests ready for review, and answer the AI reviewers until "
+                "every pull request is green. Build only this ticket, report done when its pull requests are green, and never merge.")
     return (f"factory: build story {story} of feature {feature} ({title}). {HOW[kind]} Build only this story: verify and stack it "
             "as SKILL.md says, report done when it passes, and never start another story on your own.")
 
@@ -200,7 +205,8 @@ def _add_story(proj, story):
         fc_core.atomic_write(proj / "linear.json", json.dumps(meta, indent=2) + "\n")
 
 def _new_project(repo, plan, feature, title, story, pane=None):
-    """The feature's project as (slug, worktree, project dir): an `init` that died before linking is taken up, else a new one is made."""
+    """The feature's project as (slug, worktree, project dir): an `init` that died before linking is taken up, else a new one is made.
+    With no story the project is not scoped to stories: a labeled ticket is its own feature, and its tasks sit directly under it."""
     projects = fc_core.all_projects(Path(repo))
     slug = slug_for(title, set())
     if slug in projects and not _linear(projects[slug][1]).get("feature"):
@@ -213,7 +219,7 @@ def _new_project(repo, plan, feature, title, story, pane=None):
         if not got:
             raise RuntimeError(f"compose init made no project {slug}")
         wt, proj = got
-    fc_core.atomic_write(Path(proj) / "linear.json", json.dumps({"feature": feature, "stories": [story]}, indent=2) + "\n")
+    fc_core.atomic_write(Path(proj) / "linear.json", json.dumps({"feature": feature, **({"stories": [story]} if story else {})}, indent=2) + "\n")
     return slug, Path(wt), Path(proj)
 
 def lead_boundary(proj, state, now):
@@ -241,7 +247,7 @@ def dispatch(repo, plan, entry, kind, state, now):
     leads = leads_or_none(repo)
     if leads is None:
         raise HerdrDown(f"{HERDR_DOWN}; the next turn tries again")
-    slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, story, state.get("manager_pane"))
+    slug, wt, proj = project_for(repo, feature) or _new_project(repo, plan, feature, title, None if kind == TICKET else story, state.get("manager_pane"))
     prompt = lead_prompt(story, feature, title, kind)
     lead, how, why = leads.get(slug), "", ""
     if lead:
@@ -453,13 +459,65 @@ def _expire(plan, state):
     for key in [k for k in state["said"] if k.startswith("backoff:") and story_of(plan, k[8:]) is None]:
         del state["said"][key]
 
+def _settle_tickets(repo, tickets, state, out):
+    """_settle for a factory that builds by label. A ticket that is finished, canceled or lost its label is dropped. A verified one keeps
+    its record, so its project still needs no build go while its team lead fixes what the reviewers found, but gives its place up."""
+    leads = False  # not asked yet
+    for ident, rec in list(state["dispatched"].items()):
+        found = tickets.get(ident)
+        if found is None:
+            out.append(f"event factory=dropped story={ident}  (it is finished, canceled, or no longer carries a factory label)")
+        elif rec.get("verified"):
+            continue
+        elif story_verified(repo, rec):
+            rec["verified"] = True
+            out.append(f"event factory=verified story={ident} project={rec.get('project')}  (verified: its team lead opens its pull requests ready "
+                       "and answers the AI reviewers until they are green (sections/0t.md); it no longer takes a place)")
+            continue
+        else:
+            leads = leads_or_none(repo) if leads is False else leads
+            if leads is None or rec.get("project") in leads:
+                continue
+            if found["state"].lower() in OPEN:
+                out.append(f"event factory=lead-lost story={ident} project={rec.get('project')}  (its team lead is gone: the story goes back in the queue)")
+            else:
+                out.append(f"event factory=lead-lost story={ident} project={rec.get('project')} state={found['state'].replace(' ', '-')}  "
+                           "(its team lead is gone and the story is not in Todo: start its lead again or move the story back to Todo)")
+        del state["dispatched"][ident]
+
+def _label_turn(repo, state, labels, now, stopping, saved, out):
+    """A turn of a factory that builds by label (`factory.labels`): every unfinished ticket of the project that carries one of the labels is
+    built as its own project by its own team lead, oldest first, as many at once as the pace allows. The PRD, the delivery plan, the
+    readiness judge and the planning offers have no say: the label is the product owner's go."""
+    said = state["said"]
+    state["turns"] += 1
+    try:
+        tickets = {i: t for i, t in fc_delivery.labelled(repo, labels).items() if not fc_tasks.TASK_BLOCK.search(t["description"])}  # a task is built with its ticket
+        _settle_tickets(repo, tickets, state, out)
+    except (SystemExit, RuntimeError, OSError, ValueError, KeyError) as ex:
+        fc_factorystate.say_once(state, "turn-failed", fc_factorystate.turn_failed(str(ex)), out)
+        return
+    said.pop("turn-failed", None)
+    if "herdr" in said and leads_or_none(repo) is not None:
+        said.pop("herdr")
+    plan = {"tracks": [], "features": {i: {**t, "stories": [t]} for i, t in tickets.items()}}  # each ticket as its own feature, for dispatch
+    _expire(plan, state)
+    building = sum(not r.get("verified") for r in state["dispatched"].values())
+    free = 0 if fc_load.held() else max(0, fc_factorystate.pace(state)["cap"] - building)
+    picks = [({"id": i, "feature": i}, TICKET) for i in sorted(tickets, key=fc_plan.issue_num)
+             if tickets[i]["state"].lower() in OPEN and i not in state["dispatched"] and not backed_off(state, i)][:free]
+    _dispatch_all(repo, plan, picks, state, now, stopping, saved, out)
+
 def turn(repo, state, now, stopping=None, saved=None):
     """One pass of the build loop: follow the roadmap, start ready stories, pause work whose ground changed, offer what to shape next.
     stopping() says a stop came while the turn runs; saved(story, record) persists each dispatch as it happens. Returns the event lines:
     whatever goes wrong ends the turn with a turn-failed line after the lines it already made, said once until a turn goes through."""
     out = []
     try:
-        _turn(repo, state, now, stopping, saved, out)
+        if labels := fc_config.FACTORY["labels"]:
+            _label_turn(repo, state, labels, now, stopping, saved, out)
+        else:
+            _turn(repo, state, now, stopping, saved, out)
     except Exception as ex:
         traceback.print_exc()
         fc_factorystate.say_once(state, "turn-crash", fc_factorystate.turn_failed(f"{type(ex).__name__}: {ex}"), out)

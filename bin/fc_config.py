@@ -74,8 +74,8 @@ CLAUDE_PARALLEL = 3  # `claude_parallel` from the config: how many Claude Code w
 VERIFY_PARALLEL = None  # `verify_parallel` from the config: how wide a verify fans out (fc_fanout.width); None falls to `parallel`, then fc_fanout's default
 LOAD = {}  # `load` from the config: the keys that move limits() off its defaults
 FACTORY_DEFAULTS = {"day_tickets": 2, "turn_seconds": 120, "offer_snooze_minutes": 60,
-                    "night_tickets": 6, "night_until": "07:00", "night_budget": 20.0, "prep_ahead": 3}
-FACTORY = dict(FACTORY_DEFAULTS)  # `factory` from the config over FACTORY_DEFAULTS: the build loop's pace, turn length and offer snooze
+                    "night_tickets": 6, "night_until": "07:00", "night_budget": 20.0, "prep_ahead": 3, "labels": []}
+FACTORY = dict(FACTORY_DEFAULTS)  # `factory` from the config over FACTORY_DEFAULTS: the build loop's pace, turn length, offer snooze, and the labels it builds by
 COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling": 150000, "idle_seconds": 180, "cooldown": 20000}
 COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAULTS: when a session is compacted at a task boundary
 FLEET_DEFAULTS = {"background": "auto", "foreground": ["orchestrator"]}
@@ -310,6 +310,10 @@ def apply_config(move=True, harness=None):
         sys.exit(f"{CONFIG_PATH}: factory.night_budget must be a number of dollars, 0 or more, not {FACTORY['night_budget']!r}")
     if not (isinstance(FACTORY["night_until"], str) and re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", FACTORY["night_until"])):
         sys.exit(f"{CONFIG_PATH}: factory.night_until must be HH:MM, not {FACTORY['night_until']!r}")
+    labels = [FACTORY["labels"]] if isinstance(FACTORY["labels"], str) else FACTORY["labels"]
+    if not isinstance(labels, list) or any(not isinstance(l, str) or not l.strip() for l in labels):
+        sys.exit(f"{CONFIG_PATH}: factory.labels must be a label name or a list of label names, not {FACTORY['labels']!r}")
+    FACTORY["labels"] = [l.strip() for l in labels]
     compact = st.get("compact", {})
     if not isinstance(compact, dict):
         sys.exit(f"{CONFIG_PATH}: compact must be an object of settings, not {compact!r}")
