@@ -326,6 +326,7 @@ def offer_day(repo, state, offer, now, out):
 
 ORDER_FILTER = {}  # mode -> fn(plan, entries, state) -> entries: a mode's say over which ordered stories may start
 IDLE = {"day": offer_day}
+BY_LABEL = []  # the turn of a factory that builds by label (`factory.labels`): fc_factorylabel sets it as it loads
 PRD_IDLE = {}  # mode -> fn(repo, state, now, out): a mode's use of a turn that waits on the PRD (night prep prepares it)
 
 def story_verified(repo, rec) -> bool:
@@ -459,55 +460,6 @@ def _expire(plan, state):
     for key in [k for k in state["said"] if k.startswith("backoff:") and story_of(plan, k[8:]) is None]:
         del state["said"][key]
 
-def _settle_tickets(repo, tickets, state, out):
-    """_settle for a factory that builds by label. A ticket that is finished, canceled or lost its label is dropped. A verified one keeps
-    its record, so its project still needs no build go while its team lead fixes what the reviewers found, but gives its place up."""
-    leads = False  # not asked yet
-    for ident, rec in list(state["dispatched"].items()):
-        found = tickets.get(ident)
-        if found is None:
-            out.append(f"event factory=dropped story={ident}  (it is finished, canceled, or no longer carries a factory label)")
-        elif rec.get("verified"):
-            continue
-        elif story_verified(repo, rec):
-            rec["verified"] = True
-            out.append(f"event factory=verified story={ident} project={rec.get('project')}  (verified: its team lead opens its pull requests ready "
-                       "and answers the AI reviewers until they are green (sections/0t.md); it no longer takes a place)")
-            continue
-        else:
-            leads = leads_or_none(repo) if leads is False else leads
-            if leads is None or rec.get("project") in leads:
-                continue
-            if found["state"].lower() in OPEN:
-                out.append(f"event factory=lead-lost story={ident} project={rec.get('project')}  (its team lead is gone: the story goes back in the queue)")
-            else:
-                out.append(f"event factory=lead-lost story={ident} project={rec.get('project')} state={found['state'].replace(' ', '-')}  "
-                           "(its team lead is gone and the story is not in Todo: start its lead again or move the story back to Todo)")
-        del state["dispatched"][ident]
-
-def _label_turn(repo, state, labels, now, stopping, saved, out):
-    """A turn of a factory that builds by label (`factory.labels`): every unfinished ticket of the project that carries one of the labels is
-    built as its own project by its own team lead, oldest first, as many at once as the pace allows. The PRD, the delivery plan, the
-    readiness judge and the planning offers have no say: the label is the product owner's go."""
-    said = state["said"]
-    state["turns"] += 1
-    try:
-        tickets = {i: t for i, t in fc_delivery.labelled(repo, labels).items() if not fc_tasks.TASK_BLOCK.search(t["description"])}  # a task is built with its ticket
-        _settle_tickets(repo, tickets, state, out)
-    except (SystemExit, RuntimeError, OSError, ValueError, KeyError) as ex:
-        fc_factorystate.say_once(state, "turn-failed", fc_factorystate.turn_failed(str(ex)), out)
-        return
-    said.pop("turn-failed", None)
-    if "herdr" in said and leads_or_none(repo) is not None:
-        said.pop("herdr")
-    plan = {"tracks": [], "features": {i: {**t, "stories": [t]} for i, t in tickets.items()}}  # each ticket as its own feature, for dispatch
-    _expire(plan, state)
-    building = sum(not r.get("verified") for r in state["dispatched"].values())
-    free = 0 if fc_load.held() else max(0, fc_factorystate.pace(state)["cap"] - building)
-    picks = [({"id": i, "feature": i}, TICKET) for i in sorted(tickets, key=fc_plan.issue_num)
-             if tickets[i]["state"].lower() in OPEN and i not in state["dispatched"] and not backed_off(state, i)][:free]
-    _dispatch_all(repo, plan, picks, state, now, stopping, saved, out)
-
 def turn(repo, state, now, stopping=None, saved=None):
     """One pass of the build loop: follow the roadmap, start ready stories, pause work whose ground changed, offer what to shape next.
     stopping() says a stop came while the turn runs; saved(story, record) persists each dispatch as it happens. Returns the event lines:
@@ -515,7 +467,7 @@ def turn(repo, state, now, stopping=None, saved=None):
     out = []
     try:
         if labels := fc_config.FACTORY["labels"]:
-            _label_turn(repo, state, labels, now, stopping, saved, out)
+            BY_LABEL[0](repo, state, labels, now, stopping, saved, out)
         else:
             _turn(repo, state, now, stopping, saved, out)
     except Exception as ex:

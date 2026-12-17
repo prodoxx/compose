@@ -3,6 +3,7 @@ import copy, fcntl, json, os, signal, subprocess, sys, time, traceback
 from pathlib import Path
 
 import fc_core, fc_config, fc_herdr, fc_fleet, fc_change, fc_watch, fc_factorystate, fc_factoryturn, fc_night, fc_prd, fc_manager
+import fc_factorylabel  # sets fc_factoryturn.BY_LABEL as it loads
 
 POLL = 2.0  # seconds between looks at the event log in one watch
 
