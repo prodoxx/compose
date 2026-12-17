@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -257,6 +257,7 @@ def run_tasks(repo, proj, tasks, a):
         fc_core.say(f"unblocked  {b}  {proof}")
     for b, why in still.items():
         fc_core.say(f"waits      {b}  {why}")
+    pusher = None if a.no_stack else fc_earlypush.Pusher(repo, proj, a.trunk)  # no --no-stack run pushes anything
     set_aside = {}  # branch -> its tip before this run replaced it, for the layers it rebuilds
     if not a.no_stack and fc_worktree.stack_order(repo, proj):
         # Earlier layers must contain everything committed on trunk since they were built (new tests, new task files), or a
@@ -423,6 +424,8 @@ def run_tasks(repo, proj, tasks, a):
                 if r["status"] in fc_change.REFLECT_ON:  # the screen runs beside the run; dispatch never waits on it
                     reflecting.append(threading.Thread(target=reflect_task, args=(proj, r)))
                     reflecting[-1].start()
+                if pusher and r["status"] == "passed":
+                    pusher.passed()
                 tid = metas[p]["id"]
                 if r["status"] == "payment_required":
                     pay = next(x["payment_required"] for x in r["log"] if "payment_required" in x)
@@ -460,6 +463,8 @@ def run_tasks(repo, proj, tasks, a):
     fc_core.say(fc_core.LEDGER.line())
     fc_history.record(proj, repo, "run-end", tasks=len(results), passed=passed, seconds=round(total, 1), cost=fc_core.LEDGER.snapshot()["total"], reference_cost=fc_core.LEDGER.snapshot().get("reference"),
                       providers=fc_history.providers(fc_core.LEDGER.snapshot()), outcome="halted" if halt else "passed" if passed == len(results) else "failed")
+    if pusher:
+        pusher.close()
     if passed and not a.no_stack:
         fc_stack.register_stack(repo, proj, a.trunk)
     if halt:
