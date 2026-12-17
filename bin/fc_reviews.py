@@ -220,6 +220,7 @@ def poll(repo, proj):
                        head=t["head"], diff=digest(own_diff(repo, layer)))
             keep()
             say(rec, "valid")
+    handing = []
     for task in dict.fromkeys(r["task"] for r in s.values() if r["outcome"] == "fixing" and not r.get("handed")):
         if any(r["outcome"] == "fixing" and r.get("handed") and r["task"] == task for r in s.values()):
             continue  # one fix per task at a time: these go once it ends
@@ -228,7 +229,9 @@ def poll(repo, proj):
             r.update(handed=True, since=time.time())
         keep()  # before the hand: a kill after this leaves no result, which escalates after STALL, never a second hand
         fc_reviewfix.add(proj, task, "".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
-        fc_reviewfix.hand(repo, proj, task)
+        handing.append(task)
+    if handing:  # one run for all of them
+        fc_reviewfix.hand(repo, proj, handing)
     for n in sorted({r["pr"] for r in s.values() if r.get("rereview")}):  # from the saved state: an earlier pass that failed still sends its own
         for r in s.values():
             if r["pr"] == n:

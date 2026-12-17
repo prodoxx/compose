@@ -64,11 +64,18 @@ class Poll(unittest.TestCase):
         self.assertIn("## app.py:10", text)
         self.assertIn("this drops the error", text)
         self.assertIn("x = 2", text)
-        self.m["hand"].assert_called_once_with(Path("/r"), self.proj, "004")
+        self.m["hand"].assert_called_once_with(Path("/r"), self.proj, ["004"])
         rec = R.state(self.proj)["T1"]
         self.assertEqual((rec["outcome"], rec["task"], rec["rounds"]), ("fixing", "004", 1))
         self.m["reply"].assert_not_called()
         self.assertIn("reviews PR #12 greptile-apps valid app.py:10", self.said)
+
+    def test_the_tasks_ready_in_one_poll_go_to_one_run(self):
+        self.open = {12: [thread(), thread("T2", line=11)]}
+        self.m["owner"].side_effect = lambda repo, proj, layer, below, path, line: {10: "004", 11: "005"}[line]
+        self.poll()
+        self.m["hand"].assert_called_once_with(Path("/r"), self.proj, ["004", "005"])  # one `run --only 004,005`: two runs started at once would race
+        self.assertTrue((self.proj / "results" / "005.review.md").exists())
 
     def test_a_second_comment_waits_for_the_fix_in_flight_and_goes_after_it(self):
         self.poll()

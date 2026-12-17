@@ -118,7 +118,11 @@ class ReviewFix(unittest.TestCase):
 
     def test_a_fix_is_started_detached_with_its_log_and_a_live_run_takes_it_from_that_command(self):
         with mock.patch.object(fc.fc_implement.fc_reviewfix.subprocess, "Popen") as popen, mock.patch.object(fc.fc_core, "say"):
-            fc.fc_implement.fc_reviewfix.hand(self.repo, self.proj, "004")
+            fc.fc_implement.fc_reviewfix.hand(self.repo, self.proj, ["004"])
+            fc.fc_implement.fc_reviewfix.hand(self.repo, self.proj, ["004", "005"])
+        self.assertEqual(popen.call_count, 2)
+        self.assertEqual(popen.call_args_list[1].args[0][-2:], ["004,005", "--redo"])
+        popen.call_args = popen.call_args_list[0]
         cmd, kw = popen.call_args.args[0], popen.call_args.kwargs
         self.assertEqual(cmd[-8:], ["run", "--repo", str(self.repo), "--project", "p", "--only", "004", "--redo"])
         self.assertTrue(cmd[1].endswith("compose.py"))

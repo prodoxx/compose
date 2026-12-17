@@ -27,15 +27,16 @@ def changed_nothing(wt, base):
     both = fc_core.sh(["git", "diff", "--name-only", base], wt, check=False).stdout + fc_core.sh(["git", "ls-files", "--others", "--exclude-standard"], wt, check=False).stdout
     return not both.strip()
 
-def hand(repo, proj, tid):
-    """Start the task's implementer again from its own branch tip, with the comments in its brief, as `compose run --only <id> --redo` does.
-    One detached command covers both cases: with a run live on the project it hands the task to that run's queue, else it is the run.
-    (It is not queued here: fc_run ranks above fc_implement, which reads this module.) Its output goes to results/reviewfix-<id>.log."""
+def hand(repo, proj, tids):
+    """Start the implementers of the tasks `tids` again from their own branch tips, with the comments in their briefs, in ONE
+    `compose run --only <ids> --redo`: with a run live on the project it hands them to that run's queue, else it is the run (two such
+    commands with no run live would each start one, racing). (It is not queued here: fc_run ranks above fc_implement, which reads this
+    module.) Its output goes to results/reviewfix-<ids>.log."""
     (proj / "results").mkdir(exist_ok=True)
-    cmd = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "run", "--repo", str(repo), "--project", proj.name, "--only", tid, "--redo"]
-    with open(proj / "results" / f"reviewfix-{tid}.log", "ab") as log:
+    cmd = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "run", "--repo", str(repo), "--project", proj.name, "--only", ",".join(tids), "--redo"]
+    with open(proj / "results" / f"reviewfix-{'-'.join(tids)}.log", "ab") as log:
         subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    fc_core.say(f"{tid} review  fix started from its branch tip")
+    fc_core.say(f"{','.join(tids)} review  fix started from its branch tip")
 
 def done(proj, tid):
     """Archive the comments a passed fix answered, so the next review round starts from a clean file."""
