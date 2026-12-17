@@ -82,7 +82,8 @@ class Poll(unittest.TestCase):
         self.poll()
         self.assertEqual(self.outcome(), "escalated")
         self.assertEqual(self.m["hand"].call_count, 2)
-        self.assertEqual((self.proj / "results" / "004.review.md").read_text().count("## app.py:10"), 2)
+        self.assertEqual((self.proj / "results" / "004.review.md").read_text().count("## app.py:10"), 1)  # the escalated fix's comments were archived
+        self.assertEqual(len(list((self.proj / "results").glob("004.review.*.escalated.md"))), 1)
 
     def test_a_line_no_task_of_the_layer_changed_escalates(self):
         self.m["owner"].return_value = None

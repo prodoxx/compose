@@ -142,8 +142,11 @@ def poll(repo, proj):
     def say(rec, outcome):
         fc_core.say(f"reviews PR #{rec['pr']} {rec['bot']} {outcome} {rec['path']}:{rec['line']}")
     def escalate(rec, why):
+        fixing = rec.get("outcome") == "fixing" and rec.get("handed")
         rec.update(outcome="escalated", why=why)
         keep()
+        if fixing:  # its comments are archived and the task's last passed result put back: no later run reopens it for them
+            fc_reviewfix.abandon(proj, rec["task"])
         fc_ship.report_stop(proj, "reviews", f"PR #{rec['pr']} {rec['bot']} comment needs you", why)
         say(rec, "escalated")
     def answer(tid, rec, body):
@@ -224,8 +227,7 @@ def poll(repo, proj):
         for r in ready:
             r.update(handed=True, since=time.time())
         keep()  # before the hand: a kill after this leaves no result, which escalates after STALL, never a second hand
-        with open(Path(proj) / "results" / f"{task}.review.md", "a") as f:
-            f.write("".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
+        fc_reviewfix.add(proj, task, "".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
         fc_reviewfix.hand(repo, proj, task)
     for n in sorted({r["pr"] for r in s.values() if r.get("rereview")}):  # from the saved state: an earlier pass that failed still sends its own
         for r in s.values():

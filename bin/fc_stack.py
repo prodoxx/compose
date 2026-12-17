@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack, fc_aireview
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack, fc_aireview, fc_reviewfix
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -394,6 +394,12 @@ def base_ahead(base, upstream, ahead, submit):
 
 HELD_STATUSES = ("passed", "already_green", "hand_done")
 
+def submit_status(proj, t):
+    """The status a submit reads for task `t`: its result's, else pending; `passed` while a review fix is pending on it, which keeps the
+    layer at its branch tip (the fix moves the branch only with work whose test passed), so no fix in flight or failed drops a submitted task."""
+    f = proj / "results" / f"{t}.json"
+    return "passed" if fc_reviewfix.pending(proj, t) else (json.loads(f.read_text()).get("status") if f.exists() else None) or "pending"
+
 def held_tasks(order, statuses, finished, after=None):
     """The ids of `order` (bottom to top) a submit leaves out: each one not `finished` on Linear whose result in `statuses` is not passed, already green or done by hand, or whose `after` tasks (`after`: {id: {ids}}) include a held one, so a failed task holds back the tasks built on it and no others."""
     held = []
@@ -450,9 +456,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         metas = fc_tasks.code_tasks(fc_tasks.load_tasks(proj))
         by_id = {m["id"]: m for m in metas}
         order = fc_worktree.layer_order(metas)
-        def status(t):
-            f = proj / "results" / f"{t}.json"
-            return (json.loads(f.read_text()).get("status") if f.exists() else None) or "pending"
+        status = lambda t: submit_status(proj, t)
         after = {t: {d.strip() for d in str(by_id[t].get("after") or "").split(",") if d.strip()} for t in order}
         held = held_tasks(order, {t: status(t) for t in order}, {t for t in order if fc_tasks.linear_done(by_id[t])}, after)
         if held:

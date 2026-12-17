@@ -1,11 +1,22 @@
 import subprocess, sys, time
 from pathlib import Path
-import fc_core
+import fc_core, fc_tasks
+
+KEPT = ("passed", "already_green", "hand_done")  # the results a submit takes (fc_stack.HELD_STATUSES)
 
 def pending(proj, tid):
     """The text of the AI review comments waiting to be fixed on a task ("" when none): results/<id>.review.md, written by the review watcher."""
     f = proj / "results" / f"{tid}.review.md"
     return f.read_text() if f.exists() else ""
+
+def add(proj, tid, text):
+    """Append `text` to the task's review file. A result a submit takes is kept first as results/<id>.passed.json: the fix writes its own
+    results to <id>.json, and a fix the watcher gives up on puts the kept one back (abandon)."""
+    r = Path(proj) / "results"
+    if fc_tasks.result_status(Path(proj), tid) in KEPT:
+        fc_core.atomic_write(r / f"{tid}.passed.json", (r / f"{tid}.json").read_text())
+    with open(r / f"{tid}.review.md", "a") as f:
+        f.write(text)
 
 def stands(proj, tid, why):
     """`why` (task_finished's reason a task needs no more work) unless it only says the result passed or was done by hand: a pending review reopens a finished layer, never a Done or Canceled one."""
@@ -31,3 +42,17 @@ def done(proj, tid):
     f = proj / "results" / f"{tid}.review.md"
     if f.exists():
         f.rename(f.with_name(f"{tid}.review.{int(time.time())}.md"))
+    (proj / "results" / f"{tid}.passed.json").unlink(missing_ok=True)
+
+def abandon(proj, tid):
+    """Archive the comments of a fix the watcher escalated (review.<epoch>.escalated.md), so no later run reopens the task for them, and
+    unless the fix passed put the task's kept result back in <id>.json, the fix's own result moved to <id>.review-result.json."""
+    r = Path(proj) / "results"
+    f, kept = r / f"{tid}.review.md", r / f"{tid}.passed.json"
+    if f.exists():
+        f.rename(f.with_name(f"{tid}.review.{int(time.time())}.escalated.md"))
+    if kept.exists() and fc_tasks.result_status(Path(proj), tid) not in KEPT:
+        if (r / f"{tid}.json").exists():
+            (r / f"{tid}.json").replace(r / f"{tid}.review-result.json")
+        kept.replace(r / f"{tid}.json")
+    kept.unlink(missing_ok=True)

@@ -168,6 +168,30 @@ class ReviewFix(unittest.TestCase):
             fc.fc_run.run_tasks(self.repo, self.proj, tasks, mock.Mock(trunk="trunk", attempts=1, parallel=1, no_stack=True, redo=False))
         self.assertEqual(started, ["004", "004"])
 
+    def test_a_submitted_task_keeps_its_layer_while_its_review_fix_is_in_flight_and_after_it_failed(self):
+        rf, stack = fc.fc_implement.fc_reviewfix, fc.fc_stack
+        for t in ("004", "005"):
+            (self.proj / "results" / f"{t}.json").write_text(json.dumps({"id": t, "status": "passed", "branch": f"fast/p/{t}"}))
+            rf.add(self.proj, t, "fix")  # the watcher hands both
+        (self.proj / "results" / "004.json").write_text(json.dumps({"id": "004", "status": "unproven"}))  # in flight: the proof runs
+        (self.proj / "results" / "005.json").write_text(json.dumps({"id": "005", "status": "failed"}))  # ended without passing
+        statuses = {t: stack.submit_status(self.proj, t) for t in ("004", "005")}
+        self.assertEqual(stack.held_tasks(["004", "005"], statuses, set()), [])
+        self.assertEqual(rf.abandon(self.proj, "005"), None)  # the watcher escalates the failed fix
+        self.assertEqual(stack.submit_status(self.proj, "005"), "passed")  # its last passed result is back
+        self.assertEqual(fc.fc_tasks.result_status(self.proj, "005"), "passed")
+        self.assertEqual(json.loads((self.proj / "results" / "005.review-result.json").read_text())["status"], "failed")
+        self.assertEqual(rf.pending(self.proj, "005"), "")
+        self.assertEqual(len(list((self.proj / "results").glob("005.review.*.escalated.md"))), 1)
+
+    def test_an_abandoned_fix_that_passed_keeps_its_result(self):
+        rf = fc.fc_implement.fc_reviewfix
+        rf.add(self.proj, "004", "fix")
+        (self.proj / "results" / "004.json").write_text(json.dumps({"id": "004", "status": "passed", "branch": "new"}))
+        rf.abandon(self.proj, "004")
+        self.assertEqual(json.loads((self.proj / "results" / "004.json").read_text())["branch"], "new")
+        self.assertFalse((self.proj / "results" / "004.passed.json").exists())
+
     def test_the_comments_are_archived_once_the_fix_passes(self):
         f = self.proj / "results" / "004.review.md"
         f.write_text("fix")
