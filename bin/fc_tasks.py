@@ -448,7 +448,7 @@ def evidence_on_github(proj):
 
 def verify_submit(proj, passed):
     """The one decision whether the verify that just ended pushes the stack, recorded in results/verify.json `submit` by that verify
-    and read by compose verify (to push), the watch's tell and status: `running` (it pushes: evidence on GitHub submits drafts after every
+    and read by compose verify (to push), the watch's tell and status: `running` (it pushes: evidence on GitHub submits after every
     full verify, submit_after_verify after a passed one) or `off`."""
     return "running" if evidence_on_github(proj) or (passed and submit_after_verify(proj)) else "off"
 

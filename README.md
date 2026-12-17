@@ -72,7 +72,7 @@ Run `/compose <what you want>` and each feature moves through the same life cycl
     The team lead fixes what is objective, brings what is yours to you, records each change in Linear with its reason, and hands out the new work while everything else keeps moving.
     Any change can be undone.
 11. **Pull requests.**
-    Passed tickets become one gh stack, and when you say so, each layer becomes a draft pull request for your reviewers to read and merge.
+    Passed tickets become one gh stack, and when you say so, each layer becomes a pull request for your reviewers to read and merge.
 
 Every agent works in its own pane of your terminal host (herdr, the Herdr app, or Rex), and you can type into any of them.
 Each pane is named for what it does, and the pane you started compose in is named `manager: <project>` for every project it runs.
@@ -193,7 +193,7 @@ You only run them yourself in [manual mode](docs/cli.md#manual-mode).
 | `compose run --project <name>` | Dispatches the tasks to parallel implementers |
 | `compose verify --project <name>` | Runs the local verify pipeline |
 | `compose status [--project <name>]` | Shows every project and every task |
-| `compose stack --project <name> --submit` | Pushes the stack and opens draft PRs |
+| `compose stack --project <name> --submit` | Pushes the stack and opens PRs ready for review |
 | `compose resume --project <name>` | Continues after a billing halt |
 | `compose clean --project <name>` | Removes what has merged, including a stack re-cut onto a moved base, and moves it to Done in Linear, story and feature included; names the first unmatched commit of each branch it keeps |
 | `compose away --project <name> [--push] [words]\|--clear-words\|digest\|off` | Lets the engineering manager answer for you while you are away, until your first message, and prints a digest when you turn it off |

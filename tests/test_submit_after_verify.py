@@ -116,6 +116,16 @@ class AfterVerify(unittest.TestCase):
         self.assertIn("submit_after_verify", self.out.getvalue())
         self.assertEqual(self.record()["submit"], "pushed")
 
+    def test_evidence_to_github_submits_no_draft_and_marks_nothing_ready_itself(self):
+        (self.proj / "verify.json").write_text('{"evidence": "github", "early_push": true}')
+        with mock.patch.object(fc.fc_ghevidence, "publish") as publish, mock.patch.object(fc.fc_ghevidence, "ready") as ready:
+            self.assertEqual(self.verify(setting=False), 0)  # cmd_stack is faked: its submit is what publishes and marks ready
+        [s] = self.stacks
+        self.assertFalse(hasattr(s, "draft"))
+        self.assertTrue(s.update)  # early_push is the standing go to push over a changed layer
+        self.assertNotIn("draft", self.out.getvalue())
+        publish.assert_not_called(); ready.assert_not_called()
+
     def test_force_push_submits_with_update_and_never_overwrite(self):
         (self.proj / "verify.json").write_text('{"force_push": true}')
         self.assertEqual(self.verify(setting=False), 0)
@@ -211,7 +221,7 @@ class Told(unittest.TestCase):
         before, after = self.snaps()
         before, after = after, dict(after)
         before["submit"], after["submit"] = "running", "pushed"
-        self.assertEqual(fc.fc_watch.owner_lines("hw", before, after, "auto"), ["event tell='verify push done: the stack is pushed as draft PRs'"])
+        self.assertEqual(fc.fc_watch.owner_lines("hw", before, after, "auto"), ["event tell='verify push done: the stack is pushed as PRs'"])
         after["submit"] = "stopped: base ahead"
         self.assertEqual(fc.fc_watch.owner_lines("hw", before, after, "auto"), ["event tell='verify push stopped: base ahead'"])
 

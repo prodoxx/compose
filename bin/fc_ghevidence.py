@@ -1,8 +1,7 @@
 """The `## Evidence` tables on GitHub, for a project whose evidence target is `github` (fc_evidence.target: verify.json `evidence`,
 else the workspace's). The rows stay in the project's results/evidence.jsonl (fc_ledger); each of the stack's pull requests keeps
 one comment, marked with MARK, that compose rewrites with the tables of its layer: each task's (what counts for it), and on the
-top layer's PR the whole feature's. The PRs stay drafts while verification is pending (a verify submits them as drafts, fc_ship)
-and are marked ready for review once a verify passes and every table is on its PR (`ready`)."""
+top layer's PR the whole feature's. The PRs open ready for review; `ready` marks the ones compose opened as drafts before that."""
 import json, os, subprocess
 from pathlib import Path
 
@@ -88,7 +87,7 @@ def publish(repo, proj):
     return ok
 
 def ready(repo, proj):
-    """Mark each open draft PR of the stack ready for review; True when none is left a draft."""
+    """Mark each open draft PR of the stack ready for review, after every submit; True when none is left a draft."""
     ok = True
     for n, b, _, _ in placements(proj):
         v = gh(["pr", "view", str(n), "--json", "isDraft,state"], repo)
@@ -98,14 +97,14 @@ def ready(repo, proj):
             info = None
         if info is None:
             ok = False
-            fc_core.say(f"evidence github: PR #{n} ({b}) not read: {(v.stderr or v.stdout).strip()[-200:]}")
+            fc_core.say(f"pr     #{n} ({b}) not read: {(v.stderr or v.stdout).strip()[-200:]}")
             continue
         if info.get("state") != "OPEN" or not info.get("isDraft"):
             continue
         p = gh(["pr", "ready", str(n)], repo)
         if p.returncode:
             ok = False
-            fc_core.say(f"evidence github: PR #{n} ({b}) not marked ready: {(p.stderr or p.stdout).strip()[-200:]}")
+            fc_core.say(f"pr     #{n} ({b}) not marked ready: {(p.stderr or p.stdout).strip()[-200:]}")
         else:
-            fc_core.say(f"evidence github: PR #{n} ({b}) ready for review")
+            fc_core.say(f"pr     #{n} ({b}) ready for review")
     return ok

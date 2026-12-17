@@ -2,7 +2,7 @@
 
 Verify gives you confidence that a stack works before anyone reviews it or pushes it.
 It runs on your machine, pushes nothing, and makes no network calls except to model APIs and Linear (the tickets' state and `## Evidence` tables).
-The exceptions are your own settings: `submit_after_verify` pushes a stack that passed, and evidence on GitHub pushes it as drafts after every full verify ([Evidence on GitHub](#evidence-on-github)).
+The exceptions are your own settings: `submit_after_verify` pushes a stack that passed, and evidence on GitHub pushes it after every full verify ([Evidence on GitHub](#evidence-on-github)).
 
 Run it with `compose verify --project <name>`.
 
@@ -81,7 +81,7 @@ When that base run is unknown, a failing test outside the task's reach is run on
 A task whose base run is unknown there as well is rejected as a regression, with a line naming the test and the reason, and gets no further attempt.
 `land_method` (`squash`, `merge`, or `rebase`; default `squash`) is how `compose land` merges each PR.
 `submit_after_verify` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push a verified stack, kept for the project in `.compose/<project>/verify.json`.
-With it on, a full `verify` that passes runs `compose stack --submit` itself: a plain push of the layers and one draft PR each, with no `--update` and no `land`.
+With it on, a full `verify` that passes runs `compose stack --submit` itself: a plain push of the layers and one PR each, opened ready for review, with no `--update` and no `land`.
 Verify's own exit code is unchanged.
 If the submit stops, it is tried no more: a layer that needs `--update` (a force push with `--force-with-lease`) or a base ahead of its remote is reported to the team lead as `needs-user`, any other stop as `blocked`, and the force push stays the product owner's go.
 `force_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go for the force push as well, and turns `submit_after_verify` on with it, unless `submit_after_verify` is `false` in the same file: an explicit `false` wins, a passed verify keeps the stack local (the log says so, and `compose status` shows `submit_after_verify off`), and `force_push` still covers a `compose stack --submit --update` you ask for.
@@ -92,7 +92,7 @@ The verify decides once whether it pushes, and records that in `results/verify.j
 The watch's `verify passed` line and `compose status` read that record, never the setting as it is now: they say `verified and pushed`, `push stopped: <why>`, or `nothing pushed (submit_after_verify was off when this verify ran)`.
 A `verify.json` written by older compose code has no `submit`, so the line says that verify recorded no push decision, and `compose status` says that the last passed verify did not submit the stack while the setting is on now, and to run `compose stack --submit`.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
-With it on GitHub, every full `verify` pushes the stack as draft PRs and marks them ready once a verify passes, so `submit_after_verify` adds nothing.
+With it on GitHub, every full `verify` pushes the stack and writes the tables on its PRs, so `submit_after_verify` adds nothing.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.
 One that names no branch (a project made before init recorded it holds `main`, also in a repository whose trunk is `master`) reads as the repository's default branch.
 `fix_model` names the model of the fix rounds, in place of `models.fix` in the config (Opus by default), and `fix_last_resort` and `fix_stuck_minutes` the model that takes over once they are stuck, and when ([Fixers side by side](#fixers-side-by-side)).
@@ -349,17 +349,15 @@ Each PR has one comment that starts with `<!-- compose:evidence -->`: a table pe
 Compose adds it on a PR that has none and rewrites it in place when it changed, so a hand edit is lost.
 A PR that refuses it is named in an `evidence github:` line, and the next verify or submit writes it.
 
-The tables go on the PRs while the evidence is gathered, so the PRs go up before verification is done:
+The tables go on the PRs while the evidence is gathered, so the PRs go up before verification is done.
+PRs always open ready for review, never as drafts:
 
-1. Every full `verify`, passed or failed, then runs `compose stack --submit` as a draft submit: new layers open as draft PRs, and no layer checks run, since the verify that just ran decides.
-   A layer whose PR is still a draft and whose tip moved (a fix round changed it) is pushed over it with `--force-with-lease`: a draft is compose's own work in progress.
-   A moved layer whose PR is already ready for review stops the submit as a plain submit does, and the force push stays the product owner's go.
+1. Every full `verify`, passed or failed, then runs `compose stack --submit`: new layers open as ready PRs, after the same layer checks as any submit.
+   A layer whose open PR changed stops the submit unless `force_push` or `early_push` is `true` in `verify.json`, which push it with `--force-with-lease`.
    A stop is reported to the team lead as `submit_after_verify`'s is.
 2. Then each PR's table is written.
-3. When that verify passed and every table is on its PR, each open draft is marked ready for review (`gh pr ready`).
-   A verify that failed leaves the PRs drafts, and a PR already marked ready stays ready.
 
-`compose stack --submit` also writes the tables once the PRs are up, and never marks a PR ready.
+Every `compose stack --submit` that goes through also marks the PRs compose opened as drafts before PRs opened ready (`gh pr ready`), so reviewers see them, and writes the tables once the PRs are up.
 A smoke run and `--review-only` touch nothing on GitHub; the next full verify's tables include their rows.
 
 ### Linear endpoint

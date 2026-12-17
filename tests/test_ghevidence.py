@@ -194,34 +194,30 @@ class Publish(unittest.TestCase):
         self.assertEqual([a for a, _ in self.gh.calls if a[:2] == ["pr", "ready"]], [["pr", "ready", "12"]])
 
 
-class DraftGate(unittest.TestCase):
-    """A draft submit runs no layer checks and pushes a changed draft with a lease; a changed PR that is ready for review still needs --update."""
-    def setUp(self):
-        self.pushes, self.draft = [], True
-        for target, name, fake in ((fc.fc_layergate, "layer_checks", mock.Mock(side_effect=AssertionError("layer checks ran"))),
-                                   (fc.fc_stack, "layer_base", lambda *a: "main"),
-                                   (fc.fc_ship, "pr_info", lambda b, cwd: {"number": 4, "state": "OPEN", "headRefOid": "h" * 40, "isDraft": self.draft}),
-                                   (fc.fc_core, "sh", self.sh), (fc.fc_core, "say", lambda s: None)):
-            p = mock.patch.object(target, name, fake); p.start(); self.addCleanup(p.stop)
+class SubmitMarksReady(unittest.TestCase):
+    """After every submit that went through, the drafts compose opened before PRs opened ready are marked ready, for any project."""
+    def test_a_submit_marks_compose_drafts_ready(self):
+        proj = project("linear")
+        (proj / "layers.json").write_text(json.dumps({"p-layer-01": ["001"]}))
+        (proj / "results" / "prs.json").write_text(json.dumps({"p-layer-01": 7}))
+        gh = FakeGitHub(drafts=(7,))
+        with mock.patch.object(fc.fc_stack, "register_stack", return_value=[["x"]]), mock.patch.object(fc.fc_update, "refuse_while_verifying"), \
+                mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc_ghevidence, "gh", gh):
+            fc.fc_ship.cmd_stack(SimpleNamespace(repo=str(proj), project="hw", trunk="main", submit=True, update=False, fresh=False))
+        self.assertIn((["pr", "ready", "7"], None), gh.calls)
+        self.assertEqual(gh.drafts, set())
 
-    def sh(self, cmd, cwd=None, **kw):
-        if cmd[1] == "push":
-            self.pushes.append(cmd)
-        return subprocess.CompletedProcess(cmd, 0, "t" * 40 if cmd[1] == "rev-parse" else "", "")
-
-    def gate(self):
-        return fc.fc_ship.layer_gate(SimpleNamespace(update=False, fresh=False, draft=True), Path("."), Path("."), [{"branch": "p-layer-01"}], "compose/p", Path("."))
-
-    def test_a_changed_draft_is_pushed_with_a_lease_and_a_ready_pr_stops(self):
-        self.assertEqual(self.gate(), "")
-        self.assertEqual(self.pushes, [fc.fc_ship.lease_push("p-layer-01", "h" * 40)])
-        self.draft, self.pushes = False, []
-        self.assertIn("changed since PR #4", self.gate())
-        self.assertEqual(self.pushes, [])
+    def test_a_stack_that_is_not_submitted_marks_nothing(self):
+        proj = project("linear")
+        gh = FakeGitHub()
+        with mock.patch.object(fc.fc_stack, "register_stack", return_value=[["x"]]), mock.patch.object(fc.fc_update, "refuse_while_verifying"), \
+                mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc_ghevidence, "gh", gh):
+            fc.fc_ship.cmd_stack(SimpleNamespace(repo=str(proj), project="hw", trunk="main", submit=False, update=False, fresh=False))
+        self.assertEqual(gh.calls, [])
 
 
 class AfterVerify(unittest.TestCase):
-    """With evidence on GitHub every full verify submits the stack as drafts and publishes; only a passing one marks the PRs ready."""
+    """With evidence on GitHub every full verify submits the stack, passed or not; the submit publishes and marks drafts ready itself (cmd_stack)."""
     def setUp(self):
         self.proj = project("github")
         (self.proj / "results" / "crew").mkdir()
@@ -229,7 +225,7 @@ class AfterVerify(unittest.TestCase):
         fc.fc_layers.STACK_STOP = ""
         self.addCleanup(setattr, fc.fc_layers, "STACK_STOP", "")
 
-    def verify(self, exit_code=0, passed=True, writes=True, stop="", published=True, extra=None):
+    def verify(self, exit_code=0, passed=True, writes=True, stop="", extra=None):
         if extra:
             (self.proj / "verify.json").write_text(json.dumps({"evidence": "github", **extra}))
         def fake_verify(a):
@@ -245,37 +241,33 @@ class AfterVerify(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_verify, "cmd_verify", fake_verify), \
                 mock.patch.object(fc.fc_ship, "cmd_stack", fake_stack), mock.patch.object(fc.fc_crew, "crew_record", return_value={"name": ORCH, "tab": "t", "pane": "p"}), \
                 mock.patch.object(fc.fc_crew, "crew_attention"), \
-                mock.patch.object(fc_ghevidence, "publish", side_effect=lambda repo, proj: self.calls.append("publish") or published), \
+                mock.patch.object(fc_ghevidence, "publish", side_effect=lambda repo, proj: self.calls.append("publish") or True), \
                 mock.patch.object(fc_ghevidence, "ready", side_effect=lambda repo, proj: self.calls.append("ready") or True), \
                 contextlib.redirect_stdout(self.out), self.assertRaises(SystemExit) as end:
             fc.fc_ship.cmd_verify(a)
         return end.exception.code
 
-    def test_a_passing_verify_submits_drafts_publishes_then_marks_ready(self):
+    def test_a_passing_verify_submits_the_stack_and_leaves_publishing_to_the_submit(self):
         self.assertEqual(self.verify(extra={"submit_after_verify": True}), 0)
-        [s] = self.stacks  # submit_after_verify's own plain submit is covered by the draft one
-        self.assertEqual((s.submit, s.update, s.draft), (True, False, True))
-        self.assertEqual(self.calls, ["publish", "ready"])
+        [s] = self.stacks  # submit_after_verify's own plain submit is covered by this one
+        self.assertEqual((s.submit, s.update), (True, False))
+        self.assertEqual(self.calls, [])
 
-    def test_a_failing_verify_still_publishes_on_drafts_and_marks_nothing_ready(self):
+    def test_a_failing_verify_submits_too(self):
         self.assertEqual(self.verify(exit_code=1, passed=False), 1)
-        self.assertEqual((len(self.stacks), self.calls), (1, ["publish"]))
-        self.assertIn("stay drafts until a verify passes", self.out.getvalue())
-
-    def test_evidence_not_all_on_github_keeps_the_drafts(self):
-        self.verify(published=False)
-        self.assertEqual(self.calls, ["publish"])
+        self.assertEqual((len(self.stacks), self.calls), (1, []))
+        self.assertNotIn("draft", self.out.getvalue())
 
     def test_no_full_verify_touches_nothing(self):
         self.verify(writes=False)
         self.assertEqual((self.stacks, self.calls), ([], []))
 
-    def test_a_stopped_draft_submit_is_reported_and_nothing_is_published(self):
+    def test_a_stopped_submit_is_reported_and_nothing_is_published(self):
         self.verify(stop="layer 1 (b) changed since PR #4. Nothing was pushed. `compose stack --submit --update` pushes it with --force-with-lease")
         self.assertEqual(self.calls, [])
         [r] = [json.loads(l) for l in (self.proj / "results" / "crew" / f"{ORCH}.status").read_text().splitlines()]
         self.assertEqual(r["state"], "needs-user")
-        self.assertIn("not pushed as drafts", r["message"])
+        self.assertIn("stack not pushed, so its evidence tables", r["message"])
 
 
 if __name__ == "__main__":

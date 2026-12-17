@@ -203,17 +203,17 @@ def load_lines():
     return out
 
 VERIFIED_PUSH = {
-    "ask": "; the stack waits for your go to push it as draft PRs (`compose stack --submit`)",
+    "ask": "; the stack waits for your go to push it as PRs (`compose stack --submit`)",
     "auto": "; this verify recorded no push decision (it ran older compose code), so check whether the stack is pushed: `compose stack --submit` pushes it",
-    "posture": "; the team lead submits the stack as draft PRs (push is on)",
+    "posture": "; the team lead submits the stack as PRs (push is on)",
 }
 
 def verified_push(submit, push):
     """The passed line's push clause from what the verify recorded in verify.json `submit` (never from the setting as it is now), else from `push` (fc_tasks.push_stance)."""
     if submit == "running":
-        return "; submitting the stack now as draft PRs (submit_after_verify is on)"
+        return "; submitting the stack now as PRs (submit_after_verify is on)"
     if submit == "pushed":
-        return "; verified and pushed: the stack is submitted as draft PRs"
+        return "; verified and pushed: the stack is submitted as PRs"
     if submit.startswith("stopped"):
         return f"; verified, push {submit}; once that is fixed `compose stack --submit` pushes it"
     if submit == "off" and push == "auto":
@@ -222,7 +222,7 @@ def verified_push(submit, push):
 
 def push_ended(submit):
     """The tell for a push that was running when the passed line was sent and has ended."""
-    return "verify push " + ("done: the stack is pushed as draft PRs" if submit == "pushed" else submit or "ended")
+    return "verify push " + ("done: the stack is pushed as PRs" if submit == "pushed" else submit or "ended")
 
 def submit_line(proj):
     """Whether a passed verify submits the stack without asking (verify.json submit_after_verify), on the project's status."""

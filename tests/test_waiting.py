@@ -421,7 +421,7 @@ class Conditions(unittest.TestCase):
         self.verify(passed=True, head="abc")
         [item] = fc_waiting.sync(self.proj)
         self.assertEqual((item["kind"], item["key"], item["line"], item["recommendation"], item["stops"]),
-                         ("go", "go:abc", "the verified stack waits for your go to push it as draft PRs", "compose stack --submit --project hw", True))
+                         ("go", "go:abc", "the verified stack waits for your go to push it as PRs", "compose stack --submit --project hw", True))
         (self.proj / "layers.json").write_text("{}")
         os.utime(self.proj / "layers.json", (time.time() + 60, time.time() + 60))
         self.assertEqual(fc_waiting.sync(self.proj), [])

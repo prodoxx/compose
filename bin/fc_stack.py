@@ -548,7 +548,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             fc_core.say(f"stack  STOP  {why}")
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
             return []
-        q = gh("submit", "--auto")
+        q = gh("submit", "--auto", "--open")
         fc_core.say(f"submit {'ok  ' if q.returncode == 0 else 'FAIL'}  {(q.stdout + q.stderr).strip()[-400:]}")
         if q.returncode:
             fc_layers.STACK_STOP = f"gh stack submit failed: {(q.stderr or q.stdout).strip()[-300:]}"

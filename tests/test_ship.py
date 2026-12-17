@@ -9,6 +9,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
+import fc_drift, fc_ghstack, fc_prrisk  # noqa: E402
 os.environ["COMPOSE_NO_TREEHOUSE"] = "1"
 os.environ["HERDR_ENV"] = ""
 
@@ -273,6 +274,37 @@ class FakedLayerDecisions(unittest.TestCase):
         self.assertEqual(why(new=["n"]), f"passes on the base {'b' * 9}, fails here: n")
         self.assertEqual(why(new=["n"], hit=["h"], ok=["o"]), f"passes on the base {'b' * 9}, fails here: n; fails on the base too, in what this stack changes: h; 1 more already fail on the base and are ignored")
         self.assertIn(f"cannot tell whether n fail on the base too: its run on the base {'b' * 9} timed out", why(new=["n"], unknown=True))
+
+
+class SubmitOpensReady(unittest.TestCase):
+    """register_stack's submit with git, the layers and gh faked: `gh stack submit` is asked to open ready PRs, never drafts."""
+    def test_the_stack_is_submitted_with_open(self):
+        proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
+        (proj / "results").mkdir(parents=True)
+        (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [{"id": "001", "protected": []}]}))
+        (proj / "results" / "001.json").write_text(json.dumps({"status": "passed"}))
+        gh_calls = []
+        def run(cmd, **kw):
+            gh_calls.append(cmd[1:])
+            return SimpleNamespace(stdout="", stderr="", returncode=0)
+        sh = lambda cmd, cwd=None, **kw: SimpleNamespace(stdout="0\n", stderr="", returncode=1 if cmd[1] == "rev-parse" else 0)
+        layers = [{"branch": "compose/p-layer-01", "tasks": ["001"], "generated": {}, "lines": 10}]
+        fakes = ((fc.fc_stack, "head_problem", lambda *a: ""), (fc.fc_worktree, "rename_legacy_branches", lambda *a: {}), (fc.fc_worktree, "stack_order", lambda *a: ["compose/p-001"]),
+                 (fc.fc_worktree, "task_prefix", lambda *a: "compose/p-"), (fc.fc_stack, "layer_base", lambda *a: "main"), (fc.fc_worktree, "stack_worktree", lambda *a: proj),
+                 (fc.fc_core, "sh", sh), (fc.fc_core, "say", lambda s: None), (fc.fc_layers, "linearize", lambda *a, **kw: ["compose/p-001"]),
+                 (fc.fc_layers, "build_layers", lambda *a, **kw: layers), (fc.fc_config, "read_config", lambda: {}), (fc_drift, "layer_edits", lambda *a: ""),
+                 (fc_drift, "pushed_over", lambda *a: ""), (fc_drift, "one_base", lambda *a: ""), (fc_drift, "tips", lambda *a: {}), (fc_drift, "record_built", lambda *a: None),
+                 (fc_drift, "record_pushed", lambda *a: None), (fc_ghstack, "restack", lambda *a: ""), (fc_ghstack, "gh_pr_text", lambda *a: None),
+                 (fc_ghstack, "pr_fields", lambda *a: None), (fc_prrisk, "refresh", lambda *a: None), (fc.fc_layers, "record_layers", lambda *a: None),
+                 (fc_ghstack, "tracked", lambda *a: []), (fc.fc_stack, "push_remote_env", lambda *a: {}))
+        for target, name, fake in fakes:
+            patch = mock.patch.object(target, name, fake); patch.start(); self.addCleanup(patch.stop)
+        patch = mock.patch("subprocess.run", run); patch.start(); self.addCleanup(patch.stop)
+        fc.fc_layers.STACK_STOP = ""
+        self.addCleanup(setattr, fc.fc_layers, "STACK_STOP", "")
+        fc.fc_stack.register_stack(proj.parent.parent, proj, "compose/p", submit=True)
+        self.assertIn(["stack", "submit", "--auto", "--open"], gh_calls)
+        self.assertNotIn(["stack", "submit", "--auto"], gh_calls)
 
 
 if __name__ == "__main__":

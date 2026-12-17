@@ -13,7 +13,7 @@ Claude Code is optional when another harness is set up: the claude, herdr skill,
 | Python 3.9+ | the CLI core, `bin/compose` (standard library only) | ships with macOS |
 | git 2.30+ | task clones, branches, diffs | `xcode-select --install`; setup only reports it |
 | Node 22.19+ | pi, Lavish, `node --test` repos | setup runs `brew install node` |
-| gh CLI and gh-stack | stacks and draft PRs | setup runs `brew install gh` and `gh extension install github/gh-stack`; you run `gh auth login` |
+| gh CLI and gh-stack | stacks and PRs | setup runs `brew install gh` and `gh extension install github/gh-stack`; you run `gh auth login` |
 | herdr | the visible fleet, and the session `compose` opens ([herdr.md](herdr.md)) | setup runs herdr's installer, installs the herdr skill file, and sets the notification lines |
 | pi | the default implementer harness | setup runs `npm install -g --ignore-scripts @earendil-works/pi-coding-agent` and declares its `openrouter-fast` provider |
 | Claude Code | the team lead, every teammate session, model probes | [claude.com/claude-code](https://claude.com/claude-code); setup does not install it |

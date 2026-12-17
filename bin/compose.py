@@ -109,7 +109,7 @@ def main():
                             ("fleet", fc_fleetview.cmd_fleet, "what each project builds and what waits for review: the feature, task progress, and the stack's PRs with their repo, title, risk and Linear page; --json for a host's panel"),
                             ("watch", fc_watch.cmd_watch, "block until a task finishes, an agent blocks, a run ends, or verify finishes; print one event line and exit"),
                             ("top", fc_status.cmd_top, "check out the stack top in the CLI worktree for manual testing; --detach to release it"),
-                            ("stack", fc_ship.cmd_stack, "cut unmerged task branches into review layers (verify.json review_layer_lines, default 300) as one gh stack on the real base; --submit checks each layer on its own tree, then pushes and opens one draft PR per layer"),
+                            ("stack", fc_ship.cmd_stack, "cut unmerged task branches into review layers (verify.json review_layer_lines, default 300) as one gh stack on the real base; --submit checks each layer on its own tree, then pushes and opens one PR per layer"),
                             ("reword", fc_ship.cmd_reword, "list the stack layers' commits with the ones that break the commit rules flagged; --set SHA=MESSAGE rewords one and rebuilds the layers (never pushes)"),
                             ("land", fc_ship.cmd_land, "merge the submitted stack bottom up with gh pr merge, rebasing and retargeting each next PR; prints the plan, acts only with --yes"),
                             ("clean", fc_clean.cmd_clean, "the post-merge step: remove task clones and merged branches, move the tasks proven merged to Done in Linear and roll their story and the feature up, and remove a merged project's worktree and branch"),
@@ -302,7 +302,7 @@ def main():
             s.add_argument("--digest", action="store_true", help="one line per project: tasks done, run, last verify and why it failed, questions waiting")
         if name == "stack":
             s.add_argument("--trunk", default=None, help="default: the branch you are on")
-            s.add_argument("--submit", action="store_true", help="also `gh stack submit --auto`: pushes the layers and opens a draft PR per layer as a GitHub stack")
+            s.add_argument("--submit", action="store_true", help="also `gh stack submit --auto`: pushes the layers and opens a PR per layer as a GitHub stack")
             s.add_argument("--update", action="store_true", help="with --submit: push submitted layers that changed, with --force-with-lease on the PR head")
             s.add_argument("--fresh", action="store_true", help="with --submit: run every layer's checks even where one is already green on that layer's tree")
             s.add_argument("--overwrite", action="store_true", help="push over a layer head on GitHub that compose did not push (someone rebased it or committed on its PR), and skip the check that stops a stack over one")
