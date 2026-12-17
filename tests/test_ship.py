@@ -285,14 +285,21 @@ class SubmitOpensReady(unittest.TestCase):
 
     def test_a_pr_the_submit_opened_asks_the_ai_reviewers_and_one_that_stood_before_does_not(self):
         pr = {"number": 7, "baseRefName": "main", "url": "u"}
-        for before, asked in ((None, [[7]]), ({"title": "t", "body": "b"}, [])):
+        for before, asked in ((None, [[7]]), ({"title": "t", "body": "b"}, [[]])):
             with self.subTest(before=before), mock.patch.object(fc.fc_stack.fc_aireview, "request", lambda repo, numbers, proj: asked_to.append(numbers)):
                 asked_to = []
                 self.submit(pr_fields=lambda *a: pr, gh_pr_text=lambda *a: before)
-                self.assertEqual(asked_to, [[7]] if before is None else [[]])
+                self.assertEqual(asked_to, asked)
+
+    def test_a_request_that_raises_costs_the_submit_nothing(self):
+        pr = {"number": 7, "baseRefName": "main", "url": "u"}
+        boom = mock.patch.object(fc.fc_stack.fc_aireview, "reviewers", mock.Mock(side_effect=RuntimeError("boom")))
+        with boom, mock.patch.object(fc.fc_stack.fc_aireview.fc_core, "say", lambda s: None):
+            self.submit(pr_fields=lambda *a: pr)
+        self.assertEqual(json.loads((self.proj / "results" / "prs.json").read_text()), {"compose/p-layer-01": 7})
 
     def submit(self, pr_fields=lambda *a: None, gh_pr_text=lambda *a: None):
-        proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
+        proj = self.proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
         (proj / "results").mkdir(parents=True)
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [{"id": "001", "protected": []}]}))
         (proj / "results" / "001.json").write_text(json.dumps({"status": "passed"}))

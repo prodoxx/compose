@@ -570,7 +570,6 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
                 if not fc_ghstack.write_pr_text(proj, wt, b, before[b], title, body) and before[b] is not None:  # text a person edited keeps the edit; its Risk Assessment is still compose's
                     if fc_ghstack.write_risk(wt, b, before[b], fc_prrisk.risk_lines(repo, proj, pr_names(layers)[layers.index(lay)], lay)):
                         fc_core.say(f"pr     {b}  Risk Assessment updated, the rest of the text is yours")
-        fc_aireview.request(repo, opened, proj)  # the PRs this submit opened ask the repo's AI reviewers
         if prs:
             f = proj / "results" / "prs.json"
             fc_core.atomic_write(f, json.dumps({**{b: n for b, n in (json.loads(f.read_text()) if f.exists() else {}).items() if b not in dropped}, **prs}, indent=2))
@@ -578,5 +577,6 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             if why := fc_ghstack.wrong_bases(bases, stack, stack_base):
                 fc_layers.STACK_STOP = why
                 fc_core.say(f"stack  STOP  {why}")
+        fc_aireview.request(repo, opened, proj)  # the PRs this submit opened ask the repo's AI reviewers, once the PR record is written
     fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)  # free the branches for the user's checkout
     return [] if submit and fc_layers.STACK_STOP else [stack]

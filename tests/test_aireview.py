@@ -50,6 +50,29 @@ class AiReview(unittest.TestCase):
         A.reviewers(Path("."), self.proj)
         self.assertEqual(len(self.calls), 2)
 
+    def test_a_null_node_in_the_answer_is_skipped_and_one_that_is_not_the_shape_finds_none(self):
+        self.out = json.dumps({"data": {"repository": {"pullRequests": {"nodes": [None, {"reviews": None}, {"reviews": {"nodes": [None, {"author": None}, {"author": {"login": "coderabbitai"}}]}}]}}}})
+        self.assertEqual(A.detect(Path(".")), ["coderabbitai"])
+        self.out = json.dumps({"data": {"repository": {"pullRequests": {"nodes": 5}}}})
+        self.assertEqual(A.detect(Path(".")), [])
+
+    def test_a_kept_file_that_is_not_a_list_is_detected_again(self):
+        f = self.proj / "results" / "ai-reviewers.json"
+        f.parent.mkdir()
+        for text in ('{"a": 1}', '"copilot"', "7", "[1, null]"):
+            f.write_text(text)
+            self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps"], text)
+
+    def test_a_cache_that_cannot_be_written_still_gives_the_detection(self):
+        with mock.patch.object(A.fc_core, "atomic_write", side_effect=OSError("disk full")):
+            self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps"])
+
+    def test_request_never_raises(self):
+        self.config({"ai_reviewers": ["copilot"]})
+        with mock.patch.object(A.fc_core, "sh", side_effect=OSError("no gh")):
+            A.request(Path("."), [7], self.proj)
+        self.assertEqual(len(self.said), 1)
+
     def test_a_failed_detection_finds_none_and_is_not_kept(self):
         self.rc = 1
         self.assertEqual(A.reviewers(Path("."), self.proj), [])

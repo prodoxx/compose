@@ -10,7 +10,7 @@ QUERY = "query($owner: String!, $name: String!) { repository(owner: $owner, name
 
 def bot(login):
     """The KNOWN name for a login, with a trailing `[bot]` removed (REST adds it, GraphQL does not) and case ignored, else None."""
-    name = (login or "").lower().removesuffix("[bot]")
+    name = str(login or "").lower().removesuffix("[bot]")
     return name if name in KNOWN else None
 
 def detect(repo):
@@ -20,9 +20,9 @@ def detect(repo):
         return []
     try:
         prs = json.loads(p.stdout)["data"]["repository"]["pullRequests"]["nodes"]
-    except (ValueError, KeyError, TypeError):
+        found = {bot(((r or {}).get("author") or {}).get("login")) for pr in prs for r in ((pr or {}).get("reviews") or {}).get("nodes") or []}
+    except (ValueError, KeyError, TypeError, AttributeError):
         return []
-    found = {bot((r.get("author") or {}).get("login")) for pr in prs for r in pr["reviews"]["nodes"]}
     return [k for k in KNOWN if k in found]
 
 def reviewers(repo, proj):
@@ -41,21 +41,30 @@ def reviewers(repo, proj):
     f = Path(proj) / "results" / "ai-reviewers.json"
     try:
         if time.time() - f.stat().st_mtime < KEEP_SECONDS:
-            return json.loads(f.read_text())
-    except (OSError, ValueError):
+            kept = json.loads(f.read_text())
+            names = [bot(n) for n in kept] if isinstance(kept, list) else []
+            if names and all(names):  # anything else in the file is not a detection of ours
+                return names
+    except (OSError, ValueError, TypeError):
         pass
     found = detect(repo)
     if found:  # shortcut: an empty detection is not kept, since a failed gh looks the same; a repo with no AI reviewer asks again on each new PR
-        f.parent.mkdir(parents=True, exist_ok=True)
-        fc_core.atomic_write(f, json.dumps(found))
+        try:
+            f.parent.mkdir(parents=True, exist_ok=True)
+            fc_core.atomic_write(f, json.dumps(found))
+        except OSError:
+            pass  # not kept: the next PR detects again
     return found
 
 def request(repo, numbers, proj):
     """Ask Copilot, which reviews on request, for a review of each PR in `numbers` when the repo has it. Greptile and the like start on their own.
-    A refusal (no Copilot on the repo or its plan) says one line and never fails the caller."""
-    if not numbers or not set(reviewers(repo, proj)) & set(COPILOT):
-        return
-    for n in numbers:
-        p = fc_core.sh(["gh", "pr", "edit", str(n), "--add-reviewer", "@copilot"], repo, check=False)
-        if p.returncode:
-            fc_core.say(f"reviews  PR #{n} Copilot not asked: {(p.stderr or p.stdout).strip()[-200:]}")
+    A refusal (no Copilot on the repo or its plan) says one line, and nothing in here ever fails the caller."""
+    try:
+        if not numbers or not set(reviewers(repo, proj)) & set(COPILOT):
+            return
+        for n in numbers:
+            p = fc_core.sh(["gh", "pr", "edit", str(n), "--add-reviewer", "@copilot"], repo, check=False)
+            if p.returncode:
+                fc_core.say(f"reviews  PR #{n} Copilot not asked: {(p.stderr or p.stdout).strip()[-200:]}")
+    except Exception as e:  # a review request is a courtesy: no error here may cost the submit its PR record
+        fc_core.say(f"reviews  Copilot not asked: {type(e).__name__}: {str(e)[-200:]}")
