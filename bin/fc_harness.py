@@ -104,15 +104,19 @@ HARNESSES = {
               "hooks_file": "hooks.json", "trust_file": "config.toml", "hash": _codex_hash,
               "hooks": (("PreToolUse", "Write|Edit|MultiEdit|NotebookEdit", "guard"), ("PreToolUse", "Bash", "guard"),
                         ("UserPromptSubmit", None, "skillcheck"), ("SessionStart", "compact", "reenter"))},
+    # pi as the engineering manager's CLI: setup links the skill and copies the commands into pi's skills folder. "native": pi's own
+    # `pi:<provider/model>` ids and sessions keep their own code path (fc_crew, fc_models), so this row is not a crew harness, and
+    # it has no session_env (pi teammates run in pi too, and a variable every pi session sets must not pick a `harnesses` block) and no hooks.
+    "pi": {"name": "pi", "native": True, "exe": "pi", "home_env": "PI_CODING_AGENT_DIR", "home": "~/.pi/agent", "sigil": "/skill:"},
     "gemini": {},
     "grok": {},
 }
 
-RESERVED = tuple(HARNESSES)
+RESERVED = tuple(k for k, v in HARNESSES.items() if not v.get("native"))
 
 
 def harness_of(model):
-    for key in rows():
+    for key in crew_rows():
         if model == key or (model or "").startswith(key + ":"):
             return key
     return None
@@ -124,13 +128,18 @@ def model_id(model):
 def rows():
     return [k for k, v in HARNESSES.items() if v]
 
+def crew_rows():
+    """The rows a model id can name: every row but the native ones (pi)."""
+    return [k for k in rows() if not HARNESSES[k].get("native")]
+
 def installed():
     return [k for k in rows() if shutil.which(HARNESSES[k]["exe"])]
 
 def detected(env=None):
     """The harness whose session_env names a variable that is set and non-empty in `env` (the process env by default), else
     None: a session started by hand has no flag and no $COMPOSE_HARNESS, so it is read out of its own environment."""
-    return next((k for k in rows() if (os.environ if env is None else env).get(HARNESSES[k]["session_env"])), None)
+    env = os.environ if env is None else env
+    return next((k for k in rows() if HARNESSES[k].get("session_env") and env.get(HARNESSES[k]["session_env"])), None)
 
 def home_dir(key):
     row = HARNESSES[key]

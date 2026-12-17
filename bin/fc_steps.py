@@ -79,8 +79,11 @@ def check(row, checkout):
 CLAUDE_ONLY = ("claude", "herdr skill", "superpowers", "compose skill link")
 
 def other_harness(checkout):
-    """The first installed harness whose skill link points at this checkout (e.g. "codex"), else None."""
+    """The first installed harness whose skill link points at this checkout (e.g. "codex"), else None. pi, which every machine
+    sets up, counts only when Claude Code is not on PATH, so it never makes Claude Code's own rows optional."""
     for key in fc_harness.installed():
+        if fc_harness.HARNESSES[key].get("native") and shutil.which("claude"):
+            continue
         if owned_link(f"{fc_harness.HARNESSES[key]['name']} skill link", checkout)[0]:
             return key
     return None

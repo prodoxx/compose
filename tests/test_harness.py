@@ -889,14 +889,21 @@ class HarnessTable(unittest.TestCase):
     def test_a_row_with_fields_is_named_by_its_key_and_listed_in_table_order(self):
         self.exe("other")
         with mock.patch.dict(fc_harness.HARNESSES, {"other": {"name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}}):
-            self.assertEqual((fc_harness.harness_of("other:m"), fc_harness.model_id("other:m"), fc_harness.rows(), fc_harness.installed()), ("other", "m", ["codex", "other"], ["other"]))
+            self.assertEqual((fc_harness.harness_of("other:m"), fc_harness.model_id("other:m"), fc_harness.rows(), fc_harness.installed()), ("other", "m", ["codex", "pi", "other"], ["other"]))
             self.exe("codex"); self.assertEqual(fc_harness.installed(), ["codex", "other"])
             os.environ["OTHER_HOME"] = str(self.home / "o"); self.assertEqual(fc_harness.skills_dir("other"), self.home / "o/skills")
 
     def test_rows_is_codex_and_installed_needs_an_executable_codex_on_path(self):
-        self.assertEqual((fc_harness.rows(), fc_harness.installed()), (["codex"], []))
+        self.assertEqual((fc_harness.rows(), fc_harness.installed()), (["codex", "pi"], []))
         self.exe("codex", stat.S_IRUSR | stat.S_IWUSR); self.assertEqual(fc_harness.installed(), [])
         self.exe("codex"); self.assertEqual(fc_harness.installed(), ["codex"])
+
+    def test_pi_is_a_native_row_so_no_model_id_names_it_and_no_session_variable_detects_it(self):
+        self.exe("pi")
+        self.assertEqual((fc_harness.installed(), fc_harness.crew_rows(), fc_harness.RESERVED), (["pi"], ["codex"], ("codex", "gemini", "grok")))
+        self.assertEqual((fc_harness.harness_of("pi:openai/x"), fc_harness.detected({"PI_CODING_AGENT": "true"})), (None, None))
+        self.assertEqual(fc_harness.skills_dir("pi"), self.home / ".pi/agent/skills")
+        os.environ["PI_CODING_AGENT_DIR"] = str(self.home / "elsewhere"); self.assertEqual(fc_harness.skills_dir("pi"), self.home / "elsewhere/skills")
 
     def test_skills_dir_prefers_a_non_empty_codex_home_and_reads_home_at_call_time(self):
         self.assertEqual(fc_harness.skills_dir("codex"), self.home / ".codex/skills")

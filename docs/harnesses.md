@@ -47,6 +47,7 @@ A row is non-empty only when the harness is supported, and the row keys are the 
 | Row key | What it holds |
 |---|---|
 | `codex` | Codex: the `codex` executable, its home (`CODEX_HOME`, else `~/.codex`), the `$` that starts its skill (`$compose`), the command that probes a model, the command that runs one headless turn, the `codex login status` check, and the hooks `compose setup` installs for it |
+| `pi` | pi as the engineering manager's CLI, a native row: the `pi` executable, its home (`PI_CODING_AGENT_DIR`, else `~/.pi/agent`) and the `/skill:` that starts its skill (`/skill:compose`). It has no session variable and no hooks, and it is not a crew harness: `crew_rows()` leaves it out, so `pi:<provider/model>` ids keep their own code path, and `RESERVED` leaves it out too |
 | `gemini` | reserved, with no row yet |
 | `grok` | reserved, with no row yet |
 
@@ -56,7 +57,7 @@ The reserved names are exactly the keys of this table, so a new key reserves its
 
 | Role | Runs in | Where it is decided |
 |---|---|---|
-| Engineering manager | the CLI you started it in: `claude` then `/compose`, or `codex` then `$compose` | `compose setup` prints the next line |
+| Engineering manager | the CLI you started it in: `claude` then `/compose`, `codex` then `$compose`, or `pi` then `/skill:compose` | `compose setup` prints the next line |
 | Team lead | Claude Code, pi or Codex | `crew start`, through `models.crew` |
 | Teammates (every other `crew start` session) | Claude Code, pi or Codex | `crew start`, through `models.crew` |
 | Implementer, fallback, fix | Claude Code, pi, OpenCode or Codex | `models.implementer`, `models.fallback`, `models.fix`, each with an optional effort, see [Implementer effort](config.md#implementer-effort) |
@@ -64,6 +65,7 @@ The reserved names are exactly the keys of this table, so a new key reserves its
 
 - The engineering manager is not started by compose.
   When Claude Code is not installed and another harness is set up, the last line of `compose setup` inside herdr is `next: run codex in a pane and type $compose`.
+  With only pi set up, it is `next: run pi in a pane and type /skill:compose`.
   Otherwise it is `next: run claude in a pane and type /compose`, and outside herdr it is `next: run compose to open herdr` either way.
 - Teammates and the team lead run in Claude Code, pi or Codex.
   `crew start` stops on any other id, naming the three harnesses and ending with `OpenCode ids are for implementers only`.
@@ -72,6 +74,10 @@ The reserved names are exactly the keys of this table, so a new key reserves its
 - An implementer, a fallback and a fix round on a `codex` id run through `codex exec`, headless and without a session, in the task's clone.
 - `test_reader` runs the same way with a read-only sandbox, so the reader can point at a file and line but never edit or run anything.
   It takes a `claude:` or a `codex` id, and an id that names neither turns the reader off.
+
+- A pi engineering manager has no hooks: pi has no `hooks.json`, so `guard`, `skillcheck` and `reenter` do not run in it, as in a pi teammate.
+  `compose setup` links the skill to `<pi home>/skills/compose` and copies each command as `compose-<name>/SKILL.md`, so `/skill:compose-away` and the others work.
+  A pi session sets no variable compose reads, so it takes the top-level models; name `COMPOSE_HARNESS` and a `harnesses` block to give it others.
 
 ## Models per harness
 

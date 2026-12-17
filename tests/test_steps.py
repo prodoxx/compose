@@ -10,7 +10,7 @@ R, D, G, c = "required", "default", "designer", True
 ROWS = [("Homebrew", D, "interactive"), ("git", R, "manual"), ("npx", R, "run"), ("gh", R, "run"), ("gh auth", R, "interactive"), ("gh stack", R, "run"),
         ("claude", R, "manual"), ("herdr", R, "run"), ("herdr skill", R, "run"), ("superpowers", R, "run", True), ("pi", R, "run"),
         ("pi openrouter-fast provider", R, "write"), ("compose CLI link", R, "write"), ("compose skill link", R, "write"),
-        ("Codex skill link", D, "write"), ("Codex commands", D, "write"), ("Codex hooks", D, "write"), ("~/.local/bin on PATH", R, "manual"),
+        ("Codex skill link", D, "write"), ("Codex commands", D, "write"), ("Codex hooks", D, "write"), ("pi skill link", D, "write"), ("pi commands", D, "write"), ("~/.local/bin on PATH", R, "manual"),
         ("OpenRouter key", R, "key"), ("Linear key", R, "key"), ("uv", D, "run"), ("jev", D, "run"),
         ("treehouse", D, "run"), ("bp link", D, "write"), ("Chromium", D, "run"), ("herdr pi integration", D, "run"),
         ("herdr claude integration", D, "run", c), ("TEXT_MODEL lines", D, "write"), ("git rerere", D, "run"), ("pi auth.json override", D, "manual"),

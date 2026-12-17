@@ -158,7 +158,7 @@ The figures in this README come from small benchmarks and one prototype, and the
    [docs/new-machine.md](docs/new-machine.md) lists every step.
 3. Run `compose` in a terminal.
    It opens your terminal host: the Herdr app, the herdr session `compose`, or Rex.
-   Run `claude` in a pane, then type `/compose <what you want>`, or run `codex` and type `$compose <what you want>`.
+   Run `claude` in a pane, then type `/compose <what you want>`, run `codex` and type `$compose <what you want>`, or run `pi` and type `/skill:compose <what you want>`.
    Answer the questions it asks, in the session or on the Lavish page it opens for visual ones.
 4. Review the task list, say go, and read the stack it builds.
 

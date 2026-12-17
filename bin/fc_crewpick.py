@@ -46,7 +46,7 @@ def crew_pick_full(role, explicit=None, pin=None):
     for m, _ in chain:
         if not (fc_claude.is_claude(m) or str(m).startswith("pi:") or fc_harness.harness_of(m)):
             where = "" if key == "--model" else f" in {fc_config.CONFIG_PATH}"
-            rows = [fc_harness.HARNESSES[k] | {"key": k} for k in fc_harness.rows()]
+            rows = [fc_harness.HARNESSES[k] | {"key": k} for k in fc_harness.crew_rows()]
             names = ["Claude Code", "pi", *(r["name"] for r in rows)]
             uses = ["claude:<model-id> (e.g. claude:claude-sonnet-5-5)", "pi:<provider/model> (e.g. pi:openai/gpt-6-astra)",
                     *(f"{r['key']}:<model> (e.g. {r['key']}:{r['example']})" for r in rows)]
