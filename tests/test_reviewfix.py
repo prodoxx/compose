@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import importlib.machinery, importlib.util, json, os, subprocess, tempfile, unittest
+import contextlib, importlib.machinery, importlib.util, json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 import sys
@@ -65,9 +65,28 @@ class ReviewFix(unittest.TestCase):
             self.assertEqual(fc.fc_implement.run_task(self.repo, self.proj, {**self.task, "linear_state": "Done"}, 1)["status"], "passed")
         self.assertEqual(self.words, [])
 
+    def test_a_review_fix_whose_turn_changed_nothing_ends_failed_and_keeps_the_comments(self):
+        (self.proj / "results" / "004.review.md").write_text("rename x")
+        impl = fc.fc_implement
+        self.task["files"] = ["a.js"]
+        quiet = [(impl.fc_libapi, "section", ""), (impl.fc_trailpack, "trail_pack", ""), (impl.fc_reads, "resolve", ([], [])), (impl.fc_reads, "grounding", ([], "")),
+                 (impl.fc_readguard, "installers", []), (impl.fc_readguard, "refused", 0), (impl.fc_figma, "code_nodes", []), (impl.fc_core, "digests", {}),
+                 (impl.fc_green, "tree_of", "sha"), (impl.fc_green, "taken", ""), (impl.fc_gate, "branch_budget", (0, [], [])), (impl.fc_gate, "after_checks", []),
+                 (impl.fc_worktree, "dirty_paths", []), (impl.fc_worktree, "names_lockfile", False), (impl.fc_retro, "record", {}), (impl.fc_proc, "task_paused", False),
+                 (impl.fc_pause, "ends_paused", False), (impl.fc_tasks, "load_tasks", []), (impl, "implementer", ("s", "done", 1, {"cost": 0.0, "tokens_in": 0, "tokens_out": 0}))]
+        with contextlib.ExitStack() as stack:
+            for mod, name, value in quiet:
+                stack.enter_context(mock.patch.object(mod, name, return_value=value))
+            for mod, name in ((impl.fc_readguard, "write_guard"), (impl.fc_green, "record"), (impl.fc_linear, "linear_event"), (impl.fc_fleet, "label")):
+                stack.enter_context(mock.patch.object(mod, name))
+            result = self.run_task()
+        self.assertEqual(result["status"], "failed")
+        self.assertIn({"error": "the review fix changed nothing"}, result["log"])
+        self.assertEqual(impl.fc_reviewfix.pending(self.proj, "004"), "rename x")
+
     def test_a_fix_that_changed_nothing_is_told_so(self):
         out = {("git", "diff"): "", ("git", "ls-files"): ""}
-        sh = lambda cmd, cwd=None, check=True, **k: subprocess.CompletedProcess(cmd, 0, out[tuple(cmd[:2])], "")
+        sh = lambda cmd, cwd=None, check=True, **k: subprocess.CompletedProcess(cmd, 0, out.get(tuple(cmd[:2]), ""), "")
         with mock.patch.object(fc.fc_core, "sh", sh):
             self.assertTrue(fc.fc_implement.fc_reviewfix.changed_nothing("wt", "tip"))
             out[("git", "ls-files")] = "tests/new.test.js\n"  # an added test is a change

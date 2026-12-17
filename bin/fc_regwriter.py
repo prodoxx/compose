@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 
-import fc_config, fc_core, fc_crew, fc_herdr, fc_fleet, fc_tasks, fc_worktree
+import fc_config, fc_core, fc_crew, fc_herdr, fc_fleet, fc_reviewfix, fc_tasks, fc_worktree
 
 
 def writer_branch(proj, tid):
@@ -13,14 +13,22 @@ def writer_branch(proj, tid):
     return fc_worktree.task_prefix(fc_herdr.project_worktree(proj), proj) + f"regress-{tid}"
 
 
-def writer_brief(meta, diff):
-    """The writer's brief: the four instruction lines, the expected behavior, and the fix's diff."""
+def writer_brief(meta, diff, review=""):
+    """The writer's brief: the four instruction lines, the expected behavior, and the fix's diff.
+    For a review fix (`review`, the comments it answers) the expected behavior is those comments, the task's own behavior following as context; a body with neither heading is then no error."""
     lines = meta["body"].splitlines()
     head = next((n for n, l in enumerate(lines) if l == "## Reproduction"), None)
     if head is None:
-        head = next(n for n, l in enumerate(lines) if l == "## Acceptance criteria")
-    end = next((n for n in range(head + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
-    text = "\n".join(lines[head + 1:end]).strip()
+        head = next((n for n, l in enumerate(lines) if l == "## Acceptance criteria"), None)
+    if head is None and not review:
+        raise ValueError("the task has neither a Reproduction nor an Acceptance criteria section")
+    if head is None:
+        text = ""
+    else:
+        end = next((n for n in range(head + 1, len(lines)) if lines[n].startswith("## ")), len(lines))
+        text = "\n".join(lines[head + 1:end]).strip()
+    if review:
+        text = review.strip() + (f"\n\n(The task's own behavior, as context:)\n{text}" if text else "")
     block = fc_tasks.scenarios_block(meta.get("body"))
     scenarios = f"\n\n## Scenarios\n```scenarios\n{block}\n```" if block else ""
     return (f"Write one regression test for task {meta['id']}: {meta['title']}.\n"
@@ -44,7 +52,7 @@ def start_writer(repo, proj, meta, result):
     fc_worktree.ready_checkout(repo, path, install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
     model = "tests" if "tests" in fc_config.CREW_MODELS else "groundwork" if "groundwork" in fc_config.CREW_MODELS else None
     fc_crew.cmd_crew(argparse.Namespace(repo=str(repo), project=proj.name, action="start", role=f"tests-{tid}", title=f"tests {tid}",
-                                        brief=writer_brief(meta, diff), force=False, cwd=str(path), leased=True, model=model))
+                                        brief=writer_brief(meta, diff, fc_reviewfix.pending(proj, tid)), force=False, cwd=str(path), leased=True, model=model))
     return path
 
 

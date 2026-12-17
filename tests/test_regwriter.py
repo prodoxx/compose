@@ -69,11 +69,20 @@ class Writer(unittest.TestCase):
         (self.proj / "verify.json").write_text(json.dumps({"task_prefix": "fast/p/", "install": "make deps"}))
         self.result = {"branch": "fast/p/001", "worktree": str(self.wt)}
 
-    def start(self):
+    def start(self, body=BODY):
         sh = lambda argv, *a, **kw: SimpleNamespace(stdout="+fixed\n", returncode=0)  # the fix's diff, and the branch and worktree it makes
         with mock.patch.object(fc.fc_crew, "cmd_crew") as crew, mock.patch.object(fc.fc_worktree, "ready_checkout") as ready, mock.patch.object(fc.fc_core, "sh", sh):
-            path = fc_regwriter.start_writer(self.repo, self.proj, {"id": "001", "title": "T", "body": BODY}, self.result)
+            path = fc_regwriter.start_writer(self.repo, self.proj, {"id": "001", "title": "T", "body": body}, self.result)
         return path, ready, vars(crew.call_args[0][0])
+
+    def test_a_review_fix_writer_is_briefed_with_the_comments_as_the_expected_behavior(self):
+        (self.proj / "results").mkdir()
+        (self.proj / "results" / "001.review.md").write_text("rename x to y")
+        brief = self.start()[2]["brief"]
+        self.assertIn("## Expected behavior\nrename x to y\n\n(The task's own behavior, as context:)\n* a\n* b\n\n## The fix", brief)
+        self.assertIn("## Expected behavior\nrename x to y\n\n## The fix", self.start("## Goal\nno criteria here")[2]["brief"])  # neither heading: still a brief
+        with self.assertRaises(ValueError):  # a task that is not a review fix still needs one of them
+            fc_regwriter.writer_brief({"id": "001", "title": "T", "body": "## Goal\nx"}, "D")
 
     def test_plain_worktree_ready_with_install_and_started(self):
         path, ready, crew = self.start()
