@@ -304,6 +304,17 @@ class Threads(unittest.TestCase):
                                       "body": "first", "url": "u", "head": "h", "last": "again", "last_id": 1})
 
 
+class OwnDiff(unittest.TestCase):
+    def test_a_layers_own_diff_never_runs_an_external_diff_or_colours(self):
+        import fc_layergate
+        calls = []
+        sh = lambda cmd, cwd=None, check=True, **kw: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0, "", ""))[1]
+        with mock.patch.object(R.fc_core, "sh", sh):
+            R.own_diff(Path("/r"), LAYER)
+            fc_layergate.own_stamp(Path("/r"), "main", "layer-01", [])
+        self.assertEqual(calls, [["git", "diff", "--no-ext-diff", "--no-color", "main..layer-01"]] * 2)
+
+
 class Watcher(unittest.TestCase):
     def test_a_second_watcher_exits(self):
         proj = Path(tempfile.mkdtemp()) / "p"

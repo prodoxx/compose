@@ -118,7 +118,7 @@ NEEDS_ABOVE = "it passes on the top layer: this layer needs a commit from above 
 def own_stamp(repo, below, branch, cmds):
     """What a layer's checks depend on besides the layers under it: its own diff against `below` (the layer under it, the stack's base for layer 1) and its commands.
     A fix low in the stack rebases every layer above it but leaves their own diffs alone."""
-    diff = fc_core.sh(["git", "diff", f"{below}..{branch}"], repo).stdout
+    diff = fc_core.sh(["git", "diff", "--no-ext-diff", "--no-color", f"{below}..{branch}"], repo).stdout
     return hashlib.sha1((diff + json.dumps(cmds)).encode()).hexdigest()[:16]
 
 def unchanged_layer(seen, branch, stamp, lean, fresh=False, top=False):

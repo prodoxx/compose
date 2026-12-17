@@ -72,7 +72,7 @@ def layers(repo, proj):
 
 def own_diff(repo, layer):
     """The layer's own diff: what its PR shows."""
-    return fc_core.sh(["git", "diff", f"{layer['below']}..{layer['branch']}"], repo, check=False).stdout
+    return fc_core.sh(["git", "diff", "--no-ext-diff", "--no-color", f"{layer['below']}..{layer['branch']}"], repo, check=False).stdout
 
 def owner_task(repo, proj, layer, below, path, line):
     """The task of the layer whose commit wrote `line` of `path` on the layer branch: the blamed commit matched by author, author date
