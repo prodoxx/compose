@@ -7,6 +7,8 @@ import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_d
 
 FIX_CAP = 3
 POLL = 60  # seconds
+STALL = 1800  # seconds a fix may go without a result, or a passed one without reaching its PR, once no run is live
+# shortcut: no paging past 100 threads per PR or 30 comments per thread; page with `after:` cursors if a PR ever holds more
 PR = ("p{n}: pullRequest(number: {n}) {{ state headRefOid reviewThreads(first: 100) {{ nodes {{ id isResolved isOutdated path line "
       "comments(first: 30) {{ nodes {{ author {{ login }} body databaseId url }} }} }} }} }}")
 
@@ -19,7 +21,8 @@ def gh_graphql(repo, query, **fields):
 
 def threads(repo, numbers):
     """{PR number: its review threads} for the PRs in `numbers` that are still open, in one GraphQL call; a merged or closed PR is left out.
-    Each thread is read from its first comment, with `last` the newest comment of the same author and `head` the PR's head."""
+    Each thread is read from its first comment, with `last` and `last_id` the body and databaseId of the newest comment of the same author,
+    and `head` the PR's head."""
     if not numbers:
         return {}
     q = "query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { " + " ".join(PR.format(n=int(n)) for n in numbers) + " } }"
@@ -39,7 +42,8 @@ def threads(repo, numbers):
             who = (cs[0].get("author") or {}).get("login")
             out[int(n)].append({"id": t["id"], "pr": int(n), "path": t.get("path"), "line": t.get("line"), "resolved": bool(t.get("isResolved")),
                                 "author": who, "body": cs[0].get("body") or "", "url": cs[0].get("url"), "head": pr.get("headRefOid"),
-                                "last": [c.get("body") or "" for c in cs if (c.get("author") or {}).get("login") == who][-1]})
+                                "last": [c.get("body") or "" for c in cs if (c.get("author") or {}).get("login") == who][-1],
+                                "last_id": [c.get("databaseId") or 0 for c in cs if (c.get("author") or {}).get("login") == who][-1]})
     return out
 
 def reply(repo, thread_id, body):
@@ -90,7 +94,8 @@ def owner_task(repo, proj, layer, below, path, line):
 
 def state(proj):
     """{thread id: {"pr", "bot", "path", "line", "outcome", "task", "rounds", "since", "why"}} from results/reviews.json; a `fixing`
-    thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment."""
+    thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
+    record keeps `seen`, the newest bot comment it answered, and `replied` once its reply went out."""
     f = Path(proj) / "results" / "reviews.json"
     try:
         return json.loads(f.read_text()) if f.exists() else {}
@@ -100,9 +105,9 @@ def state(proj):
 def save(proj, s):
     fc_core.atomic_write(Path(proj) / "results" / "reviews.json", json.dumps(s, indent=2))
 
-def judge(repo, proj, t):
+def judge(repo, proj, t, layer=None):
     """confirm_claim on the comment, read against the PR layer's own diff and the plan; the tests are taken as passing."""
-    cfg, layer = config(proj), layers(repo, proj)[t["pr"]]
+    cfg, layer = config(proj), layer or layers(repo, proj)[t["pr"]]
     diff, plan, docs, _ = fc_verify.review_inputs(repo, proj, cfg, diff=own_diff(repo, layer))
     env = {**fc_core.load_env(cfg.get("env_file", fc_config.ENV_FILE)), **os.environ}  # the keys, loaded as fc_review.llm_review does
     if fc_config.REVIEW_MODEL:
@@ -112,81 +117,117 @@ def judge(repo, proj, t):
 def digest(text):
     return hashlib.sha1(text.encode()).hexdigest()
 
+def result(proj, rec):
+    """(status, mtime) of the record's task result when it is newer than the record's `since`, else (None, None)."""
+    f = Path(proj) / "results" / f"{rec['task']}.json"
+    try:
+        m = f.stat().st_mtime
+        return (json.loads(f.read_text()).get("status"), m) if m > rec["since"] else (None, None)
+    except (OSError, ValueError):
+        return None, None
+
 def poll(repo, proj):
-    """One pass over the project's open PRs. False when none is open any more."""
+    """One pass over the project's open PRs. False when none is open any more. Every record is saved before the GitHub call or report it
+    guards, so a watcher killed mid-pass never repeats one: an outcome once set is not acted on again, except an unsent reply or resolve."""
     lay = layers(repo, proj)
     open_ = threads(repo, list(lay))
     if not open_:
         return False
-    known, s, rerequest = set(fc_aireview.reviewers(repo, proj)), state(proj), set()
-    def line(t, outcome):
-        fc_core.say(f"reviews PR #{t['pr']} {fc_aireview.bot(t['author'])} {outcome} {t['path']}:{t['line']}")
-    def escalate(t, rec, why):
+    known, s = set(fc_aireview.reviewers(repo, proj)), state(proj)
+    keep = lambda: save(proj, s)
+    def say(rec, outcome):
+        fc_core.say(f"reviews PR #{rec['pr']} {rec['bot']} {outcome} {rec['path']}:{rec['line']}")
+    def escalate(rec, why):
         rec.update(outcome="escalated", why=why)
-        fc_ship.report_stop(proj, "reviews", f"PR #{t['pr']} {fc_aireview.bot(t['author'])} comment needs you", why)
-        line(t, "escalated")
-    mine, ended = [t for ts in open_.values() for t in ts if not t["resolved"] and fc_aireview.bot(t["author"]) in known and t["pr"] in lay], set()
-    try:  # what was done is kept even when a gh call fails halfway
-        for t in mine:  # the fixes in flight first, so a task whose fix just ended takes new comments at once
-            rec = s.get(t["id"])
-            if not rec or rec["outcome"] != "fixing" or not rec.get("handed"):
-                continue
-            res = proj / "results" / f"{rec['task']}.json"
-            if not res.exists() or res.stat().st_mtime <= rec["since"]:
-                continue
-            status, layer = json.loads(res.read_text()).get("status"), lay[t["pr"]]
-            ended.add(t["id"])
+        keep()
+        fc_ship.report_stop(proj, "reviews", f"PR #{rec['pr']} {rec['bot']} comment needs you", why)
+        say(rec, "escalated")
+    def answer(tid, rec, body):
+        """The reply of a record, once: `replied` is saved right after it."""
+        if not rec.get("replied"):
+            reply(repo, tid, body)
+            rec["replied"] = True
+            keep()
+    mine = {t["id"]: t for ts in open_.values() for t in ts if not t["resolved"] and fc_aireview.bot(t["author"]) in known and t["pr"] in lay}
+    alive = fc_tasks.run_alive(proj)
+    for tid, rec in list(s.items()):
+        if rec["outcome"] == "invalid" and not rec.get("replied", True) and tid in mine:  # a reply a failed or killed pass did not send
+            answer(tid, rec, rec["reply"])
+        if rec["outcome"] != "fixing":
+            continue
+        status, mtime = result(proj, rec)
+        if tid not in mine:  # resolved by someone, its PR closed, or its bot dropped: settled without GitHub
             if status == "passed":
-                pushed = fc_drift.recorded(proj).get(layer["branch"], {}).get("pushed")
-                if pushed and pushed == t["head"] and pushed != rec.get("head"):  # the fix is what GitHub shows, not the head the comment was on
-                    reply(repo, t["id"], f"Fixed in {pushed[:12]}.")
-                    resolve(repo, t["id"])
-                    rec["outcome"] = "fixed"
-                    line(t, "fixed")
-                    if digest(own_diff(repo, layer)) != rec.get("diff"):
-                        rerequest.add(t["pr"])
-                else:
-                    ended.discard(t["id"])
-            elif not fc_tasks.run_alive(proj):  # failed, a contradiction, or unproven with no run left to prove it
-                escalate(t, rec, f"the review fix of task {rec['task']} ended {status}")
-        for t in mine:
-            rec = s.get(t["id"])
-            if t["id"] in ended or (rec and rec["outcome"] != "fixed"):  # a fixed thread back open is a new round
-                continue
-            b, rounds = fc_aireview.bot(t["author"]), (rec or {}).get("rounds", 0)
-            v = judge(repo, proj, t)
-            if v.get("unjudged") or v.get("judge_error"):
-                fc_core.say(f"reviews PR #{t['pr']} {b} not judged {t['path']}:{t['line']}: {str(v.get('evidence'))[:200]}")
-                continue
-            rec = {"pr": t["pr"], "bot": b, "path": t["path"], "line": t["line"], "outcome": "", "task": None, "rounds": rounds, "since": time.time(), "why": ""}
-            if not v.get("confirmed"):
-                reply(repo, t["id"], "Not changed: " + " ".join(str(v.get("evidence") or "").split()))
-                rec["outcome"] = "invalid"
-                line(t, "invalid")
-            elif t["line"] is None:
-                escalate(t, rec, f"{t['path']} has no line on the PR now (the comment is outdated); {t['url']}")
-            elif rounds >= FIX_CAP:
-                escalate(t, rec, f"{t['path']}:{t['line']} was fixed {FIX_CAP} times and the comment came back; {t['url']}")
-            elif not (owner := owner_task(repo, proj, lay[t["pr"]], lay[t["pr"]]["below"], t["path"], t["line"])):
-                escalate(t, rec, f"no task of the layer wrote {t['path']}:{t['line']}; {t['url']}")
+                rec["outcome"] = "fixed"
+                keep()
+                say(rec, "fixed")
             else:
-                rec.update(outcome="fixing", task=owner, rounds=rounds + 1, handed=False, fix=v.get("fix", ""), body=t.get("last") or t["body"],
-                           head=t["head"], diff=digest(own_diff(repo, lay[t["pr"]])))
-                line(t, "valid")
-            s[t["id"]] = rec  # only once its reply or report went out: one that raised is tried again at the next poll
-        for task in dict.fromkeys(r["task"] for r in s.values() if r["outcome"] == "fixing" and not r.get("handed")):
-            if any(r["outcome"] == "fixing" and r.get("handed") and r["task"] == task for r in s.values()):
-                continue  # one fix per task at a time: these go once it ends
-            ready = [r for r in s.values() if r["outcome"] == "fixing" and r["task"] == task]
-            with open(proj / "results" / f"{task}.review.md", "a") as f:
-                f.write("".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
-            for r in ready:
-                r.update(handed=True, since=time.time())
-            save(proj, s)  # before the hand: a crash after it must not hand the same comments twice
-            fc_reviewfix.hand(repo, proj, task)
-    finally:
-        save(proj, s)
-    for n in sorted(rerequest):
+                escalate(rec, "thread left the watch")
+            continue
+        if not rec.get("handed"):
+            continue
+        t, layer = mine[tid], lay[rec["pr"]]
+        pushed = fc_drift.recorded(proj).get(layer["branch"], {}).get("pushed")
+        if rec.get("replied") or (status == "passed" and pushed and pushed == t["head"] and pushed != rec.get("head")):
+            if not rec.get("replied"):  # the fix is what GitHub shows, not the head the comment was on
+                rec["rereview"] = digest(own_diff(repo, layer)) != rec.get("diff")
+                keep()
+            answer(tid, rec, f"Fixed in {(pushed or t['head'] or '')[:12]}.")
+            resolve(repo, tid)
+            rec.update(outcome="fixed", seen=t["last_id"])
+            keep()
+            say(rec, "fixed")
+        elif alive:
+            continue
+        elif status == "passed" and time.time() - mtime > STALL:
+            escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes")
+        elif status and status != "passed":  # failed, a contradiction, or unproven with no run left to prove it
+            escalate(rec, f"the review fix of task {rec['task']} ended {status}")
+        elif not status and time.time() - rec["since"] > STALL:
+            escalate(rec, f"the review fix of task {rec['task']} left no result within {STALL // 60} minutes")
+    for tid, t in mine.items():
+        rec = s.get(tid)
+        if rec and (rec["outcome"] != "fixed" or t["last_id"] <= rec.get("seen", 0)):  # a fixed thread with a newer bot comment is a new round
+            continue
+        layer, rounds = lay[t["pr"]], (rec or {}).get("rounds", 0)
+        v = judge(repo, proj, t, layer)
+        if v.get("unjudged") or v.get("judge_error"):
+            fc_core.say(f"reviews PR #{t['pr']} {fc_aireview.bot(t['author'])} not judged {t['path']}:{t['line']}: {str(v.get('evidence'))[:200]}")
+            continue
+        rec = s[tid] = {"pr": t["pr"], "bot": fc_aireview.bot(t["author"]), "path": t["path"], "line": t["line"], "outcome": "", "task": None,
+                        "rounds": rounds, "since": time.time(), "why": "", "seen": t["last_id"]}
+        if not v.get("confirmed"):
+            why = " ".join(str(v.get("evidence") or "").split()) or "the comment does not point at a line in this PR that is wrong."
+            rec.update(outcome="invalid", replied=False, reply="Not changed: " + why)
+            keep()
+            say(rec, "invalid")
+            answer(tid, rec, rec["reply"])
+        elif t["line"] is None:
+            escalate(rec, f"{t['path']} has no line on the PR now (the comment is outdated); {t['url']}")
+        elif rounds >= FIX_CAP:
+            escalate(rec, f"{t['path']}:{t['line']} was fixed {FIX_CAP} times and the comment came back; {t['url']}")
+        elif not (owner := owner_task(repo, proj, layer, layer["below"], t["path"], t["line"])):
+            escalate(rec, f"no task of the layer wrote {t['path']}:{t['line']}; {t['url']}")
+        else:
+            rec.update(outcome="fixing", task=owner, rounds=rounds + 1, handed=False, fix=v.get("fix", ""), body=t.get("last") or t["body"],
+                       head=t["head"], diff=digest(own_diff(repo, layer)))
+            keep()
+            say(rec, "valid")
+    for task in dict.fromkeys(r["task"] for r in s.values() if r["outcome"] == "fixing" and not r.get("handed")):
+        if any(r["outcome"] == "fixing" and r.get("handed") and r["task"] == task for r in s.values()):
+            continue  # one fix per task at a time: these go once it ends
+        ready = [r for r in s.values() if r["outcome"] == "fixing" and r["task"] == task]
+        for r in ready:
+            r.update(handed=True, since=time.time())
+        keep()  # before the hand: a kill after this leaves no result, which escalates after STALL, never a second hand
+        with open(Path(proj) / "results" / f"{task}.review.md", "a") as f:
+            f.write("".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
+        fc_reviewfix.hand(repo, proj, task)
+    for n in sorted({r["pr"] for r in s.values() if r.get("rereview")}):  # from the saved state: an earlier pass that failed still sends its own
+        for r in s.values():
+            if r["pr"] == n:
+                r.pop("rereview", None)
+        keep()
         fc_aireview.request(repo, [n], proj)
     return True
 

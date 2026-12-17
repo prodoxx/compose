@@ -10,9 +10,9 @@ import fc_reviews as R
 LAYER = {"number": 12, "branch": "layer-01", "tasks": ["004"], "below": "main"}
 
 
-def thread(tid="T1", author="greptile-apps[bot]", line=10, resolved=False, head="h0"):
+def thread(tid="T1", author="greptile-apps[bot]", line=10, resolved=False, head="h0", last_id=5):
     return {"id": tid, "pr": 12, "path": "app.py", "line": line, "resolved": resolved, "author": author,
-            "body": "this drops the error", "last": "this drops the error", "url": "u", "head": head}
+            "body": "this drops the error", "last": "this drops the error", "url": "u", "head": head, "last_id": last_id}
 
 
 class Poll(unittest.TestCase):
@@ -30,7 +30,7 @@ class Poll(unittest.TestCase):
                                  ("layers", (R, "layers"), {"return_value": {12: LAYER}}),
                                  ("own_diff", (R, "own_diff"), {"return_value": "diff one"}),
                                  ("threads", (R, "threads"), {"side_effect": lambda repo, numbers: self.open}),
-                                 ("judge", (R, "judge"), {"side_effect": lambda repo, proj, t: dict(self.verdict)}),
+                                 ("judge", (R, "judge"), {"side_effect": lambda repo, proj, t, layer=None: dict(self.verdict)}),
                                  ("owner", (R, "owner_task"), {"return_value": "004"}),
                                  ("reply", (R, "reply"), {}),
                                  ("resolve", (R, "resolve"), {}),
@@ -109,7 +109,7 @@ class Poll(unittest.TestCase):
 
     def test_a_fourth_round_escalates(self):
         R.save(self.proj, {"T1": {"pr": 12, "bot": "greptile-apps", "path": "app.py", "line": 10, "outcome": "fixed", "task": "004",
-                                  "rounds": R.FIX_CAP, "since": 0, "why": ""}})
+                                  "rounds": R.FIX_CAP, "since": 0, "why": "", "seen": 4}})
         self.poll()
         self.m["hand"].assert_not_called()
         self.m["report_stop"].assert_called_once()
@@ -153,6 +153,86 @@ class Poll(unittest.TestCase):
         self.assertEqual(self.outcome(), "escalated")
         self.m["reply"].assert_not_called()
 
+    def result(self, status, age=-5):
+        f = self.proj / "results" / "004.json"
+        f.write_text(json.dumps({"status": status}))
+        os.utime(f, (time.time() - age,) * 2)
+
+    def age(self, tid, seconds):
+        s = R.state(self.proj); s[tid]["since"] -= seconds; R.save(self.proj, s)
+
+    def test_an_empty_reason_still_reads_as_a_reason(self):
+        self.verdict = {"confirmed": False, "evidence": "", "fix": ""}
+        self.poll()
+        self.assertEqual(self.m["reply"].call_args.args[2], "Not changed: the comment does not point at a line in this PR that is wrong.")
+
+    def test_a_kill_between_threads_does_not_repeat_a_reply(self):
+        self.verdict = {"confirmed": False, "evidence": "fine as is", "fix": ""}
+        self.open = {12: [thread(), thread("T2")]}
+        self.m["reply"].side_effect = [None, RuntimeError("killed")]
+        with self.assertRaises(RuntimeError):
+            self.poll()
+        self.m["reply"].side_effect = None
+        self.poll()
+        self.assertEqual([c.args[1] for c in self.m["reply"].call_args_list], ["T1", "T2", "T2"])  # T2's failed reply is sent again, T1's never
+        self.assertEqual(self.m["judge"].call_count, 2)
+
+    def test_a_failed_resolve_does_not_post_the_reply_again(self):
+        self.poll()
+        self.result("passed")
+        (self.proj / "layer-heads.json").write_text(json.dumps({"layer-01": {"pushed": "abcdef1234567890"}}))
+        self.open = {12: [thread(head="abcdef1234567890")]}
+        self.m["resolve"].side_effect = [RuntimeError("gh down"), None]
+        with self.assertRaises(RuntimeError):
+            self.poll()
+        self.poll()
+        self.assertEqual(self.m["reply"].call_count, 1)
+        self.assertEqual(self.m["resolve"].call_count, 2)
+        self.assertEqual(self.outcome(), "fixed")
+
+    def test_a_fix_with_no_result_within_the_stall_escalates(self):
+        self.poll()
+        self.poll()
+        self.assertEqual(self.outcome(), "fixing")
+        self.age("T1", R.STALL + 1)
+        self.poll()
+        self.assertEqual(self.outcome(), "escalated")
+        self.assertIn("no result", R.state(self.proj)["T1"]["why"])
+
+    def test_a_passed_fix_that_never_reaches_its_pr_escalates_after_the_stall(self):
+        self.poll()
+        self.age("T1", 2 * R.STALL)
+        self.result("passed", age=R.STALL // 2)
+        self.poll()
+        self.assertEqual(self.outcome(), "fixing")
+        self.result("passed", age=R.STALL + 1)
+        self.poll()
+        self.assertEqual(self.outcome(), "escalated")
+        self.assertIn("did not reach PR #12", R.state(self.proj)["T1"]["why"])
+        self.m["reply"].assert_not_called()
+
+    def test_a_fixing_thread_that_leaves_the_watch_is_settled_and_unblocks_its_task(self):
+        self.poll()
+        self.open = {12: [thread("T2")]}  # T1 was resolved by someone
+        self.poll()
+        rec = R.state(self.proj)["T1"]
+        self.assertEqual((rec["outcome"], rec["why"]), ("escalated", "thread left the watch"))
+        self.assertEqual(self.m["hand"].call_count, 2)  # T2 went at once
+        self.m["reply"].assert_not_called(); self.m["resolve"].assert_not_called()
+        self.result("passed")
+        self.open = {12: []}
+        self.poll()
+        self.assertEqual(self.outcome("T2"), "fixed")
+
+    def test_an_unresolved_fixed_thread_with_no_newer_bot_comment_starts_no_round(self):
+        R.save(self.proj, {"T1": {"pr": 12, "bot": "greptile-apps", "path": "app.py", "line": 10, "outcome": "fixed", "task": "004",
+                                  "rounds": 1, "since": 0, "why": "", "seen": 5}})
+        self.poll()
+        self.m["judge"].assert_not_called()
+        self.open = {12: [thread(last_id=6)]}
+        self.poll()
+        self.assertEqual(R.state(self.proj)["T1"]["rounds"], 2)
+
     def test_the_watcher_ends_when_every_pr_is_closed(self):
         self.open = {}
         self.assertFalse(self.poll())
@@ -171,7 +251,7 @@ class Threads(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         self.assertEqual(list(got), [12])
         self.assertEqual(got[12][0], {"id": "T1", "pr": 12, "path": "a.py", "line": 3, "resolved": False, "author": "greptile-apps",
-                                      "body": "first", "url": "u", "head": "h", "last": "again"})
+                                      "body": "first", "url": "u", "head": "h", "last": "again", "last_id": 1})
 
 
 class Watcher(unittest.TestCase):
