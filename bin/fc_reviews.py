@@ -204,8 +204,8 @@ def poll(repo, proj):
         rec = s[tid] = {"pr": t["pr"], "bot": fc_aireview.bot(t["author"]), "path": t["path"], "line": t["line"], "outcome": "", "task": None,
                         "rounds": rounds, "since": time.time(), "why": "", "seen": t["last_id"]}
         if not v.get("confirmed"):
-            why = " ".join(str(v.get("evidence") or "").split()) or "the comment does not point at a line in this PR that is wrong."
-            rec.update(outcome="invalid", replied=False, reply="Not changed: " + why)
+            proof = f" A passing test already covers it: {v['proof']}." if v.get("proof") else ""  # never the judge's own evidence text
+            rec.update(outcome="invalid", replied=False, reply="Not changed: compose's review of this PR found no defect at this line." + proof)
             keep()
             say(rec, "invalid")
             answer(tid, rec, rec["reply"])

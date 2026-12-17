@@ -43,11 +43,10 @@ class Poll(unittest.TestCase):
     def outcome(self, tid="T1"): return R.state(self.proj)[tid]["outcome"]
 
     def test_an_invalid_comment_gets_a_reply_and_stays_open(self):
-        self.verdict = {"confirmed": False, "evidence": "a passing test already proves it: test_x", "fix": ""}
+        self.verdict = {"confirmed": False, "evidence": "a passing test already proves it: test_x", "proof": "test_x", "fix": ""}
         self.assertTrue(self.poll())
         body = self.m["reply"].call_args.args[2]
-        self.assertTrue(body.startswith("Not changed:"))
-        self.assertIn("test_x", body)
+        self.assertEqual(body, "Not changed: compose's review of this PR found no defect at this line. A passing test already covers it: test_x.")
         self.m["resolve"].assert_not_called()
         self.assertEqual(self.outcome(), "invalid")
         self.assertIn("reviews PR #12 greptile-apps invalid app.py:10", self.said)
@@ -169,10 +168,10 @@ class Poll(unittest.TestCase):
     def age(self, tid, seconds):
         s = R.state(self.proj); s[tid]["since"] -= seconds; R.save(self.proj, s)
 
-    def test_an_empty_reason_still_reads_as_a_reason(self):
-        self.verdict = {"confirmed": False, "evidence": "", "fix": ""}
+    def test_the_reply_never_carries_the_judges_own_words(self):
+        self.verdict = {"confirmed": False, "evidence": "evidence is not a quote from the code: x = 1", "fix": ""}
         self.poll()
-        self.assertEqual(self.m["reply"].call_args.args[2], "Not changed: the comment does not point at a line in this PR that is wrong.")
+        self.assertEqual(self.m["reply"].call_args.args[2], "Not changed: compose's review of this PR found no defect at this line.")
 
     def test_a_kill_between_threads_does_not_repeat_a_reply(self):
         self.verdict = {"confirmed": False, "evidence": "fine as is", "fix": ""}

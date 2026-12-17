@@ -143,6 +143,12 @@ class ConfirmClaim(unittest.TestCase):
         self.assertFalse(got["confirmed"])
         self.assertIn("not a quote", got["evidence"])
 
+    def test_a_claim_a_passing_test_disproves_names_that_test(self):
+        reply = {"requirement": "r", "wrong_line": "x = 1", "fixed_line": "x = 2", "proof": "test_x", "confirmed": True}
+        with mock.patch.object(fc_review.fc_models, "fast_object", return_value=reply):
+            got = fc_review.confirm_claim({}, {}, "plan", "+x = 1\n+def test_x(): pass\n", "", True, dict(self.CLAIM))
+        self.assertEqual((got["confirmed"], got["proof"]), (False, "test_x"))
+
 
 if __name__ == "__main__":
     unittest.main()

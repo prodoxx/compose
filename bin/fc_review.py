@@ -169,7 +169,7 @@ def flat(s):
 
 def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told=""):
     """One independent call judges one claim: it must name the line that breaks a requirement and how it must read, or the claim is
-    dropped. Returns the claim with `confirmed`, `evidence`, `fix`, and `unjudged` or `judge_error` when it went unjudged. `told` is
+    dropped. Returns the claim with `confirmed`, `evidence`, `fix`, `proof` (the passing test that disproves it) when there is one, and `unjudged` or `judge_error` when it went unjudged. `told` is
     what the call is told was dismissed. Raises fc_models.PaymentRequired."""
     docs = docs_text[:20000] if claim.get("perspective") == "docs" else ""
     try:
@@ -197,7 +197,7 @@ def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told=""):
             claim["confirmed"], claim["evidence"] = False, "the line as it must read is the line as it is: " + wrong[:300]
         proof = flat(v.get("proof") or "")
         if claim["confirmed"] and tests_pass and proof and proof in flat(diff + "\n" + docs):  # a claim a passing test disproves is no finding, however it reads
-            claim["confirmed"], claim["evidence"] = False, "a passing test already proves it: " + proof[:300]
+            claim["confirmed"], claim["evidence"], claim["proof"] = False, "a passing test already proves it: " + proof[:300], proof[:300]
     except fc_models.PaymentRequired:
         raise
     except fc_models.BadReply as e:  # the claim went unjudged: the model's reply is not the code's defect, and it must not fail verify
