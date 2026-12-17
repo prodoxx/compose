@@ -78,14 +78,38 @@ class AiReview(unittest.TestCase):
         self.assertEqual(A.reviewers(Path("."), self.proj), [])
         self.assertFalse((self.proj / "results" / "ai-reviewers.json").exists())
 
-    def test_copilot_is_requested_only_when_the_repo_has_it(self):
+    def test_copilot_is_requested_when_named_or_tried_once_on_a_repo_that_never_used_it(self):
+        edit = lambda n: ["gh", "pr", "edit", str(n), "--add-reviewer", "@copilot"]
         self.config({"ai_reviewers": ["copilot-pull-request-reviewer"]})
         A.request(Path("."), [7], self.proj)
-        self.assertEqual(self.calls, [["gh", "pr", "edit", "7", "--add-reviewer", "@copilot"]])
+        self.assertEqual(self.calls, [edit(7)])
         self.calls.clear()
-        self.config({"ai_reviewers": ["greptile-apps"]})
+        self.config({"ai_reviewers": ["greptile-apps"]})  # named reviewers without Copilot: never asked
         A.request(Path("."), [7], self.proj)
         self.assertEqual(self.calls, [])
+        (self.proj / "verify.json").unlink()  # detection finds only greptile: Copilot is tried on the first PR, and accepted it reviews the rest
+        A.request(Path("."), [7, 8], self.proj)
+        self.assertEqual(self.calls[1:], [edit(7), edit(8)])
+        self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps", "copilot-pull-request-reviewer", "copilot"])
+        self.calls.clear()
+        A.request(Path("."), [9], self.proj)
+        self.assertEqual(self.calls, [edit(9)])
+
+    def test_a_refused_copilot_trial_is_not_tried_again_for_a_day(self):
+        self.rc = 0
+        A.reviewers(Path("."), self.proj)  # the detection is kept
+        self.calls.clear()
+        self.rc = 1
+        A.request(Path("."), [7, 8], self.proj)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.said), 1)
+        A.request(Path("."), [9], self.proj)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps"])
+        old = time.time() - 86401
+        os.utime(self.proj / "results" / "copilot.json", (old, old))
+        A.request(Path("."), [9], self.proj)
+        self.assertEqual(len(self.calls), 2)
 
     def test_a_refused_request_says_one_line_and_is_not_an_error(self):
         self.config({"ai_reviewers": ["copilot"]})
