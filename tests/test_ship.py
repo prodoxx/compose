@@ -279,6 +279,19 @@ class FakedLayerDecisions(unittest.TestCase):
 class SubmitOpensReady(unittest.TestCase):
     """register_stack's submit with git, the layers and gh faked: `gh stack submit` is asked to open ready PRs, never drafts."""
     def test_the_stack_is_submitted_with_open(self):
+        gh_calls = self.submit()
+        self.assertIn(["stack", "submit", "--auto", "--open"], gh_calls)
+        self.assertNotIn(["stack", "submit", "--auto"], gh_calls)
+
+    def test_a_pr_the_submit_opened_asks_the_ai_reviewers_and_one_that_stood_before_does_not(self):
+        pr = {"number": 7, "baseRefName": "main", "url": "u"}
+        for before, asked in ((None, [[7]]), ({"title": "t", "body": "b"}, [])):
+            with self.subTest(before=before), mock.patch.object(fc.fc_stack.fc_aireview, "request", lambda repo, numbers, proj: asked_to.append(numbers)):
+                asked_to = []
+                self.submit(pr_fields=lambda *a: pr, gh_pr_text=lambda *a: before)
+                self.assertEqual(asked_to, [[7]] if before is None else [[]])
+
+    def submit(self, pr_fields=lambda *a: None, gh_pr_text=lambda *a: None):
         proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
         (proj / "results").mkdir(parents=True)
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [{"id": "001", "protected": []}]}))
@@ -294,17 +307,16 @@ class SubmitOpensReady(unittest.TestCase):
                  (fc.fc_core, "sh", sh), (fc.fc_core, "say", lambda s: None), (fc.fc_layers, "linearize", lambda *a, **kw: ["compose/p-001"]),
                  (fc.fc_layers, "build_layers", lambda *a, **kw: layers), (fc.fc_config, "read_config", lambda: {}), (fc_drift, "layer_edits", lambda *a: ""),
                  (fc_drift, "pushed_over", lambda *a: ""), (fc_drift, "one_base", lambda *a: ""), (fc_drift, "tips", lambda *a: {}), (fc_drift, "record_built", lambda *a: None),
-                 (fc_drift, "record_pushed", lambda *a: None), (fc_ghstack, "restack", lambda *a: ""), (fc_ghstack, "gh_pr_text", lambda *a: None),
-                 (fc_ghstack, "pr_fields", lambda *a: None), (fc_prrisk, "refresh", lambda *a: None), (fc.fc_layers, "record_layers", lambda *a: None),
-                 (fc_ghstack, "tracked", lambda *a: []), (fc.fc_stack, "push_remote_env", lambda *a: {}))
+                 (fc_drift, "record_pushed", lambda *a: None), (fc_ghstack, "restack", lambda *a: ""), (fc_ghstack, "gh_pr_text", gh_pr_text),
+                 (fc_ghstack, "pr_fields", pr_fields), (fc_prrisk, "refresh", lambda *a: None), (fc.fc_layers, "record_layers", lambda *a: None),
+                 (fc_ghstack, "tracked", lambda *a: []), (fc.fc_stack, "layer_pr", lambda *a: ("t", "b", "x")), (fc_ghstack, "write_pr_text", lambda *a: True), (fc.fc_stack, "push_remote_env", lambda *a: {}))
         for target, name, fake in fakes:
             patch = mock.patch.object(target, name, fake); patch.start(); self.addCleanup(patch.stop)
         patch = mock.patch("subprocess.run", run); patch.start(); self.addCleanup(patch.stop)
         fc.fc_layers.STACK_STOP = ""
         self.addCleanup(setattr, fc.fc_layers, "STACK_STOP", "")
         fc.fc_stack.register_stack(proj.parent.parent, proj, "compose/p", submit=True)
-        self.assertIn(["stack", "submit", "--auto", "--open"], gh_calls)
-        self.assertNotIn(["stack", "submit", "--auto"], gh_calls)
+        return gh_calls
 
 
 if __name__ == "__main__":

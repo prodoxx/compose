@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack
+import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack, fc_aireview
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -555,19 +555,22 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         elif layers:
             fc_layers.record_layers(proj, layers)
             fc_drift.record_pushed(repo, proj, stack)
-        prs, bases = {}, {}
+        prs, bases, opened = {}, {}, []
         for b in stack if q.returncode == 0 else []:  # a real GitHub stack is one PR per layer, each on the layer below
             pr = fc_ghstack.pr_fields(wt, b, "number,baseRefName,url")
             fc_core.say(f"submit {'PR #%d on %s  %s' % (pr['number'], pr['baseRefName'], pr['url']) if pr else 'NO PR for'}  {b}")
             lay = next((l for l in layers or [] if l["branch"] == b), None)
             if pr:
                 prs[b], bases[b] = pr["number"], (pr["number"], pr["baseRefName"])
+                if before[b] is None:
+                    opened.append(pr["number"])
             if pr and lay:
                 title, body, source = layer_pr(repo, proj, lay, fc_tasks.code_tasks(fc_tasks.load_tasks(proj)), layers)
                 fc_core.say(f"pr     {b}  {title}  [{source}]")
                 if not fc_ghstack.write_pr_text(proj, wt, b, before[b], title, body) and before[b] is not None:  # text a person edited keeps the edit; its Risk Assessment is still compose's
                     if fc_ghstack.write_risk(wt, b, before[b], fc_prrisk.risk_lines(repo, proj, pr_names(layers)[layers.index(lay)], lay)):
                         fc_core.say(f"pr     {b}  Risk Assessment updated, the rest of the text is yours")
+        fc_aireview.request(repo, opened, proj)  # the PRs this submit opened ask the repo's AI reviewers
         if prs:
             f = proj / "results" / "prs.json"
             fc_core.atomic_write(f, json.dumps({**{b: n for b, n in (json.loads(f.read_text()) if f.exists() else {}).items() if b not in dropped}, **prs}, indent=2))
