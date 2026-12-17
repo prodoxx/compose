@@ -10,8 +10,8 @@ import fc_reviews as R
 LAYER = {"number": 12, "branch": "layer-01", "tasks": ["004"], "below": "main"}
 
 
-def thread(tid="T1", author="greptile-apps[bot]", line=10, resolved=False, head="h0", last_id=5):
-    return {"id": tid, "pr": 12, "path": "app.py", "line": line, "resolved": resolved, "author": author,
+def thread(tid="T1", author="greptile-apps[bot]", line=10, resolved=False, head="h0", last_id=5, kind="Bot"):
+    return {"id": tid, "pr": 12, "path": "app.py", "line": line, "resolved": resolved, "author": author, "kind": kind,
             "body": "this drops the error", "last": "this drops the error", "url": "u", "head": head, "last_id": last_id}
 
 
@@ -117,7 +117,7 @@ class Poll(unittest.TestCase):
         self.assertEqual(self.outcome(), "escalated")
 
     def test_a_human_thread_is_never_touched(self):
-        self.open = {12: [thread(author="reggie")]}
+        self.open = {12: [thread(author="reggie", kind="User"), thread("T2", kind="User")]}  # T2: a person whose login reads like a bot's
         self.poll()
         self.m["judge"].assert_not_called()
         self.m["reply"].assert_not_called()
@@ -289,7 +289,7 @@ class Poll(unittest.TestCase):
 
 class Threads(unittest.TestCase):
     def test_one_call_reads_the_open_prs_threads_from_their_first_comment(self):
-        c = lambda who, body: {"author": {"login": who}, "body": body, "databaseId": 1, "url": "u"}
+        c = lambda who, body: {"author": {"login": who, "__typename": "User" if who == "reggie" else "Bot"}, "body": body, "databaseId": 1, "url": "u"}
         data = {"data": {"repository": {
             "p12": {"state": "OPEN", "headRefOid": "h", "reviewThreads": {"nodes": [{"id": "T1", "isResolved": False, "isOutdated": False, "path": "a.py", "line": 3,
                     "comments": {"nodes": [c("greptile-apps", "first"), c("reggie", "no"), c("greptile-apps", "again")]}}]}},
@@ -298,8 +298,9 @@ class Threads(unittest.TestCase):
         with mock.patch.object(R.fc_core, "sh", lambda cmd, cwd, **kw: (calls.append(cmd), subprocess.CompletedProcess(cmd, 0, json.dumps(data), ""))[1]):
             got = R.threads(Path("/r"), [12, 13])
         self.assertEqual(len(calls), 1)
+        self.assertIn("author { login __typename }", calls[0][4])
         self.assertEqual(list(got), [12])
-        self.assertEqual(got[12][0], {"id": "T1", "pr": 12, "path": "a.py", "line": 3, "resolved": False, "author": "greptile-apps",
+        self.assertEqual(got[12][0], {"id": "T1", "pr": 12, "path": "a.py", "line": 3, "resolved": False, "author": "greptile-apps", "kind": "Bot",
                                       "body": "first", "url": "u", "head": "h", "last": "again", "last_id": 1})
 
 

@@ -11,7 +11,7 @@ POLL = 60  # seconds
 STALL = 1800  # seconds a fix may go without a result, or a passed one without reaching its PR, once no run is live
 # shortcut: no paging past 100 threads per PR or 30 comments per thread; page with `after:` cursors if a PR ever holds more
 PR = ("p{n}: pullRequest(number: {n}) {{ state headRefOid reviewThreads(first: 100) {{ nodes {{ id isResolved isOutdated path line "
-      "comments(first: 30) {{ nodes {{ author {{ login }} body databaseId url }} }} }} }} }}")
+      "comments(first: 30) {{ nodes {{ author {{ login __typename }} body databaseId url }} }} }} }} }}")
 
 def gh_graphql(repo, query, **fields):
     """One `gh api graphql` call; its data, else RuntimeError."""
@@ -22,7 +22,7 @@ def gh_graphql(repo, query, **fields):
 
 def threads(repo, numbers):
     """{PR number: its review threads} for the PRs in `numbers` that are still open, in one GraphQL call; a merged or closed PR is left out.
-    Each thread is read from its first comment, with `last` and `last_id` the body and databaseId of the newest comment of the same author,
+    Each thread is read from its first comment (`kind` its author's GraphQL __typename), with `last` and `last_id` the body and databaseId of the newest comment of the same author,
     and `head` the PR's head."""
     if not numbers:
         return {}
@@ -42,7 +42,7 @@ def threads(repo, numbers):
                 continue
             who = (cs[0].get("author") or {}).get("login")
             out[int(n)].append({"id": t["id"], "pr": int(n), "path": t.get("path"), "line": t.get("line"), "resolved": bool(t.get("isResolved")),
-                                "author": who, "body": cs[0].get("body") or "", "url": cs[0].get("url"), "head": pr.get("headRefOid"),
+                                "author": who, "kind": (cs[0].get("author") or {}).get("__typename"), "body": cs[0].get("body") or "", "url": cs[0].get("url"), "head": pr.get("headRefOid"),
                                 "last": [c.get("body") or "" for c in cs if (c.get("author") or {}).get("login") == who][-1],
                                 "last_id": [c.get("databaseId") or 0 for c in cs if (c.get("author") or {}).get("login") == who][-1]})
     return out
@@ -156,7 +156,8 @@ def poll(repo, proj):
             reply(repo, tid, body)
             rec["replied"] = True
             keep()
-    mine = {t["id"]: t for ts in open_.values() for t in ts if not t["resolved"] and fc_aireview.bot(t["author"]) in known and t["pr"] in lay}
+    mine = {t["id"]: t for ts in open_.values() for t in ts  # a known login on a Bot account only: a person never gets a bot's name
+            if not t["resolved"] and t.get("kind") == "Bot" and fc_aireview.bot(t["author"]) in known and t["pr"] in lay}
     alive = fc_tasks.run_alive(proj)
     for tid, rec in list(s.items()):
         if rec["outcome"] == "invalid" and not rec.get("replied", True) and tid in mine:  # a reply a failed or killed pass did not send
