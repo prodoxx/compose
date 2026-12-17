@@ -201,6 +201,7 @@ class Poll(unittest.TestCase):
 
     def test_a_passed_fix_that_never_reaches_its_pr_escalates_after_the_stall(self):
         self.poll()
+        self.m["alive"].return_value = True  # a live run does not hold it back
         self.age("T1", 2 * R.STALL)
         self.result("passed", age=R.STALL // 2)
         self.poll()
@@ -211,18 +212,40 @@ class Poll(unittest.TestCase):
         self.assertIn("did not reach PR #12", R.state(self.proj)["T1"]["why"])
         self.m["reply"].assert_not_called()
 
-    def test_a_fixing_thread_that_leaves_the_watch_is_settled_and_unblocks_its_task(self):
+    def test_a_fixing_thread_that_leaves_the_watch_keeps_its_task_until_its_fix_ends(self):
         self.poll()
-        self.open = {12: [thread("T2")]}  # T1 was resolved by someone
+        self.m["alive"].return_value = True
+        self.open = {12: [thread("T2")]}  # T1 was resolved by someone while its fix runs
         self.poll()
-        rec = R.state(self.proj)["T1"]
-        self.assertEqual((rec["outcome"], rec["why"]), ("escalated", "thread left the watch"))
-        self.assertEqual(self.m["hand"].call_count, 2)  # T2 went at once
-        self.m["reply"].assert_not_called(); self.m["resolve"].assert_not_called()
+        self.assertEqual(self.outcome(), "fixing")
+        self.assertEqual(self.outcome("T2"), "fixing")
+        self.assertEqual(self.m["hand"].call_count, 1)  # T2 waits for T1's fix
         self.result("passed")
-        self.open = {12: []}
+        self.m["alive"].return_value = False
         self.poll()
-        self.assertEqual(self.outcome("T2"), "fixed")
+        self.assertEqual(self.outcome(), "fixed")
+        self.m["reply"].assert_not_called(); self.m["resolve"].assert_not_called()
+        self.assertEqual(self.m["hand"].call_count, 2)  # then T2 goes
+
+    def test_a_fix_that_left_the_watch_and_failed_escalates_once_no_run_is_live(self):
+        self.poll()
+        self.open = {12: []}
+        self.result("failed")
+        self.poll()
+        self.assertEqual(self.outcome(), "escalated")
+        self.m["reply"].assert_not_called()
+
+    def test_a_waiting_comment_closed_before_its_hand_is_dropped(self):
+        self.poll()
+        self.open = {12: [thread(), thread("T2")]}
+        self.poll()
+        self.open = {12: [thread()]}  # T2 resolved by a person while it waited
+        self.result("passed")
+        self.poll()
+        self.assertEqual(self.outcome("T2"), "dropped")
+        self.assertEqual(self.m["report_stop"].call_count, 0)
+        self.assertEqual(self.m["hand"].call_count, 1)
+        self.assertIn("reviews PR #12 greptile-apps dropped app.py:10", self.said)
 
     def test_an_unresolved_fixed_thread_with_no_newer_bot_comment_starts_no_round(self):
         R.save(self.proj, {"T1": {"pr": 12, "bot": "greptile-apps", "path": "app.py", "line": 10, "outcome": "fixed", "task": "004",

@@ -93,8 +93,8 @@ def owner_task(repo, proj, layer, below, path, line):
     return None
 
 def state(proj):
-    """{thread id: {"pr", "bot", "path", "line", "outcome", "task", "rounds", "since", "why"}} from results/reviews.json; a `fixing`
-    thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
+    """{thread id: {"pr", "bot", "path", "line", "outcome", "task", "rounds", "since", "why"}} from results/reviews.json, the outcome
+    one of invalid, fixing, fixed, escalated, or dropped (a person closed it before it was handed); a `fixing` thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
     record keeps `seen`, the newest bot comment it answered, and `replied` once its reply went out."""
     f = Path(proj) / "results" / "reviews.json"
     try:
@@ -156,19 +156,15 @@ def poll(repo, proj):
         if rec["outcome"] != "fixing":
             continue
         status, mtime = result(proj, rec)
-        if tid not in mine:  # resolved by someone, its PR closed, or its bot dropped: settled without GitHub
-            if status == "passed":
-                rec["outcome"] = "fixed"
-                keep()
-                say(rec, "fixed")
-            else:
-                escalate(rec, "thread left the watch")
-            continue
         if not rec.get("handed"):
+            if tid not in mine:  # a person closed it before it was handed: bookkeeping only
+                rec["outcome"] = "dropped"
+                keep()
+                say(rec, "dropped")
             continue
-        t, layer = mine[tid], lay[rec["pr"]]
-        pushed = fc_drift.recorded(proj).get(layer["branch"], {}).get("pushed")
-        if rec.get("replied") or (status == "passed" and pushed and pushed == t["head"] and pushed != rec.get("head")):
+        t, layer = mine.get(tid), lay.get(rec["pr"]) or {}  # t None: it left the watch (resolved by someone, PR closed, bot dropped)
+        pushed = fc_drift.recorded(proj).get(layer.get("branch"), {}).get("pushed")
+        if t and (rec.get("replied") or (status == "passed" and pushed and pushed == t["head"] and pushed != rec.get("head"))):
             if not rec.get("replied"):  # the fix is what GitHub shows, not the head the comment was on
                 rec["rereview"] = digest(own_diff(repo, layer)) != rec.get("diff")
                 keep()
@@ -177,10 +173,14 @@ def poll(repo, proj):
             rec.update(outcome="fixed", seen=t["last_id"])
             keep()
             say(rec, "fixed")
+        elif not t and status == "passed":  # its fix ended well; the thread is no longer ours to answer
+            rec["outcome"] = "fixed"
+            keep()
+            say(rec, "fixed")
+        elif status == "passed" and time.time() - mtime > STALL:  # live run or not: a passed fix is pushed by then
+            escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes")
         elif alive:
             continue
-        elif status == "passed" and time.time() - mtime > STALL:
-            escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes")
         elif status and status != "passed":  # failed, a contradiction, or unproven with no run left to prove it
             escalate(rec, f"the review fix of task {rec['task']} ended {status}")
         elif not status and time.time() - rec["since"] > STALL:
