@@ -74,6 +74,26 @@ class FactoryConfig(unittest.TestCase):
         with mock.patch.object(fc_config, "read_config", return_value=cfg): fc_config.apply_config(move=False)
         self.assertEqual((fc_config.FACTORY["labels"], fc_config.FACTORY["day_tickets"]), (["bug"], 4))
 
+    def test_models_review_takes_an_id_or_a_model_with_an_effort(self):  # 606: the object went out as the model id
+        def review(value):
+            with mock.patch.object(fc_config, "read_config", return_value={"models": {"review": value}}): fc_config.apply_config(move=False)
+            return fc_config.REVIEW_MODEL, fc_config.REVIEW_EFFORT
+        self.assertEqual(review({"model": "claude:claude-opus-5-5", "effort": "high"}), ("claude:claude-opus-5-5", "high"))
+        self.assertEqual((review("openai/gpt-oss-120b"), review(None)), (("openai/gpt-oss-120b", None), (None, None)))
+        for bad, msg in (({"effort": "high"}, "models.review must be a model id, {\"model\": ..., \"effort\": ...}, or null, not {'effort': 'high'}"),
+                         ({"model": "openai/gpt-oss-120b", "effort": "high"}, "models.review takes an effort only with a claude: model id, not 'openai/gpt-oss-120b'"),
+                         ({"model": "claude:claude-opus-5-5", "effort": "huge"}, "models.review effort must be low, medium, high, xhigh, max for claude:claude-opus-5-5, not 'huge'")):
+            with self.assertRaises(SystemExit) as c: review(bad)
+            self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: {msg}")
+
+    def test_a_claude_review_runs_at_its_effort(self):
+        import fc_models
+        with mock.patch.object(fc_config, "REVIEW_MODEL", "claude:claude-opus-5-5"), mock.patch.object(fc_config, "REVIEW_EFFORT", "high"), \
+             mock.patch.object(fc_models.fc_claude, "claude_json", return_value='{"ok": 1}') as cj:
+            self.assertEqual(fc_models.fast_json({"TEXT_MODEL": "claude:claude-opus-5-5"}, "s", "u"), {"ok": 1})
+            fc_models.fast_json({"TEXT_MODEL": "claude:claude-haiku-5-5"}, "s", "u")
+        self.assertEqual([c.kwargs["effort"] for c in cj.call_args_list], ["high", None])
+
     def test_night_keys_are_checked(self):
         for factory, msg in (({"night_until": "7am"}, "factory.night_until must be HH:MM, not '7am'"),
                              ({"night_budget": -1}, "factory.night_budget must be a number of dollars, 0 or more, not -1"),

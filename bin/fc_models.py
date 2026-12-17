@@ -446,7 +446,7 @@ def fast_json(env, system, user, max_tokens=1500, timeout=90, key=None):
     when TEXT_MODEL is a `claude:<id>` (models.review sets it for the review). `key` names the field the caller needs, so the object
     holding it is the one read."""
     if fc_claude.is_claude(env.get("TEXT_MODEL", "")):  # no token cap to cut it off; a whole diff takes longer than a fast model
-        return parse_reply(fc_claude.claude_json(fc_core.scrub(system), fc_core.scrub(user), env["TEXT_MODEL"], timeout=max(timeout, 300)), False, max_tokens, key)
+        return parse_reply(fc_claude.claude_json(fc_core.scrub(system), fc_core.scrub(user), env["TEXT_MODEL"], timeout=max(timeout, 300), effort=fc_config.REVIEW_EFFORT if env["TEXT_MODEL"] == fc_config.REVIEW_MODEL else None), False, max_tokens, key)
     body = {"model": env.get("TEXT_MODEL", fc_textmodel.TEXT_MODEL), "max_tokens": max_tokens, "temperature": 0,  # the same code gets the same review
             "response_format": {"type": "json_object"}, "reasoning": reasoning(env), "usage": {"include": True},
             "messages": [{"role": "system", "content": fc_core.scrub(system)}, {"role": "user", "content": fc_core.scrub(user)}]}

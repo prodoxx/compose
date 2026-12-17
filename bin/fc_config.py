@@ -35,6 +35,7 @@ TEST_READER = "claude:claude-haiku-5-5"
 # Claude Code on the subscription, any other id the OpenRouter fast-model endpoint. None keeps the .env's TEXT_MODEL. apply_config sets
 # VERIFY_MODEL when the config names none.
 REVIEW_MODEL = None
+REVIEW_EFFORT = None  # the effort of a `models.review` written as {"model", "effort"}: a claude: review runs at it (fc_models.fast_json)
 # What a verify audits and fixes with unless the config says: Opus reviews the diff (`models.review`) and takes the fix rounds (`models.fix`).
 # apply_config sets both for a session whose harness is Claude Code or unknown; another harness keeps its own models.
 VERIFY_MODEL = "claude:claude-opus-5-5"
@@ -259,7 +260,7 @@ def fleet_settings(fleet):
 def apply_config(move=True, harness=None):
     """Point models, keys, and env at the active workspace. Its key wins over the shell and the jev .env, and every
     OpenRouter caller (pi, OpenCode, the fast-model review, jev's e2e text helper) bills to it."""
-    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
+    global DEFAULT_MODEL, FALLBACK_MODEL, FALLBACK_AFTER, TEST_READER, REVIEW_MODEL, REVIEW_EFFORT, FIX_MODEL, FIX_LAST_RESORT, FIX_STUCK_MINUTES, READINESS_MODEL, NIGHT_MODEL, OPENROUTER_KEY, CREW_MODELS, CREW_EFFORT, CREW_FALLBACK, LINEAR_KEY, LINEAR_SKIP_QA, LINEAR_STATES, EVIDENCE, WORKSPACE, PARALLEL, CLAUDE_PARALLEL, VERIFY_PARALLEL, LOAD, FACTORY, COMPACT, FLEET, PROVIDERS, TIERS, PRICES, HARNESS, EFFORTS
     if move:
         for line in fc_auth.move_keys(CONFIG_PATH, ENV_FILE, AUTH_PATH):  # old keys leave config.json and .env first, stdout stays clean
             print(line, file=sys.stderr)
@@ -374,7 +375,14 @@ def apply_config(move=True, harness=None):
     FALLBACK_AFTER = int(models.get("fallback_after", FALLBACK_AFTER))
     TEST_READER = models.get("test_reader", TEST_READER)
     ours = harness in (None, "claude")  # a session of another harness may have no Claude Code to run these in
-    REVIEW_MODEL = models.get("review", VERIFY_MODEL if ours else None)
+    review = models.get("review", VERIFY_MODEL if ours else None)
+    REVIEW_MODEL, REVIEW_EFFORT = entry(review)
+    if review is not None and not (isinstance(REVIEW_MODEL, str) and REVIEW_MODEL):  # an object sent on as the id is an HTTP 400 in every review (#606)
+        sys.exit(f"{CONFIG_PATH}: models.review must be a model id, {{\"model\": ..., \"effort\": ...}}, or null, not {review!r}")
+    if REVIEW_EFFORT is not None:
+        if not str(REVIEW_MODEL).startswith("claude:"):
+            sys.exit(f"{CONFIG_PATH}: models.review takes an effort only with a claude: model id, not {REVIEW_MODEL!r}")
+        check_effort("models.review", REVIEW_MODEL, REVIEW_EFFORT)
     FIX_MODEL = sides["fix"][0] if "fix" in sides else VERIFY_MODEL if ours else None
     last = model_entry(models["fix_last_resort"]) if models.get("fix_last_resort") else None if "fix_last_resort" in models or not ours else LAST_RESORT_MODEL
     if last and not (isinstance(last[0], str) and last[0]):
