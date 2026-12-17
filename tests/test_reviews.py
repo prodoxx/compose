@@ -51,11 +51,20 @@ class Poll(unittest.TestCase):
         self.assertEqual(self.outcome(), "invalid")
         self.assertIn("reviews PR #12 greptile-apps invalid app.py:10", self.said)
 
-    def test_an_unjudged_comment_is_left_for_the_next_poll(self):
+    def test_an_unjudged_comment_is_left_for_the_next_poll_and_escalates_on_the_third(self):
         self.verdict = {"confirmed": False, "evidence": "confirm unparseable", "unjudged": True}
         self.poll()
         self.m["reply"].assert_not_called()
-        self.assertEqual(R.state(self.proj), {})
+        self.assertEqual((self.outcome(), R.state(self.proj)["T1"]["tries"]), ("unjudged", 1))
+        self.poll()
+        self.m["report_stop"].assert_not_called()
+        self.poll()
+        self.assertEqual(self.m["judge"].call_count, 3)
+        self.assertEqual(self.outcome(), "escalated")
+        self.assertEqual(R.state(self.proj)["T1"]["why"], "the review could not judge it")
+        self.poll()
+        self.assertEqual(self.m["judge"].call_count, 3)  # never judged again
+        self.m["reply"].assert_not_called()
 
     def test_a_valid_comment_goes_to_its_owner_task(self):
         self.poll()
@@ -217,7 +226,17 @@ class Poll(unittest.TestCase):
         self.poll()
         self.assertEqual(self.outcome(), "escalated")
         self.assertIn("did not reach PR #12", R.state(self.proj)["T1"]["why"])
+        self.assertIn("early_push is off: compose stack --submit --update pushes it", R.state(self.proj)["T1"]["why"])
         self.m["reply"].assert_not_called()
+
+    def test_with_early_push_on_a_passed_fix_that_never_reaches_its_pr_does_not_blame_early_push(self):
+        (self.proj / "verify.json").write_text(json.dumps({"early_push": True}))
+        self.poll()
+        self.age("T1", 2 * R.STALL)
+        self.result("passed", age=R.STALL + 1)
+        self.poll()
+        self.assertEqual(self.outcome(), "escalated")
+        self.assertNotIn("early_push", R.state(self.proj)["T1"]["why"])
 
     def test_a_fixing_thread_that_leaves_the_watch_keeps_its_task_until_its_fix_ends(self):
         self.poll()

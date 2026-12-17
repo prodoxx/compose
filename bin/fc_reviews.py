@@ -6,6 +6,7 @@ from pathlib import Path
 import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_verify, fc_ship
 
 FIX_CAP = 3
+UNJUDGED_CAP = 3  # polls that could not judge a thread before it goes to the team lead
 POLL = 60  # seconds
 STALL = 1800  # seconds a fix may go without a result, or a passed one without reaching its PR, once no run is live
 # shortcut: no paging past 100 threads per PR or 30 comments per thread; page with `after:` cursors if a PR ever holds more
@@ -94,7 +95,7 @@ def owner_task(repo, proj, layer, below, path, line):
 
 def state(proj):
     """{thread id: {"pr", "bot", "path", "line", "outcome", "task", "rounds", "since", "why"}} from results/reviews.json, the outcome
-    one of invalid, fixing, fixed, escalated, or dropped (a person closed it before it was handed); a `fixing` thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
+    one of invalid, fixing, fixed, escalated, dropped (a person closed it before it was handed), or unjudged (with `tries`, the polls that could not judge it); a `fixing` thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
     record keeps `seen`, the newest bot comment it answered, and `replied` once its reply went out."""
     f = Path(proj) / "results" / "reviews.json"
     try:
@@ -185,7 +186,8 @@ def poll(repo, proj):
             keep()
             say(rec, "fixed")
         elif status == "passed" and time.time() - mtime > STALL:  # live run or not: a passed fix is pushed by then
-            escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes")
+            off = "" if fc_tasks.project_flag(Path(proj), "early_push") else "; early_push is off: compose stack --submit --update pushes it"
+            escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes{off}")
         elif alive:
             continue
         elif status and status != "passed":  # failed, a contradiction, or unproven with no run left to prove it
@@ -194,15 +196,21 @@ def poll(repo, proj):
             escalate(rec, f"the review fix of task {rec['task']} left no result within {STALL // 60} minutes")
     for tid, t in mine.items():
         rec = s.get(tid)
-        if rec and (rec["outcome"] != "fixed" or t["last_id"] <= rec.get("seen", 0)):  # a fixed thread with a newer bot comment is a new round
+        if rec and rec["outcome"] != "unjudged" and (rec["outcome"] != "fixed" or t["last_id"] <= rec.get("seen", 0)):  # a fixed thread with a newer bot comment is a new round
             continue
         layer, rounds = lay[t["pr"]], (rec or {}).get("rounds", 0)
         v = judge(repo, proj, t, layer)
+        new = {"pr": t["pr"], "bot": fc_aireview.bot(t["author"]), "path": t["path"], "line": t["line"], "outcome": "", "task": None,
+               "rounds": rounds, "since": time.time(), "why": "", "seen": t["last_id"]}
         if v.get("unjudged") or v.get("judge_error"):
             fc_core.say(f"reviews PR #{t['pr']} {fc_aireview.bot(t['author'])} not judged {t['path']}:{t['line']}: {str(v.get('evidence'))[:200]}")
+            tries = (rec["tries"] if rec and rec["outcome"] == "unjudged" else 0) + 1
+            s[tid] = {**new, "outcome": "unjudged", "tries": tries}
+            if tries >= UNJUDGED_CAP:
+                escalate(s[tid], "the review could not judge it")
+            keep()
             continue
-        rec = s[tid] = {"pr": t["pr"], "bot": fc_aireview.bot(t["author"]), "path": t["path"], "line": t["line"], "outcome": "", "task": None,
-                        "rounds": rounds, "since": time.time(), "why": "", "seen": t["last_id"]}
+        rec = s[tid] = new
         if not v.get("confirmed"):
             proof = f" A passing test already covers it: {v['proof']}." if v.get("proof") else ""  # never the judge's own evidence text
             rec.update(outcome="invalid", replied=False, reply="Not changed: compose's review of this PR found no defect at this line." + proof)
