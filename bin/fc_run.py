@@ -412,6 +412,8 @@ def run_tasks(repo, proj, tasks, a):
                     results[:] = [r if x["id"] == r["id"] else x for x in results]
                     if r["status"] == "passed":
                         unproven.discard(metas[p]["id"])
+                        if pusher:
+                            pusher.passed()
                         for q in pending:
                             pending[q] = [d for d in pending[q] if d != metas[p]["id"]]
                     continue

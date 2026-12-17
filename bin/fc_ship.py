@@ -116,13 +116,18 @@ def submit_after_verify(a, proj):
     return why
 
 def submit_quietly(ns):
-    """Run `compose stack` with `ns`; "" when it went through, else why it stopped."""
-    fc_layers.STACK_STOP = ""
+    """Run `compose stack` with `ns`; "" when it went through, else why it stopped. STACK_STOP is one global that other threads' linearize
+    also clears and sets, so the whole run, the read of the reason included, holds the stack worktree: no other thread touches it meanwhile."""
     try:
-        cmd_stack(ns)
-        return ""
-    except SystemExit as e:
-        return fc_layers.STACK_STOP or f"compose stack exited {e.code}"
+        with fc_stackhold.stack_hold(fc_core.project_dir(ns), "submitting the stack"):
+            fc_layers.STACK_STOP = ""
+            try:
+                cmd_stack(ns)
+                return ""
+            except SystemExit as e:
+                return fc_layers.STACK_STOP or f"compose stack exited {e.code}"
+    except SystemExit as e:  # no such project
+        return f"compose stack exited {e.code}"
 
 def report_stop(proj, who, what, why):
     """Tell the team lead a push compose made on its own stopped: a needs-user report when only the product owner may allow what

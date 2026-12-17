@@ -14,7 +14,7 @@ class Pusher:
     def __init__(self, repo, proj, trunk):
         self.repo, self.proj, self.trunk = repo, proj, trunk
         self.cond = threading.Condition()
-        self.wanted = self.closing = self.told = self.reviewing = False
+        self.wanted = self.closing = self.told = self.reviewing = self.pushing = False
         self.thread = None
 
     def passed(self):
@@ -30,6 +30,11 @@ class Pusher:
                 self.thread.start()
             self.cond.notify()
 
+    def busy(self):
+        """A push is queued or running (for tests that wait on the worker)."""
+        with self.cond:
+            return self.wanted or self.pushing
+
     def close(self):
         with self.cond:
             self.closing = True
@@ -44,21 +49,28 @@ class Pusher:
                     self.cond.wait()
                 if not self.wanted:
                     return
-                self.wanted = False  # cleared before the submit, so a pass during it queues one more
-            self.push()
+                self.wanted, self.pushing = False, True  # cleared before the submit, so a pass during it queues one more
+            try:
+                self.push()
+            finally:
+                with self.cond:
+                    self.pushing = False
 
     def push(self):
         ns = SimpleNamespace(repo=self.repo, project=self.proj.name, trunk=self.trunk, submit=True, update=True, fresh=False)
-        try:
-            why = fc_ship.submit_quietly(ns)
-        except Exception as e:  # a crash in one push must not end the worker or the run
-            why = f"{type(e).__name__}: {e}"
-        if why:
-            fc_ship.report_stop(self.proj, "early push", "layers not pushed", why)
-        elif not self.reviewing:
-            self.reviewing = True
+        try:  # nothing here may end the worker: a crash is a report line and the next pass pushes again
             try:
-                import fc_reviews  # not built yet (a later task drops this guard)
-            except ImportError:
-                return
-            fc_reviews.start(self.repo, self.proj)
+                why = fc_ship.submit_quietly(ns)
+            except Exception as e:
+                why = f"{type(e).__name__}: {e}"
+            if why:
+                fc_ship.report_stop(self.proj, "early push", "layers not pushed", why)
+            elif not self.reviewing:
+                try:
+                    import fc_reviews  # not built yet (a later task drops this guard)
+                except ImportError:
+                    return
+                fc_reviews.start(self.repo, self.proj)
+                self.reviewing = True
+        except Exception as e:
+            fc_core.say(f"early push crashed: {type(e).__name__}: {e}")
