@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro
+import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -149,7 +149,8 @@ def task_checks(cfg):
 
 def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     meta = dict(task)  # the fallback switches meta["model"]; the shared task list stays as synced
-    body = meta.pop("body")
+    review = fc_reviewfix.pending(proj, meta["id"]) if not tag else ""  # comments to fix: this attempt starts from the branch tip, which keeps the layer's work
+    body = meta.pop("body") + (f"\n\n## Review comments to fix\n{review}" if review else "")
     delete = meta.get("delete") or []
     if model:
         meta["model"] = model
@@ -159,7 +160,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # resolves edits of existing files there. A clone has its own .git, so nothing can leak. Shared objects keep it cheap.
     fc_pause.clear_clone(proj, tid, wt)  # a clone a failed pause snapshot kept is moved aside, never deleted
     fc_core.sh(["git", "worktree", "prune"], repo, check=False)
-    why = not tag and fc_tasks.task_finished(proj, meta, redo=bool(os.environ.get("COMPOSE_REDO")))
+    why = not tag and not review and fc_tasks.task_finished(proj, meta, redo=bool(os.environ.get("COMPOSE_REDO")))
     if why:
         # A passed layer may already have a PR, and a hand-done one carries a teammate's commit. Never replace either silently;
         # `--redo` says the user wants it rebuilt.
@@ -167,13 +168,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         return json.loads((proj / "results" / f"{tid}.json").read_text())
     prior = None if tag else fc_tasks.result_status(proj, tid)
     kept = prior in fc_tasks.FINISHED  # a redo of a finished layer: whatever it ends without building, the layer stays what it was
-    set_aside = fc_worktree.replace_branch(repo, proj, branch) or (fc_layers.replaced_tip(repo, proj, branch) if kept else "")  # a re-run (or --redo) replaces the previous attempt; a stack run already did
+    set_aside = "" if review else fc_worktree.replace_branch(repo, proj, branch) or (fc_layers.replaced_tip(repo, proj, branch) if kept else "")  # a re-run (or --redo) replaces the previous attempt; a stack run already did
     fc_core.sh(["git", "clone", "--quiet", "--shared", "--no-hardlinks", str(repo), str(wt)], repo)
     try:
         base_name, base = task_base(repo, proj, meta)
     except RuntimeError:  # its lower layers do not chain: nothing was built, so the attempt it replaced is still the layer
         fc_layers.restore_branch(repo, proj, branch, set_aside)
         raise
+    if review and (tip := fc_core.sh(["git", "rev-parse", "--verify", "-q", branch], repo, check=False).stdout.strip()):
+        base = tip  # the fix builds on the layer's own commits, not on its lower layer
     fc_core.sh(["git", "checkout", "-q", "-b", branch, base], wt)  # a stacked task starts from its lower layer's tip
     fc_worktree.ready_checkout(repo, wt, borrow=not fc_worktree.names_lockfile(meta), install=fc_core.project_config(proj).get("install"), generate=fc_core.project_config(proj).get("generate"))
     for name in ("opencode.jsonc", "opencode.json"):  # untracked local config the implementer needs
@@ -192,7 +195,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # A lockfile task builds no installs of its own, and node walks up from the clone into the project worktree's node_modules: whatever
     # an earlier layer adopted there answers for a package this base lacks, so its green run proves nothing (#536).
     leaky = fc_worktree.names_lockfile(meta) and any(Path(d).name == "node_modules" for d in fc_worktree.dep_dirs(repo))
-    check_only = not meta["protected"]  # no protected test to be red first (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
+    check_only = not meta["protected"] or bool(review)  # no protected test to be red first, or a review fix, which starts on a green tip (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
     state = fc_attempt.base_state(fast, red.returncode, delete, leaky, check_only)
     back = state != "go" and kept and fc_layers.restore_branch(repo, proj, branch, set_aside)
     if state == "already_green" and kept:
@@ -531,6 +534,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     if status not in ("passed", "unproven", "already_green") and not reset_files and not tag:  # what a miss taught, for the planner, the toolsmith and the trail
         result["retrospective"] = fc_retro.record(proj, meta, result)
     fc_core.atomic_write(res, json.dumps(result, indent=2))
+    if review and status == "passed":
+        fc_reviewfix.done(proj, tid)
     if not reset_files and not tag:
         fc_linear.linear_event(proj, meta, status if status in ("passed", "unproven") else "failed", result)
     return result

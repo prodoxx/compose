@@ -1,7 +1,7 @@
 import argparse, json, os, signal, sys, tempfile, threading, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush
+import fc_core, fc_config, fc_framelink, fc_tasks, fc_blockers, fc_linear, fc_ledger, fc_claude, fc_models, fc_proc, fc_herdr, fc_fleet, fc_harness, fc_pi, fc_worktree, fc_layers, fc_drift, fc_stack, fc_change, fc_crew, fc_briefs, fc_taskbase, fc_implement, fc_init, fc_verify, fc_ship, fc_prove, fc_providers, fc_reroute, fc_route, fc_costevent, fc_fast, fc_regress, fc_unproven, fc_tierpin, fc_history, fc_credit, fc_load, fc_update, fc_retro, fc_earlypush, fc_reviewfix
 
 
 TRIAGE_BAR = ("Flag the layer only for: a change outside its listed files; hardening, flags, helpers, or abstractions the brief "
@@ -103,7 +103,7 @@ def queue_tasks(proj, tasks):
             fc_core.say(f"{tid} waits   for the live run (pid {pid}) to finish it; it runs again if it does not pass")
             while still_open(proj, tid, pid):
                 time.sleep(QUEUE_POLL)
-        if tid in (fc_tasks.run_marker(proj) or now)["tasks"] and (why := fc_tasks.task_finished(proj, m)):
+        if tid in (fc_tasks.run_marker(proj) or now)["tasks"] and (why := not fc_reviewfix.pending(proj, tid) and fc_tasks.task_finished(proj, m)):  # a review fix reopens a passed task
             fc_core.say(f"{tid} keep    {why} in the live run (pid {pid})")
         else:
             new.append(m)
@@ -267,6 +267,8 @@ def run_tasks(repo, proj, tasks, a):
         # A layer that stands on one of them and does not rebase without it is left as it is, and goes onto the new layer later;
         # a stop sets the branches back: nothing ran, so the old layer and its result stay what they were.
         for m in tasks:
+            if fc_reviewfix.pending(proj, m["id"]):  # a review fix keeps the branch: its implementer starts from the tip
+                continue
             if not fc_tasks.task_finished(proj, m, redo=bool(os.environ.get("COMPOSE_REDO"))):
                 b = fc_worktree.task_branch(repo, proj, m["id"])
                 set_aside[b] = fc_worktree.replace_branch(repo, proj, b)
@@ -309,7 +311,7 @@ def run_tasks(repo, proj, tasks, a):
             for f in sorted(queue.glob("*.json")):
                 m = json.loads(f.read_text())
                 f.unlink()
-                if m["id"] in pending or m["id"] in running.values() or any(r["id"] == m["id"] and r["status"] == "passed" for r in results):
+                if m["id"] in pending or m["id"] in running.values() or any(r["id"] == m["id"] and r["status"] == "passed" for r in results) and not fc_reviewfix.pending(proj, m["id"]):
                     continue  # still in the run, or passed in it
                 results[:] = [r for r in results if r["id"] != m["id"]]  # one the run ended earlier: this is its retry
                 tasks[:] = [x for x in tasks if x["id"] != m["id"]]
