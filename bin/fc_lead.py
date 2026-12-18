@@ -148,6 +148,10 @@ def restart(a):
     fc_crew.write_report(proj, name, "working", f"restarted fresh, from its handoff {fc_crew.handoff_path(proj, name)}")
     print(f"team lead {name} restarted fresh; it reads {fc_crew.handoff_path(proj, name)}")
 
+def misses():
+    """How many calls to the host failed or timed out so far in this process (0 for a host that cannot say): a lookup that found nothing while this grew may only have gone unanswered."""
+    return getattr(fc_fleet.backend(), "MISSED", [0])[0]
+
 def steer(a):
     """`crew prompt`: type a prompt into a teammate (`--role`, or any live agent of the host by `--agent`: an implementer, a test writer)
     as the team lead or product owner would, whichever host it runs in; `crew read`: print the last `--lines` lines of its pane;
@@ -161,11 +165,11 @@ def steer(a):
         c = fc_crew.crew_record(proj, fc_herdr.agent_ref(proj.name, a.role))
         target = (c or {}).get("agent") or fc_herdr.agent_ref(proj.name, a.role)
     if a.action == "read":
-        missed = fc_fleet.misses()
+        missed = misses()
         text = fc_fleet.read(target, lines=getattr(a, "lines", None) or 60)
         if not text.strip():  # never a bare empty line with exit 0: say which of the three it is
             live = fc_fleet.agent(target)
-            if not live and fc_fleet.misses() > missed:  # the host did not answer (a busy machine): that is not "no such agent" (#612)
+            if not live and misses() > missed:  # the host did not answer (a busy machine): that is not "no such agent" (#612)
                 sys.exit(f"the host did not answer while looking for {target}: try again")
             sys.exit(f"no live agent {target}" if not live else f"{target} is live but its pane could not be read, or shows nothing")
         print(text)

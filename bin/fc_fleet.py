@@ -92,20 +92,13 @@ def agent(ref):
     got = fc_herdr.herdr("agent", "get", ref)
     return got["agent"] if isinstance(got, dict) and isinstance(got.get("agent"), dict) else None
 
-def misses():
-    """How many calls to the host failed or timed out so far in this process (0 for a host that cannot say): a lookup that found nothing
-    while this grew may only have gone unanswered."""
-    return getattr(backend(), "MISSED", [0])[0]
-
 def agent_status(ref):
     return (agent(ref) or {}).get("agent_status")
 
 def prompt(name, text, wait=False, timeout=None, check=False, force=False, confirm=False):
     """Type `text` into the agent as its next prompt. (result, None) once submitted, and with `wait` once the turn it started ended;
     else (None, err): agent_blocked (a dialog is up: the host refuses to type over it), agent_not_found, agent_prompt_stalled (no turn
-    started), timeout (`timeout` seconds passed with `wait`). `check` raises RuntimeError naming the error instead. `force` types into a pane
-    Rex reads as blocked, `confirm` presses Enter again in Rex when no turn started, and says agent_prompt_stalled when it still did not (herdr and
-    the Herdr app refuse a blocked pane and submit by themselves)."""
+    started), timeout (`timeout` seconds passed with `wait`). `check` raises RuntimeError naming the error instead. In Rex only: `force` types into a pane read as blocked, `confirm` presses Enter again when no turn started."""
     if (b := backend()):
         result, err = b.prompt(name, text, wait=wait, timeout=timeout, **({"force": force, "confirm": confirm} if b is fc_rex else {}))
         if not err and (pane := (b.agent(name) or {}).get("pane_id")):
