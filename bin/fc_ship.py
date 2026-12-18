@@ -5,6 +5,7 @@ import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, f
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
+LAND_TRIES = 3      # asks of the merge API that get no usable reply, before land stops
 LAND_SETTLE = 15    # seconds after a push before its required checks are read: GitHub registers them a moment later
 LAND_METHODS = ("squash", "merge", "rebase")
 
@@ -285,14 +286,24 @@ def merge_async(n, sha, method, cwd, deadline):
     """Merge PR n, which is in a stack, through the asynchronous merge API at head sha, and poll it until GitHub is done. "" when
     it merged, else why not."""
     url = f"repos/{{owner}}/{{repo}}/pulls/{n}/merge-async"
-    p = gh(["api", "-X", "PUT", url, "-f", f"sha={sha}", "-f", f"merge_method={method}", "-f", "merge_action=direct_merge"], cwd)
-    try:  # a 409 (a merge already pending) carries the pending request's uuid too, so a re-run joins it
-        body = json.loads(p.stdout)
-    except ValueError:
-        body = {}
+    for tries in range(LAND_TRIES):  # a reply that is no JSON at all (gh: `unexpected end of JSON input` after a 502) says nothing about a refusal: look at the PR, ask again
+        if tries:
+            time.sleep(LAND_POLL)
+        p = gh(["api", "-X", "PUT", url, "-f", f"sha={sha}", "-f", f"merge_method={method}", "-f", "merge_action=direct_merge"], cwd)
+        try:  # a 409 (a merge already pending) carries the pending request's uuid too, so a re-run joins it
+            body = json.loads(p.stdout)
+        except ValueError:
+            body = {}
+        if not (p.returncode and not body):
+            break
+        if (pr_info(n, cwd) or {}).get("state") == "MERGED":
+            return ""
+    else:
+        return f"merge of #{n}: GitHub sent no usable reply to the merge request after {LAND_TRIES} tries ({(p.stderr or p.stdout).strip()[-200:] or 'gh printed nothing'})"
     uuid = (body.get("details") or {}).get("uuid")
     if p.returncode and not uuid:
         return f"merge of #{n} refused: {(p.stderr or p.stdout).strip()[-300:]}"
+    misses = 0
     while True:
         status, details = body.get("status"), body.get("details") or {}
         if status == "merged":
@@ -305,12 +316,17 @@ def merge_async(n, sha, method, cwd, deadline):
             return f"#{n} was asked to merge but GitHub has not finished after the timeout; re-run to resume"
         time.sleep(LAND_POLL)
         g = gh(["api", f"{url}/{uuid}"], cwd)
-        if g.returncode:
-            return f"merge of #{n}: cannot read its result: {(g.stderr or g.stdout).strip()[-200:]}"
         try:
-            body = json.loads(g.stdout)
+            body = json.loads(g.stdout) if not g.returncode else None
         except ValueError:
-            return f"merge of #{n}: gh printed no JSON for its result"
+            body = None
+        if body is None:  # one bad read of the status is not an answer: the next poll may be
+            misses += 1
+            if misses >= LAND_TRIES:
+                return f"merge of #{n}: cannot read its result after {LAND_TRIES} tries: {(g.stderr or g.stdout).strip()[-200:] or 'gh printed no JSON'}"
+            body = {}
+        else:
+            misses = 0
 
 def land_layer(repo, wt, i, b, prev, rec, base, method, minutes):
     """Land layer b (index i). "" when it is merged, else why it stopped. A layer above the first has lost its parent to the

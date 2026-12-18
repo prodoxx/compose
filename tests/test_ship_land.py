@@ -34,7 +34,7 @@ class FakedLand(unittest.TestCase):
         self.calls.clear()
         self.branches = [f"compose/p-layer-0{i}" for i in range(1, layers + 1)]
         self.prs = {b: {"number": i, "baseRefName": "main", "state": "OPEN", "isDraft": False, "headRefOid": self.tip(b), "url": f"https://github.test/p/pull/{i}",
-                        "mergeStateStatus": "CLEAN", "checks": "pass", "refuse": "", "stacked": False, **kw}
+                        "mergeStateStatus": "CLEAN", "checks": "pass", "refuse": "", "stacked": False, "empty": 0, **kw}
                     for i, b in enumerate(self.branches[:prs], 1)}
 
     def tip(self, branch):
@@ -58,6 +58,10 @@ class FakedLand(unittest.TestCase):
         p = self.pr(args[2]) if args[0] == "pr" else self.pr(re.search(r"pulls/(\d+)/", args[3]).group(1))
         if args[:2] == ["pr", "merge"] and p["refuse"]:
             return self.done(args, err=p["refuse"], code=1)
+        if args[:2] == ["api", "-X"] and p["empty"]:  # gh: `unexpected end of JSON input` and nothing on stdout; a negative count also merges the PR behind the reply
+            p["empty"] -= 1 if p["empty"] > 0 else 0
+            p["state"] = "MERGED" if p["empty"] < 0 else p["state"]
+            return self.done(args, err="unexpected end of JSON input", code=1)
         if args[:2] == ["api", "-X"] and p["refuse"]:
             return self.done(args, json.dumps({"status": "failed", "details": {"message": p["refuse"]}}))
         if args[:2] == ["pr", "update-branch"]:
@@ -166,6 +170,24 @@ class FakedLandMerges(FakedLand):
         self.assertEqual(code, 1)
         self.assertIn("land   STOP  merge of #1 failed: Required status check is expected (compose/p-layer-01). Layers below it are merged; re-run `compose land` to resume", out)
         self.assertEqual(self.merged(), [False, False])
+
+    def test_an_empty_reply_to_the_merge_request_is_asked_again_and_never_called_a_refusal(self):  # #600
+        puts = lambda: [c for c in self.calls if c.startswith("api -X PUT")]
+        self.submitted(2, stacked=True)
+        self.prs["compose/p-layer-01"]["empty"] = 2
+        out, code = self.land()
+        self.assertEqual((code, self.merged(), len(puts())), (0, [True, True], 4), out)
+        self.submitted(2, stacked=True)
+        self.prs["compose/p-layer-01"]["empty"] = -1  # the merge went through behind the empty reply: no second request
+        out, code = self.land()
+        self.assertEqual((code, self.merged(), len(puts())), (0, [True, True], 2), out)
+        self.submitted(2, stacked=True)
+        self.prs["compose/p-layer-01"]["empty"] = 9
+        out, code = self.land()
+        self.assertEqual((code, self.merged(), len(puts())), (1, [False, False], 3))
+        stop = next(l for l in out if "STOP" in l)
+        self.assertIn("GitHub sent no usable reply to the merge request after 3 tries (unexpected end of JSON input)", stop)
+        self.assertNotIn("refused", stop)
 
 
 if __name__ == "__main__":
