@@ -198,7 +198,7 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
             fc_core.sh(["git", "checkout", "-q", b], wt)
             r = rebase_layer(wt, prev, upstream, b, drop)
             if r.returncode:
-                files = ", ".join(fc_core.sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, check=False).stdout.split()) or "no file git names"
+                files = ", ".join(fc_core.sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, check=False).stdout.split()) or no_file_named(r)
                 at = fc_core.sh(["git", "log", "-1", "--format=%h %s", "REBASE_HEAD"], wt, check=False).stdout.strip()
                 fc_core.sh(["git", "rebase", "--abort"], wt, check=False)
                 fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
@@ -423,7 +423,12 @@ def cherry_pick_same(wt, c, message=None):
     conflicts = fc_core.sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, check=False).stdout.split()
     empty = not conflicts and fc_core.sh(["git", "diff", "--quiet", "HEAD"], wt, check=False).returncode == 0
     fc_core.sh(["git", "cherry-pick", "--abort"], wt, check=False)
-    return ALREADY if empty else conflicts
+    return ALREADY if empty else conflicts or [no_file_named(p)]
+
+def no_file_named(p):
+    """What a failed git command `p` leaves to say when no file is in conflict: that, and git's own last words (an untracked file the pick would overwrite, say)."""
+    words = " ".join((p.stderr or p.stdout or "").split())[-200:]
+    return "no file git names" + (f" (git said: {words})" if words else "")
 
 def record_layers(proj, layers):
     """Remember which tasks each layer holds once the stack is submitted: from then on a layer has a PR, so its tasks stay in it.
@@ -502,6 +507,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
     recorded = {b for b, _, _ in groups}
     for i, (rec_branch, g, folded) in enumerate(groups, 1):  # a new layer is numbered above the landed ones, and never takes a recorded name
         branch = rec_branch or next(f"{prefix}layer-{n:02d}" for n in range(i + len(landed), 1000) if f"{prefix}layer-{n:02d}" not in recorded)
+        recorded.add(branch)  # the next new layer must not take this name too (#624: two layer-03s, the second cut over the first)
         fc_core.sh(["git", "checkout", "-q", "--detach", prev], wt)
         units = []
         for u in g:

@@ -218,7 +218,9 @@ class AlreadyApplied(unittest.TestCase):
     def test_a_pick_that_becomes_empty_says_the_change_is_already_there_and_a_real_conflict_still_names_its_files(self):
         self.assertEqual(self.pick(False, True)[0], fc.fc_layers.ALREADY)
         self.assertEqual(self.pick(True, False)[0], ["a.py"])
-        self.assertEqual(self.pick(False, False)[0], [])  # no file, but the tree changed: a failure git does not explain
+        self.assertEqual(self.pick(False, False)[0], ["no file git names"])  # no file, but the tree changed: a failure git does not explain (#624: with git's words when it has any)
+        self.assertEqual(fc.fc_layers.no_file_named(subprocess.CompletedProcess([], 1, "", "error: The following untracked working tree files\nwould be overwritten: a.ts")),
+                         "no file git names (git said: error: The following untracked working tree files would be overwritten: a.ts)")
         self.assertEqual(self.pick(False, True)[1][-1], ["cherry-pick", "--abort"])
 
     def test_a_layer_leaves_out_a_commit_the_base_holds_and_a_layer_left_empty_is_not_one(self):
@@ -249,6 +251,23 @@ class AlreadyApplied(unittest.TestCase):
             self.assertEqual(build(), [])
             units[0]["commits"] = []  # a task that changed nothing gets no layer either (#582)
             self.assertEqual(build(), [])
+
+
+class LayerNames(unittest.TestCase):
+    def test_two_new_layers_above_a_recorded_one_get_two_names(self):  # #624: both were named layer-03, so the second was cut over the first
+        L = fc.fc_layers
+        proj = Path(tempfile.mkdtemp())
+        (proj / "layers.json").write_text('{"p-layer-02": ["001"]}')
+        units = [{"name": t, "key": t, "commits": [f"c{t}"], "lines": 300, "generated": {}} for t in ("001", "002", "003")]
+        def sh(cmd, cwd=None, check=True, env=None, **kw):
+            out = "H\nB\n" if cmd[1] == "rev-parse" and len(cmd) == 4 else "H\n" if cmd[1] == "rev-parse" else ""
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        with mock.patch.object(L, "review_units", return_value=units), mock.patch.object(L, "cherry_pick_same", lambda *a: None), mock.patch.object(L.fc_core, "sh", sh), \
+             mock.patch.object(L.fc_core, "say"), mock.patch.object(L, "layer_message", return_value=None), mock.patch.object(L, "layer_prefix", return_value="p-"), \
+             mock.patch.object(L.fc_core, "project_config", return_value={"layer_prefix": "p-"}), mock.patch.object(L.fc_core, "commit_convention", return_value=None), \
+             mock.patch.object(L, "differing_files", return_value=[]), mock.patch.object(L.fc_tasks, "load_tasks", return_value=[]), mock.patch.object(L, "layer_branches", return_value=[]):
+            layers = L.build_layers(Path("."), proj, "main", "trunk", ["p-001"], Path("."), 300)
+        self.assertEqual([l["branch"] for l in layers], ["p-layer-02", "p-layer-03", "p-layer-04"])
 
 
 class SetAside(unittest.TestCase):
