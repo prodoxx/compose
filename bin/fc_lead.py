@@ -187,4 +187,8 @@ def cmd_crew(a):
     """compose crew: `restart`, `prompt`, `read` and `keys` here, every other action in fc_crew."""
     if a.action in ("prompt", "read", "keys"):
         return steer(a)
-    return restart(a) if a.action == "restart" else fc_crew.cmd_crew(a)
+    if a.action == "restart":
+        return restart(a)
+    fc_crew.cmd_crew(a)
+    if a.action == "stop" and a.force and (a.role or "").strip().lower() == "orchestrator":  # forced: the product owner said stop, so what the lead started stops with it
+        fc_update.end_verifies(fc_core.project_dir(a), a.repo)

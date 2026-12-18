@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, importlib.machinery, importlib.util, io, json, os, sys, tempfile, time, unittest
+import contextlib, importlib.machinery, importlib.util, io, json, os, signal, sys, tempfile, time, unittest
 from argparse import Namespace
 from pathlib import Path
 from unittest import mock
@@ -174,6 +174,15 @@ class Restart(Base):
         last = crew.crew_reports(self.proj, NAME)[-1]
         self.assertEqual(last["state"], "working")
         self.assertIn("restarted fresh", last["message"])
+
+    def test_a_forced_stop_of_the_lead_ends_its_live_verify_and_a_plain_stop_or_another_role_does_not(self):  # #623
+        with mock.patch.object(fc.fc_update, "live_on", return_value=[{"pid": 4242}]) as live, mock.patch("os.kill") as kill:
+            lead.cmd_crew(self.args(action="stop"))
+            lead.cmd_crew(self.args(action="stop", role="architect", force=True))
+            kill.assert_not_called()
+            lead.cmd_crew(self.args(action="stop", force=True))
+        kill.assert_called_once_with(4242, signal.SIGINT)
+        self.assertEqual(live.call_args.args[2], ("verify",))
 
     def test_a_lead_whose_record_has_no_tab_is_closed_by_the_pane_the_host_lists_for_it(self):
         """#465: the restart read the tab with a bare index, as `crew stop` did."""

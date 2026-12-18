@@ -2,7 +2,7 @@
 A run or verify live on this machine freezes the CLI, and so does a teammate mid-turn: updating then changes the code and the skill under
 them. Each project pins the version it started on (~/.compose/pins), and an update names, per project, the skill files that changed
 since the pin, so its team lead re-reads those and nothing else."""
-import atexit, json, os, shlex, sys, threading, time
+import atexit, json, os, shlex, signal, sys, threading, time
 from pathlib import Path
 import fc_core, fc_config, fc_tasks, fc_init, fc_links, fc_hooks, fc_herdr, fc_fleet, fc_pin
 
@@ -72,6 +72,15 @@ def refuse_while_verifying(proj, repo):
     for w in live_on(proj, repo, ("verify",)):
         sys.exit(f"STOP  verify is running on {w['project']} (pid {w['pid']}, since {w['since']}) and holds the stack top in the CLI worktree: "
                  "this would check other branches out under it. Wait for it to end, then re-run")
+
+def end_verifies(proj, repo):
+    """Ctrl-C (SIGINT) to each verify alive on this project, its submit included: a verify is detached, so the closed tab of its team lead
+    does not end it, and one that passes then pushes the stack. Prints and returns the pids it stopped."""
+    pids = [w["pid"] for w in live_on(proj, repo, ("verify",))]
+    for pid in pids:
+        print(f"stopping verify (pid {pid}) and the submit after it")
+        os.kill(pid, signal.SIGINT)
+    return pids
 
 def refuse_while_building(proj, repo):
     """Exit when another process is running `run` or `resume` on this project: it links and registers the stack in the CLI worktree
