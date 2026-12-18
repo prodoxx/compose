@@ -248,7 +248,8 @@ def cmd_hold(a):
     if a.release:
         tasks = {m["id"]: m for m in fc_tasks.load_tasks(proj, required=True)}
         hold, no_change = fc_tasks.held(proj), not open_change(proj)
-        for tid in (list(hold) if a.release == "all" else [x.strip() for x in a.release.split(",") if x.strip()]):
+        ids = [x.strip() for v in ([a.release] if isinstance(a.release, str) else a.release) for x in v.split(",") if x.strip()]  # --release takes ids as one comma list or several arguments
+        for tid in (list(hold) if ids == ["all"] else ids):
             entry = hold.pop(tid, None)
             if entry is None:
                 print(release_wait(proj, tasks.get(tid), tid, a.reason))

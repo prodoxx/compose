@@ -179,6 +179,20 @@ class RestsOn(HoldCase):
         self.assertIn("rests on nothing: NOPE-9", out)
         self.assertEqual(set(fc.fc_tasks.held(self.proj)), {"001", "002"})
 
+    def test_release_takes_several_ids_as_arguments_or_one_comma_list(self):
+        import compose  # #626: `--release 001 002 003` failed with an unrecognized-arguments error
+        got = []
+        argv = ["compose", "hold", "--release", "001", "002", "003", "--reason", "x"]
+        with mock.patch.object(compose.fc_change, "cmd_hold", side_effect=lambda a: got.append(a.release)), mock.patch("sys.argv", argv), \
+             mock.patch.object(compose.fc_proc, "nice_floor"), mock.patch.object(compose.fc_proc, "on_termination"):
+            compose.main()
+        self.assertEqual(got, [["001", "002", "003"]])
+        self.hold(only="001,002,003", reason="x")
+        self.hold(release=got[0][:2])
+        self.assertEqual(set(fc.fc_tasks.held(self.proj)), {"003"})
+        self.hold(release="all")
+        self.assertEqual(fc.fc_tasks.held(self.proj), {})
+
     def test_only_and_rests_on_are_unioned_and_a_reason_is_required(self):
         self.hold(only="003", rests_on="ENG-11", reason="x")
         self.assertEqual(set(fc.fc_tasks.held(self.proj)), {"001", "002", "003"})
