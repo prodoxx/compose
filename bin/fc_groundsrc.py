@@ -2,11 +2,13 @@
 and maps each to fc_groundfilter's item dict. Nothing is filtered here: a canceled parent or a closed PR is still returned, so findings can see it.
 Issue items also carry `parent` and `relations` ({related id: Linear relation type}); `links` = parent + every related id. PR items carry `merged_at`.
 An issue's `project` is its Linear project id; a PR's `state_type` is open|merged|closed, a branch's is unmerged, or unrelated when it shares no history with its repo's trunk."""
-import json, re
+import json, re, sys, time
 from datetime import datetime, timedelta, timezone
 import fc_core, fc_groundlinks, fc_linear, fc_worktree
 
 GH_TIMEOUT = 60
+BRANCH_SECONDS = 120  # the whole branch loop of one repo: a repo with thousands of branches returns what it read and says what it left
+BRANCH_PROGRESS = 100  # branches read between two progress lines
 MERGED_DAYS = 180  # how far back merged PRs are read when no open ticket dates the window
 MAX_TERMS = 10  # workspace document searches, one query each
 ISSUE_FIELDS = """identifier title description url archivedAt createdAt updatedAt state { name type } labels(first: 20) { nodes { name } }
@@ -105,13 +107,18 @@ def branches(path, trunk, errors=None):
     shares no history with trunk, so it is returned unrelated, with no files, for the filter to leave out. A branch git cannot read
     is skipped, and the skipped ones are counted in one line in `errors` (git's last line); raises on the first when there is no `errors` list."""
     refs = fc_core.sh(["git", "for-each-ref", "--format=%(refname)\t%(committerdate:iso-strict)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout
-    seen, out, skipped = set(), [], []
-    for line in refs.splitlines():
+    merged = set(fc_core.sh(["git", "for-each-ref", "--merged", trunk, "--format=%(refname)", "refs/heads", "refs/remotes"], path, timeout=GH_TIMEOUT).stdout.split())  # one call, not one per branch
+    todo = [l for l in refs.splitlines() if l.partition("\t")[0] not in merged]
+    seen, out, skipped, start = set(), [], [], time.monotonic()
+    for n, line in enumerate(todo):
         ref, _, date = line.partition("\t")
         name = re.sub(r"^refs/(?:heads|remotes/[^/]+)/", "", ref)
         if name in seen or name in (trunk, trunk.removeprefix("origin/"), "HEAD"): continue
+        if time.monotonic() - start > BRANCH_SECONDS:
+            if errors is not None: errors.append(f"stopped after {n} of {len(todo)} unmerged branches: the {BRANCH_SECONDS} s limit")
+            break
+        if n and n % BRANCH_PROGRESS == 0: print(f"compose ground: read {n} of {len(todo)} unmerged branches of {path}", file=sys.stderr, flush=True)
         try:
-            if fc_core.sh(["git", "merge-base", "--is-ancestor", ref, trunk], path, timeout=GH_TIMEOUT, check=False).returncode == 0: continue
             base = fc_core.sh(["git", "merge-base", trunk, ref], path, timeout=GH_TIMEOUT, check=False)
             if base.returncode not in (0, 1): raise RuntimeError(f"git merge-base {trunk} {ref}\n{base.stderr}")  # 1 is no merge base; 128 a bad ref
             related = base.returncode == 0

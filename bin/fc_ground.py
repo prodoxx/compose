@@ -58,6 +58,7 @@ def _keep_finding(f, kept):
 
 def build(proj, repo, feature):
     f = _feature(feature)
+    print("compose ground: reading Linear, GitHub and each repo's branches; this takes minutes on a repo with thousands of branches", file=sys.stderr, flush=True)
     feat = {"title": f["title"], "description": f["text"]}
     files = set(gs._files_in(fc_change.map_section(f["text"], "Codebase brief")))
     tree, repos = _tree(proj, feature), _repos(repo)

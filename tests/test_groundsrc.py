@@ -77,9 +77,9 @@ class GroundSrc(unittest.TestCase):
 
     def test_branches_skip_merged_and_read_files(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done("refs/heads/main\nrefs/remotes/origin/old\n")
             if cmd[1] == "for-each-ref": return done("refs/heads/main\td\nrefs/heads/f\t2026-02-01\nrefs/remotes/origin/f\t2026-02-01\nrefs/remotes/origin/old\td\nrefs/remotes/origin/HEAD\td\n")
-            if cmd[1] == "merge-base" and cmd[2] != "--is-ancestor": return done("abc\n")
-            if cmd[1] == "merge-base": return done(rc=0 if cmd[3].endswith("old") else 1)
+            if cmd[1] == "merge-base": return done("abc\n")
             return done("a.py\nb.py\n")
         with mock.patch.object(fc_core, "sh", side_effect=sh):
             got = gs.branches("/r", "main")
@@ -95,9 +95,9 @@ class GroundSrc(unittest.TestCase):
 
     def test_a_bad_branch_is_skipped_and_counted_once(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done()
             if cmd[1] == "for-each-ref": return done("refs/heads/a\td\nrefs/heads/b\td\nrefs/heads/c\td\nrefs/remotes/origin/testing\td\n")
-            if cmd[1] == "merge-base" and cmd[2] != "--is-ancestor": return done("abc\n")
-            if cmd[1] == "merge-base": return done(rc=1)
+            if cmd[1] == "merge-base": return done("abc\n")
             if cmd[-1].endswith(("/a", "/b")): raise RuntimeError(f"{cmd}\n\nfatal: ambiguous argument 'x'\nUse '--' to separate paths")
             return done("x.py\n")
         errs = []
@@ -108,8 +108,9 @@ class GroundSrc(unittest.TestCase):
 
     def test_a_branch_with_no_merge_base_is_left_out_quietly(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done()
             if cmd[1] == "for-each-ref": return done("refs/remotes/origin/far\td\nrefs/heads/c\td\n")
-            if cmd[1] == "merge-base": return done(rc=1 if cmd[2] == "--is-ancestor" or cmd[-1].endswith("far") else 0)
+            if cmd[1] == "merge-base": return done(rc=1 if cmd[-1].endswith("far") else 0)
             if cmd[-1].endswith("far"): raise RuntimeError("fatal: no merge base")
             return done("x.py\n")
         errs = []
@@ -120,15 +121,28 @@ class GroundSrc(unittest.TestCase):
 
     def test_a_merge_base_error_is_a_branch_failure_not_unrelated(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done()
             if cmd[1] == "for-each-ref": return done("refs/heads/bad\td\nrefs/heads/c\td\n")
-            if cmd[1] == "merge-base" and cmd[2] != "--is-ancestor" and cmd[-1].endswith("bad"):
+            if cmd[1] == "merge-base" and cmd[-1].endswith("bad"):
                 return subprocess.CompletedProcess([], 128, "", "fatal: Not a valid object name refs/heads/bad\n")
-            if cmd[1] == "merge-base": return done(rc=1 if cmd[2] == "--is-ancestor" else 0)
+            if cmd[1] == "merge-base": return done("abc\n")
             return done("x.py\n")
         errs = []
         with mock.patch.object(fc_core, "sh", side_effect=sh):
             self.assertEqual([b["id"] for b in gs.branches("/r", "main", errs)], ["c"])
         self.assertEqual(errs, ["skipped 1 branch: fatal: Not a valid object name refs/heads/bad"])
+
+    def test_a_slow_branch_read_stops_at_the_limit_and_says_what_it_left(self):
+        # #614: 1,928 branches took minutes in silence; the loop now has a limit and names what it did not read
+        def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done()
+            if cmd[1] == "for-each-ref": return done("".join(f"refs/heads/b{i}\td\n" for i in range(5)))
+            if cmd[1] == "merge-base": return done("abc\n")
+            return done("x.py\n")
+        errs = []
+        with mock.patch.object(fc_core, "sh", side_effect=sh), mock.patch.object(gs.time, "monotonic", side_effect=[0, 0, 0, 999, 999, 999]):
+            self.assertEqual([b["id"] for b in gs.branches("/r", "main", errs)], ["b0", "b1"])
+        self.assertEqual(errs, [f"stopped after 2 of 5 unmerged branches: the {gs.BRANCH_SECONDS} s limit"])
 
     def test_gather_reads_each_repos_branches_against_its_own_trunk(self):
         trunks, seen = {"/a": "main", "/b": "origin/testing"}, []
@@ -195,9 +209,9 @@ class GroundSrc(unittest.TestCase):
 
     def test_branches_keep_an_unmerged_remote_hidden_by_a_merged_local(self):
         def sh(cmd, cwd, timeout=None, check=True, env=None):
+            if "--merged" in cmd: return done("refs/heads/f\n")
             if cmd[1] == "for-each-ref": return done("refs/heads/f\td\nrefs/remotes/origin/f\td\n")
-            if cmd[1] == "merge-base" and cmd[2] != "--is-ancestor": return done("abc\n")
-            if cmd[1] == "merge-base": return done(rc=0 if cmd[3] == "refs/heads/f" else 1)
+            if cmd[1] == "merge-base": return done("abc\n")
             return done("a.py\n")
         with mock.patch.object(fc_core, "sh", side_effect=sh):
             self.assertEqual([b["id"] for b in gs.branches("/r", "main")], ["f"])
