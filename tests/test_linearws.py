@@ -42,7 +42,7 @@ class Verbs(unittest.TestCase):
         return SimpleNamespace(**{**dict(repo=str(self.repo), project=None, action=action, target=list(target), body=False, comments=False, json=False, append=False,
                                          description=False, any_project=False, fresh=False, label=None, parent=None, search=None, state=None, title=None, priority=None,
                                          blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None,
-                                         add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None, assignee=None, out=None), **kw})
+                                         add_blocked_by=None, drop_blocked_by=None, milestone=None, subsections=None, quote=None, assignee=None, out=None), **kw})
 
     def run_verb(self, action, *target, **kw):
         with redirect_stdout(io.StringIO()) as out:
@@ -73,6 +73,12 @@ class Verbs(unittest.TestCase):
         self.assertEqual(self.sent("users(first: 100")[0]["f"], {"or": [{f: {"containsIgnoreCase": "ann"}} for f in ("name", "displayName", "email")]})
         self.run_verb("users")
         self.assertIsNone(self.sent("users(first: 100")[1]["f"])
+
+    def test_milestones_lists_the_projects_milestones_with_their_ids(self):
+        # #594
+        self.answers["projectMilestones"] = {"project": {"projectMilestones": {"nodes": [{"id": "m1", "name": "Beta", "targetDate": "2026-12-31"}, {"id": "m2", "name": "GA", "targetDate": None}]}}}
+        self.assertEqual(self.run_verb("milestones"), ["Beta m1 2026-12-31", "GA m2 -"])
+        self.assertEqual(self.sent("projectMilestones"), [{"id": "p1"}])
 
     def test_teams_and_each_teams_states_in_board_order_under_composes_names(self):
         self.answers["teams(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id key name } }"] = self.page("teams", [{"id": "t1", "key": "ENG", "name": "Engineering"}])

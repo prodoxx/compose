@@ -6,8 +6,8 @@ import fc_core, fc_config, fc_labels, fc_layout, fc_linear, fc_linearapi, fc_lin
 
 
 def issue_line(issue):
-    labels = issue["labels"]["nodes"]
-    return f"{issue['identifier']} {issue['state']['name']} {labels[0]['name'] if labels else '-'} {issue['title']}"
+    labels, ms = issue["labels"]["nodes"], (issue.get("projectMilestone") or {}).get("name")
+    return f"{issue['identifier']} {issue['state']['name']} {labels[0]['name'] if labels else '-'} {issue['title']}" + (f" (milestone {ms})" if ms else "")
 
 STDIN_SECONDS = 30  # a piped body that has not ended by then is refused: a stdin nobody closes must not hold the command silently
 
@@ -278,7 +278,7 @@ def drop_get_cache(a):
 def verb_get(a):
     if not a.target:
         sys.exit("get needs an issue id")
-    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } } }",
+    issue = read_issue(a, lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } } }",
                                                       {"id": a.target[0]})["issue"])
     in_scope(issue, a)
     if a.json:
@@ -362,6 +362,7 @@ def verb_create(a):
     if "stateId" not in inp and (todo := fc_states.starting(team["states"]["nodes"])):  # no --state: Todo (else Backlog), never the team's default, Triage on some
         inp["stateId"] = todo["id"]
     inp.update(priority(a))
+    inp.update(fc_linearapi.milestone_input(a.milestone, p["id"], fc_linear.linear_gql))  # an unknown milestone stops here too
     inp.update(fc_linearapi.assignee_input(a.assignee, fc_linear.linear_gql))  # an unknown or ambiguous user stops here, before the issue is made
     if a.parent:
         inp["parentId"] = fc_linear.linear_issue(a.parent)["id"]
@@ -393,8 +394,8 @@ def update(a):
         sys.exit("update needs an issue id")
     writes = writes_body(a, "update")
     add, drop = ids(a.add_blocked_by), ids(a.drop_blocked_by)
-    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.skip_qa or a.assignee or a.priority is not None or a.blocked_by is not None or add or drop):
-        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+    if not (writes or a.title or a.parent or a.state or a.label or a.add_label or a.drop_label or a.skip_qa or a.assignee or a.priority is not None or a.milestone or a.blocked_by is not None or add or drop):
+        sys.exit("update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --milestone, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                  "or a body: --section, --append, or --description with --file or stdin")
     if a.title and (why := fc_core.long_title(a.title)):
         sys.exit(f"update: {why}")
@@ -412,7 +413,7 @@ def update(a):
     types = fc_labels.types_map(a.repo)
     inp.update(state_and_labels(issue["team"], a, types, a.skip_qa and bool(a.label)))
     inp.update(label_changes(issue["team"], a, (issue.get("labels") or {}).get("nodes") or [], types))
-    inp.update(prio)
+    inp.update({**prio, **fc_linearapi.milestone_input(a.milestone, (issue["project"] or {}).get("id"), fc_linear.linear_gql)})
     same, shown = False, True
     if writes:
         body = fc_layout.laid_out(new_body(a, issue["description"]), issue_labels(issue))

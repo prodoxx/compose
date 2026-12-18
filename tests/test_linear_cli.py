@@ -622,7 +622,7 @@ class AnyProjectNotFound(unittest.TestCase):
         a = SimpleNamespace(repo=str(self.repo), project=None, action=action, target=[ident], body=False, comments=False, json=False, append=False, description=False,
                             any_project=False, fresh=False, label=None, parent=None, search=None, state=None, title="T" if action == "update" else None, priority=None,
                             blocked_by=None, file=str(self.repo / "body.md") if action == "comment" else None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False,
-                            drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None, assignee=None)
+                            drop_label=None, add_blocked_by=None, drop_blocked_by=None, milestone=None, subsections=None, quote=None, assignee=None)
         for k, v in kw.items():
             setattr(a, k, v)
         del self.sent[:]

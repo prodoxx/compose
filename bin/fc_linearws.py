@@ -1,5 +1,5 @@
 """`compose linear` verbs beyond the repo's project, the ones a session reaches for when it would otherwise use a Linear MCP tool: who the key
-is (`whoami`), the workspace's users, teams, workflow states and projects, an issue's attachments and a Linear upload downloaded to a file,
+is (`whoami`), the workspace's users, teams, workflow states, projects and project milestones, an issue's attachments and a Linear upload downloaded to a file,
 assigning an issue, deleting a comment, and a search of the workspace's documents. Each prints one line per item, and `--json` prints it whole.
 A verb that reads or writes an issue is scoped to the repo's Linear project like every other (`--any-project` lifts it)."""
 import json, mimetypes, re, sys, tempfile, urllib.parse
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_states
 
-VERBS = ("whoami", "users", "teams", "states", "projects", "attachments", "download", "assign", "delete-comment")
+VERBS = ("whoami", "users", "teams", "states", "projects", "milestones", "attachments", "download", "assign", "delete-comment")
 UPLOAD = re.compile(r"https://%s/[^\s)\"'<>\]]+" % re.escape(fc_linearapi.UPLOAD_HOST))
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PAGE = "pageInfo { hasNextPage endCursor }"
@@ -85,6 +85,10 @@ def verb_projects(a):
     out(a, projects, project_line)
     for p in projects if want and a.body and not a.json else ():
         print(f"lead {(p.get('lead') or {}).get('name', '-')}, target {p.get('targetDate') or '-'}\n" + (p.get("content") or "").rstrip("\n"))
+
+def verb_milestones(a):
+    """The repo's Linear project's milestones, one line each: name, id, target date (`--milestone <name|id>` on create and update takes either)."""
+    out(a, fc_linearapi.milestones(fc_linear_cmd.linear_project(a.repo)["id"], fc_linear.linear_gql), lambda m: f"{m['name']} {m['id']} {m.get('targetDate') or '-'}")
 
 def issue_of(a, extra=""):
     if not a.target:

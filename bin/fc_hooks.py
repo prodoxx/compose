@@ -163,10 +163,10 @@ LINEAR_USE = {  # a Linear MCP tool's `compose linear` equivalent: what the deny
     "get_issue": "compose linear get {id} --body --comments",
     "list_issues": 'compose linear list --search "<terms>" (or --parent <id>, --assignee me, --state <name>, --label <name>; --any-project for every project, --json for a script)',
     "save_issue": ('compose linear create --title "<t>" --file <body.md> to make one, compose linear update {id} (--title, --state, --priority, --add-label, --drop-label, '
-                   '--parent, --add-blocked-by, --section|--append|--description with --file) to change one, compose linear assign {id} <me|name|email|none> to set the assignee'),
+                   '--parent, --milestone <name|id|none>, --add-blocked-by, --section|--append|--description with --file) to change one, compose linear assign {id} <me|name|email|none> to set the assignee'),
     "whoami": "compose linear whoami", "get_workspace": "compose linear whoami",
     "list_users": 'compose linear users [--search "<name>"]', "get_user": 'compose linear users --search "<name>"',
-    "list_teams": "compose linear teams", "get_team": "compose linear teams",
+    "list_teams": "compose linear teams", "get_team": "compose linear teams", "list_milestones": "compose linear milestones", "get_milestone": "compose linear milestones",
     "list_issue_statuses": "compose linear states [<team key>]", "get_issue_status": "compose linear states [<team key>]",
     "list_issue_labels": "compose linear labels", "create_issue_label": 'compose linear labels --create "<name>"',
     "list_projects": 'compose linear projects [--search "<name>"]', "get_project": 'compose linear projects "<name, slug or url>" --body',

@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # every tool the Linear connector had in the last 30 days of sessions, with what it is told to run instead
 USED = {"get_issue": "compose linear get", "list_issues": "compose linear list", "save_issue": "compose linear update", "whoami": "compose linear whoami",
         "list_projects": "compose linear projects", "list_comments": "compose linear get ENG-7 --comments", "save_comment": "compose linear comment", "list_documents": "compose linear doc",
-        "list_users": "compose linear users", "delete_comment": "compose linear delete-comment", "list_teams": "compose linear teams", "list_issue_statuses": "compose linear states",
+        "list_users": "compose linear users", "delete_comment": "compose linear delete-comment", "list_teams": "compose linear teams", "list_milestones": "compose linear milestones", "list_issue_statuses": "compose linear states",
         "get_document": "compose linear doc get", "get_project": "compose linear projects", "extract_images": "compose linear download", "get_attachment": "compose linear attachments"}
 
 

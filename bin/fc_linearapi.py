@@ -216,6 +216,25 @@ def assignee_input(who, gql):
     """The `assigneeId` input for `--assignee who` (null for none), or nothing when the flag is not given."""
     return {"assigneeId": (assignee(who, gql) or {}).get("id")} if who else {}
 
+def milestone_input(value, project_id, gql):
+    """The `projectMilestoneId` input for `--milestone value` (a name in any case, or an id; `none` clears it), or nothing when the flag is not given.
+    The milestones are the project's own: exits listing them for a name it lacks."""
+    if not value:
+        return {}
+    if value.lower() == "none":
+        return {"projectMilestoneId": None}
+    if not project_id:
+        sys.exit("the issue is in no project, so it has no milestone to set")
+    found = milestones(project_id, gql)
+    hit = next((m for m in found if value.lower() in (m["name"].lower(), m["id"].lower())), None)
+    if not hit:
+        sys.exit(f"the project has no milestone '{value}': " + (", ".join(m["name"] for m in found) or "it has none"))
+    return {"projectMilestoneId": hit["id"]}
+
+def milestones(project_id, gql):
+    """The project's milestones, `{id, name, targetDate}`, in Linear's order."""
+    return gql("query($id: String!) { project(id: $id) { projectMilestones { nodes { id name targetDate } } } }", {"id": project_id})["project"]["projectMilestones"]["nodes"]
+
 def flag_refusal(a):
     """The exit text for a flag the verb `a.action` does not take, or None: a flag a verb ignores must not be accepted as if it worked."""
     has = lambda *flags: any(getattr(a, f, None) for f in flags)
@@ -225,6 +244,8 @@ def flag_refusal(a):
         return "--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it"
     if a.action != "update" and has("add_blocked_by", "drop_blocked_by"):
         return "--add-blocked-by and --drop-blocked-by change an existing issue: compose linear update <id> takes them, and create takes --blocked-by"
+    if a.action not in ("create", "update") and has("milestone"):
+        return "--milestone sets an issue's project milestone: compose linear create or update <id> takes it, and compose linear milestones lists them"
     if a.action != "cancel" and has("quote"):
         return "--quote is the product owner's go for a cancel: compose linear cancel <id> --quote \"<their words>\" --file <reason> takes it"
     if a.action != "cancel" and has("into"):

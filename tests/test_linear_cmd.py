@@ -35,7 +35,7 @@ class LinearProject(unittest.TestCase):
     def args(self, action, *target, **kw):
         return SimpleNamespace(**{**dict(repo=str(self.repo), project=None, action=action, target=list(target), body=False, comments=False, json=False,
                                          append=False, description=False, any_project=False, fresh=False, label=None, parent=None, search=None, state=None,
-                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None, add_blocked_by=None, drop_blocked_by=None, subsections=None, quote=None, assignee=None, out=None), **kw})
+                                         title=None, priority=None, blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None, add_blocked_by=None, drop_blocked_by=None, milestone=None, subsections=None, quote=None, assignee=None, out=None), **kw})
 
     def fails(self, fn, *args):
         err = io.StringIO()
@@ -154,7 +154,7 @@ class LinkedWorktrees(unittest.TestCase):
 
 
 class LinearGet(unittest.TestCase):
-    QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
+    QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
     args, fails = LinearProject.args, LinearProject.fails
 
     def setUp(self):
@@ -180,6 +180,11 @@ class LinearGet(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             fc.fc_linear_cmd.verb_get(self.args("get", *target, **kw))
         return [line for line in out.getvalue().splitlines() if line.strip()]
+
+    def test_get_names_the_issues_milestone_when_it_has_one(self):
+        self.assertEqual(self.get("ENG-7"), ["ENG-7 In Progress bug Fix the cart"])
+        self.issue["projectMilestone"] = {"name": "Beta"}
+        self.assertEqual(self.get("ENG-7", fresh=True), ["ENG-7 In Progress bug Fix the cart (milestone Beta)"])
 
     def test_the_same_issue_read_again_within_30_seconds_comes_from_the_cache_unless_fresh(self):
         reads = lambda: len([1 for q, v in self.calls if self.QUERY in q])
@@ -364,6 +369,28 @@ class LinearCreate(unittest.TestCase):
                 return {"users": {"nodes": users}}
             return gql(query, variables)
         p = mock.patch.object(fc.fc_linear, "linear_gql", answer); p.start(); self.addCleanup(p.stop)
+
+    def with_milestones(self):
+        gql = self.gql
+        def answer(query, variables):
+            if "projectMilestones" in query:
+                self.calls.append((" ".join(query.split()), variables))
+                return {"project": {"projectMilestones": {"nodes": [{"id": "m1", "name": "Beta", "targetDate": "2026-12-31"}, {"id": "m2", "name": "GA", "targetDate": None}]}}}
+            return gql(query, variables)
+        p = mock.patch.object(fc.fc_linear, "linear_gql", answer); p.start(); self.addCleanup(p.stop)
+
+    def test_create_milestone_is_sent_in_the_same_issue_create_and_an_unknown_one_creates_nothing(self):
+        # #594: a milestone could only be set by hand in Linear
+        self.with_milestones()
+        self.assertEqual(self.create(milestone="beta")[0][-1]["projectMilestoneId"], "m1")  # a name in any case
+        self.calls.clear()
+        self.assertEqual(self.create(milestone="m2")[0][-1]["projectMilestoneId"], "m2")  # or an id
+        self.calls.clear()
+        self.assertNotIn("projectMilestoneId", self.create()[0][-1])
+        self.calls.clear()
+        code, text = self.fails(fc.fc_linear_cmd.verb_create, self.args("create", title="Fix it", milestone="Alpha"))
+        self.assertEqual((code, text), (1, "the project has no milestone 'Alpha': Beta, GA"))
+        self.assertFalse([q for q, _ in self.calls if self.CREATE in q])
 
     def test_create_assignee_is_sent_in_the_same_issue_create_and_an_unknown_or_ambiguous_user_creates_nothing(self):
         bob = {"id": "u2", "name": "Bob Ray", "displayName": "bob", "email": "bob@acme.co"}
@@ -566,6 +593,24 @@ class LinearUpdate(unittest.TestCase):
         self.assertIn("### X is not on the issue: it was added as a new section at the end of the body", self.write("### X\n\nx\n", section="### X")[1])
         self.assertNotIn("not on the issue", self.write("## Notes\n\nnew\n", section="## Notes")[1])
 
+    def test_update_milestone_sets_or_clears_the_issues_project_milestone(self):
+        # #594
+        gql = self.gql
+        def answer(query, variables):
+            if "projectMilestones" in query:
+                self.calls.append((" ".join(query.split()), variables))
+                return {"project": {"projectMilestones": {"nodes": [{"id": "m1", "name": "Beta", "targetDate": "2026-12-31"}, {"id": "m2", "name": "GA", "targetDate": None}]}}}
+            return gql(query, variables)
+        with mock.patch.object(fc.fc_linear, "linear_gql", answer):
+            self.assertEqual(self.update(milestone="GA")[0], {"projectMilestoneId": "m2"})
+            self.assertEqual([v for q, v in self.calls if "projectMilestones" in q], [{"id": "p1"}])  # the issue's own project
+            self.assertEqual(self.update(milestone="none")[0], {"projectMilestoneId": None})
+            code, text = self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="Alpha"))
+            self.assertEqual((code, text), (1, "the project has no milestone 'Alpha': Beta, GA"))
+            self.issue["project"] = None
+            self.assertIn("in no project", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="GA", any_project=True))[1])
+        self.assertIn("--milestone sets an issue's project milestone", self.fails(fc.fc_linear_cmd.cmd_linear, self.args("get", "ENG-7", milestone="GA"))[1])
+
     TASK = "## Goal\n\ng\n\n## Constraints\n\nold\n\n```compose\nid: t1\nfiles: a.py\ntest: t\n```\n\n## Route\n\nroute\n"
 
     def write(self, body, **kw):
@@ -733,7 +778,7 @@ class LinearUpdate(unittest.TestCase):
                          (1, "team Engineering has no label 'deep-dive'; compose linear labels --create deep-dive makes it"))
 
     def test_nothing_to_change_refuses_before_reading_the_issue(self):
-        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --blocked-by, --add-blocked-by, --drop-blocked-by, "
+        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --milestone, --blocked-by, --add-blocked-by, --drop-blocked-by, "
                    "or a body: --section, --append, or --description with --file or stdin")
         self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7")), want)
         self.assertEqual(self.calls, [])
