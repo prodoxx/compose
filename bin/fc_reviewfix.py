@@ -22,6 +22,10 @@ def stands(proj, tid, why):
     """`why` (task_finished's reason a task needs no more work) unless it only says the result passed or was done by hand: a pending review reopens a finished layer, never a Done or Canceled one."""
     return None if why and why.startswith("its result") and pending(proj, tid) else why
 
+def side_ref(proj, tid):
+    """Where a review fix waits until its regression test is proven: the task branch holds only fixes that passed their proof, so no unproven or failed fix is ever pushed."""
+    return f"refs/compose/{Path(proj).name}/review/{tid}"
+
 def changed_nothing(wt, base):
     """Whether the checkout holds no change against `base` (the branch tip the fix started from), new files included."""
     both = fc_core.sh(["git", "diff", "--name-only", base], wt, check=False).stdout + fc_core.sh(["git", "ls-files", "--others", "--exclude-standard"], wt, check=False).stdout

@@ -504,6 +504,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         status = "failed"  # the comments stay pending: the watcher escalates a fix that did nothing
         log.append({"error": "the review fix changed nothing"})
         fc_core.say(f"{tid} review  the review fix changed nothing")
+    land = ""
     if status == "passed":
         fc_core.sh(["git", "add", "-A"], wt)
         changed = [f for f in fc_core.sh(["git", "diff", "--cached", "--name-only", base], wt, check=False).stdout.split() if f in meta["files"]]
@@ -522,7 +523,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             log.append({"error": moved})
             fc_core.say(f"{tid} review  {moved}")
         else:
-            fc_core.sh(["git", "fetch", "-q", str(wt), f"{branch}:{branch}"], repo)  # the task branch now exists in the main repo: a layer for review, never merged here
+            land = fc_reviewfix.side_ref(proj, tid) if review else ""  # a review fix waits there for its regression proof (fc_regproof.prove lands it)
+            fc_core.sh(["git", "fetch", "-q", str(wt), f"+{branch}:{land}" if land else f"{branch}:{branch}"], repo)  # the task branch now exists in the main repo: a layer for review, never merged here
             if fc_worktree.names_lockfile(meta):
                 fc_worktree.adopt_installs(repo, wt)
     status = fc_attempt.final_status(status, fast)
@@ -538,7 +540,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
             fc_fleet.close_task(proj, tid)
     result = {"id": tid, "title": meta.get("title"), "status": status, "model": meta["model"], "attempts": spent(),
               "started_at": time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(started)), "seconds": total, "cost": round(cost, 6),
-              "reference_cost": round(reference_cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "diffstat": diff, "log": log}
+              "reference_cost": round(reference_cost, 6), "branch": branch, "base": base_name, "worktree": str(wt), "diffstat": diff, "log": log, **({"land": land} if land else {})}
     (proj / "results").mkdir(exist_ok=True)
     if status not in ("passed", "unproven", "already_green") and not reset_files and not tag:  # what a miss taught, for the planner, the toolsmith and the trail
         result["retrospective"] = fc_retro.record(proj, meta, result)

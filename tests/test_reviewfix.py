@@ -109,6 +109,16 @@ class ReviewFix(unittest.TestCase):
         self.assertIn({"error": "the fix does not apply on fast/p/004's tip, which moved under it"}, result["log"])
         self.assertFalse([c for c in self.cmds if c[:2] == ["git", "fetch"]])  # the moved branch is left as it is
 
+    def test_a_review_fix_waits_on_a_side_ref_and_never_touches_the_task_branch_before_its_proof(self):
+        (self.proj / "results" / "004.review.md").write_text("rename x")
+        rf = fc.fc_implement.fc_reviewfix
+        with mock.patch.object(rf, "changed_nothing", return_value=False), mock.patch.object(rf, "onto_tip", return_value=None):
+            result = self.quiet_run()
+        ref = "refs/compose/p/review/004"
+        self.assertEqual((result["status"], result["land"]), ("unproven", ref))
+        fetches = [c for c in self.cmds if c[:2] == ["git", "fetch"]]
+        self.assertEqual([c[-1] for c in fetches], [f"+fast/p/004:{ref}"])  # fc_regproof.prove moves it onto fast/p/004 once the test is proven
+
     def test_abandon_restores_the_result_before_it_archives_the_comments_so_a_kill_in_between_loses_nothing(self):
         rf, r = fc.fc_implement.fc_reviewfix, self.proj / "results"
         rf.add(self.proj, "004", "fix")

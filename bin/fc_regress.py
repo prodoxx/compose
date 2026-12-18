@@ -101,6 +101,8 @@ def regress(repo, proj, meta, result, attempts=1):
     if passed and proof and proof["proven"] and saved is True:
         pin_test(proj, meta, proof["paths"], proof["command"])
         end_writer(repo, proj, tid)
+        if result.get("land"):  # a review fix: proven, so prove() moved it onto the task branch
+            fc_core.sh(["git", "update-ref", "-d", result["land"]], repo, check=False)
         out["status"] = "passed"
     else:
         out["status"] = "unproven"

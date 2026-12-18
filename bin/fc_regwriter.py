@@ -42,7 +42,7 @@ def start_writer(repo, proj, meta, result):
     """Start the `tests-<tid>` writer on its own branch and checkout off the task's tip; the checkout's path."""
     tid, branch = meta["id"], writer_branch(proj, meta["id"])
     diff = fc_core.sh(["git", "diff", "HEAD~1", "HEAD"], result["worktree"]).stdout
-    fc_core.sh(["git", "branch", "-f", branch, result["branch"]], repo)
+    fc_core.sh(["git", "branch", "-f", branch, result.get("land") or result["branch"]], repo)
     if fc_worktree.use_treehouse():
         path = Path(fc_worktree.slot_on(repo, branch, f"compose:{proj.name}:regress-{tid}"))
         fc_worktree.slots(proj, {f"regress-{tid}": str(path)})

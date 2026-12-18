@@ -84,6 +84,14 @@ class Writer(unittest.TestCase):
         with self.assertRaises(ValueError):  # a task that is not a review fix still needs one of them
             fc_regwriter.writer_brief({"id": "001", "title": "T", "body": "## Goal\nx"}, "D")
 
+    def test_a_review_fix_waiting_on_its_side_ref_is_what_the_writer_branches_from(self):
+        calls = []
+        sh = lambda argv, *a, **kw: calls.append(argv) or SimpleNamespace(stdout="+fixed\n", returncode=0)
+        self.result["land"] = "refs/compose/p/review/001"
+        with mock.patch.object(fc.fc_crew, "cmd_crew"), mock.patch.object(fc.fc_worktree, "ready_checkout"), mock.patch.object(fc.fc_core, "sh", sh):
+            fc_regwriter.start_writer(self.repo, self.proj, {"id": "001", "title": "T", "body": BODY}, self.result)
+        self.assertIn(["git", "branch", "-f", "fast/p/regress-001", "refs/compose/p/review/001"], calls)
+
     def test_plain_worktree_ready_with_install_and_started(self):
         path, ready, crew = self.start()
         self.assertEqual(path, self.proj / "worktrees" / "regress-001")

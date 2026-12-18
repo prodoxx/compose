@@ -7,6 +7,7 @@ from pathlib import Path
 import fc_implement
 import fc_jev
 import fc_regwriter
+import fc_reviewfix
 import fc_worktree
 
 HARNESS_RE = re.compile(r"ImportError|ModuleNotFoundError|Failed to import test module|ERROR collecting|errors? during collection")
@@ -63,6 +64,8 @@ def prove(repo, proj, meta, result, commit, command):
         tip_sha = git(wt, "rev-parse", "HEAD").stdout.strip()
         proc = run(wt)
         tip_exit, tip_output = proc.returncode, tail(proc)
+    if tip_exit == 0 and result.get("land") and (moved := fc_reviewfix.onto_tip(repo, wt, result["branch"], base_sha)):  # a review fix lands on the branch only after its proof
+        tip_exit, tip_output = 1, moved
     proven = base == ("fail_expected", True) and tip_exit == 0
     if proven:
         git(repo, "fetch", "-q", str(wt), f"{result['branch']}:{result['branch']}")

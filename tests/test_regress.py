@@ -93,11 +93,14 @@ class Regress(unittest.TestCase):
         out, pin, end = self.round()
         self.assertEqual((out["status"], out["proof"]), ("passed", PROOF)); pin.assert_called_once(); end.assert_called_once_with(self.repo, self.proj, "001")
 
-    def test_the_review_comments_are_archived_only_after_the_passed_result_is_written(self):
+    def test_the_review_comments_are_archived_only_after_the_passed_result_is_written_and_the_side_ref_goes(self):
         seen = []
-        with mock.patch.object(fc_regress.fc_reviewfix, "done", side_effect=lambda proj, tid: seen.append(json.loads((proj / "results" / f"{tid}.json").read_text())["status"])):
+        self.res["land"] = "refs/compose/p/review/001"
+        with mock.patch.object(fc_regress.fc_reviewfix, "done", side_effect=lambda proj, tid: seen.append(json.loads((proj / "results" / f"{tid}.json").read_text())["status"])), \
+             mock.patch.object(fc.fc_core, "sh") as sh:
             self.round()
         self.assertEqual(seen, ["passed"])  # a kill before it leaves a passed result with its comments pending, not a held task
+        sh.assert_called_once_with(["git", "update-ref", "-d", "refs/compose/p/review/001"], self.repo, check=False)
 
     def test_anything_short_of_a_saved_proof_keeps_the_task_unproven_and_unpinned(self):
         bad = dict(PROOF, proven=False)
