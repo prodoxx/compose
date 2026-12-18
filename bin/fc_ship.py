@@ -419,8 +419,8 @@ def cmd_land(a):
     m = len(names)
     names = names[:cut]
     rec["pr"] = {b: infos[b]["number"] for b in names}
-    v = Path(proj) / "results" / "verify.json"
-    verify = "not run" if not v.exists() else ("PASS" if json.loads(v.read_text())["passed"] else "FAIL")
+    v, vd = fc_tasks.latest_verify(proj)  # the newest run, as `compose status` shows it: a smoke run is named with what it left out
+    verify = "not run" if not v else ("PASS" if vd["passed"] else "FAIL") + (f" (smoke, {', '.join('no ' + x for x in vd.get('left_out', []))})" if v.name == "smoke.json" else "")
     print(f"land   plan  {len(names)} of {m} layer(s) submitted, verify {verify}; landing {len(names)} into {base} by {method}, bottom up:")
     for i, b in enumerate(names, 1):
         i_ = infos[b]

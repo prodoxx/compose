@@ -293,14 +293,11 @@ def render_status(repo, projects):
         counts = {}
         for r in rows:
             counts[r["state"]] = counts.get(r["state"], 0) + 1
-        v = proj / "results" / "verify.json"
-        s = proj / "results" / "smoke.json"
+        v, vd = fc_tasks.latest_verify(proj)
         vtxt = ""
-        if s.exists() and (not v.exists() or s.stat().st_mtime > v.stat().st_mtime):
-            sd = json.loads(s.read_text())
-            vtxt = f"  smoke {'PASS' if sd.get('passed') else 'FAIL'} ({', '.join('no ' + x for x in sd.get('left_out', []))}) {fc_core.fmt(sd.get('seconds', 0))} at {time.strftime('%H:%M', time.localtime(s.stat().st_mtime))}"
-        elif v.exists():
-            vd = json.loads(v.read_text())
+        if v and v.name == "smoke.json":
+            vtxt = f"  smoke {'PASS' if vd.get('passed') else 'FAIL'} ({', '.join('no ' + x for x in vd.get('left_out', []))}) {fc_core.fmt(vd.get('seconds', 0))} at {time.strftime('%H:%M', time.localtime(v.stat().st_mtime))}"
+        elif v:
             vtxt = f"  verify {'PASS' if vd.get('passed') else 'FAIL'} {fc_core.fmt(vd.get('seconds', 0))} at {time.strftime('%H:%M', time.localtime(v.stat().st_mtime))}"
         halt = proj / "results" / "resume.json"
         htxt = ""

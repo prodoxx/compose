@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import argparse, io, json, os, re, subprocess, tempfile, unittest
+import argparse, io, json, os, re, subprocess, tempfile, time, unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
@@ -98,6 +98,10 @@ class FakedLandPlan(FakedLand):
         self.assertIn("land   plan  2 of 3 layer(s) submitted, verify PASS; landing 2 into main by rebase, bottom up:", self.land(yes=False)[0])
         (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": False}))
         self.assertIn("land   plan  2 of 3 layer(s) submitted, verify FAIL; landing 2 into main by merge, bottom up:", self.land(yes=False, method="merge")[0])
+        smoke = self.proj / "results" / "smoke.json"  # #618: a newer smoke run is the verdict, named with what it left out
+        smoke.write_text(json.dumps({"passed": True, "left_out": ["review"]}))
+        os.utime(smoke, (time.time() + 60, time.time() + 60))
+        self.assertIn("land   plan  2 of 3 layer(s) submitted, verify PASS (smoke, no review); landing 2 into main by merge, bottom up:", self.land(yes=False, method="merge")[0])
 
 
 class FakedLandStops(FakedLand):

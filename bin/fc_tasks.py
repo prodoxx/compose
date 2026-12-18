@@ -1,4 +1,5 @@
 import json, os, re, sys, threading, time
+from pathlib import Path
 import fc_core, fc_config, fc_labels, fc_states, fc_tiers
 
 
@@ -451,6 +452,14 @@ def verify_submit(proj, passed):
     and read by compose verify (to push), the watch's tell and status: `running` (it pushes: evidence on GitHub submits after every
     full verify, submit_after_verify after a passed one) or `off`."""
     return "running" if evidence_on_github(proj) or (passed and submit_after_verify(proj)) else "off"
+
+def latest_verify(proj):
+    """The newest record of a verify run of the project, as (path, record): results/smoke.json when it is newer than results/verify.json
+    (a run with a stage left out writes smoke.json and leaves verify.json as the last full run's), else verify.json; (None, {}) when neither exists."""
+    r = Path(proj) / "results"
+    found = [f for f in (r / "verify.json", r / "smoke.json") if f.exists()]
+    f = max(found, key=lambda f: f.stat().st_mtime) if found else None
+    return (f, json.loads(f.read_text())) if f else (None, {})
 
 def submit_record(vd):
     """What a verify.json says about its push: `running` only while the verify process that decided it lives, `pushed`, `stopped: <why>`, `off`,
