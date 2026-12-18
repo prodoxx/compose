@@ -21,3 +21,4 @@ Only linear.app targets are undone: a link to another host with a title is a rea
 ## Watch out
 A text sent as `[a title](linear url)` and stored with another title now reads as the same text. The lost-write check compares words, so a retitled link is not a lost write.
 `--append` ended the body inside `## Evidence` when that was the last section, and compose rewrites Evidence whole; fc_plan.append_text puts the text above it.
+- #597: `update` printed `updated` after await_write only warned that Linear still served the old body for 30 s; sections/1.md reads that line as proof of the write. await_write now returns False in that case and `update` exits 1 (not confirmed). Making await_write itself raise was tried and ruled out: the delivery, decide, route, readiness and prd writers share it, and test_delivery's fake never serves what it is sent.

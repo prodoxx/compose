@@ -1031,11 +1031,15 @@ class LinearStaleRead(unittest.TestCase):
         self.update("new notes", section="## Notes")
         self.assertEqual(self.stored, "# Cart\n\n## Plan\n\nnew plan\n\n## Notes\n\nnew notes\n")
 
-    def test_a_write_that_never_shows_warns_after_the_wait_and_still_ends_as_updated(self):
+    def test_a_write_that_never_shows_warns_and_exits_non_zero_without_saying_updated(self):
+        # #597: Linear kept serving the old section and the command still printed "updated"
         self.STALE_READS = 10 ** 6
-        err = self.update("new plan", section="## Plan")
-        self.assertIn("still serves the old text", err)
-        self.assertEqual(self.clock[0], fc.fc_linear_cmd.SETTLE_SECONDS)
+        (self.repo / "body.md").write_text("new plan")
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err), self.assertRaisesRegex(SystemExit, "ENG-7: Linear still serves the old text.*not confirmed.*before repeating"):
+            fc.fc_linear_cmd.verb_update(self.args("update", "ENG-7", file=str(self.repo / "body.md"), section="## Plan"))
+        self.assertIn("still serves the old text", err.getvalue())
+        self.assertEqual((out.getvalue(), self.clock[0]), ("", fc.fc_linear_cmd.SETTLE_SECONDS))
         self.assertEqual(10 ** 6 - self.stale, 7)  # the reads back off: seven requests over the wait, not one every half second
 
     def test_a_section_write_another_writer_replaced_exits_non_zero_and_never_says_updated(self):

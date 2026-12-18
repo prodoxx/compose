@@ -210,15 +210,15 @@ def block_kept(a, old):
 SETTLE_SECONDS, SETTLE_POLL = 30, 0.5
 
 def await_write(read, old, new):
-    """Return once `read()` shows this write: a text that is not `old` and holds its change; raises LostWrite when it does not in SETTLE_SECONDS (#550, #569).
+    """Return once `read()` shows this write: a text that is not `old` and holds its change; raises LostWrite when it does not in SETTLE_SECONDS (#550, #569); returns False when Linear served only `old` for all of SETTLE_SECONDS.
     Linear can serve a body from before the last write for several seconds, or another writer's body between ours, so a text that is not ours is a reason to read again."""
     old = (old or "").strip()
     if fc_plan.same_markdown(new, old):
         return
     if (now := fc_linearlock.settle(read, old, new, SETTLE_SECONDS, SETTLE_POLL)) == old:
         print(f"warning: Linear still serves the old text {SETTLE_SECONDS}s after the write: read it again, and write the next change only once it shows", file=sys.stderr)
-    else:
-        fc_linearlock.check(old, new, now)
+        return False  # #597: the caller decides whether a write that is not shown is a success
+    fc_linearlock.check(old, new, now)
 
 def verb_project(a):
     writes = writes_body(a, "project")
@@ -413,7 +413,7 @@ def update(a):
     inp.update(state_and_labels(issue["team"], a, types, a.skip_qa and bool(a.label)))
     inp.update(label_changes(issue["team"], a, (issue.get("labels") or {}).get("nodes") or [], types))
     inp.update(prio)
-    same = False
+    same, shown = False, True
     if writes:
         body = fc_layout.laid_out(new_body(a, issue["description"]), issue_labels(issue))
         same = body.strip() == (issue["description"] or "").strip()  # a write of what is already there changes nothing: Linear keeps the old text
@@ -422,7 +422,7 @@ def update(a):
     if inp:  # empty only when the blockers are the one change
         fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": issue["id"], "in": inp})
         if "description" in inp:
-            await_write(lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { description } }", {"id": issue["id"]})["issue"]["description"], issue["description"], inp["description"])
+            shown = await_write(lambda: fc_linear.linear_gql("query($id: String!) { issue(id: $id) { description } }", {"id": issue["id"]})["issue"]["description"], issue["description"], inp["description"]) is not False
     dropped = []
     if a.blocked_by is not None:
         dropped = fc_linear.linear_blocked_by(issue, ids(a.blocked_by))
@@ -432,6 +432,8 @@ def update(a):
         print(f"unchanged {issue['identifier']}: the body already reads as written, so nothing was sent")
     elif not (inp or a.blocked_by is not None or add or drop):  # a --drop-label of what the issue lacks: nothing was sent
         print(f"unchanged {issue['identifier']}: nothing to change, so nothing was sent")
+    elif not shown:  # #597: the planner takes "updated" as proof, so a write Linear never showed ends in an error
+        sys.exit(f"{issue['identifier']}: Linear still serves the old text {SETTLE_SECONDS}s after the write, so it is not confirmed: look at the issue before repeating it (`compose linear get <id> --body --fresh`)")
     else:
         print(f"updated {issue['identifier']}")
     for note in filter(None, (block_kept(a, issue["description"]), fc_plan.section_added(a.section, issue["description"]))):
