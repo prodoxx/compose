@@ -38,6 +38,19 @@ def limit_spells(snap, spells, now_s):
                             f"a retry loop or a usage limit, not work; read it: compose crew read --project <slug> --agent {n} --lines 60"))
     return out
 
+SEEN_GAP = 600  # seconds a watcher may go without looking before what it remembered of an agent's status is no proof of how long it held
+
+def observe(seen, name, status, now_s):
+    """Note that `name` shows `status` now: seen[name] is [status, since, last look]. A status counts from `since` only while the watcher kept
+    looking; after SEEN_GAP with no look (a watcher that was not running, or a name a later teammate took over) its spell starts again,
+    so a silence is never counted from a look hours old (#627)."""
+    old = seen.get(name) or [None, now_s, now_s]
+    last = old[2] if len(old) > 2 else old[1]
+    if old[0] != status or now_s - last > SEEN_GAP:
+        seen[name] = [status, now_s, now_s]
+    elif now_s - last >= 30:  # the look is kept to the half minute: the watch's memory is rewritten when it changes
+        seen[name] = [status, old[1], now_s]
+
 def last_commit(proj, name):
     """Epoch seconds of the newest commit in the worktree a teammate's record names, 0 when there is none to read."""
     try:

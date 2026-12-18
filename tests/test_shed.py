@@ -106,7 +106,7 @@ class ShedPause(unittest.TestCase):
         self.table = [r for r in self.table if r[0] not in (201, 401)] + [(202, 200, 0.0, "node"), (402, 400, 0.0, "node")]
         got = [self.go(1200, 7.0), self.go(1205, 10.0), self.go(1207, 7.0), self.go(1211, 7.0), self.go(1400, 7.0)]
         self.assertEqual(got, [([resumed(200, "teammate")], [(200, CONT), (202, CONT)]), ([], []), ([], []), ([resumed(400, "teammate")], [(400, CONT), (402, CONT)]), ([], [])])
-        self.assertEqual(fc_shed.state()["paused"], [])
+        self.assertEqual((fc_shed.state()["paused"], fc_shed.state()["resumed"]), ([], {"proj": 1211.0}))  # #627: the watch counts silence from the last resume
     def test_resume_and_its_text_follow_the_configured_low_not_the_cores(self):
         with mock.patch.object(fc_config, "load_marks", return_value={"high": 20, "low": 5}):  # 8 cores: low 5 is below the cores
             got = [self.go(t, a) for t, a in ((1000, 21.0), (1130, 21.0), (1195, 21.0), (1200, 4.0), (1205, 6.0), (1211, 4.0))]

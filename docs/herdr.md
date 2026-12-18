@@ -171,6 +171,8 @@ A team lead whose turn ended with its last report `working`, with no task pendin
 It fires once per report, so a nudge that gets a new `working` report is watched again.
 The team lead's own watch does not hear it.
 The 4-minute quiet alarm for the team lead is unchanged, and time asleep does not count toward either.
+Nor does time a session of the project spent stopped by load shedding: while one is paused no quiet or silent alarm fires for the project, and the windows start again at the last resume.
+A watcher that did not look at an agent for 10 minutes starts its spell again, so a silence is never counted from a status it saw hours ago.
 
 The team lead never starts `watch` itself.
 Its tab carries `COMPOSE_ROLE`, `COMPOSE_PROJECT`, and `COMPOSE_REPO`, and the plugin's Stop hook (`compose rewake`) parks a watch whenever one of its turns ends (an engineering manager gets the same: one per project it holds, and one for the factory when it holds that seat, all under the hook so the first event wakes it once).

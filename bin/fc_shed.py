@@ -79,6 +79,12 @@ def mid_turn(r):
     wakes, and it asks a person to resend. A record with no pane (an implementer, an older teammate) is not looked up."""
     return bool(r.get("pane")) and fc_fleet.agent_status(r["pane"]) == "working"
 
+def quiet_from(slug, now):
+    """The time before which a silence in project `slug` does not count (#627): now while the shed holds one of its sessions stopped,
+    which can move nothing, and the moment the last one resumed, whose clock starts again then."""
+    s = state()
+    return now if any(e["project"] == slug for e in s["paused"]) else (s.get("resumed") or {}).get(slug, 0)
+
 def why_freeable(r):
     if r["waiter"] and not alive(r["waiter"]):
         return "waiter gone"
@@ -181,7 +187,7 @@ def tick():
             if s["paused"] and st["avg"] < low and (step == s["paused"][-1]["at"] or now - step >= RESUME_STEP):
                 e = s["paused"].pop()
                 signal_tree(tree(e["pid"], table()), signal.SIGCONT)
-                s["step_at"] = now
+                s["step_at"] = s.setdefault("resumed", {})[e["project"]] = now
                 lines.append(f"event shed=resumed pid={e['pid']} kind={e['kind']} project={e['project']}")
         fc_load.write(d / "shed.json", json.dumps(s))
         return lines

@@ -213,8 +213,7 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
     lead = orch in snap.get("crew", {}) or orch in snap["agents"]  # a project started without a team lead (a designer started directly) never has one
     who = f" agent={orch}" if lead else ""
     status = snap["agents"].get(orch, "gone")
-    if (seen.get(orch) or [None])[0] != status:
-        seen[orch] = [status, now_s]
+    fc_stall.observe(seen, orch, status, now_s)
     ev = []
     hm = lambda t: time.strftime("%H:%M:%S", time.localtime(t))
     tail = f"{f'team lead {status}' if lead else 'no team lead'}, pending tasks {len(pending)}{f', held {len(on_hold)}' if on_hold else ''}, teammates working {','.join(at_work(snap, working)) or 'none'}"
@@ -225,8 +224,7 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
             fired.add(key)
             ev.append(f"event stall={what}; {tail}")
     for n, st in snap["agents"].items():  # a teammate whose last turn ended on an API or network error sits idle with its work unreported
-        if (seen.get(n) or [None])[0] != st:
-            seen[n] = [st, now_s]
+        fc_stall.observe(seen, n, st, now_s)
         r = snap.get("crew", {}).get(n) or []
         since = seen[n][1]
         if st == "idle" and n not in closed and r and r[-1]["state"] == "working" and now_s - since >= NET_IDLE and f"netchk:{n}:{since}" not in fired:
@@ -239,14 +237,14 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
                 and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"closable:{n}:{since}", f"closable agent={n} its turn ended and it has been idle since {hm(since)} with its last report working; "
                  f"if its work is finished, nudge: compose crew prompt --project {proj.name} --agent {n} \"If nothing is left for you, report done\" (its tab then closes)")
-    spells = mem.get("spells", {})
-    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, woke[1] if woke else 0):
+    spells, awake = mem.get("spells", {}), max(woke[1] if woke else 0, fc_shed.quiet_from(proj.name, now_s))  # a sleep or a shed pause moved nothing: silence counts from its end
+    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, awake):
         fire(what_key, what)  # a pane stuck on a limit or a retry loop, a teammate working for ages with nothing to show
     for n in snap.get("closed", ()):
         r = snap.get("crew", {}).get(n) or []
         if r and r[-1]["state"] != "done" and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"ended:{n}:{r[-1]['at']}", f"ended agent={n} its tab closed with its last report {r[-1]['state']}")
-    just_woke = bool(woke) and now_s - woke[1] < limit
+    just_woke = bool(awake) and now_s - awake < limit
     rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because` or nothing to start, its blocked only with an open waiting item
     waiting = (rep and (fc_crew.waits_on_all(rep["message"]) if rep["state"] == "needs-user" else fc_stall.waits(proj, orch, rep, (snap.get("last") or (0,))[0]))) if lead else any(st == "needs-user" for st, _ in last.values())
     if not (just_woke or last.get(orch, ("",))[0] == "done" or waiting):  # finished, or all of it waits on the product owner: silence is expected

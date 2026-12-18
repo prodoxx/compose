@@ -42,6 +42,35 @@ class Stalls(unittest.TestCase):
         self.assertIn("compose crew read --project hw --role orchestrator --lines 60", ev[0])
         self.assertEqual(self.stalls(s), [])  # the same silence does not wake the supervisor again
 
+    def shed(self, **state):
+        """The load shed's own file in this test's home, as fc_shed.tick leaves it."""
+        d = Path.home() / ".compose"; d.mkdir(exist_ok=True)
+        (d / "shed.json").write_text(json.dumps({"hold": None, "freed": [], "hot": None, "paused": [], **state}))
+
+    def test_a_project_the_load_shed_holds_stopped_raises_no_silence_and_its_clock_starts_at_the_resume(self):
+        """#627: a session SIGSTOPped by the shed moves nothing, so quiet and silent fired for teammates that were only paused."""
+        s = self.snap(crew={ORCH: ("working", 600), "hw-planner": ("working", 3000)}, last_ago=3000)
+        s["agents"]["hw-planner"] = "working"
+        self.shed(paused=[{"pid": 5, "kind": "teammate", "project": "hw", "at": NOW - 900}])
+        self.assertEqual(self.stalls(s, NOW + 3600), [])
+        self.shed(paused=[{"pid": 5, "kind": "teammate", "project": "other", "at": NOW - 900}])  # another project's pause holds nothing here
+        self.assertTrue(any("stall=quiet" in e for e in self.stalls(s)))
+        self.setUp()
+        self.shed(resumed={"hw": NOW - 60})  # resumed a minute ago: the silence it came back to is not its own
+        self.assertEqual(self.stalls(s), [])
+        self.assertTrue(any("stall=quiet" in e for e in self.stalls(s, NOW + 300)))
+
+    def test_a_silence_is_never_counted_from_a_look_the_watcher_took_hours_ago(self):
+        """#627: stall=silent was measured from a 20 hour old timestamp: the status was `working` then and again now, with no watcher looking between."""
+        (self.proj / "results" / "watch-all.json").write_text(json.dumps({"seen": {"hw-001": ["working", NOW - 72000]}}))
+        s = self.snap(crew={ORCH: ("working", 30)}, last_ago=30)
+        s["agents"]["hw-001"] = "working"  # an implementer's agent: no crew report to date it by
+        self.assertEqual([e for e in self.stalls(s) if "stall=silent" in e], [])
+        mem = json.loads((self.proj / "results" / "watch-all.json").read_text())["seen"]["hw-001"]
+        self.assertEqual((mem[0], mem[1]), ("working", NOW))
+        got = [e for t in range(300, 2101, 300) for e in fc.fc_watch.watch_stalls(self.proj, s, 240, now_s=NOW + t) if "stall=silent agent=hw-001" in e]  # a watcher that keeps looking still reports it
+        self.assertEqual(len(got), 1, got)
+
     def test_a_team_lead_working_report_with_nothing_parallel_and_no_reason_is_a_stall_the_team_lead_watch_passes(self):
         for message in ("synced, running 001 then 002 then 003", "parallel:", "parallel: none", "parallel: nothing."):
             with self.subTest(message=message):
@@ -1746,7 +1775,7 @@ class RestoredTeammate(unittest.TestCase):
         (self.proj / "verify.json").write_text("{}")
         def rewake(pane, snaps):
             err = io.StringIO()
-            with mock.patch.dict(os.environ, {"HERDR_PANE_ID": pane, "CLAUDE_CODE_ENTRYPOINT": "cli", "COMPOSE_NO_AWAKE": "1"}, clear=True), \
+            with mock.patch.dict(os.environ, {"HERDR_PANE_ID": pane, "CLAUDE_CODE_ENTRYPOINT": "cli", "COMPOSE_NO_AWAKE": "1", "COMPOSE_NO_LOAD": "1"}, clear=True), \
                     mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
                     mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=snaps), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
                     mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))), contextlib.redirect_stderr(err):
