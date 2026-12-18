@@ -991,6 +991,13 @@ class ToolBug(unittest.TestCase):
         self.assertIn(f"own worktree {work} of {repo}, on branch {rec['branch']}", brief)
         self.assertIn(f"git -C {work}", brief)
 
+    def test_a_repo_that_is_not_a_folder_exits_naming_it_instead_of_a_traceback(self):
+        """#625: `crew start ... --repo ../wt` from a folder where ../wt is not there died in git's cwd with FileNotFoundError."""
+        a = SimpleNamespace(repo="../no-such-worktree", project="shop")
+        with self.assertRaises(SystemExit) as e:
+            fc.fc_core.project_dir(a)
+        self.assertIn("--repo ../no-such-worktree is not a folder", str(e.exception))
+
     def test_the_cli_passes_work_repo_apart_from_the_project_repo(self):
         argv = ["compose", "crew", "start", "--project", "shop", "--role", "toolsmith", "--work-repo", "/x/src", "--brief", "-"]
         with mock.patch.object(sys, "argv", argv), mock.patch.object(fc.fc_config, "apply_config", return_value="default"), \

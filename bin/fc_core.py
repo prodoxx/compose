@@ -226,6 +226,8 @@ def task_ids(text):
 def project_dir(a):
     """Resolve --project to its directory, and point a.repo at the worktree that holds it, so every git command runs there."""
     repo = Path(a.repo).resolve()
+    if not repo.is_dir():  # a relative --repo is read from where the command runs: git would die on the missing folder with a traceback
+        sys.exit(f"--repo {a.repo} is not a folder (looked for {repo}); pass the project worktree's path")
     projects = all_projects(repo)
     if a.project:
         if a.project not in projects:
