@@ -10,7 +10,8 @@ WAIT_POLL = 2
 def limits():
     cores = os.cpu_count() or 1
     cfg = fc_config.load_marks()
-    return {"cores": cores, "high": cfg.get("high", cores * 1.5), "low": cfg.get("low", cores * 1.0), "warn": cfg.get("warn", cores * 1.25)}
+    high, low = fc_config.load_defaults(cfg)
+    return {"cores": cores, "high": high, "low": low, "warn": cfg.get("warn", cores * 1.25)}
 
 
 def reason(e, lim):

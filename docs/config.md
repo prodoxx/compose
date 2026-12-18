@@ -350,9 +350,9 @@ A name ending in `_API_KEY` is treated as a secret and kept out of logs, but key
 Without them they are 1.25, 1.5 and 1.0 times the cores.
 Above `warn` compose tells you; above `high` it holds new starts and pauses teammate sessions, and the hold ends below `low`.
 Every compose process reads the marks from the config file itself each time it judges the load, so an edit reaches watches and runs that are already going, `rewake` and `timed` included.
-Code compose starts has a scratch config with no marks, and reads yours.
+A config with no `load` block (the scratch config of code compose starts, or a workspace's own) reads the marks in `~/.compose/config.json`, so no two processes judge the shared hold by different marks and flip it.
 The hold in `~/.compose/load.json` is shared, and it ends below the `low` in the config now, whoever began it.
-A value that is not a number above 0 stops every command, and so does a `low` that is not below `high`.
+A value that is not a number above 0 stops every command, and so does a `low` that is not below `high`, a mark you leave out counting as its default (a `low` of 150 alone on 16 cores means a `high` of 24, and is refused).
 `compose timed <seconds>` runs a one-file or name-filter test run at once, and a whole suite waits for a hold to end for at most those seconds before it exits 124 without starting.
 Load shedding never pauses the tree it runs in, nor a tree that holds a `compose verify` or a `compose crew start` waiting at the gate (stopped, that start could never see the gate open), nor a teammate whose pane shows a turn in progress (a stopped session cannot answer its API connection, and comes back asking for a resend).
 It asks the host about those teammates once a minute, and resumes one paused session every 10 seconds once the load is below `low`.

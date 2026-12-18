@@ -145,17 +145,25 @@ def browser_host_env():
         return {}
     return {"BP_HOST": host} if browser_host_ok(host) else {}
 
+def load_defaults(marks):
+    """(high, low) as limits() uses them: a mark the config leaves out is the cores' default (1.5 and 1.0 a core)."""
+    cores = os.cpu_count() or 1
+    return marks.get("high", cores * 1.5), marks.get("low", cores * 1.0)
+
 def load_marks():
     """The `load` marks (high, low, warn) in the config on disk now, so a process that never ran apply_config (`rewake`, `timed`) or started before an edit
-    still uses them. A scratch config (code compose starts, `timed`) holds none: the account's own config gives them, so every process on the
-    machine judges the shared load hold by the same marks. A value apply_config would refuse is left out here, and so is the whole block when low is not below high."""
-    path = Path.home() / ".compose" / "config.json" if fc_core.is_scratch(CONFIG_PATH) else CONFIG_PATH
-    try:
-        marks = settings(json.loads(path.read_text()))[1].get("load")
-    except (OSError, ValueError, AttributeError, SystemExit):
-        return {}
-    marks = {k: v for k, v in marks.items() if k in ("high", "low", "warn") and type(v) in (int, float) and v > 0} if isinstance(marks, dict) else {}
-    return {} if "high" in marks and "low" in marks and marks["low"] >= marks["high"] else marks
+    still uses them. A config with no `load` block (a scratch one, code compose starts, or a workspace's own) gives the account's own config's, so every
+    process on the machine judges the shared load hold by the same marks (#628). A value apply_config would refuse is left out here, and so is the whole
+    block when low is not below high, a mark left out counting as its default (#629)."""
+    def read(path):
+        try:
+            marks = settings(json.loads(path.read_text()))[1].get("load")
+        except (OSError, ValueError, AttributeError, SystemExit):
+            return {}
+        return {k: v for k, v in marks.items() if k in ("high", "low", "warn") and type(v) in (int, float) and v > 0} if isinstance(marks, dict) else {}
+    marks = read(CONFIG_PATH) or read(Path.home() / ".compose" / "config.json")
+    high, low = load_defaults(marks)
+    return {} if low >= high else marks
 
 def write_config(cfg):
     CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -293,8 +301,9 @@ def apply_config(move=True, harness=None):
         v = LOAD.get(k, 1)
         if type(v) not in (int, float) or v <= 0:
             sys.exit(f"{CONFIG_PATH}: load.{k} must be a number above 0, not {LOAD[k]!r}")
-    if "high" in LOAD and "low" in LOAD and LOAD["low"] >= LOAD["high"]:
-        sys.exit(f"{CONFIG_PATH}: load.low must be below load.high")
+    high, low = load_defaults(LOAD)
+    if low >= high:
+        sys.exit(f"{CONFIG_PATH}: load.low must be below load.high (high is {high:g} and low {low:g}, an unset one being the default of {os.cpu_count() or 1} cores x 1.5 and x 1.0)")
     LINEAR_STATES = st.get("linear_states") or {}
     EVIDENCE = st.get("evidence", "linear")
     if EVIDENCE not in EVIDENCE_TARGETS:

@@ -58,6 +58,21 @@ class LoadState(unittest.TestCase):
         self.write_config(None, scratch)
         with mock.patch.object(fc_config, "CONFIG_PATH", Path(scratch)): self.assertEqual(fc_load.limits()["high"], 64)
 
+    def test_a_config_with_no_load_block_judges_by_the_accounts_marks_so_no_process_flips_the_shared_hold(self):
+        """#628: a process on a config without a `load` block held at the default 12 while the account's 64/48 released it at once, the same average, over and over."""
+        self.write_config({"high": 64, "low": 48, "warn": 56}, Path.home() / ".compose" / "config.json")
+        other = Path.home() / "elsewhere" / "config.json"; self.write_config(None, other)
+        with mock.patch.object(fc_config, "CONFIG_PATH", other):
+            self.assertEqual(fc_load.update(avg=35.0)["new"], [])
+            self.write_config({"high": 20, "low": 10}, other); self.assertEqual(fc_load.limits()["high"], 20)  # its own block still wins
+
+    def test_a_low_at_or_above_the_high_is_dropped_whichever_mark_the_config_leaves_out(self):
+        """#629: {"low": 150} alone on 8 cores meant high 12 and low 150: held above 12, released at once."""
+        self.write_config({"low": 150}); self.assertEqual(fc_load.limits(), {"cores": 8, "high": 12.0, "low": 8.0, "warn": 10.0})
+        self.write_config({"high": 6}); self.assertEqual(fc_load.limits()["high"], 12.0)  # default low 8 is not below 6
+        self.assertEqual([e["kind"] for e in fc_load.update(avg=13.0)["new"]], ["held"])
+        self.assertEqual(fc_load.update(avg=13.0)["new"], [])
+
     def test_a_hold_made_under_other_marks_ends_below_the_low_of_the_marks_in_the_config_now(self):
         """#531: a watch on the default 12/8 held at 13; with 64/48 configured, a process judging it must not wait for the load to fall below 8."""
         fc_config.LOAD = {}
@@ -101,9 +116,10 @@ class LoadState(unittest.TestCase):
     def test_config_load_is_validated(self):
         self.apply({"high": 3, "low": 1.5}); self.assertEqual(fc_config.LOAD, {"high": 3, "low": 1.5})
         for load, msg in (({"high": 0}, "load.high must be a number above 0, not 0"), ({"low": "x"}, "load.low must be a number above 0, not 'x'"),
-                          ({"warn": -1}, "load.warn must be a number above 0, not -1"), ({"high": 5, "low": 5}, "load.low must be below load.high")):
+                          ({"warn": -1}, "load.warn must be a number above 0, not -1"), ({"high": 5, "low": 5}, "load.low must be below load.high (high is 5 and low 5,"),
+                          ({"low": 150}, "load.low must be below load.high (high is 12 and low 150,")):  # #629: an unset high is the default 12 on 8 cores
             with self.assertRaises(SystemExit) as c: self.apply(load)
-            self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: {msg}")
+            self.assertTrue(c.exception.code.startswith(f"{fc_config.CONFIG_PATH}: {msg}"), c.exception.code)
 
 
 class LoadWait(unittest.TestCase):
