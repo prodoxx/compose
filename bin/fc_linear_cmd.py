@@ -189,7 +189,7 @@ def new_body(a, old):
     if a.append and (twice := fc_plan.repeated_headings(old, body)):
         sys.exit(f"--append adds text after what the issue has, and it already has {', '.join(dict.fromkeys(twice))}: nothing written; "
                  "write that section with --section")
-    new = old.rstrip("\n") + "\n\n" + body.strip() + "\n" if a.append else body
+    new = fc_plan.append_text(old, body) if a.append else body
     return one_block(old, new, "--append adds the text after the block the issue has: put the corrected block in the whole body" if a.append else "")
 
 def one_block(old, new, how=""):

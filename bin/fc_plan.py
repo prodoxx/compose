@@ -137,6 +137,15 @@ def section_hashes(body):
     names = list(dict.fromkeys(lines[i] for i, _ in headings(lines)))
     return [(h, section_hash(body, h)) for h in names]
 
+def append_text(body, text):
+    """The body with `text` after what it has, but above a closing `## Evidence` section: compose rewrites that section whole from its ledger,
+    subsections included, so text that ended the body inside it would be wiped by the next verify (#603)."""
+    lines = body.split("\n")
+    span = section_span(lines, "## Evidence")
+    if span and not "\n".join(lines[span[1]:]).strip():
+        return "\n".join(lines[:span[0]]).rstrip("\n") + "\n\n" + text.strip() + "\n\n" + "\n".join(lines[span[0]:]).strip("\n") + "\n"
+    return body.rstrip("\n") + "\n\n" + text.strip() + "\n"
+
 def replace_section(body, heading, text, keep_subsections=False):
     """The body with the section replaced by `text`, which renames it when it opens with another heading of the section's level, and
     removed when it is empty. With `keep_subsections` only the section's own lines, those before its first subheading, are replaced."""
@@ -147,7 +156,7 @@ def replace_section(body, heading, text, keep_subsections=False):
     lines = body.split("\n")
     span = section_span(lines, heading)
     if not span:
-        return body.rstrip("\n") + "\n\n" + section + "\n" if section else body
+        return append_text(body, section) if section else body
     i, end = span
     after = "\n".join(lines[end:]).rstrip("\n")
     if keep_subsections and section:

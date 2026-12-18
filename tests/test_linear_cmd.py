@@ -550,6 +550,14 @@ class LinearUpdate(unittest.TestCase):
         self.issue["labels"] = {"nodes": [{"name": "Task"}]}
         self.assertEqual(self.update("Keep the cart.", section="## Intent")[0], {"description": "# Cart\n\n## Plan\n\nold\n\n## Notes\n\nkeep\n\n## Intent\n\nKeep the cart.\n"})
 
+    def test_an_append_or_a_new_section_lands_above_the_closing_evidence_section(self):
+        # #603: text that ended the body sat inside `## Evidence`, which the next verify rewrites whole, subsections included
+        self.issue["description"] = "# Cart\n\n## Notes\n\nkeep\n\n## Evidence\n\nrows\n"
+        self.assertEqual(self.update("### Grounding brief\n\n- x\n", append=True)[0],
+                         {"description": "# Cart\n\n## Notes\n\nkeep\n\n### Grounding brief\n\n- x\n\n## Evidence\n\nrows\n"})
+        self.assertEqual(self.update("## Plan\n\np\n", section="## Plan")[0],
+                         {"description": "# Cart\n\n## Notes\n\nkeep\n\n## Plan\n\np\n\n## Evidence\n\nrows\n"})
+
     TASK = "## Goal\n\ng\n\n## Constraints\n\nold\n\n```compose\nid: t1\nfiles: a.py\ntest: t\n```\n\n## Route\n\nroute\n"
 
     def write(self, body, **kw):
