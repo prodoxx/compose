@@ -168,6 +168,15 @@ class Chain(unittest.TestCase):
         (r,) = [r for r in dag.rebases if r["b"] == "b3" and r["onto"] == "b2"]
         self.assertEqual(r["upstream"], "A2")  # only 003's own commit goes onto the new 002
 
+    def test_a_kept_layer_keeps_its_commit_when_a_layer_this_run_builds_again_was_set_aside_at_its_tip(self):
+        """#605: 004 added nothing of its own, so its branch stood at 003's tip; the redo of 002 and 004 set that tip aside as 004's old tip, and 003 lost its only commit."""
+        dag = Dag({"T": [], "A2": ["T"], "A3": ["A2"]}, {"main": "T", "b3": "A3"})
+        replaced = [("b2", "A2"), ("b4", "A3")]
+        linear, _ = self.linearize(dag, ["b3"], replaced, rebuild=["b2", "b4"])
+        self.assertEqual((linear, [(r["b"], r["onto"], r["upstream"]) for r in dag.rebases]), (["b3"], [("b3", "main", "A2")]))  # only 003's own commit moves
+        self.assertEqual(dag.commits[dag.tips["b3"]], ["T"])
+        self.assertEqual(dag.tips["b3"], "A3*")
+
     def test_a_layer_that_does_not_stand_on_a_rebuilt_one_still_stops_the_chain(self):
         dag = Dag({"T": [], "A1": ["T"], "X": ["T"]}, {"main": "T", "b1": "A1", "b4": "X"}, conflicts={("b4", "b1"): ["x.py"]})
         linear, _ = self.linearize(dag, ["b1", "b4"], [("b2", "A9")], rebuild=["b2"])

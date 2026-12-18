@@ -165,7 +165,9 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
         own = Above(repo, trunk, b) if replaced or not above else {}
         # A replaced layer's old commits are dropped even while it is not back in the chain (still running, failed, or moved
         # above b by a re-plan): b may already sit on prev and carry them.
-        stale = [t for rb, t in replaced if rb != b and t in own and not contains(t, prev)]
+        # b's own tip is no old base of it: a replaced layer that stood at b's tip (it added nothing of its own) must not drop b's commit (#605).
+        head = next(iter(own), "")
+        stale = [t for rb, t in replaced if rb != b and t in own and t != head and not contains(t, prev)]
         if stale or not above:
             # b still carries the old commits of what it was built on: a layer below that was rebuilt or rebased, a layer still
             # chained as it was but now below a new one, or the trunk itself when it was rewritten (rebased onto a moved main).
