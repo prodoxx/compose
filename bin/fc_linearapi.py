@@ -227,6 +227,9 @@ def flag_refusal(a):
         return "--add-blocked-by and --drop-blocked-by change an existing issue: compose linear update <id> takes them, and create takes --blocked-by"
     if a.action != "cancel" and has("quote"):
         return "--quote is the product owner's go for a cancel: compose linear cancel <id> --quote \"<their words>\" --file <reason> takes it"
+    if a.action != "cancel" and has("into"):
+        return "--into names the issue a cancel merged into: compose linear cancel <id> --into <other> --file <reason>" + (
+            "; update --section never places a subsection inside another section: write the parent's whole section with --section \"## Notes\" --expect <hash>, the subsection in its text" if a.action == "update" else "")
     if a.action not in ("list", "create", "update") and has("assignee"):
         return "--assignee filters `list`, and sets the assignee on `create` and `update`: to assign an existing issue, compose linear assign <id> <me|name|email|none>"
 

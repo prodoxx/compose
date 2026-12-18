@@ -434,7 +434,7 @@ def update(a):
         print(f"unchanged {issue['identifier']}: nothing to change, so nothing was sent")
     else:
         print(f"updated {issue['identifier']}")
-    if note := block_kept(a, issue["description"]):
+    for note in filter(None, (block_kept(a, issue["description"]), fc_plan.section_added(a.section, issue["description"]))):
         print(note)
     if dropped:  # --blocked-by sets the whole list: say what it took away, in case the caller meant to add
         print(f"no longer blocked by: {', '.join(dropped)} (--add-blocked-by adds and keeps the rest)")

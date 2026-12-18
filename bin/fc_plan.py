@@ -137,6 +137,11 @@ def section_hashes(body):
     names = list(dict.fromkeys(lines[i] for i, _ in headings(lines)))
     return [(h, section_hash(body, h)) for h in names]
 
+def section_added(heading, body):
+    """The line that says a `--section` write of `heading` the issue lacks was added as a new section (#617), else None."""
+    if heading and not section_span((body or "").split("\n"), heading):
+        return f"{heading} is not on the issue: it was added as a new section at the end of the body, so a ### one lands inside the last ## section; to put it in another section, write that section whole with --section"
+
 def append_text(body, text):
     """The body with `text` after what it has, but above a closing `## Evidence` section: compose rewrites that section whole from its ledger,
     subsections included, so text that ended the body inside it would be wiped by the next verify (#603)."""

@@ -536,7 +536,7 @@ class LinearUpdate(unittest.TestCase):
             (self.repo / "body.md").write_text(body); kw["file"] = str(self.repo / "body.md")
         with mock.patch.object(fc.fc_linear, "linear_issue", return_value={"id": "parent-id"}) as issue, mock.patch.object(fc.fc_linear, "linear_blocked_by", return_value=[]) as blocked, redirect_stdout(io.StringIO()) as out:
             fc.fc_linear_cmd.verb_update(self.args("update", "ENG-7", **kw))
-        self.assertEqual(out.getvalue().strip(), "updated ENG-7")
+        self.assertEqual(out.getvalue().strip().split("\n")[0], "updated ENG-7")  # a section the issue lacked adds a line (#617)
         self.assertEqual([v for q, v in self.calls if self.READ in q], [{"id": "ENG-7"}])
         sent = [v for q, v in self.calls if self.UPDATE in q]  # at most one; none when only the blockers change
         self.assertLessEqual(len(sent), 1); self.assertTrue(all(s["id"] in ("iid", "ENG-7") for s in sent))
@@ -555,8 +555,16 @@ class LinearUpdate(unittest.TestCase):
         self.issue["description"] = "# Cart\n\n## Notes\n\nkeep\n\n## Evidence\n\nrows\n"
         self.assertEqual(self.update("### Grounding brief\n\n- x\n", append=True)[0],
                          {"description": "# Cart\n\n## Notes\n\nkeep\n\n### Grounding brief\n\n- x\n\n## Evidence\n\nrows\n"})
-        self.assertEqual(self.update("## Plan\n\np\n", section="## Plan")[0],
-                         {"description": "# Cart\n\n## Notes\n\nkeep\n\n## Plan\n\np\n\n## Evidence\n\nrows\n"})
+        self.assertEqual(self.write("## Plan\n\np\n", section="## Plan")[2], "# Cart\n\n## Notes\n\nkeep\n\n## Plan\n\np\n\n## Evidence\n\nrows\n")
+
+    def test_into_is_refused_where_it_places_nothing_and_a_section_the_issue_lacks_is_said_to_go_to_the_end(self):
+        # #617: `update --section "### X" --into "## Notes"` printed updated and put X at the end of the body, under ## Plan
+        for verb in ("update", "get"):
+            code, text = self.fails(fc.fc_linear_cmd.cmd_linear, self.args(verb, "ENG-7", section="### X", into="## Notes", title="T"))
+            self.assertEqual(code, 1); self.assertTrue(text.startswith("--into names the issue a cancel merged into"), text)
+        self.assertEqual([c for c in self.calls if self.UPDATE in c[0]], [])
+        self.assertIn("### X is not on the issue: it was added as a new section at the end of the body", self.write("### X\n\nx\n", section="### X")[1])
+        self.assertNotIn("not on the issue", self.write("## Notes\n\nnew\n", section="## Notes")[1])
 
     TASK = "## Goal\n\ng\n\n## Constraints\n\nold\n\n```compose\nid: t1\nfiles: a.py\ntest: t\n```\n\n## Route\n\nroute\n"
 
