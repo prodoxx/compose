@@ -212,7 +212,7 @@ test: python3 -m unittest tests.test_load
 
 ## Right-sized
 
-A task is ready when it meets all four of these:
+A dispatched task is ready when it meets all four of these (a `kind: hand` task is never dispatched, so the file and brief size caps do not apply to it):
 
 - It touches one or two files.
 - It has one test command, and it runs only the task's own test (its file, or a name filter), never the whole suite.

@@ -96,6 +96,7 @@ class Sync(unittest.TestCase):
         self.assertIsNone(fc.fc_spec.too_big(small))
         self.assertIn("owns 3 files", fc.fc_spec.too_big(wide))
         self.assertIn("brief is", fc.fc_spec.too_big(long))
+        self.assertIsNone(fc.fc_spec.too_big({**wide, "kind": "hand", "body": "x" * 3000}))  # a hand task is never dispatched
 
     def clash_warning(self, *specs):
         """What `tasks` prints about a shared file for (id, after) tasks that all own x.go."""

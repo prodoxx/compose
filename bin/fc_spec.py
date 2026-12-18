@@ -511,7 +511,10 @@ MAX_TASK_FILES, MAX_TASK_BRIEF = 2, 2500  # the size the fast implementers pass 
 
 def too_big(meta):
     """Why a task is too big for one fast turn, or None. Cheap signals only: files it owns and the length of its brief.
-    A lockfile it names is regenerated, not written, so it counts toward neither the cap nor the branch's lines."""
+    A lockfile it names is regenerated, not written, so it counts toward neither the cap nor the branch's lines.
+    A hand task is never dispatched, so no implementer reads its brief or misses on its size."""
+    if meta.get("kind") == "hand":
+        return None
     why = []
     owned = [f for f in meta["files"] if not fc_worktree.GENERATED_RE.search(f)]
     if len(owned) > MAX_TASK_FILES:
