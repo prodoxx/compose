@@ -27,6 +27,8 @@ def copy_install(src, dst):
     """A copy-on-write copy of the install `src` at `dst` (clonefile on APFS, reflink on Linux, a plain copy elsewhere), so the
     clone holds real files and costs no disk where the filesystem can share blocks. A copy made from a source that has changed
     since (its mtime is the stamp inside the copy) is made again, which a link never needs."""
+    if src.resolve() == dst.resolve():  # the copy removes dst first: onto itself it would delete the install it reads from
+        return
     stamp = dst / ".compose-copied"
     if dst.is_dir() and not dst.is_symlink() and stamp.exists() and stamp.read_text() == str(src.stat().st_mtime_ns):
         return

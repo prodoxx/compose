@@ -221,6 +221,14 @@ class ReadyCheckout(unittest.TestCase):
         self.assertEqual((copy / "vite" / "setup-file.js").read_text(), "one")
         self.assertTrue((copy / "vitest").is_dir())
 
+    def test_a_checkout_is_never_copied_onto_itself(self):  # #621: the copy removed the install it read from
+        (self.repo / "node_modules" / "vite").mkdir(parents=True)
+        (self.repo / "node_modules" / "vite" / "i.js").write_text("one")
+        self.wt = self.repo
+        self.ready(deps=["node_modules"])
+        fc.fc_worktree.fc_installs.copy_install(self.repo / "node_modules", self.repo / "node_modules")
+        self.assertEqual((self.repo / "node_modules" / "vite" / "i.js").read_text(), "one")
+
     def test_clone_borrows_ignored_env_files_only(self):
         (self.repo / "app").mkdir(); (self.wt / "app").mkdir()
         (self.repo / "app" / ".env").write_text("A=1\n"); (self.repo / "app" / ".env.local").write_text("B=2\n")

@@ -512,6 +512,7 @@ def link_installs(repo, wt, borrow=True, install=None):
     commit whose checks will run; it installs again only when that commit's lockfiles differ from the last install's.
     A node_modules whose project runs a dev server (serves_files) is copied, not linked, when `install` is unset.
     A `.venv` of a uv project (uv_venvs) is never linked or copied, a task that rewrites a lockfile or not: the checkout gets its own, `uv sync --frozen`."""
+    if Path(repo).resolve() == Path(wt).resolve(): return  # a checkout is never its own source: a copy would delete the install it reads from (#621)
     deps, envs = dep_dirs(repo), env_files(repo)
     exclude_paths(wt, ["/graft/", *TRAIL_RULES, *("/" + w for w in WIRING), "/.ignore", *("/" + d for d in deps + envs)])
     stamp_trail_wiring(wt)
