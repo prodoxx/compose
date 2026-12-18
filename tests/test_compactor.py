@@ -90,6 +90,10 @@ class Gate(unittest.TestCase):
         self.assertIn("`## Decisions`", p.HANDOFF_PROMPTS["manager"])
         self.assertIn("`## Pending go's`", p.HANDOFF_PROMPTS["lead"])
         self.assertTrue(p.HANDOFF_PROMPTS["lead"].startswith("compose: before a compaction, bring your handoff at {path}"))
+        for prompt in p.HANDOFF_PROMPTS.values():  # the handoff holds only what no file holds, short enough to read back cheaply
+            self.assertIn("under 600 words", prompt)
+            self.assertIn("do not already hold", prompt)
+            self.assertNotIn("3,000", prompt)
 
 
 class Typist(unittest.TestCase):

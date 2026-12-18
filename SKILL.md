@@ -144,6 +144,7 @@ Then:
 - As the team lead: read your handoff first (`scratch/<slug>-orchestrator/handoff.md`; the brief names it), then `crew list`; live teammates and helpers keep their work, so watch them, never duplicate.
   A fresh team lead replaced the one before it at a story boundary (0h): the handoff and the project's state are all there is of it, and where they disagree the state wins.
   Keep the handoff current as threads, holds and pending go's change, and rewrite it right before you report `done`.
+  The handoff holds only what Linear, the board, `results/` and the recorded decisions do not: one line per item, no history, under 600 words.
   A feature with no `## Intent` yet: write it (0b); one that waits on a shaping conversation with no `shaped <issue>` prompt yet: report its `needs-user` again (0h).
 - `status` shows `CHANGE <id> open`: a change of course was under way.
   Questions unanswered and no live architect teammate: start one again with `compose architect --change <id>`, briefed to poll the same page.

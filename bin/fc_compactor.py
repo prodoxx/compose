@@ -23,7 +23,10 @@ REQUIET_LIMIT = 60.0
 COMPACT_LIMIT = 300.0
 MARKER_REFRESH = 60.0  # the in-flight marker expires after 900 seconds and the idle gate can wait 1800
 
-_HANDOFF = "compose: before a compaction, bring your handoff at {path} up to date now: sections %s, under 3,000 words, then reply with one line and nothing else."
+HANDOFF_WORDS = 600  # the handoff holds only what no file holds; a full restatement of the project ran to 2,000 words a compaction
+_HANDOFF = ("compose: before a compaction, bring your handoff at {path} up to date now: sections %s. Write only what Linear, the board, `results/` "
+            "and the recorded decisions do not already hold: the product owner's words not yet recorded, what each teammate waits on, and the next step; "
+            "one line per item, no history, under " + f"{HANDOFF_WORDS:,}" + " words. Then reply with one line and nothing else.")
 HANDOFF_PROMPTS = {
     "manager": _HANDOFF % "`## Teammates live`, `## Open questions`, `## Decisions`, `## Focus`",
     "lead": _HANDOFF % "`## Open threads`, `## Holds`, `## Pending go's`, `## Teammates live`, `## Next`",
