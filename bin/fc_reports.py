@@ -1,6 +1,7 @@
 """What `compose report` records besides the reports themselves: the refusals (a report compose would not send, so the watch can say
 a teammate tried and why it failed) and the test writer's auto-collect, which runs once the turn that reported `test ready` has ended."""
 import json, re, shutil, subprocess, sys, time
+from pathlib import Path
 import fc_core, fc_herdr, fc_fleet, fc_ask
 
 
@@ -41,7 +42,7 @@ def crew_refusals(proj, name):
 
 def test_writer_id(proj, name):
     """The task id a `<slug>-tests-NNN` teammate writes the test for, else None."""
-    m = re.search(r"-tests-(\d{3})$", name)
+    m = re.search(r"-tests-(\d{3,})$", name)
     return m.group(1) if m and name == fc_herdr.agent_name(proj.name, f"tests-{m.group(1)}") else None
 
 def collect_after_turn(proj, name, tid):
@@ -54,10 +55,10 @@ def collect_after_turn(proj, name, tid):
         return
     wt, log = fc_herdr.project_worktree(proj), proj / "results" / "collect.log"
     compose = shutil.which("compose") or str(fc_core.CLI_CHECKOUT / "bin" / "compose")
-    herdr = shutil.which("herdr") or "herdr"
-    script = ('"$1" agent wait "$2" --timeout 900000 >/dev/null 2>&1; '
+    wait = "import sys; sys.path.insert(0, sys.argv[1]); import fc_fleet; fc_fleet.wait(sys.argv[2], timeout=900)"  # the host's own wait: herdr, the Herdr app or Rex
+    script = ('"$1" -c "$7" "$8" "$2" >/dev/null 2>&1; '
               'if ! "$0" testcrews --collect --only "$3" --repo "$4" --project "$5" >>"$6" 2>&1; then '
               '"$0" report --repo "$4" --project "$5" --as "$2" blocked "auto-collect of tests-$3 failed; read $6, fix, then compose testcrews --collect --only $3" >>"$6" 2>&1; fi')
-    subprocess.Popen(["sh", "-c", script, compose, herdr, name, tid, str(wt), proj.name, str(log)],
+    subprocess.Popen(["sh", "-c", script, compose, sys.executable, name, tid, str(wt), proj.name, str(log), wait, str(Path(__file__).parent)],
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f"tests-{tid} is collected onto the project branch when this turn ends (log: {log})")

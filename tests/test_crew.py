@@ -1686,12 +1686,13 @@ class RefusedReports(unittest.TestCase):
         self.assertEqual(len(spawned), 1)
         args, kw = spawned[0]
         self.assertEqual(args[:2], ["sh", "-c"])
-        self.assertIn("agent wait", args[2])
+        self.assertIn("fc_fleet.wait", args[10])  # the host's own wait, so Rex is not collected before its turn ends
         self.assertIn("testcrews --collect --only", args[2])
         self.assertIn('report --repo "$4" --project "$5" --as "$2" blocked', args[2])
-        self.assertEqual(args[5:], ["shop-tests-003", "003", str(self.proj.resolve().parents[1]), "shop", str(self.proj / "results" / "collect.log")])
+        self.assertEqual(args[5:10], ["shop-tests-003", "003", str(self.proj.resolve().parents[1]), "shop", str(self.proj / "results" / "collect.log")])
         self.assertTrue(kw["start_new_session"])
         self.assertEqual(fc.fc_reports.test_writer_id(self.proj, "shop-tests-003"), "003")
+        self.assertEqual(fc.fc_reports.test_writer_id(self.proj, "shop-tests-2454"), "2454")  # ids pass 999 in a large project
         self.assertIsNone(fc.fc_reports.test_writer_id(self.proj, "other-tests-003"))
         self.assertIsNone(fc.fc_reports.test_writer_id(self.proj, "shop-orchestrator"))
 
