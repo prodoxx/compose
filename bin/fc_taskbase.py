@@ -1,7 +1,17 @@
 """The base a task's test writer starts from and its tests are collected onto: the one its implementer builds on (#567)."""
-import contextlib, json
+import contextlib, json, time
 import fc_core, fc_tasks, fc_herdr, fc_worktree, fc_stackhold, fc_layers
 
+
+SLOT_POLL, SLOT_WAIT = 30, 2 * 3600  # seconds between looks at a full treehouse pool, and before a run gives up waiting for a slot
+
+def wait_for_slot(repo, proj):
+    """A run in progress cannot be restarted for want of the stack worktree's slot while other projects hold the pool, so it waits for one
+    (SLOT_WAIT at most; stack_worktree then stops with the holders named, as everywhere else) instead of exiting (#599)."""
+    end = time.time() + SLOT_WAIT
+    while fc_worktree.use_treehouse() and not fc_worktree.slots(proj).get("stackroot") and (why := fc_worktree.pool_shortfall(repo, 1)) and time.time() < end:
+        fc_core.say(f"waits      {proj.name} stack worktree: {why}; looking again in {SLOT_POLL}s")
+        time.sleep(SLOT_POLL)
 
 def task_base(repo, proj, meta):
     """The branch a task builds on. A task whose `after:` names unmerged task branches stacks on top of them (they must form one
@@ -28,6 +38,7 @@ def task_base(repo, proj, meta):
         return "HEAD", head
     # The project is one stack: linearize through the last dependency only; a layer above may sit on one being rebuilt now
     trunk = fc_core.current_branch(repo)
+    wait_for_slot(repo, proj)
     with fc_stackhold.stack_hold(proj, "chaining a task onto the layers it follows"):  # read the base before another task's linearize rewrites it
         chain = fc_layers.linearize(repo, proj, trunk, fc_worktree.stack_worktree(repo, proj, trunk), through=unmerged)
         missing = [b for b in unmerged if b not in chain]

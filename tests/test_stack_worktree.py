@@ -37,6 +37,20 @@ class StackWorktree(unittest.TestCase):
             self.assertIn(f"{role} {theirs}", out.getvalue())
 
 
+class SlotWait(unittest.TestCase):
+    def test_a_run_waits_for_a_stack_worktree_slot_a_full_pool_holds_instead_of_exiting(self):  # #599
+        proj = Path(tempfile.mkdtemp()) / "p"
+        (proj / "results").mkdir(parents=True)
+        short = iter(["needs 1 worktree slot(s), 0 free", "needs 1 worktree slot(s), 0 free", None])
+        with mock.patch.object(fc.fc_worktree, "use_treehouse", return_value=True), mock.patch.object(fc.fc_worktree, "pool_shortfall", lambda repo, need: next(short)), \
+                mock.patch.object(fc.fc_taskbase.time, "sleep") as sleep, mock.patch.object(fc.fc_core, "say") as say:
+            fc.fc_taskbase.wait_for_slot(Path("/r"), proj)
+        self.assertEqual((sleep.call_count, say.call_count), (2, 2))
+        with mock.patch.object(fc.fc_worktree, "use_treehouse", return_value=True), mock.patch.object(fc.fc_worktree, "pool_shortfall", side_effect=AssertionError("asked")), \
+                mock.patch.object(fc.fc_worktree, "slots", return_value={"stackroot": "/slot"}):
+            fc.fc_taskbase.wait_for_slot(Path("/r"), proj)  # it holds its slot already: nothing to wait for
+
+
 class BranchHolder(unittest.TestCase):
     PORCELAIN = ("worktree /repo\nHEAD aaa\nbranch refs/heads/main\n\nworktree /stackroot\nHEAD bbb\ndetached\n\n"
                  "worktree /scratch/a b\nHEAD ccc\nbranch refs/heads/compose/p-002\n\nworktree /repo/.compose/p/worktrees/.stackroot\nHEAD ddd\nbranch refs/heads/compose/p-001\n")
