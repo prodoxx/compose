@@ -354,8 +354,8 @@ Code compose starts has a scratch config with no marks, and reads yours.
 The hold in `~/.compose/load.json` is shared, and it ends below the `low` in the config now, whoever began it.
 A value that is not a number above 0 stops every command, and so does a `low` that is not below `high`.
 `compose timed <seconds>` runs a one-file or name-filter test run at once, and a whole suite waits for a hold to end for at most those seconds before it exits 124 without starting.
-Load shedding never pauses the tree it runs in, nor a tree that holds a `compose verify` or a `compose crew start` waiting at the gate (stopped, that start could never see the gate open).
-It resumes one paused session every 10 seconds once the load is below `low`.
+Load shedding never pauses the tree it runs in, nor a tree that holds a `compose verify` or a `compose crew start` waiting at the gate (stopped, that start could never see the gate open), nor a teammate whose pane shows a turn in progress (a stopped session cannot answer its API connection, and comes back asking for a resend).
+It asks the host about those teammates once a minute, and resumes one paused session every 10 seconds once the load is below `low`.
 macOS memory pressure (level 2 or more) holds and pauses too, whatever the load, until it clears.
 A paused session keeps its memory, so while any is paused for it the watch tells the manager, and the desktop, every 10 minutes: how many are stopped and the largest process compose did not start.
 A resumed session, a load warning and its end never wake a watch on their own: they come with the next wake, the resumed ones as one line.

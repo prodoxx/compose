@@ -92,6 +92,15 @@ class ShedPause(unittest.TestCase):
         self.table[-1] = (401, 400, 0.0, "python /x/bin/compose crew start --project shop --role explore")
         got = [self.go(t) for t in (1000, 1130, 1195, 1260)]
         self.assertEqual(got, [([], []), ([paused(200, "teammate")], [(200, STOP), (201, STOP)]), ([paused(100, "implementer")], [(100, STOP), (101, STOP)]), ([], [])])
+    def test_a_teammate_on_a_turn_is_not_paused_and_the_host_is_asked_once_a_minute(self):
+        """#611: a SIGSTOP in the middle of a streamed reply left a dead API stream behind, and the teammate asked for a resend."""
+        for r in self.recs[:3]: r["pane"] = "w1:p" + str(r["pid"])  # 200, 400 and 100 have a pane
+        status = {"w1:p200": "working", "w1:p400": "working", "w1:p100": "working"}
+        with mock.patch.object(fc_shed.fc_fleet, "agent_status", side_effect=lambda pane: status[pane]) as ask:
+            got = [self.go(t) for t in (1000, 1130, 1135, 1189)]
+            self.assertEqual((got[:3], ask.call_count), ([([], []), ([], []), ([], [])], 3))  # all asked at 1130 (newest first), nobody paused, not again before the minute is out
+            status["w1:p400"] = "idle"
+            self.assertEqual(self.go(1191), ([paused(400, "teammate")], [(400, STOP), (401, STOP)]))
     def test_resumes_in_reverse_with_the_tree_read_then_one_every_ten_seconds_and_only_below_low(self):
         for t in (1000, 1130, 1195): self.go(t)
         self.table = [r for r in self.table if r[0] not in (201, 401)] + [(202, 200, 0.0, "node"), (402, 400, 0.0, "node")]

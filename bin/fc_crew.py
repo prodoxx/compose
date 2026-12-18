@@ -315,7 +315,7 @@ def cmd_crew(a):
         crew_unstart(proj, name, pane, tab)
         sys.exit(fc_harness.login_message(key))
     if pids := fc_fleet.agent_pids(pane):
-        fc_started.record(min(pids), "teammate", str(proj), cwd=str(cwd))
+        fc_started.record(min(pids), "teammate", str(proj), cwd=str(cwd), pane=pane)
     if not model.startswith("pi:") and (h is None or h["herdr_ready"]):
         fc_fleet.ready(agent)  # the host says ready before Claude's box exists; a brief typed before it is kept unsent or lost
     try:  # the brief goes in only now: the start returns once the session is idle and ready, and one launched on a prompt works on it at once, so it never looked ready and every start ran into the timeout

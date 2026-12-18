@@ -6,11 +6,11 @@ def _dir():
     return Path.home() / ".compose" / "started"
 
 
-def record(pid, kind, project, waiter=None, until=None, cwd=None):
+def record(pid, kind, project, waiter=None, until=None, cwd=None, pane=None):
     d = _dir()
     d.mkdir(parents=True, exist_ok=True)
     tmp = d / f"{pid}.json.tmp"
-    tmp.write_text(json.dumps({"pid": pid, "kind": kind, "project": project, "waiter": waiter, "until": until, "cwd": cwd, "at": time.time()}))
+    tmp.write_text(json.dumps({"pid": pid, "kind": kind, "project": project, "waiter": waiter, "until": until, "cwd": cwd, **({"pane": pane} if pane else {}), "at": time.time()}))
     os.replace(tmp, d / f"{pid}.json")
 
 

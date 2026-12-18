@@ -1,6 +1,6 @@
 import fcntl, json, os, signal, subprocess, time
 from pathlib import Path
-import fc_worktree, fc_crew, fc_load, fc_started
+import fc_worktree, fc_crew, fc_fleet, fc_load, fc_started
 
 EMPTY = {"hold": None, "freed": [], "hot": None, "paused": []}
 STUCK_EVERY = 600  # seconds between two tells that memory pressure holds sessions paused
@@ -74,6 +74,11 @@ def holds(rows, pids, *cmds):
     """Whether a process of the tree `pids` runs one of `cmds` (a substring of its command line)."""
     return any(x in c for p, _, _, c in rows if p in pids for x in cmds)
 
+def mid_turn(r):
+    """Whether the teammate of record `r` is on a turn (#611): stopped while its reply streams, its API connection can be gone when it
+    wakes, and it asks a person to resend. A record with no pane (an implementer, an older teammate) is not looked up."""
+    return bool(r.get("pane")) and fc_fleet.agent_status(r["pane"]) == "working"
+
 def why_freeable(r):
     if r["waiter"] and not alive(r["waiter"]):
         return "waiter gone"
@@ -146,18 +151,24 @@ def tick():
                 lines.append(f"event shed=hot pid={row[0]} cpu={row[2]:.0f} command={cmd} (not started by compose, left alone)")
             now, step, low = time.time(), s.get("step_at"), fc_load.limits()["low"]
             if (st["memory"] == 4 or now - s["hold"]["at"] >= 120) and (step is None or now - step >= PAUSE_STEP):
-                done = {e["pid"] for e in s["paused"]}
+                done, looked = {e["pid"] for e in s["paused"]}, False
                 for r in sorted(recs, key=lambda r: r["at"], reverse=True):
                     pids = tree(r["pid"], rows)
                     # a `compose crew start` waiting at the load gate runs in its teammate's tree: stopped with it, it never sees the gate open (#610)
                     if (r["alive"] and r["kind"] in ("implementer", "teammate") and r["pid"] not in done
                             and me not in pids and not holds(rows, pids, "compose verify", "compose crew start")):
+                        if mid_turn(r):
+                            looked = True
+                            continue
                         name = os.path.basename(r["project"]) if r["project"] else "-"
                         signal_tree(pids, signal.SIGSTOP)
                         s["paused"].append({"pid": r["pid"], "kind": r["kind"], "project": name, "at": now})
                         s["step_at"] = now
                         lines.append(f"event shed=paused pid={r['pid']} kind={r['kind']} project={name}  (resumes in reverse once {fc_load.ends(st, low)})")
                         break
+                else:
+                    if looked:  # every one that could be paused is on a turn: ask the host again next minute, not on every tick
+                        s["step_at"] = now
             if memory and s["paused"] and now - (s.get("stuck_at") or 0) >= STUCK_EVERY:
                 s["stuck_at"], big = now, largest(ours)
                 tell = (f"memory pressure level {st['memory']} holds {len(s['paused'])} session(s) stopped: they are not working, and a stopped session keeps its memory, so this may not clear by itself. "
