@@ -58,14 +58,15 @@ def done(proj, tid):
     (proj / "results" / f"{tid}.passed.json").unlink(missing_ok=True)
 
 def abandon(proj, tid):
-    """Archive the comments of a fix the watcher escalated (review.<epoch>.escalated.md), so no later run reopens the task for them, and
-    unless the fix passed put the task's kept result back in <id>.json, the fix's own result moved to <id>.review-result.json."""
+    """Put the task's kept result back in <id>.json when the fix did not pass (the fix's own result moved to <id>.review-result.json), then
+    archive the comments of a fix the watcher escalated (review.<epoch>.escalated.md), so no later run reopens the task for them. Safe to run
+    again after a kill: each step is a rename that holds on its own, and the comments go last, so a task never loses its result or its layer."""
     r = Path(proj) / "results"
     f, kept = r / f"{tid}.review.md", r / f"{tid}.passed.json"
-    if f.exists():
-        f.rename(f.with_name(f"{tid}.review.{int(time.time())}.escalated.md"))
     if kept.exists() and fc_tasks.result_status(Path(proj), tid) not in KEPT:
         if (r / f"{tid}.json").exists():
             (r / f"{tid}.json").replace(r / f"{tid}.review-result.json")
         kept.replace(r / f"{tid}.json")
     kept.unlink(missing_ok=True)
+    if f.exists():
+        f.rename(f.with_name(f"{tid}.review.{int(time.time())}.escalated.md"))

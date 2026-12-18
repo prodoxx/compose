@@ -101,11 +101,12 @@ def regress(repo, proj, meta, result, attempts=1):
     if passed and proof and proof["proven"] and saved is True:
         pin_test(proj, meta, proof["paths"], proof["command"])
         end_writer(repo, proj, tid)
-        fc_reviewfix.done(proj, tid)  # a review fix with a proven test: its comments are answered
         out["status"] = "passed"
     else:
         out["status"] = "unproven"
         out["log"] = [*result.get("log", []), {"error": fc_unproven.reason(proof, saved)}]
     fc_core.atomic_write(proj / "results" / f"{tid}.json", json.dumps(out, indent=2))
+    if out["status"] == "passed":  # after the result: a kill between them leaves a passed result with its comments still pending, never a held task with none
+        fc_reviewfix.done(proj, tid)  # a review fix with a proven test: its comments are answered
     fc_linear.linear_event(proj, meta, out["status"], out)
     return out

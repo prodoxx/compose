@@ -109,6 +109,18 @@ class ReviewFix(unittest.TestCase):
         self.assertIn({"error": "the fix does not apply on fast/p/004's tip, which moved under it"}, result["log"])
         self.assertFalse([c for c in self.cmds if c[:2] == ["git", "fetch"]])  # the moved branch is left as it is
 
+    def test_abandon_restores_the_result_before_it_archives_the_comments_so_a_kill_in_between_loses_nothing(self):
+        rf, r = fc.fc_implement.fc_reviewfix, self.proj / "results"
+        rf.add(self.proj, "004", "fix")
+        (r / "004.json").write_text(json.dumps({"id": "004", "status": "failed"}))
+        with mock.patch.object(Path, "rename", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            rf.abandon(self.proj, "004")  # killed at the last step
+        self.assertEqual(fc.fc_tasks.result_status(self.proj, "004"), "passed")
+        self.assertEqual(rf.pending(self.proj, "004"), "fix")
+        rf.abandon(self.proj, "004")  # the watcher's next poll runs it again
+        self.assertEqual((fc.fc_tasks.result_status(self.proj, "004"), rf.pending(self.proj, "004")), ("passed", ""))
+        self.assertEqual(len(list(r.glob("004.review.*.escalated.md"))), 1)
+
     def test_a_fix_that_changed_nothing_is_told_so(self):
         out = {("git", "diff"): "", ("git", "ls-files"): ""}
         sh = lambda cmd, cwd=None, check=True, **k: subprocess.CompletedProcess(cmd, 0, out.get(tuple(cmd[:2]), ""), "")
