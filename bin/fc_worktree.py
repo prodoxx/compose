@@ -419,15 +419,16 @@ def branch_holder(repo, branch, besides):
 def exclude_paths(wt, rules):
     """Add git ignore rules to the checkout's info/exclude, which no commit carries. A linked worktree shares the main
     checkout's file, so one call covers every checkout of the repository."""
-    exclude = Path(fc_core.sh(["git", "rev-parse", "--git-path", "info/exclude"], wt).stdout.strip())
-    exclude = exclude if exclude.is_absolute() else wt / exclude
+    exclude = Path(wt) / fc_core.sh(["git", "rev-parse", "--git-path", "info/exclude"], wt).stdout.strip()  # an absolute path replaces wt
     have = exclude.read_text().splitlines() if exclude.exists() else []
-    add = [l for l in rules if l not in have]
-    if add:
+    kept = [l for l in have if l != "/.trail/" or TRAIL_RULES[0] not in rules]  # an older compose ignored all of .trail/, learnings too
+    add = [l for l in rules if l not in kept]
+    if add or kept != have:
         exclude.parent.mkdir(parents=True, exist_ok=True)
-        exclude.write_text("".join(l + "\n" for l in have + add))
+        exclude.write_text("".join(l + "\n" for l in kept + add))
 
 TOOL_DIRS = ("graft/", ".trail/", ".compose/")  # trail moves a repo's graph from graft/ to .trail/cache/
+TRAIL_RULES = ["/.trail/*", "!/.trail/learnings/"]  # compose's ignore of trail's folder: a learning is shared with the change, so it stays visible to git
 WIRING = (".claude/settings.json", ".claude/settings.local.json")  # the agent wiring trail's and graft's session hooks rewrite
 UNSAVED_CLONE = "-unsaved-"  # in the name of a task clone a failed pause snapshot kept, moved aside: `compose clean` names it before it goes
 
@@ -455,16 +456,16 @@ def graph_dir(root):
     return next((Path(root) / d for d in (".trail/cache", "graft") if (Path(root) / d / "INDEX.md").exists()), None)
 
 def ignore_tool_files(wt):
-    """Keep compose's and trail's own files out of the repository, before anything else is written: every checkout
-    ignores them through info/exclude (and `/.ignore`), and an existing `.gitignore` gets the two lines, so a clone
-    of the delivered branch ignores them too. Returns True when `.gitignore` changed (the caller commits it)."""
-    exclude_paths(wt, ["/" + d for d in TOOL_DIRS] + ["/.ignore"])
+    """Keep compose's and trail's own files out of the repository, before anything else is written: every checkout ignores them through
+    info/exclude (and `/.ignore`), and an existing `.gitignore` with no rule about one of them gets it, so a clone of the delivered branch
+    ignores them too. trail's learnings stay visible. Returns True when `.gitignore` changed (the caller commits it)."""
+    exclude_paths(wt, ["/graft/", *TRAIL_RULES, "/.compose/", "/.ignore"])
     gi = wt / ".gitignore"
     if not gi.exists():
         return False
     lines = gi.read_text().splitlines()
-    have = {l.strip().strip("/") for l in lines}
-    add = [d for d in TOOL_DIRS if d.strip("/") not in have]
+    add = [l for d, ls in (("graft", ["graft/"]), (".trail", [r.replace("/", "", 1) for r in TRAIL_RULES]), (".compose", [".compose/"]))
+           if not any(re.match(rf"!?/?{re.escape(d)}(/|$)", l.strip()) for l in lines) for l in ls]  # any rule about a folder counts, a `.trail/*` with its exception too: a line appended after them would ignore it whole again
     if add:
         gi.write_text("\n".join(lines + add) + "\n")
     return bool(add)
@@ -512,7 +513,7 @@ def link_installs(repo, wt, borrow=True, install=None):
     A node_modules whose project runs a dev server (serves_files) is copied, not linked, when `install` is unset.
     A `.venv` of a uv project (uv_venvs) is never linked or copied, a task that rewrites a lockfile or not: the checkout gets its own, `uv sync --frozen`."""
     deps, envs = dep_dirs(repo), env_files(repo)
-    exclude_paths(wt, ["/graft/", "/.trail/", *("/" + w for w in WIRING), "/.ignore", *("/" + d for d in deps + envs)])
+    exclude_paths(wt, ["/graft/", *TRAIL_RULES, *("/" + w for w in WIRING), "/.ignore", *("/" + d for d in deps + envs)])
     stamp_trail_wiring(wt)
     for e in envs:  # settings a build or dev server reads; an install never writes them, so a lockfile task links them too
         link = wt / e

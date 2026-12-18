@@ -204,7 +204,7 @@ class ReadyCheckout(unittest.TestCase):
         self.ready(deps=["client/node_modules"])  # idempotent: a re-run neither fails nor replaces the link
         self.assertTrue((self.wt / "client" / "node_modules").is_symlink())
         self.assertTrue((self.wt / "client" / "node_modules" / "jest").is_dir())
-        self.assertTrue(all("/client/node_modules" in rules and "/graft/" in rules and "/.trail/" in rules for rules in self.excluded))  # the link is a file to git: /dir, not dir/
+        self.assertTrue(all("/client/node_modules" in rules and "/graft/" in rules and "/.trail/*" in rules for rules in self.excluded))  # the link is a file to git: /dir, not dir/
 
     def test_a_dev_servers_install_is_copied_so_vite_sees_real_files_inside_the_clone(self):
         (self.repo / "node_modules" / "vite").mkdir(parents=True)

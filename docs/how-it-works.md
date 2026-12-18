@@ -224,7 +224,7 @@ A project is one feature in its own worktree.
 - The worktree is a [treehouse](https://github.com/kunchenguid/treehouse) slot from the repo's own git-ignored pool in `.treehouse/`.
   Without treehouse, it is `../compose-<name>`.
 - `.compose/<name>/` sits beside it and holds the Linear link, the verify config, and results.
-  `init` git-ignores it, `graft/`, and `.trail/` first.
+  `init` git-ignores it, `graft/`, and `.trail/` first, but not `.trail/learnings/`.
 - The layers stack on the review base, the branch the project started from (main, say), which `init` records as `review_base`, and `gh stack merge` lands them as one all-or-nothing merge, with no final PR.
 - `init --after <other>` branches from another project's branch when the feature needs its code.
 

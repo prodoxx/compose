@@ -97,7 +97,7 @@ class TrailSetup(FakeTrail):
         init, build = "init --no-agents --no-global --no-build", f"build --no-gitignore --no-ignore {repo}"
         self.assertEqual(self.calls(), [f"{init} --dry-run {repo}", f"{init} {repo}", build])
         self.assertTrue((repo / ".trail" / "cache" / "INDEX.md").exists() and not (repo / "graft").exists())
-        self.assertLessEqual({"/.trail/", "/.claude/settings.json", "/.claude/settings.local.json", "/.trail/statusline.cjs"}, set(excluded))
+        self.assertLessEqual({"/.trail/*", "!/.trail/learnings/", "/.claude/settings.json", "/.claude/settings.local.json", "/.trail/statusline.cjs"}, set(excluded))
         self.setup(repo)  # again: already wired, so only a rebuild
         self.assertEqual(self.calls()[3:], [build])
 
@@ -146,6 +146,29 @@ class TrailSetup(FakeTrail):
         with mock.patch.object(fc.fc_worktree, "treehouse") as th, mock.patch.object(fc.fc_core, "all_projects", return_value={}):
             fc.fc_worktree.release_slot(slot, slot)
         self.assertEqual((list(slot.iterdir()), th.call_args[0][1]), ([], "return"))
+
+
+class IgnoreToolFiles(unittest.TestCase):
+    """#619, #598: init added `.trail/` after a repo's own `.trail/*` + `!.trail/learnings/`, which ignored every new learning again."""
+    def run_in(self, gitignore):
+        wt = Path(tempfile.mkdtemp()); (wt / ".gitignore").write_text(gitignore)
+        with mock.patch.object(fc.fc_worktree, "exclude_paths"):
+            return fc.fc_worktree.ignore_tool_files(wt), (wt / ".gitignore").read_text()
+
+    def test_a_repo_that_shares_the_learnings_is_left_alone(self):
+        mine = ".trail/*\n!.trail/learnings/\ngraft/\n/.compose/*\n!/.compose/linear.json\n"
+        self.assertEqual(self.run_in(mine), (False, mine))
+
+    def test_a_missing_folder_is_added_with_the_learnings_kept_and_a_plain_line_counts_as_present(self):
+        self.assertEqual(self.run_in("node_modules/\n/.trail\n.trail-old/\n"), (True, "node_modules/\n/.trail\n.trail-old/\ngraft/\n.compose/\n"))
+        self.assertEqual(self.run_in("node_modules/\n"), (True, "node_modules/\ngraft/\n.trail/*\n!.trail/learnings/\n.compose/\n"))
+
+    def test_info_exclude_ignores_trail_but_not_its_learnings_and_drops_the_old_whole_folder_line(self):
+        wt = Path(tempfile.mkdtemp()); exclude = wt / "info" / "exclude"; exclude.parent.mkdir()
+        exclude.write_text("/graft/\n/.trail/\n")
+        with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout=str(exclude) + "\n")):
+            fc.fc_worktree.exclude_paths(wt, ["/graft/", *fc.fc_worktree.TRAIL_RULES])
+        self.assertEqual(exclude.read_text(), "/graft/\n/.trail/*\n!/.trail/learnings/\n")
 
 
 if __name__ == "__main__":
