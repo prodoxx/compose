@@ -456,9 +456,8 @@ def graph_dir(root):
     return next((Path(root) / d for d in (".trail/cache", "graft") if (Path(root) / d / "INDEX.md").exists()), None)
 
 def ignore_tool_files(wt):
-    """Keep compose's and trail's own files out of the repository, before anything else is written: every checkout ignores them through
-    info/exclude (and `/.ignore`), and an existing `.gitignore` with no rule about one of them gets it, so a clone of the delivered branch
-    ignores them too. trail's learnings stay visible. Returns True when `.gitignore` changed (the caller commits it)."""
+    """Keep compose's and trail's own files (not trail's learnings) out of the repository before anything else is written: every checkout ignores
+    them through info/exclude and `/.ignore`, and a `.gitignore` with no rule about one gets it. True when `.gitignore` changed (the caller commits)."""
     exclude_paths(wt, ["/graft/", *TRAIL_RULES, "/.compose/", "/.ignore"])
     gi = wt / ".gitignore"
     if not gi.exists():
