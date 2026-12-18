@@ -200,6 +200,7 @@ A run that dies shows as `interrupted` in `status`.
 A run stopped by Ctrl-C shows `run INTERRUPTED -> compose resume` in `status` and in `watch` only while a task of it is left for `resume`.
 Once every one is finished (`passed` or `hand_done`, or Done on Linear), both say nothing about it, though `results/run.json` stays until `resume` deletes it.
 A check-only task whose check already passes on the base still gets its implementer turn, and `run` runs the check after it, so it never ends `already_green` with nothing built.
+A check-only task whose brief has a `scenarios` block and whose `files:` hold the test file its `test:` runs is told to write a case per scenario there, and does not pass until that file has changed, since the old cases pass without the new code.
 A test-first task whose protected test already passes shows as `already_green`, whether or not it has a branch, and counts as done.
 A task that names a lockfile is never `already_green` while the project worktree holds a `node_modules`: node finds a package the task has not added there, so the passing check proves nothing, and the task is built.
 A `--redo` of a `passed` or `hand_done` layer that ends without building (the check passes on the base, or the base is broken) gives its branch back, and a passing check leaves its result as it was.

@@ -78,9 +78,15 @@ def tally(cost, reference, usage):
     """(cost, reference cost) with one more turn's usage added: the real cost stays apart from the list price, and a missing or None one counts as zero."""
     return cost + usage["cost"], reference + (usage.get("reference_cost") or 0)
 
-def verdict_of(code, over, new_docs, stray, broke, cannot):
-    """"pass" when the test passed and nothing about the change is over its limits: size, documents, files outside the task, a regression, an unknown base."""
-    return "pass" if code == 0 and not over and not new_docs and not stray and not broke and not cannot else "fail"
+def verdict_of(code, over, new_docs, stray, broke, cannot, untested=()):
+    """"pass" when the test passed and nothing about the change is over its limits: size, documents, files outside the task, a regression, an unknown base,
+    a test file the brief owes cases to (`untested`)."""
+    return "pass" if code == 0 and not over and not new_docs and not stray and not broke and not cannot and not untested else "fail"
+
+def owed_tests(meta, body):
+    """The test files of a check-only task that its brief's scenarios owe new cases: the files it owns that its `test:` command names. A task with a
+    protected test has a writer, so it owes none. The check passes on the old cases of such a file, so only a change to it shows the cases exist (#604)."""
+    return [] if meta["protected"] or not fc_tasks.scenarios_block(body) else [f for f in meta["files"] if f in meta["test"]]
 
 def settled(verdict, tampered, cannot, only_delete, status):
     """The status a tested attempt ends the task on, or None when another attempt may follow: a tampered protected file, a base run that cannot be known
