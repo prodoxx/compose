@@ -29,6 +29,8 @@ The commands below do the host's work and read the same in each:
 | `compose crew list --project <slug>` | every teammate with its last report and the status the host reports; a blocked one gets a `waits at:` line naming its dialog |
 
 A refusal names the reason: `agent_blocked` when the agent waits at a dialog (the message names the dialog; answer it with `crew keys` first), `agent_not_found` when nothing of that name is live.
+In Rex a pane whose program reports an `error` state (a turn that ended on an API error, which asks for a message) takes a prompt; a pane that reports `blocked` refuses it, and `crew prompt --force` types into it anyway for a pane that shows no dialog.
+`crew keys` presses key names only: it cannot type a message, and it says so when the host refuses words.
 Inside herdr you may still use `herdr agent prompt <name> "..."` and `herdr agent read <name>` directly; inside the Herdr app `hc send <name> "..."` and `hc read <name>`; inside Rex `rex send` and `rex capture`.
 Read the host's own guide before that: `~/.claude/skills/herdr/SKILL.md`, `hc --skill`, or `rex skill show`.
 

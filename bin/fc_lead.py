@@ -171,16 +171,16 @@ def steer(a):
         if not keys:
             sys.exit("crew keys needs the keys to press, e.g. esc")
         if not fc_fleet.send_keys(target, *keys):
-            sys.exit(f"{target} did not take the keys: no live agent of that name, or the host refused")
+            sys.exit(f"{target} did not take the keys: " + ("the host refused them (keys are names such as esc or enter; type a message with `crew prompt`)" if fc_fleet.agent(target) else "no live agent of that name"))
         print(f"pressed {' '.join(keys)} in {target}")
         return
     text = sys.stdin.read() if a.text == "-" else a.text
     if not (text or "").strip():
         sys.exit("crew prompt needs the text to send (or - with it on stdin)")
-    _, err = fc_fleet.prompt(target, text)
+    _, err = fc_fleet.prompt(target, text, force=getattr(a, "force", False))
     if err:
         sys.exit(f"{target} did not take the prompt: {err}" + (f" (it waits at a dialog: {fc_fleet.dialog(target)}; answer it with `compose crew keys --project {proj.name} --agent {target} <keys>`, "
-                                                                f"see it with `compose crew read --project {proj.name} --agent {target}`)" if err == "agent_blocked" else ""))
+                                                                f"see it with `compose crew read --project {proj.name} --agent {target}`; where the pane shows no dialog, --force types the prompt anyway in Rex)" if err == "agent_blocked" else ""))
     print(f"prompted {target}")
 
 def cmd_crew(a):

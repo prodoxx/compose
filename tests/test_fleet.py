@@ -274,6 +274,9 @@ class CrewPromptAndRead(unittest.TestCase):
         with mock.patch.object(fc_fleet, "prompt", return_value=(None, "agent_blocked")), mock.patch.object(fc_fleet, "dialog", return_value="Do you want to proceed? / 1. Yes / 4. No"):
             msg = self.crew(action="prompt", role="orchestrator", text="go")[1]
         self.assertIn("did not take the prompt: agent_blocked (it waits at a dialog: Do you want to proceed? / 1. Yes / 4. No; answer it with `compose crew keys --project shop --agent shop-orchestrator-2", msg)
+        with mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:
+            self.crew(action="prompt", role="orchestrator", text="go", force=True)
+        self.assertEqual(p.call_args.kwargs, {"force": True})  # #595: --force reaches the host
         self.assertIn("usage: compose crew prompt --project shop (--role <role> | --agent <name>)", self.crew(action="prompt", text="go")[1])
         self.assertIn("needs the text", self.crew(action="prompt", role="orchestrator")[1])
         with mock.patch("sys.stdin", io.StringIO("from stdin")), mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:
@@ -285,8 +288,10 @@ class CrewPromptAndRead(unittest.TestCase):
             self.assertEqual(self.crew(action="keys", role="orchestrator", text="esc enter"), ("pressed esc enter in shop-orchestrator-2\n", None))
         k.assert_called_once_with("shop-orchestrator-2", "esc", "enter")
         self.assertIn("needs the keys", self.crew(action="keys", role="orchestrator")[1])
-        with mock.patch.object(fc_fleet, "send_keys", return_value=False):
-            self.assertIn("did not take the keys", self.crew(action="keys", agent="shop-001", text="esc")[1])
+        with mock.patch.object(fc_fleet, "send_keys", return_value=False), mock.patch.object(fc_fleet, "agent", return_value={"name": "shop-001"}):
+            self.assertIn("the host refused them (keys are names such as esc or enter", self.crew(action="keys", agent="shop-001", text="please resend")[1])  # #595: words are no keys, and the agent is live
+        with mock.patch.object(fc_fleet, "send_keys", return_value=False), mock.patch.object(fc_fleet, "agent", return_value=None):
+            self.assertIn("no live agent of that name", self.crew(action="keys", agent="shop-001", text="esc")[1])
 
     def test_read_prints_the_pane_and_a_gone_agent_exits(self):
         with mock.patch.object(fc_fleet, "read", return_value="the screen") as r:

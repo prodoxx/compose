@@ -103,7 +103,14 @@ class Agents(unittest.TestCase):
         self.assertIsNone(fc_rex.status(B))
         self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "blocked", "kind": "question"}]})
         self.assertEqual(fc_rex.prompt("shop-001", "hi"), (None, "agent_blocked"))
+        self.assertEqual(fc_rex.prompt("shop-001", "hi", force=True), ({"block": B}, None))  # #595: --force types over a pane that reads as blocked but shows no dialog
         self.assertEqual(fc_rex.prompt("nobody", "hi"), (None, "agent_not_found"))
+
+    def test_a_pane_in_the_error_state_takes_a_prompt(self):
+        """#595: a turn that ended on an API error ("Resend your message to try again") reports `error`, which asks for a message: it is no dialog."""
+        self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "error", "app": "claude"}]})
+        self.assertEqual(fc_rex.prompt("shop-001", "go on"), ({"block": B}, None))
+        self.assertEqual(self.rex.calls[-2:], [["send", "-b", B, "go on"], ["send-key", "-b", B, "enter"]])
 
     def test_a_prompt_is_pasted_then_entered_and_a_wait_follows_the_status(self):
         self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "idle"}]})

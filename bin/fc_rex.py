@@ -98,12 +98,16 @@ def name_of(label):
     head = label.split(SEP)[0]
     return head if SEP in label and NAME.fullmatch(head) else None
 
-def status(block):
-    """The program's reported status in `block`, in compose's words; None when nothing reported."""
+def state(block):
+    """The program's own state word in `block` (idle, working, done, blocked, error), None when nothing reported."""
     got = rex("block", "call", "-b", block, "program_status")
     recs = (got or {}).get("records") or []
     root = next((r for r in recs if not r.get("id")), recs[0] if recs else {})
-    return STATUS.get(root.get("state"))
+    return root.get("state")
+
+def status(block):
+    """The program's reported status in `block`, in compose's words; None when nothing reported."""
+    return STATUS.get(state(block))
 
 def agents():
     """Every labelled block as a compose agent record, over every session: name, pane_id (the block), workspace_id (the session),
@@ -144,14 +148,14 @@ def _block(ref):
     _, b = find(ref)
     return b["block_id"] if b else None
 
-def prompt(name, text, wait=False, timeout=None):
+def prompt(name, text, wait=False, timeout=None, force=False):
     """Paste `text` into the agent's block and press Enter. (result, None) once submitted (and, with `wait`, once the turn it started
-    ended), else (None, err): agent_blocked (a dialog is up), agent_not_found, agent_prompt_stalled (no turn started within
-    PROMPT_START_WAIT), timeout."""
+    ended), else (None, err): agent_blocked (a dialog is up; `force` types over it), agent_not_found, agent_prompt_stalled (no turn started within
+    PROMPT_START_WAIT), timeout. A program in state `error` (a turn that ended on an API error) asks for a message, so it takes one."""
     block = _block(name)
     if not block:
         return None, "agent_not_found"
-    if status(block) == "blocked":
+    if state(block) == "blocked" and not force:
         return None, "agent_blocked"
     if rex_err("send", "-b", block, text)[1] or rex_err("send-key", "-b", block, "enter")[1]:
         return None, "send_failed"
