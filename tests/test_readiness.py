@@ -300,6 +300,18 @@ class StoryReadiness(unittest.TestCase):
         self.assertNotIn("Old one?", body)
         self.assertFalse(r["ready"])
 
+    def test_a_section_another_command_writes_while_the_judge_runs_is_kept(self):
+        # #616: the write was made from the read taken before the judge's minutes, so it put the old body back over the other command's section
+        self.verdict["missing"] = [{"item": "intent", "issue": "ENG-7", "question": "What is ENG-7 for, and who is it for?"}]
+        def judged(*a, **k):
+            self.tree = tree(story=STORY + "\n### Workday account page DOM\n\nthe selectors\n")  # another command's write lands during the judge
+            return dict(self.verdict)
+        self.judge.side_effect = judged
+        fc_readiness.story_readiness(self.repo, "ENG-7")
+        body = self.updates[0]["in"]["description"]
+        self.assertIn("### Workday account page DOM\n\nthe selectors", body)
+        self.assertIn("What is ENG-7 for, and who is it for?", body)
+
     def test_the_second_check_is_cached_and_a_human_edit_judges_again(self):
         self.verdict["missing"] = [{"item": "intent", "issue": "ENG-7", "question": "What is ENG-7 for, and who is it for?"}]
         fc_readiness.story_readiness(self.repo, "ENG-7")

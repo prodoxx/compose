@@ -1,7 +1,7 @@
 import hashlib, json, os, re, subprocess, sys, time
 from pathlib import Path
 from types import SimpleNamespace
-import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_layout, fc_plan, fc_change, fc_stale, fc_models, fc_claude, fc_config, fc_repos
+import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_layout, fc_plan, fc_change, fc_stale, fc_models, fc_claude, fc_config, fc_repos
 
 DEEP_DIVE = "deep-dive"
 MAX_CRITERIA = 5
@@ -296,11 +296,17 @@ def story_readiness(repo, story, refresh=False, write=True):
     out["ready"] = out["specced"] and out["unblocked"]
     description = node.get("description") or ""
     new = with_questions(description, own, time.strftime("%Y-%m-%d"))
-    if write and new.strip() != description.strip() and _asked(description) != [x["question"].rstrip(".") for x in own]:
-        new = fc_layout.laid_out(new)  # Open questions belongs under the story's planning and decision log
-        fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": node["id"], "in": {"description": new}})
-        fc_linear_cmd.await_write(lambda: fc_linear.linear_gql(READINESS_TREE, {"id": story})["issue"].get("description"), description, new)
-        fc_linear_cmd.drop_get_cache(SimpleNamespace(repo=str(repo)))
+    asked = [x["question"].rstrip(".") for x in own]
+    if write and new.strip() != description.strip() and _asked(description) != asked:
+        with fc_linearlock.issue_lock(node["identifier"]):  # the judge ran for minutes since the read above: read the story again, so a section another command wrote meanwhile is kept (#616)
+            read = lambda: fc_linear.linear_gql(READINESS_TREE, {"id": story})["issue"].get("description")
+            description = read() or ""
+            new = with_questions(description, own, time.strftime("%Y-%m-%d"))
+            if new.strip() != description.strip() and _asked(description) != asked:
+                new = fc_layout.laid_out(new)  # Open questions belongs under the story's planning and decision log
+                fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }", {"id": node["id"], "in": {"description": new}})
+                fc_linear_cmd.await_write(read, description, new)
+                fc_linear_cmd.drop_get_cache(SimpleNamespace(repo=str(repo)))
     if not gaps and not out["cached"]:
         path.parent.mkdir(parents=True, exist_ok=True)
         cache[ident] = {"key": key, "at": verdict["at"], "specced": out["specced"], "technical": out["technical"], "judge": out["judge"], "missing": missing}

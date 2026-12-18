@@ -2,7 +2,7 @@
 import json, re, sys
 from pathlib import Path
 
-import fc_config, fc_core, fc_linear, fc_policy, fc_route, fc_tasks
+import fc_config, fc_core, fc_linear, fc_linearlock, fc_policy, fc_route, fc_tasks
 
 
 def cmd_quick(a):
@@ -43,23 +43,24 @@ def cmd_quick(a):
         elif matched := fc_policy.glob_matches(policies, m["files"]):
             print(f"{m['id']} skipped: policy {', '.join(p['name'] for p in matched)} applies")
         else:
-            try:
-                issue = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description } }", {"id": m["linear"]})["issue"]
-            except (RuntimeError, OSError) as e:  # urllib errors name the status, never the key
-                failure = f"quick: Linear failed reading {m['linear']} ({str(e)[:200]})"
-                break
-            block = re.search(r"^```compose\n(.*?)^```", (issue or {}).get("description") or "", re.M | re.S)
-            if not block:
-                failure = f"quick: {m['linear']} has no compose block on Linear"
-                break
-            lines = [l for l in block.group(1).splitlines() if not l.startswith("route:")] + ["route: check-only"]
-            new = issue["description"][:block.start(1)] + "\n".join(lines) + "\n" + issue["description"][block.end(1):]
-            try:
-                fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }",
-                                     {"id": m["linear"], "in": {"description": new}})
-            except (RuntimeError, OSError) as e:
-                failure = f"quick: Linear failed writing the pin on {m['linear']} ({str(e)[:200]})"
-                break
+            with fc_linearlock.issue_lock(m["linear"]):  # the body is read and written under the issue lock, so another command's write to it is not put back (#616)
+                try:
+                    issue = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description } }", {"id": m["linear"]})["issue"]
+                except (RuntimeError, OSError) as e:  # urllib errors name the status, never the key
+                    failure = f"quick: Linear failed reading {m['linear']} ({str(e)[:200]})"
+                    break
+                block = re.search(r"^```compose\n(.*?)^```", (issue or {}).get("description") or "", re.M | re.S)
+                if not block:
+                    failure = f"quick: {m['linear']} has no compose block on Linear"
+                    break
+                lines = [l for l in block.group(1).splitlines() if not l.startswith("route:")] + ["route: check-only"]
+                new = issue["description"][:block.start(1)] + "\n".join(lines) + "\n" + issue["description"][block.end(1):]
+                try:
+                    fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }",
+                                         {"id": m["linear"], "in": {"description": new}})
+                except (RuntimeError, OSError) as e:
+                    failure = f"quick: Linear failed writing the pin on {m['linear']} ({str(e)[:200]})"
+                    break
             issues[m["linear"]]["description"] = new
             m["route"] = "check-only"
             pinned.append(m)

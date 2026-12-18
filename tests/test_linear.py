@@ -1000,7 +1000,7 @@ class DeliveryPlan(unittest.TestCase):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
 
     WRITES = ("documentCreate", "issueUpdate", "documentUpdate")
-    READS = {"LINEAR_READY_ROOT": "root", "LINEAR_READY_CHILDREN": "children", "LINEAR_READY_GRANDCHILDREN": "grandchildren", "LINEAR_PROJECT_DOCS": "documents", "LINEAR_DOCUMENT": "document"}
+    READS = {"LINEAR_READY_ROOT": "root", "LINEAR_READY_CHILDREN": "children", "LINEAR_READY_GRANDCHILDREN": "grandchildren", "LINEAR_PROJECT_DOCS": "documents", "LINEAR_DOCUMENT": "document", "LINEAR_ISSUE": "issue"}
 
     def nodes(self):
         """Every issue of self.tree by identifier: the root, its parent, and their children and grandchildren (the first seen wins)."""
@@ -1020,7 +1020,7 @@ class DeliveryPlan(unittest.TestCase):
         kind = next((k for k in DeliveryPlan.WRITES if k in query), next((v for k, v in DeliveryPlan.READS.items() if getattr(fc.fc_linear, k) == query), query))
         self.sent.append((kind, variables))
         nodes, page = DeliveryPlan.nodes(self), lambda items: {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": items}
-        if kind == "root":
+        if kind in ("root", "issue"):
             return {"issue": nodes[variables["id"]]}
         if kind == "children":
             return {"issue": {"children": page([{k: v for k, v in n.items() if k != "children"} for n in nodes[variables["id"]]["children"]["nodes"]])}}
@@ -1049,7 +1049,7 @@ class DeliveryPlan(unittest.TestCase):
             self.node("NEB-8", "Todo", ["Story"], [("blocks", "NEB-9", "Done", ["Design"]), ("related", "NEB-5", "Todo", [])], [self.node("NEB-20")]),
             self.node("NEB-9", "In Review", ["Design"])])
         fc.fc_linear.linear_plan("NEB-7")
-        self.assertEqual([k for k, _ in self.sent], ["root", "children", "grandchildren", "documents", "documentCreate", "issueUpdate", "documentUpdate"])
+        self.assertEqual([k for k, _ in self.sent], ["root", "children", "grandchildren", "documents", "documentCreate", "issue", "issueUpdate", "documentUpdate"])  # the map's description is read again under its lock for the link (#616)
         self.assertEqual(self.sent[:4], [("root", {"id": "NEB-7", "qa": "Skip QA"}), ("children", {"id": "NEB-7", "after": None}), ("grandchildren", {"id": "id-NEB-7", "after": None}),
                                          ("documents", {"id": "p-NEB-7", "after": None})])  # the map is the feature: its own flat reads, never a nested tree
         story = lambda i, s, ls, b: {"id": i, "title": "T " + i, "url": "u/" + i, "state": s, "labels": ls, "blockers": b}

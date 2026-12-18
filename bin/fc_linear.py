@@ -1,7 +1,7 @@
 import json, re, sys, time
 from pathlib import Path
 from typing import Callable, Optional
-import fc_ac, fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_plan, fc_repos, fc_states, fc_tasks
+import fc_ac, fc_core, fc_config, fc_labels, fc_layout, fc_linearapi, fc_linearlock, fc_plan, fc_repos, fc_states, fc_tasks
 
 
 # A connection costs its `first` times what it holds, and the API key's hour is 3,000,000 points shared by the whole fleet: 50 relations and 20
@@ -488,8 +488,8 @@ def linear_plan(feature):
     if not doc:
         doc = linear_gql("mutation($title: String!, $content: String!, $project: String!) { documentCreate(input: {title: $title, content: $content, projectId: $project}) { success document { id title url content } } }",
                          {"title": title, "content": fc_plan.plan_skeleton(), "project": map_["project"]["id"]})["documentCreate"]["document"]
-        linear_gql("mutation($id: String!, $description: String!) { issueUpdate(id: $id, input: {description: $description}) { success } }",
-                   {"id": map_["id"], "description": fc_layout.laid_out(fc_plan.with_plan_link(map_["description"], title, doc["url"]))})
+        with fc_linearlock.issue_lock(map_["identifier"]): linear_gql("mutation($id: String!, $description: String!) { issueUpdate(id: $id, input: {description: $description}) { success } }",  # #616: the description is read again under the lock, not from before the document was made
+                   {"id": map_["id"], "description": fc_layout.laid_out(fc_plan.with_plan_link(linear_issue(map_["identifier"])["description"], title, doc["url"]))})
     content = doc["content"]
     for heading, text in fc_plan.plan_sections(lanes).items():
         content = fc_plan.replace_section(content, heading, text)

@@ -7,6 +7,7 @@ import fc_crew
 import fc_fast
 import fc_herdr
 import fc_linear
+import fc_linearlock
 import fc_regproof
 import fc_regwriter
 import fc_reviewfix
@@ -36,9 +37,10 @@ def pin_test(proj, meta, paths, command):
     ok = True
     if meta.get("linear"):
         try:
-            live = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description } }", {"id": meta["linear"]})["issue"]["description"]
-            fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }",
-                                 {"id": meta["linear"], "in": {"description": pinned(live, paths, command)}})
+            with fc_linearlock.issue_lock(meta["linear"]):  # read and written under the issue lock (#616)
+                live = fc_linear.linear_gql("query($id: String!) { issue(id: $id) { id description } }", {"id": meta["linear"]})["issue"]["description"]
+                fc_linear.linear_gql("mutation($id: String!, $in: IssueUpdateInput!) { issueUpdate(id: $id, input: $in) { success } }",
+                                     {"id": meta["linear"], "in": {"description": pinned(live, paths, command)}})
         except Exception as e:
             ok = False
             fc_core.say("%s pin     Linear update failed: %s" % (meta["id"], e))

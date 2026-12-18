@@ -265,6 +265,18 @@ class RecordAgainstLinear(unittest.TestCase):
         self.assertEqual((self.now.count("```compose"), self.now.count("## Route")), (1, 1))
         self.assertTrue(self.now.endswith("* rerouted: diff (run r3)\n\n" + self.BLOCK + "\n"), self.now)
 
+    def test_the_body_is_read_and_written_under_the_issues_lock(self):
+        # #616: a locked `compose linear update` read between this read and this write would be put back
+        held = []
+        class Lock:
+            def __init__(self, ident): self.ident = ident
+            def __enter__(self): held.append(self.ident)
+            def __exit__(self, *a): held.append(None)
+        with mock.patch.object(fc.fc_route.fc_linearlock, "issue_lock", Lock), mock.patch.object(fc.fc_linear_cmd, "await_write"), mock.patch.object(fc.fc_linear, "linear_gql", side_effect=lambda q, v: held.append(q[:5]) or {"issue": {"id": "U", "description": ""}}):
+            self.reroute(1)
+        self.assertEqual(held[:2], ["ENG-3", "query"])
+        self.assertLess(held.index("mutat"), held.index(None))
+
     def test_a_write_is_read_back_before_record_route_returns(self):
         # the next writer reads the body and writes all of it: from the old text it would put the whole body, block included, back as it was
         self.stale = 3
