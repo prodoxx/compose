@@ -294,6 +294,18 @@ class LinearMarkdown(unittest.TestCase):
                 self.assertTrue(fc_plan.same_markdown(ours, theirs))
         self.assertFalse(fc_plan.same_markdown("See careers.oracle.com now.", "See [careers.oracle.com](<http://careers.example.com>) now."))  # a link to another place is not the same text
 
+    def test_linear_stores_a_bare_linear_url_as_a_link_titled_with_the_issue_or_document(self):
+        # #603, #620: `https://linear.app/.../issue/JOB-3800/slug` came back as `[JOB-3800](...)`, a document's as `[its title](...)`
+        for ours, theirs in (("- JOB-3800 Todo Premium card https://linear.app/jobscanapp/issue/JOB-3800/premium-card-stays-for-seconds-after-the-...",
+                              "* JOB-3800 Todo Premium card [JOB-3800](https://linear.app/jobscanapp/issue/JOB-3800/premium-card-stays-for-seconds-after-the-)..."),
+                             ("- JOB-746: delivery plan https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50",
+                              "* JOB-746: delivery plan [JOB-746: delivery plan](https://linear.app/jobscanapp/document/job-746-delivery-plan-1a9753437f50)"),
+                             ("See https://linear.app/x/issue/NEB-7/a-(b) now", "See [NEB-7](<https://linear.app/x/issue/NEB-7/a-(b)>) now")):
+            with self.subTest(ours):
+                self.assertTrue(fc_plan.same_markdown(ours, theirs))
+        self.assertFalse(fc_plan.same_markdown("See https://linear.app/x/issue/NEB-7/a now", "See [NEB-7](https://linear.app/x/issue/NEB-8/a) now"))  # another issue is not the same text
+        self.assertFalse(fc_plan.same_markdown("See https://linear.app/x/issue/NEB-7/a now", "See [NEB-7](https://example.com/NEB-7/a) now"))  # only Linear's own links are undone
+
     def test_every_text_linear_gave_back_after_a_real_save_is_the_same_text(self):
         # captured from a Linear document: what compose wrote (.ours.md) and what Linear served right after (.theirs.md)
         pairs = sorted((Path(__file__).parent / "linear_roundtrips").glob("*.ours.md"))

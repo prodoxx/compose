@@ -1058,6 +1058,14 @@ class LinearStaleRead(unittest.TestCase):
         self.assertEqual(self.read_back(planner, new), 2)
         self.assertEqual(self.read_back(old, older, planner, new), 4)
 
+    def test_a_write_whose_linear_urls_linear_linked_is_not_a_lost_write(self):
+        # #603, #620: a grounding brief whose lines end in a linear.app URL is served with each URL as a link titled with the issue or document
+        old = self.stored
+        new = old + "\n- JOB-3573 In Progress B2B domains https://linear.app/jobscanapp/issue/JOB-3573/b2b-domains-turn-off-volun...\n- JOB-3573: delivery plan https://linear.app/jobscanapp/document/job-3573-delivery-plan-00f78ff9bf36\n"
+        served = old + "\n* JOB-3573 In Progress B2B domains [JOB-3573](https://linear.app/jobscanapp/issue/JOB-3573/b2b-domains-turn-off-volun)...\n* JOB-3573: delivery plan [JOB-3573: delivery plan](https://linear.app/jobscanapp/document/job-3573-delivery-plan-00f78ff9bf36)\n"
+        self.assertEqual(fc.fc_linear_cmd.fc_linearlock.lost(old, new, served), [])
+        self.assertTrue(fc.fc_linear_cmd.fc_linearlock.lost(old, new, old))  # a write that is not there is still lost
+
     def test_a_write_that_never_shows_is_lost_only_after_the_wait(self):
         planner = self.stored + "\n## Planner\n\nmine\n"
         with self.assertRaisesRegex(fc.fc_linear_cmd.fc_linearlock.LostWrite, "another write replaced this one.*compose decisions"):
