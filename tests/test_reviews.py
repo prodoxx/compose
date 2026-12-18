@@ -100,6 +100,20 @@ class Poll(unittest.TestCase):
         self.assertEqual((self.proj / "results" / "004.review.md").read_text().count("## app.py:10"), 1)  # the escalated fix's comments were archived
         self.assertEqual(len(list((self.proj / "results").glob("004.review.*.escalated.md"))), 1)
 
+    def test_a_failed_fix_escalates_every_thread_handed_with_it_and_answers_none(self):
+        (self.proj / "results" / "004.json").write_text(json.dumps({"status": "passed", "branch": "new"}))
+        self.open = {12: [thread(), thread("T2", line=11)]}
+        self.poll()  # both handed to one fix; the task's passed result is kept
+        self.assertEqual([r["handed"] for r in R.state(self.proj).values()], [True, True])
+        self.result("failed")
+        (self.proj / "layer-heads.json").write_text(json.dumps({"layer-01": {"pushed": "abcdef1234567890"}}))  # the layer moved meanwhile
+        self.open = {12: [thread(head="abcdef1234567890"), thread("T2", line=11, head="abcdef1234567890")]}
+        self.poll()
+        self.assertEqual((self.outcome(), self.outcome("T2")), ("escalated", "escalated"))
+        self.assertEqual(self.m["report_stop"].call_count, 2)
+        self.m["reply"].assert_not_called(); self.m["resolve"].assert_not_called()
+        self.assertEqual(json.loads((self.proj / "results" / "004.json").read_text())["branch"], "new")
+
     def test_a_line_no_task_of_the_layer_changed_escalates(self):
         self.m["owner"].return_value = None
         self.poll()

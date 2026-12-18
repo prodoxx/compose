@@ -143,13 +143,17 @@ def poll(repo, proj):
     def say(rec, outcome):
         fc_core.say(f"reviews PR #{rec['pr']} {rec['bot']} {outcome} {rec['path']}:{rec['line']}")
     def escalate(rec, why):
-        fixing = rec.get("outcome") == "fixing" and rec.get("handed")
-        rec.update(outcome="escalated", why=why)
-        keep()
-        if fixing:  # its comments are archived and the task's last passed result put back: no later run reopens it for them
+        """Every fix handed together with `rec` ended with it, so its siblings escalate in the same step: the restored result of the task would read as their passed fix."""
+        handed = rec.get("outcome") == "fixing" and rec.get("handed")
+        if handed:  # first, and safe to repeat: its comments are archived and the task's last passed result put back; no later run reopens it for them
             fc_reviewfix.abandon(proj, rec["task"])
-        fc_ship.report_stop(proj, "reviews", f"PR #{rec['pr']} {rec['bot']} comment needs you", why)
-        say(rec, "escalated")
+        group = [rec] + [r for r in s.values() if handed and r is not rec and r["outcome"] == "fixing" and r.get("handed") and r["task"] == rec["task"]]
+        for r in group:
+            r.update(outcome="escalated", why=why)
+        keep()
+        for r in group:
+            fc_ship.report_stop(proj, "reviews", f"PR #{r['pr']} {r['bot']} comment needs you", why)
+            say(r, "escalated")
     def answer(tid, rec, body):
         """The reply of a record, once: `replied` is saved right after it."""
         if not rec.get("replied"):
