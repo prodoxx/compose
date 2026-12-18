@@ -70,6 +70,10 @@ def stopped(pid):
     """Whether `pid` is in the stopped state (ps shows T)."""
     return subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip().startswith("T")
 
+def holds(rows, pids, *cmds):
+    """Whether a process of the tree `pids` runs one of `cmds` (a substring of its command line)."""
+    return any(x in c for p, _, _, c in rows if p in pids for x in cmds)
+
 def why_freeable(r):
     if r["waiter"] and not alive(r["waiter"]):
         return "waiter gone"
@@ -126,7 +130,7 @@ def tick():
                     continue
                 why = why_freeable(r)
                 pids = tree(r["pid"], rows)
-                if not why or me in pids or any("compose verify" in c for p, _, _, c in rows if p in pids):
+                if not why or me in pids or holds(rows, pids, "compose verify"):
                     continue
                 signal_tree(pids, signal.SIGTERM)
                 fc_started.forget(r["pid"])
@@ -145,8 +149,9 @@ def tick():
                 done = {e["pid"] for e in s["paused"]}
                 for r in sorted(recs, key=lambda r: r["at"], reverse=True):
                     pids = tree(r["pid"], rows)
+                    # a `compose crew start` waiting at the load gate runs in its teammate's tree: stopped with it, it never sees the gate open (#610)
                     if (r["alive"] and r["kind"] in ("implementer", "teammate") and r["pid"] not in done
-                            and me not in pids and not any("compose verify" in c for p, _, _, c in rows if p in pids)):
+                            and me not in pids and not holds(rows, pids, "compose verify", "compose crew start")):
                         name = os.path.basename(r["project"]) if r["project"] else "-"
                         signal_tree(pids, signal.SIGSTOP)
                         s["paused"].append({"pid": r["pid"], "kind": r["kind"], "project": name, "at": now})

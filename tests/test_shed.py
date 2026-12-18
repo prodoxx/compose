@@ -87,6 +87,11 @@ class ShedPause(unittest.TestCase):
         self.table[-1] = (401, 400, 0.0, "/usr/local/bin/compose verify")
         got = [self.go(t) for t in (1000, 1130, 1195, 1260)]
         self.assertEqual(got, [([], []), ([paused(200, "teammate")], [(200, STOP), (201, STOP)]), ([paused(100, "implementer")], [(100, STOP), (101, STOP)]), ([], [])])
+    def test_a_tree_holding_a_queued_crew_start_is_never_paused(self):
+        """#610: the waiting `compose crew start` is in its teammate's tree: stopped with it, it never saw the load gate open."""
+        self.table[-1] = (401, 400, 0.0, "python /x/bin/compose crew start --project shop --role explore")
+        got = [self.go(t) for t in (1000, 1130, 1195, 1260)]
+        self.assertEqual(got, [([], []), ([paused(200, "teammate")], [(200, STOP), (201, STOP)]), ([paused(100, "implementer")], [(100, STOP), (101, STOP)]), ([], [])])
     def test_resumes_in_reverse_with_the_tree_read_then_one_every_ten_seconds_and_only_below_low(self):
         for t in (1000, 1130, 1195): self.go(t)
         self.table = [r for r in self.table if r[0] not in (201, 401)] + [(202, 200, 0.0, "node"), (402, 400, 0.0, "node")]
