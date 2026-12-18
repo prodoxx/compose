@@ -37,6 +37,8 @@ def cli_env():
     the server this terminal belongs to. A command that needs a session names it with `-s`."""
     return {k: v for k, v in os.environ.items() if k not in HERE_VARS}
 
+MISSED = [0]  # `rex` calls that failed or timed out in this process: a listing emptied by one proves nothing about who is live (#612)
+
 def rex_err(*args, timeout=60, text=False):
     """One `rex` call: (result, None), or (None, error) when Rex refused (exit 3: the target is not there) or did not answer.
     The commands that list or inspect answer JSON; `text` for `capture`; the ones that act answer nothing (result {})."""
@@ -53,8 +55,10 @@ def rex_err(*args, timeout=60, text=False):
     try:
         p = subprocess.run([exe, *argv], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, env=cli_env())
     except (OSError, subprocess.TimeoutExpired) as e:
+        MISSED[0] += 1
         return None, f"rex {' '.join(args[:1])}: {e}"
     if p.returncode:
+        MISSED[0] += p.returncode != 3
         return None, "not_found" if p.returncode == 3 else p.stderr.strip()[-200:] or "error"
     return (p.stdout if text else {} if plain else _json(p)), None
 

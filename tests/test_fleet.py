@@ -301,6 +301,9 @@ class CrewPromptAndRead(unittest.TestCase):
         r.assert_called_once_with("shop-001", lines=20)
         with mock.patch.object(fc_fleet, "read", return_value=""), mock.patch.object(fc_fleet, "agent", return_value=None):
             self.assertEqual(self.crew(action="read", role="orchestrator")[1], "no live agent shop-orchestrator-2")
+        misses = iter(range(10))  # #612: a listing that failed since the read began is no proof the agent is gone
+        with mock.patch.object(fc_fleet, "read", return_value=""), mock.patch.object(fc_fleet, "agent", return_value=None), mock.patch.object(fc_fleet, "misses", lambda: next(misses)):
+            self.assertEqual(self.crew(action="read", role="orchestrator")[1], "the host did not answer while looking for shop-orchestrator-2: try again")
         with mock.patch.object(fc_fleet, "read", return_value="\n"), mock.patch.object(fc_fleet, "agent", return_value={"name": "shop-001"}):  # never one empty line and exit 0 (#481)
             out, err = self.crew(action="read", agent="shop-001")
         self.assertEqual(out, "")

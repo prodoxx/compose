@@ -161,9 +161,13 @@ def steer(a):
         c = fc_crew.crew_record(proj, fc_herdr.agent_ref(proj.name, a.role))
         target = (c or {}).get("agent") or fc_herdr.agent_ref(proj.name, a.role)
     if a.action == "read":
+        missed = fc_fleet.misses()
         text = fc_fleet.read(target, lines=getattr(a, "lines", None) or 60)
-        if not text.strip():  # never a bare empty line with exit 0: say which of the two it is
-            sys.exit(f"no live agent {target}" if not fc_fleet.agent(target) else f"{target} is live but its pane could not be read, or shows nothing")
+        if not text.strip():  # never a bare empty line with exit 0: say which of the three it is
+            live = fc_fleet.agent(target)
+            if not live and fc_fleet.misses() > missed:  # the host did not answer (a busy machine): that is not "no such agent" (#612)
+                sys.exit(f"the host did not answer while looking for {target}: try again")
+            sys.exit(f"no live agent {target}" if not live else f"{target} is live but its pane could not be read, or shows nothing")
         print(text)
         return
     if a.action == "keys":

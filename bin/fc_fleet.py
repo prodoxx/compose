@@ -92,6 +92,11 @@ def agent(ref):
     got = fc_herdr.herdr("agent", "get", ref)
     return got["agent"] if isinstance(got, dict) and isinstance(got.get("agent"), dict) else None
 
+def misses():
+    """How many calls to the host failed or timed out so far in this process (0 for a host that cannot say): a lookup that found nothing
+    while this grew may only have gone unanswered."""
+    return getattr(backend(), "MISSED", [0])[0]
+
 def agent_status(ref):
     return (agent(ref) or {}).get("agent_status")
 

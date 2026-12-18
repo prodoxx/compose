@@ -122,6 +122,18 @@ class Agents(unittest.TestCase):
         with mock.patch.object(fc_rex.time, "sleep"):
             self.assertEqual(fc_rex.prompt("shop-001", "go", wait=True, timeout=30), ({"block": B}, None))
 
+    def test_a_rex_that_does_not_answer_is_counted_so_an_empty_listing_is_not_taken_for_a_gone_agent(self):
+        """#612: `rex ls` and `rex block ls` timing out read as no sessions and no blocks: crew read printed `no live agent` for a live teammate."""
+        def flaky(argv, **kw):
+            raise fc_rex.subprocess.TimeoutExpired(argv, 1)
+        before = fc_rex.MISSED[0]
+        with mock.patch.object(fc_rex.subprocess, "run", flaky), mock.patch.object(fc_host, "rex_bin", return_value="/bin/rex"):
+            self.assertEqual((fc_rex.read("shop-001"), fc_rex.agent("shop-001")), ("", None))
+        self.assertGreater(fc_rex.MISSED[0], before)
+        before = fc_rex.MISSED[0]
+        fc_rex.agent("nobody")  # an answered listing without the agent is a plain not-found
+        self.assertEqual(fc_rex.MISSED[0], before)
+
     def test_a_confirmed_prompt_presses_enter_again_for_a_box_that_kept_the_text_and_fails_when_that_does_not_start_a_turn(self):
         """#613: the text lands as a paste and the Enter right after it can be lost; crew prompt checks the turn instead of printing prompted."""
         self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "idle"}]})
