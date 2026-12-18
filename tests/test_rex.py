@@ -122,6 +122,24 @@ class Agents(unittest.TestCase):
         with mock.patch.object(fc_rex.time, "sleep"):
             self.assertEqual(fc_rex.prompt("shop-001", "go", wait=True, timeout=30), ({"block": B}, None))
 
+    def test_a_confirmed_prompt_presses_enter_again_for_a_box_that_kept_the_text_and_fails_when_that_does_not_start_a_turn(self):
+        """#613: the text lands as a paste and the Enter right after it can be lost; crew prompt checks the turn instead of printing prompted."""
+        self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "idle"}]})
+        enters = lambda: len(self.rex.argv("send-key"))
+        with mock.patch.object(fc_rex.time, "sleep"), mock.patch.object(fc_rex, "status", side_effect=[None] * 10 + ["working"]):  # the first Enter's wait ends with no turn, the second one starts it
+            self.assertEqual(fc_rex.prompt("shop-001", "a\nb\nc", confirm=True), ({"block": B}, None))
+        self.assertEqual(enters(), 2)
+        with mock.patch.object(fc_rex.time, "sleep"), mock.patch.object(fc_rex, "status", return_value="idle"):
+            self.assertEqual(fc_rex.prompt("shop-001", "again", confirm=True), ({"block": B}, "agent_prompt_stalled"))
+        self.assertEqual(enters(), 4)  # one Enter and one more, never a loop
+        with mock.patch.object(fc_rex.time, "sleep"), mock.patch.object(fc_rex, "status", return_value="working"):
+            fc_rex.prompt("shop-001", "queued", confirm=True)
+        self.assertEqual(enters(), 5)  # a turn already running shows at once: one Enter
+        self.rex.answers[("block", "call")] = json.dumps({"records": []})  # a program that reports no state: nothing to check
+        with mock.patch.object(fc_rex.time, "sleep"):
+            self.assertEqual(fc_rex.prompt("shop-001", "plain", confirm=True), ({"block": B}, None))
+        self.assertEqual(enters(), 6)
+
     def test_a_turn_that_never_shows_is_a_stall_and_one_that_never_ends_a_timeout(self):
         self.rex.answers[("block", "call")] = json.dumps({"records": [{"state": "idle"}]})
         with mock.patch.object(fc_rex.time, "sleep"):

@@ -276,7 +276,9 @@ class CrewPromptAndRead(unittest.TestCase):
         self.assertIn("did not take the prompt: agent_blocked (it waits at a dialog: Do you want to proceed? / 1. Yes / 4. No; answer it with `compose crew keys --project shop --agent shop-orchestrator-2", msg)
         with mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:
             self.crew(action="prompt", role="orchestrator", text="go", force=True)
-        self.assertEqual(p.call_args.kwargs, {"force": True})  # #595: --force reaches the host
+        self.assertEqual(p.call_args.kwargs, {"force": True, "confirm": True})  # #595: --force reaches the host
+        with mock.patch.object(fc_fleet, "prompt", return_value=({}, "agent_prompt_stalled")):
+            self.assertIn("no turn started after the text and Enter", self.crew(action="prompt", role="orchestrator", text="go")[1])  # #613
         self.assertIn("usage: compose crew prompt --project shop (--role <role> | --agent <name>)", self.crew(action="prompt", text="go")[1])
         self.assertIn("needs the text", self.crew(action="prompt", role="orchestrator")[1])
         with mock.patch("sys.stdin", io.StringIO("from stdin")), mock.patch.object(fc_fleet, "prompt", return_value=({}, None)) as p:

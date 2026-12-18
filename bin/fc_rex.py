@@ -148,28 +148,35 @@ def _block(ref):
     _, b = find(ref)
     return b["block_id"] if b else None
 
-def prompt(name, text, wait=False, timeout=None, force=False):
+def starts_turn(block):
+    """Whether the block's program shows a turn (working or blocked) within PROMPT_START_WAIT seconds."""
+    for _ in range(PROMPT_START_WAIT * 2):
+        if status(block) in ("working", "blocked"):
+            return True
+        time.sleep(0.5)
+    return False
+
+def prompt(name, text, wait=False, timeout=None, force=False, confirm=False):
     """Paste `text` into the agent's block and press Enter. (result, None) once submitted (and, with `wait`, once the turn it started
-    ended), else (None, err): agent_blocked (a dialog is up; `force` types over it), agent_not_found, agent_prompt_stalled (no turn started within
-    PROMPT_START_WAIT), timeout. A program in state `error` (a turn that ended on an API error) asks for a message, so it takes one."""
+    ended), else (None, err): agent_blocked (a dialog is up; `force` types over it), agent_not_found, agent_prompt_stalled (no turn started
+    within PROMPT_START_WAIT; with `confirm`, not after a second Enter either: the box kept the text unsent), timeout. A program in state
+    `error` (a turn that ended on an API error) asks for a message, so it takes one. `confirm` checks the turn on a program that reports a state."""
     block = _block(name)
     if not block:
         return None, "agent_not_found"
-    if state(block) == "blocked" and not force:
+    st = state(block)
+    if st == "blocked" and not force:
         return None, "agent_blocked"
     if rex_err("send", "-b", block, text)[1] or rex_err("send-key", "-b", block, "enter")[1]:
         return None, "send_failed"
-    if not wait:
+    if not (wait or confirm and st):
         return {"block": block}, None
-    end, seen = time.time() + (timeout or 180), False
-    for _ in range(PROMPT_START_WAIT * 2):
-        if status(block) in ("working", "blocked"):
-            seen = True
-            break
-        time.sleep(0.5)
+    end, seen = time.time() + (timeout or 180), starts_turn(block)
+    if not seen and confirm and rex_err("send-key", "-b", block, "enter")[1] is None:  # a box that kept the text without submitting: Enter once more
+        seen = starts_turn(block)
     if not seen:
         return {"block": block}, "agent_prompt_stalled"
-    return {"block": block}, wait_block(block, end)
+    return {"block": block}, wait_block(block, end) if wait else None
 
 def wait_block(block, end):
     """None once the block's program is idle, done or blocked, else "timeout" at `end`."""
