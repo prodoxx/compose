@@ -477,7 +477,9 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             landed.append(b)
     built = upstream if behind or remote else base  # the ref the layers are cut on: a base behind its remote is not the one the PRs land on
     if behind and not landed:
-        fc_core.say(f"stack  base  {base} is {behind} commit{'s' * (behind > 1)} behind {upstream}; building on {upstream}")
+        kept = fc_drift.pushed_base(repo, proj, upstream)  # a stack already on GitHub keeps its base: a rebuild on the newer one would push what verify never tested (#602)
+        built = kept or built
+        fc_core.say(f"stack  base  {base} is {behind} commit{'s' * (behind > 1)} behind {upstream}; " + (f"keeping the base {kept[:9]} the pushed layers stand on (move {base} forward to build on {upstream})" if kept else f"building on {upstream}"))
     if landed:
         built, f = fetch_landed_base(wt, base)
         if f.returncode:

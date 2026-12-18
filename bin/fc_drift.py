@@ -124,6 +124,15 @@ def adopted(repo, proj, layers, pushed=None):
         rec[b] = {**rec.get(b, {}), "built": now[b], "tasks": ids, **({"pushed": pushed[i]} if pushed else {})}
     write(proj, rec)
 
+def pushed_base(repo, proj, upstream):
+    """The commit the lowest pushed layer was cut from (where it forks from `upstream`), or "" when no layer was pushed: the base the stack
+    stands on on GitHub, which a rebuild keeps while the local base is behind its upstream (#602)."""
+    rec = recorded(proj)
+    for b in fc_layers.layer_branches(repo, proj):
+        if rec.get(b, {}).get("pushed") and (tip := tips(repo, [b]).get(b)):
+            return fc_core.sh(["git", "merge-base", tip, upstream], repo, check=False).stdout.strip()
+    return ""
+
 def only_on(repo, tip, head, base):
     """The commits `head` holds that `tip` has no copy of by patch (so a rebase onto another base is none) and that `base` lacks, as "sha subject"
     lines, oldest first; None when git cannot say (the commit is not here)."""

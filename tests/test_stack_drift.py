@@ -197,6 +197,21 @@ class LayerEdits(unittest.TestCase):
         self.assertEqual(D.recorded(self.proj)[self.LAYER]["built"], "FIX")
 
 
+class PushedBase(unittest.TestCase):
+    """#602: the base a stack stands on on GitHub is where its lowest pushed layer forks from the upstream."""
+    LAYER = "compose/p-layer-01"
+
+    def test_it_is_where_the_lowest_pushed_layer_forks_from_the_upstream_and_none_without_a_push(self):
+        proj = Path(tempfile.mkdtemp()).resolve() / "p"
+        proj.mkdir()
+        git = Git({"A": {}, "N": {"parents": ["A"]}, "L1": {"parents": ["A"]}}, {self.LAYER: "L1", "origin/main": "N"}).patched(self, fc.fc_core)
+        p = mock.patch.object(fc.fc_layers, "layer_branches", lambda *a: [self.LAYER]); p.start(); self.addCleanup(p.stop)
+        D.write(proj, {self.LAYER: {"built": "L1", "tasks": ["001"]}})
+        self.assertEqual(D.pushed_base(REPO, proj, "origin/main"), "")
+        D.write(proj, {self.LAYER: {"built": "L1", "tasks": ["001"], "pushed": "L1"}})
+        self.assertEqual(D.pushed_base(REPO, proj, "origin/main"), "A")
+
+
 class ForeignPush(unittest.TestCase):
     """#547: the head GitHub holds for a layer is pushed over only when compose pushed it, or the local layer holds a copy of everything in it."""
     LAYER = "compose/p-layer-01"

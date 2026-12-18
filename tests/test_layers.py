@@ -312,6 +312,15 @@ class FakedRegister(unittest.TestCase):
         self.assertEqual(self.built[0][2], "origin/main")  # build_layers' base
         self.assertIn("stack  base  main is 20 commits behind origin/main; building on origin/main", self.said)
 
+    def test_a_base_behind_its_remote_keeps_the_base_the_pushed_layers_stand_on(self):  # #602
+        for t in ("001", "002", "003"):
+            self.result(t, "passed")
+        self.upstream, self.behind, self.chain = "origin/main", 20, self.ORDER
+        with mock.patch.object(fc.fc_stack.fc_drift, "pushed_base", return_value="abc1234567"):
+            self.register(submit=True)
+        self.assertEqual(self.built[0][2], "abc1234567")
+        self.assertIn("stack  base  main is 20 commits behind origin/main; keeping the base abc123456 the pushed layers stand on (move main forward to build on origin/main)", self.said)
+
     def test_a_remote_tracking_review_base_is_its_branch_for_the_prs_and_the_ref_the_layers_are_cut_on(self):
         for t in ("001", "002", "003"):
             self.result(t, "passed")
