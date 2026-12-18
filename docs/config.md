@@ -314,7 +314,7 @@ It is read from the active workspace, so each workspace has its own labels, and 
 - Each turn the factory reads the repo's Linear project and starts every ticket in Todo, Backlog or Planning that carries one of the labels, oldest first.
 - Every ticket is its own project, with its own worktree, team lead and stack, so tickets build side by side.
   `factory.day_tickets` caps how many build at once (`night_tickets` at night), and a verified ticket gives its place up.
-- Its team lead plans it, builds it, verifies it, opens its pull requests ready for review, fixes what an AI reviewer found when the finding is valid, answers it when it is not, and reports done when every pull request is green.
+- Its team lead plans it, builds it, verifies it, opens its pull requests ready for review, fixes what an AI reviewer found when the finding is valid (every valid thread of the stack in one pass, with no planner when the fixes together are a small fix of at most 30 lines, then one push), answers it when it is not, and reports done when every pull request is green.
   It never merges.
 - The label is your standing go for that ticket: to build it, to push its stack, to force-push its changed layers with a lease, and to mark its pull requests ready.
 - The PRD, the product delivery plan, the readiness judge and the planning offers are not used in this mode.
