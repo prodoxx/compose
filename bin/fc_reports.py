@@ -62,3 +62,17 @@ def collect_after_turn(proj, name, tid):
     subprocess.Popen(["sh", "-c", script, compose, sys.executable, name, tid, str(wt), proj.name, str(log), wait, str(Path(__file__).parent)],
                      start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     print(f"tests-{tid} is collected onto the project branch when this turn ends (log: {log})")
+
+HANDOFF_MAX = 4000  # characters: a team lead's handoff is read in full after every compaction and restart, so each one is paid on every later turn (#634)
+
+def handoff_warnings(name, gap, path):
+    """What a team lead's report says about its handoff at `path`: `gap` (fc_crew.handoff_gap at `done`, else falsy), and its length at any report."""
+    if gap:
+        yield f"{name} {gap}; write it before `done`, or the next story is handed to this session, not a fresh team lead"
+    try:
+        size = len(Path(path).read_text())
+    except OSError:
+        return
+    if size > HANDOFF_MAX:
+        yield (f"{name}'s handoff is {size} characters, over {HANDOFF_MAX}: it is read in full after every compaction and restart, and paid again on every "
+               "later turn. Rewrite it with one line per open item and no history; what is in Linear, the tasks and results/ stays out of it")

@@ -680,10 +680,11 @@ class Crew(unittest.TestCase):
     def test_the_team_lead_is_warned_at_any_report_when_its_handoff_is_too_long(self):
         path = fc.fc_crew.handoff_path(self.proj, "shop-orchestrator")
         path.parent.mkdir(parents=True, exist_ok=True)
-        for size, warned in ((fc.fc_lead.HANDOFF_MAX, False), (fc.fc_lead.HANDOFF_MAX + 1, True)):
+        most = fc.fc_reports.HANDOFF_MAX
+        for size, warned in ((most, False), (most + 1, True)):
             path.write_text("x" * size)
-            said = list(fc.fc_lead.handoff_warnings(self.proj, "shop-orchestrator", "working"))
-            self.assertEqual([f"{fc.fc_lead.HANDOFF_MAX + 1} characters, over" in w for w in said], [True] if warned else [], size)
+            said = list(fc.fc_reports.handoff_warnings("shop-orchestrator", None, path))
+            self.assertEqual([f"{most + 1} characters, over" in w for w in said], [True] if warned else [], size)
 
     def test_start_in_an_untrusted_worktree_says_so_before_opening_a_tab(self):
         calls = []
