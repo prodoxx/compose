@@ -3,14 +3,14 @@ from pathlib import Path
 import fc_core, fc_config, fc_where, fc_claude, fc_textmodel, fc_harness, fc_proc, fc_readguard, fc_providers, fc_tiers, fc_notify
 
 
-def opencode(cwd, model, prompt, session=None, timeout=600, effort=None):
+def opencode(cwd, model, prompt, session=None, timeout=600, effort=None, proj=None):
     """One OpenCode turn. Returns (session, reply_text, tool_calls, usage). Usage comes from step-finish events.
     `effort` is OpenCode's --variant, the provider's own name for a reasoning effort."""
     # --dir is required: with a git worktree, opencode otherwise resolves the project root to the main checkout and edits it.
     cmd = ["opencode", "run", "--format", "json", "--dir", str(cwd), "--model", model] + (["--session", session] if session else []) + (["--variant", effort] if effort else []) + [prompt]
     # stdin must be closed: opencode run reads a piped stdin until EOF and hangs on an open one.
     # OPENCODE_DISABLE_CLAUDE_CODE_SKILLS: its scan of ~/.claude/skills follows a symlink to a checkout holding .treehouse/ worktrees until ENAMETOOLONG, and the run never ends.
-    env, key = {**fc_core.clean_env(), "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1", **fc_where.bp_env()}, fc_config.openrouter_key()  # BP_HOST: see pi_turn
+    env, key = {**fc_core.clean_env(), "OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1", **fc_where.bp_env(proj)}, fc_config.openrouter_key()  # BP_HOST: see pi_turn
     config = {}
     if key:  # the key reaches OpenCode as a file its config names, so the commands it runs never see it
         config["provider"] = {"openrouter": {"options": {"apiKey": f"{{file:{fc_config.key_file(key)}}}"}}}
@@ -101,7 +101,7 @@ def pi_agent_dir(cwd):
     (adir / "settings.json").write_text(json.dumps({"compaction": PI_COMPACTION}))
     return str(adir)
 
-def pi_turn(cwd, model, prompt, session=None, timeout=None, effort=None):
+def pi_turn(cwd, model, prompt, session=None, timeout=None, effort=None, proj=None):
     timeout = timeout or TURN_TIMEOUT
     """One turn through pi (github.com/earendil-works/pi), the lean harness: ~1K tokens of fixed context per turn against
     OpenCode's ~12K. Same contract as opencode(): (session, reply_text, tool_calls, usage). The session lives outside the
@@ -111,7 +111,7 @@ def pi_turn(cwd, model, prompt, session=None, timeout=None, effort=None):
     import uuid
     sid = session or str(uuid.uuid4())  # --session-id must be a UUID
     # No secret but the key pi bills to: pi's tools, the task's test among them, inherit its env. Its config is a scratch one, so the browser host reaches its headed `bp launch` as BP_HOST.
-    env = {**fc_core.clean_env(), "PI_CODING_AGENT_DIR": pi_agent_dir(cwd), **fc_where.bp_env()}
+    env = {**fc_core.clean_env(), "PI_CODING_AGENT_DIR": pi_agent_dir(cwd), **fc_where.bp_env(proj)}
     if "OPENROUTER_API_KEY" in os.environ:  # pi's custom providers read the key from env
         env["OPENROUTER_API_KEY"] = os.environ["OPENROUTER_API_KEY"]
     guard = fc_readguard.guard_file(cwd)  # the extension asks the guard before each tool call

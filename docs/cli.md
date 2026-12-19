@@ -197,7 +197,8 @@ This Mac keeps the orchestration (the review, the fix rounds, Linear, the result
   A host that answers but lacks `tar`, a login shell, or `compose` (for the e2e stage) stops the verify with what to install.
 - Needs ssh that never asks (a key, or Tailscale SSH), as `compose browser` does ([new-machine.md](new-machine.md#a-second-mac-for-verify)).
 
-What still runs on this Mac: a fixer's own commands in a fix round, the layer checks (`layer_checks`), and the models.
+What still runs on this Mac: a fixer's own commands in a fix round, the models, and the app server a hand test's teammates start.
+A verify with a verify host skips the per-layer checks (`layer_checks`), which run in side worktrees here, and says so; `compose stack --submit` still runs its own layer checks on this Mac.
 `compose status` and `compose doctor` print which machine runs what.
 
 ### Tiers and budget

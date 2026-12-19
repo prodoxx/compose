@@ -144,6 +144,12 @@ def line(w):
     return f"verify on {host(w.verify_host, 'verify_host')}, e2e {e2e}{src('verify_e2e_on')}; hand tests on {host(w.browser_host, 'browser_host')}; local runs {w.local_runs}{src('local_runs')}"
 
 
+def hand_test_problem(proj):
+    """Why a hand test of `proj` cannot start, or "": local runs are denied and no browser host is set, so bp would refuse every launch."""
+    w = resolve(proj)
+    return "handtest: local_runs is deny and no browser_host is set, so the hand test would open its browser on this Mac. Set browser_host (compose browser <machine>), or allow local runs for this project (docs/config.md)." if w.deny and not w.browser_host else ""
+
+
 def problems(proj=None):
     """What stops a verify or a hand test of this project from running where the settings say: a value that cannot be used, or what deny would still run here."""
     try:

@@ -99,6 +99,21 @@ class Where(unittest.TestCase):
         self.config({"verify_e2e_on": "browser_host"})
         self.assertIn("no browser_host", fc_where.conflicts(fc_where.resolve(self.proj))[0])
 
+    def test_a_projects_choice_reaches_the_implementers_and_teammates_it_starts(self):
+        self.config({"browser_host": "air"}, {"browser_host": "pro", "local_runs": "deny"})
+        want = {"BP_HOST": "pro", "BP_LOCAL_RUNS": "deny"}
+        self.assertEqual(fc_where.bp_env(self.proj), want)
+        with mock.patch.object(fc.fc_models, "pi_turn", return_value=("s", "", 0, {})) as pi:
+            fc.fc_implement.implementer(str(self.proj), "pi:x/y", "hi", task={"proj": self.proj})
+        self.assertEqual(pi.call_args.kwargs["proj"], self.proj)  # pi_turn builds its env from it
+        with mock.patch.object(fc.fc_models.fc_proc, "run", return_value=mock.Mock(stdout="", stderr="", returncode=0)) as run, \
+                mock.patch.object(fc.fc_models, "pi_agent_dir", return_value="/x"), mock.patch.object(fc.fc_models, "pi_turn_state", return_value=None):
+            try:
+                fc.fc_models.pi_turn(str(self.proj), "x/y", "hi", proj=self.proj)
+            except Exception:  # noqa: BLE001  only the env it passed on is looked at
+                pass
+        self.assertEqual({k: v for k, v in run.call_args.kwargs["env"].items() if k in want}, want)
+
 
 if __name__ == "__main__":
     unittest.main()

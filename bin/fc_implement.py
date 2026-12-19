@@ -20,8 +20,8 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     if model.startswith("pi:"):
         if fc_fleet.inside() and task and task.get("space") and (fc_fleet.hides() or not fc_fleet.background("implementer")):
             return herdr_pi(cwd, model[3:], prompt, session, task, timeout, effort)  # a host that cannot hide a pane runs a background implementer headless
-        return fc_models.pi_turn(cwd, model[3:], prompt, session, timeout, effort)
-    return fc_models.opencode(cwd, model, prompt, session, effort=effort)
+        return fc_models.pi_turn(cwd, model[3:], prompt, session, timeout, effort, proj=(task or {}).get("proj"))
+    return fc_models.opencode(cwd, model, prompt, session, effort=effort, proj=(task or {}).get("proj"))
 
 def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
     """One turn of an interactive pi running as a named agent of the terminal host, in its own pane of the space's `implementers` tab.

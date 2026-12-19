@@ -1,7 +1,7 @@
 import argparse, fcntl, json, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate, fc_taskbase
+import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate, fc_taskbase, fc_where
 
 
 # ---------- groundwork: the boilerplate brief, then one test-writing teammate per task on a shared contract ----------
@@ -176,9 +176,8 @@ def cmd_handtest(a):
     note = f"\nProject notes from the team lead:\n{extra.strip()}\n" if extra.strip() else ""
     briefs = {"handtest-qa": HANDTEST_QA_BRIEF.format(**f) + note, "handtest": HANDTEST_DRIVER_BRIEF.format(**f) + note}  # QA first: it reads the criteria while the driver boots the app
     if a.print_:
-        for role, brief in briefs.items():
-            print(f"===== {role}\n{brief}")
-        return
+        return print("\n".join(f"===== {role}\n{brief}" for role, brief in briefs.items()))
+    if bad := fc_where.hand_test_problem(proj): sys.exit(bad)  # bp would refuse every launch: stop before two teammates start on it
     run.mkdir(parents=True, exist_ok=True)
     for role, brief in briefs.items():
         fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,

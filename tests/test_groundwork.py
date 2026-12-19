@@ -326,6 +326,17 @@ class HandTest(unittest.TestCase):
             fc.fc_briefs.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="p", extra=extra, print_=print_))
         return out.getvalue(), started
 
+    def test_under_deny_without_a_browser_host_no_teammate_starts_and_with_one_they_do(self):
+        where = lambda **kw: fc.fc_briefs.fc_where.Where({"browser_host": None, "verify_host": None, "verify_e2e_on": "local", "local_runs": "deny", **kw}, {})
+        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where()), self.assertRaises(SystemExit) as c:
+            self.handtest(False)
+        self.assertIn("local_runs is deny and no browser_host is set", str(c.exception))
+        self.assertFalse((self.proj / "results" / "handtest").exists())
+        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where()):
+            self.assertEqual(self.handtest(True)[1], [])  # --print only prints
+        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where(browser_host="air")):
+            self.assertEqual(len(self.handtest(False)[1]), 2)
+
     def test_print_shows_both_briefs_on_one_port_and_run_folder_and_starts_nothing(self):
         out, started = self.handtest(True, extra="Sign in as demo@shop.test")
         self.assertEqual(started, [])

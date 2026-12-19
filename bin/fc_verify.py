@@ -542,7 +542,11 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
                 fc_core.say(note)
             break
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()  # the verified top, read before the layers are stood: that moves the worktree
-    layered = fc_layergate.layer_pass(cfg["main_repo"], proj, a, (rounds[-1].get("review") or {}).get("confirmed") or ()) if ok and cfg.get("main_repo") and not left_out and not getattr(a, "review_only", False) and cfg.get("layer_checks", True) else []
+    layers_here = ok and cfg.get("main_repo") and not left_out and not getattr(a, "review_only", False) and cfg.get("layer_checks", True)
+    if layers_here and fc_where.resolve(proj).verify_host:  # the layers are checked in side worktrees on this Mac, with installs of their own: not where a verify host is meant to carry the load
+        fc_core.say("verify skip  layer checks: they run in side worktrees on this Mac, and this project's verify runs on its verify host; the full checks above passed on the whole stack")
+        layers_here = False
+    layered = fc_layergate.layer_pass(cfg["main_repo"], proj, a, (rounds[-1].get("review") or {}).get("confirmed") or ()) if layers_here else []
     ok = ok and not layered
     final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "fixes": fixes, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha}
     full = not left_out and not getattr(a, "review_only", False)
