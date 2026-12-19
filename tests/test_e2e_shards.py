@@ -8,10 +8,11 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_e2e, fc_fanout, fc_review, fc_sidetrees  # noqa: E402
+import fc_e2e, fc_fanout, fc_review, fc_sidetrees, fc_vhost, fc_where  # noqa: E402
 
 PASS = {"exit": 0, "stdout": "", "stderr": ""}
 FAIL = {"exit": 3, "stdout": "the list is empty", "stderr": ""}
+WHERE = {"browser_host": None, "verify_host": None, "verify_e2e_on": "local", "local_runs": "allow"}
 TOOL = {"exit": 1, "stdout": "", "stderr": "JEV_GAVE_UP: jev ended blocked after 0 steps\n"}
 
 
@@ -53,7 +54,7 @@ class Shards(unittest.TestCase):
     def case(self, n):
         return {"name": n, "url": f"http://localhost:$E2E_PORT/{n}", "goal": "g", "assert": f"python {self.root}/.compose/p/e2e/{n}.py"}
 
-    def stage(self, names, cfg=None, proj=True, width=6, gate=None):
+    def stage(self, names, cfg=None, proj=True, width=6, gate=None, where=None):
         cases = [self.case(n) for n in names]
         cfg = {"e2e": cases, "e2e_setup": f"cd {self.root} && serve $E2E_PORT", "e2e_browser": False, "main_repo": self.main, "install": "bun i", **(cfg or {})}
         self.calls, self.setups, self.reaped, self.leases, self.stood, self.ready, self.shells = [], [], [], [], [], [], []
@@ -83,7 +84,8 @@ class Shards(unittest.TestCase):
                 mock.patch.object(fc.fc_worktree, "ready_checkout", side_effect=lambda repo, wt, **k: self.ready.append((repo, wt, k))), \
                 mock.patch.object(fc.fc_worktree, "dirty_paths", side_effect=lambda repo: self.dirty), \
                 mock.patch.object(fc.fc_core, "sh", side_effect=lambda cmd, cwd, **k: self.shells.append((cmd, k.get("env"))) or mock.Mock(stdout="abc123\n", returncode=0)), \
-                mock.patch.object(fc.fc_fleet, "stage"), mock.patch.object(fc_fanout, "WIDTH", width), contextlib.redirect_stdout(out):
+                mock.patch.object(fc.fc_fleet, "stage"), mock.patch.object(fc_fanout, "WIDTH", width), contextlib.redirect_stdout(out), \
+                mock.patch.object(fc_where, "resolve", return_value=fc_where.Where({**WHERE, **(where or {})}, dict.fromkeys(WHERE, "test"))):
             ok = fc_e2e.e2e_stage(self.root, cfg, {}, report, findings, self.proj / "results", proj=self.proj if proj else None)
         return ok, report, findings, out.getvalue()
 
@@ -116,7 +118,7 @@ class Shards(unittest.TestCase):
         self.assertEqual(len(self.reaped), 1)
         self.assertIn("5 case(s) in 3 shard(s) side by side", out)
 
-    def test_the_stage_browser_never_uses_the_browser_host(self):
+    def test_the_stage_browser_stays_on_this_mac_unless_verify_e2e_on_says_otherwise(self):
         for headed in (False, True):
             with self.subTest(e2e_headed=headed), mock.patch.dict(os.environ, {"BP_HOST": "air", "COMPOSE_E2E_HEADLESS": ""}), mock.patch.object(fc.fc_proc, "keep_awake"):
                 ok, _, _, _ = self.stage(list("ab"), cfg={"e2e_browser": True, "e2e_headed": headed, "browser_host": "air"})
@@ -126,6 +128,52 @@ class Shards(unittest.TestCase):
                 for cmd, env in launches:
                     self.assertEqual(env["BP_HOST"], "")  # empty means no browser host, over the machine's BP_HOST and the config key
                     self.assertEqual("--headless" in cmd, not headed)
+
+    def test_verify_e2e_on_browser_host_opens_a_headed_browser_there_and_hands_every_case_the_host(self):
+        # the issue's reproduction: BP_HOST in the environment, in e2e_env and in a case's env, and a driver still saw it empty
+        owned = self.case("c") | {"env": {"BP_HOST": "pro"}}
+        with mock.patch.dict(os.environ, {"BP_HOST": "pro", "COMPOSE_E2E_HEADLESS": ""}), mock.patch.object(fc.fc_proc, "keep_awake") as awake, \
+                mock.patch.object(self, "case", lambda n: owned if n == "c" else {**owned, "name": n, "env": {}}):
+            ok, _, _, _ = self.stage(list("abc"), cfg={"e2e_browser": True, "e2e_headed": False, "e2e_env": {"BP_HOST": "pro"}},
+                                     where={"verify_e2e_on": "browser_host", "browser_host": "air"})
+        self.assertTrue(ok)
+        launches = [(cmd, env) for cmd, env in self.shells if cmd[:2] == ["bp", "launch"]]
+        self.assertEqual(len(launches), 3)
+        for cmd, env in launches:
+            self.assertEqual(env["BP_HOST"], "air")
+            self.assertNotIn("--headless", cmd)  # headed on the host, where it can be watched, whatever e2e_headed says
+        awake.assert_not_called()  # this Mac's display plays no part
+        for env in self.case_envs + self.setup_envs:
+            self.assertEqual(env["BP_HOST"], "air")
+
+    def test_the_stage_opens_no_ssh_to_itself_when_the_browser_host_is_the_verify_host(self):
+        with mock.patch.object(fc_vhost, "e2e", return_value=[{**PASS}, {**PASS}]) as remote:
+            ok, report, findings, _ = self.stage(list("ab"), where={"verify_e2e_on": "browser_host", "browser_host": "mini", "verify_host": "mini"})
+        self.assertEqual(remote.call_args.args[0], "mini")
+        self.assertEqual(remote.call_args.args[7], "")  # the verify host is the browser host: its own browser, no ssh from it to itself
+
+    def test_verify_e2e_on_verify_host_runs_the_stage_there_and_brings_its_records_and_findings_back(self):
+        records = [{**PASS, "id": "1"}, {**FAIL, "id": "2"}, {**TOOL, "tool_error": True}, {**FAIL, "dismissed": "false failure"}]
+        with mock.patch.object(fc_vhost, "e2e", return_value=records) as remote:
+            ok, report, findings, _ = self.stage(list("abcd"), cfg={"e2e_parallel": 3}, where={"verify_e2e_on": "verify_host", "verify_host": "mini"})
+        self.assertFalse(ok)
+        args = remote.call_args.args
+        self.assertEqual((args[0], args[1]), ("mini", self.root))
+        self.assertEqual([c["name"] for c in args[2]["e2e"]], list("abcd"))
+        self.assertEqual(args[7], "")
+        self.assertEqual(report["e2e"], records)
+        self.assertEqual([f.splitlines()[0] for f in findings], ["E2E failed: b"])  # a tool error and a dismissed failure are no finding
+        self.assertEqual(self.calls, [])  # no case ran here
+        self.assertEqual(self.setups, [])
+        self.assertEqual(self.shells, [])  # no browser launched here
+
+    def test_a_stage_that_would_still_run_here_under_deny_stops_naming_why(self):
+        for where, said in (({"local_runs": "deny"}, "no verify_host"), ({"local_runs": "deny", "verify_host": "mini", "verify_e2e_on": "local"}, "verify_e2e_on is local"),
+                            ({"verify_e2e_on": "verify_host"}, "no verify_host is set")):
+            with self.subTest(where), self.assertRaises(SystemExit) as c:
+                self.stage(list("ab"), where=where)
+            self.assertIn(said, str(c.exception))
+        self.assertEqual((self.calls, self.setups, self.shells), ([], [], []))
 
     def test_no_part_of_the_stage_uses_the_browser_host(self):
         # the stage's shared env carries BP_HOST="", so its setup, every case, and every driver and assert a case runs (fc_jev builds their

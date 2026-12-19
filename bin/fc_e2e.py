@@ -1,22 +1,18 @@
-"""A verify's e2e stage: every case driven against a setup, a browser and ports the stage owns and ends. With more than one place to
+"""A verify's e2e stage: every case driven against a setup, a browser and ports the stage owns and ends, on this Mac or on the verify host
+(`verify_e2e_on`, fc_where), its browser here, on the verify host or on the browser host. With more than one place to
 stand, the cases are dealt to shards, each a whole stage of its own in a worktree of its own, and they run side by side; a case that
 did not pass beside the others is run again alone before it counts. Imports only lower modules."""
-import os, re, shutil, subprocess, tempfile, threading, time
+import os, re, shutil, subprocess, sys, tempfile, threading, time
 from pathlib import Path
-import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_fixround, fc_layergate, fc_review
+import fc_core, fc_proc, fc_config, fc_fanout, fc_fleet, fc_worktree, fc_sidetrees, fc_jev, fc_fixround, fc_layergate, fc_review, fc_where, fc_vhost
 
 E2E_SHARDS = 4  # the most shards unless verify.json `e2e_parallel` says: each is a dev server and a Chromium
 PORTS = set()  # the fresh ports this process handed out: two shards never get the same one
-_PORTS = threading.Lock()
 
 
 def fresh_port():
     """fc_core.free_port, never one this process already gave a stage."""
-    with _PORTS:
-        while (p := fc_core.free_port()) in PORTS:
-            pass
-        PORTS.add(p)
-        return p
+    return fc_core.fresh_port(PORTS)
 
 
 def shard_count(cfg, cases):
@@ -44,12 +40,13 @@ def judged(proj, cases):
             "dismissed": {d["id"]: d["reason"] for d in fc_review.read_dismissed(proj)} if proj else {}}
 
 
-def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, keep=False, final=True, note="", known=None):
+def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, keep=False, final=True, note="", known=None, host="", here=False):
     """One stage: `cases` [(index, case)] against one shared setup in `repo`; `done(index, record)` gets each case's record as it ends.
     With `final` False (a shard beside others) a case that does not pass, and is no tool error, is not a verdict yet: it is said
     once, gets no finding, and its record carries `again`, for the run alone that decides it. `note` follows a case's name on its line.
     With `known` (judged), every record carries its case's `id`, and a failed case whose id the team lead dismissed (a tool error never is) is
-    run all the same but gets `dismissed`, its reason, instead of a finding: it fails nothing and no fixer is sent to it."""
+    run all the same but gets `dismissed`, its reason, instead of a finding: it fails nothing and no fixer is sent to it.
+    `host` is the browser host the stage's browser opens on, headed ('' is the machine the stage runs on); `here` says that machine is the verify host."""
     known = known or {"marks": {}, "dismissed": {}, "project": None}
     stage_setup = None
     # The stage owns its lifecycle: fresh ports each run (the config uses $E2E_PORT / $E2E_CLIENT_PORT), and whatever
@@ -57,8 +54,9 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
     # pass, fail, exception, Ctrl-C, SIGTERM or SIGHUP, so no server or browser outlives a round to answer the next one.
     env = {k: str(v) for k, v in (cfg.get("e2e_env") or {}).items()}
     env.update(E2E_PORT=str(fresh_port()), E2E_CLIENT_PORT=str(fresh_port()))
-    # Verify never uses the browser host: an empty BP_HOST is none, for the stage's browser, its setup, and every case, driver and assert.
-    env["BP_HOST"] = ""
+    # The stage decides where its browser is, whatever the machine's BP_HOST, e2e_env or a case's env say: BP_HOST is the browser host (empty is none)
+    # for the stage's browser, its setup, and every case, driver and assert.
+    env["BP_HOST"] = host
     env = fc_jev.expand_ports(env, env)
     # Never the product owner's Chrome: without BU_CDP_URL, browser-harness attaches to the running Chrome and waits for approval.
     # So the stage launches its own Chromium on a fresh port and profile, unless e2e_env names one or e2e_browser is false.
@@ -87,11 +85,13 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
     fc_proc.HOOKS[hook] = end_stage
     try:
         if profile:
-            # Headless unless the project asks to watch (e2e_headed): an unattended verify runs while the display sleeps, and a
-            # headed Chromium then stops painting, so screenshots and clicks time out. compose's own test suite forces
+            # Headless on this Mac unless the project asks to watch (e2e_headed): an unattended verify runs while the display sleeps, and a
+            # headed Chromium then stops painting, so screenshots and clicks time out. A browser on the browser host or the verify host is
+            # headed: that machine is kept awake, and watching it is why the stage runs there. compose's own test suite forces
             # headless (COMPOSE_E2E_HEADLESS=1), so testing the tool never pops a window on the product owner's screen.
-            headless = not cfg.get("e2e_headed") or os.environ.get("COMPOSE_E2E_HEADLESS") == "1"
-            if not headless:  # a watched window needs the display awake (cmd_verify already holds this for its whole run)
+            headed = True if host else cfg.get("e2e_headed", here)
+            headless = not headed or os.environ.get("COMPOSE_E2E_HEADLESS") == "1"
+            if not headless and not host and not here:  # a watched window needs this Mac's display awake (cmd_verify already holds this for its whole run)
                 fc_proc.keep_awake()
             p = fc_core.sh(["bp", "launch", "about:blank", "--profile", profile, *(["--headless"] if headless else [])], repo, timeout=30, check=False,
                    env={**os.environ, "BP_PORT": env["BP_PORT"], "BP_HOST": env["BP_HOST"]})
@@ -142,6 +142,24 @@ def run_cases(repo, cfg, panes, cases, done, findings, shots=None, retry=True, k
         fc_proc.HOOKS.pop(hook, None)  # only now: a SIGTERM during the slow daemon stop above still ends the rest
 
 
+def remote_stage(host, repo, cfg, panes, report, findings, results, retry, keep, proj, browser):
+    """e2e_stage on the verify host `host`: the stage runs there as one (fc_vhost.e2e), and its records come back into `report` and `findings` as
+    a stage here would leave them. Returns whether all passed."""
+    shots = Path(results) / "e2e" if results else None
+    if shots:
+        shutil.rmtree(shots, ignore_errors=True)  # only the last run's cases
+    cases = cfg.get("e2e", [])
+    records = fc_vhost.e2e(host, repo, cfg, judged(proj, list(enumerate(cases))), shots, retry, keep, browser, proj=proj)
+    for i, r in enumerate(records):
+        name = cases[i].get("name", i) if i < len(cases) else i
+        ok = passed(r)
+        fc_fleet.stage(panes, f"e2e {name}"[:40], "idle" if ok else "blocked", "ok" if ok else "FAIL")
+        if r["exit"] and not r.get("tool_error") and not r.get("dismissed"):
+            findings.append(fc_fixround.Finding(f"E2E failed: {name}\n{r['stdout']}\n{r['stderr']}", "e2e", ref=r))
+        report["e2e"].append(r)
+    return all(passed(r) for r in records)
+
+
 def places(repo, cfg, proj, n):
     """Where `n` shards stand: the verify root, then up to n - 1 side worktrees on the root's HEAD. Only the root (one stage) when
     verify does not stand in the CLI's worktree: a person's checkout may hold changes no commit carries, and a side worktree would
@@ -159,16 +177,29 @@ def passed(r):
     return r["exit"] == 0 or bool(r.get("dismissed"))
 
 
-def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep=False, proj=None):
+def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep=False, proj=None, placed=None):
     """Every e2e case. Returns whether all passed. Runs beside review and jev, which only call models.
     With `results` (the project's results/), a jev case that does not pass keeps its step screenshots in results/e2e/, and with
     `keep` one that passes does too. `retry` False runs a harness failure once: prove expects failures and reads them itself.
     With `proj` (a verify), the cases are dealt to shards (shard_count, deal) that run side by side: the first in `repo`, each
     other in a side worktree on the same commit, made ready like the root, with its own setup, ports and browser. A case that did not
     pass in a shard runs again alone in `repo` once every shard has ended, and only that run counts; a tool error is not run again.
+    Where it runs follows fc_where: on this Mac, or on the verify host (fc_vhost.e2e), the browser on the machine that runs the stage or on the
+    browser host. `placed` ({"browser", "known"}) is `compose hostrun e2e`'s way to say it is the verify host already, with the browser host and the
+    dismissals the working Mac read, and the stage then runs here whatever this machine's own config says.
     A failed case prints an `id` that `review --dismiss` takes; a dismissed one (fc_review.e2e_id, of the case as verify.json holds it) still
     runs, is shown with its reason, and fails nothing. report["e2e"] gets one record per case, in the cases' order, whatever shard ran it. Without `proj`, or with one place to
     stand, it is one stage: every case against one shared setup, in order."""
+    here = placed is not None
+    if not here:
+        where = fc_where.resolve(proj)
+        if bad := fc_where.conflicts(where):
+            sys.exit("e2e stage: " + "; ".join(bad) + ". Change verify_host, verify_e2e_on, browser_host or local_runs (docs/config.md).")
+        runner = where.e2e_runner
+        browser = (where.e2e_browser if where.e2e_browser != runner else "") or ""  # the verify host as the browser host is its own browser, not an ssh to itself
+        if runner:
+            return remote_stage(runner, repo, cfg, panes, report, findings, results, retry, keep, proj, browser)
+        placed = {"browser": browser, "known": None}
     # A verify killed outright ends nothing; the next stage ends that one's browser (reap_orphans), once, before any shard starts.
     for gone in fc_jev.reap_orphans():
         fc_core.say(f"e2e    ended the browser of a verify that is gone: {gone}")
@@ -176,14 +207,14 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
     if shots:
         shutil.rmtree(shots, ignore_errors=True)  # only the last run's cases
     cases = list(enumerate(cfg.get("e2e", [])))
-    known = judged(proj, cases)
+    known = placed["known"] or judged(proj, cases)
     roots = places(repo, cfg, proj, shard_count(cfg, len(cases))) if proj else [repo]
     if len(roots) <= 1:
         ok = []
         def done(i, r):
             report["e2e"].append(r)
             ok.append(passed(r))
-        run_cases(repo, cfg, panes, cases, done, findings, shots, retry, keep, known=known)
+        run_cases(repo, cfg, panes, cases, done, findings, shots, retry, keep, known=known, host=placed["browser"], here=here)
         return all(ok)
     records, lock = {}, threading.Lock()
     def done(i, r):
@@ -200,7 +231,7 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
                 fc_worktree.ready_checkout(cfg["main_repo"], root, install=cfg.get("install"), generate=cfg.get("generate"))
                 own = {**cfg, **{key: fc_layergate.at_root(cfg[key], (repo,), root) for key in ("e2e", "e2e_setup", "e2e_env") if key in cfg}}
             own_cases = [(i, own["e2e"][i]) for i, _ in hands[k]]
-            run_cases(root, own, panes, own_cases, done, findings, shots, retry, keep, final=False, known=known)
+            run_cases(root, own, panes, own_cases, done, findings, shots, retry, keep, final=False, known=known, host=placed["browser"])
         except fc_proc.Stopped:
             raise
         except Exception as e:  # noqa: BLE001  a shard that could not stand or run to its end: its cases run alone in the root
@@ -208,7 +239,7 @@ def e2e_stage(repo, cfg, panes, report, findings, results=None, retry=True, keep
     fc_fanout.each(shard, range(len(hands)), len(hands))
     alone = [(i, c) for i, c in cases if i not in records or records[i].get("again")]
     if alone:
-        run_cases(repo, cfg, panes, alone, done, findings, shots, retry, keep, note=" (run again alone)", known=known)
+        run_cases(repo, cfg, panes, alone, done, findings, shots, retry, keep, note=" (run again alone)", known=known, host=placed["browser"])
     for i, _ in cases:
         records[i].pop("again", None)
         report["e2e"].append(records[i])

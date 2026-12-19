@@ -1,14 +1,24 @@
-import itertools, json, os, queue, re, sys, time
+import contextlib, itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_e2e, fc_increview
+import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_vhost, fc_where, fc_e2e, fc_increview
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
 
 def check_env():
-    """A verify.json check's env: the clean one, marked COMPOSE_CHECK so compose's own `python3 -m tests.run` runs the whole suite."""
-    return {**fc_core.clean_env(), "COMPOSE_CHECK": "1"}
+    """A verify.json check's env: the clean one, marked COMPOSE_CHECK so compose's own `python3 -m tests.run` runs the whole suite, with ports of
+    its own (TASK_PORT, TASK_CLIENT_PORT, TASK_DB_PORT) so two checks, or two projects' verifies, never meet on one."""
+    return {**fc_core.clean_env(), "COMPOSE_CHECK": "1", **fc_core.run_ports()}
+
+
+def check_run(c, repo, env, cfg, proj, host):
+    """One check's CompletedProcess, as fc_proc.run_limited gives it: run here, or on the verify host `host` when there is one (fc_vhost.run), where
+    only the variables the check adds to a clean environment travel."""
+    if host:
+        return fc_vhost.run(host, repo, c, {k: v for k, v in env.items() if k == "COMPOSE_CHECK" or k.startswith("TASK_")}, CHECK_TIMEOUT,
+                            cfg.get("install"), cfg.get("generate"), proj=proj)
+    return fc_proc.run_limited(["/bin/sh", "-c", c], cwd=repo, env=env, timeout=CHECK_TIMEOUT)  # in a group of its own: a stop ends the whole suite
 
 
 def verify_failed(proj, rounds, findings):
@@ -101,6 +111,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
     A review-only pass (`--review-only`, right after `run`) skips checks and e2e: just the review and acceptance."""
     report, ok, findings = {"checks": [], "scoped": [], "e2e": [], "review": None, "acceptance": None}, True, []
     home = fc_core.home_state()
+    host = fc_where.resolve(proj).verify_host  # the machine that runs the checks: None is this Mac
     review_only = getattr(a, "review_only", False)
     e2e_cases = [] if a.skip_e2e or review_only else cfg.get("e2e", [])
     stages = (["checks"] if (cfg.get("checks") or tests) and not review_only else []) + [f"e2e {c.get('name', i)}"[:40] for i, c in enumerate(e2e_cases)] \
@@ -115,15 +126,15 @@ def run_stages(repo, proj, cfg, a, tests=None):
                 into.append({"cmd": c, "exit": 0, "seconds": 0, "output": "", "tool_error": False})
                 continue
             t1, clk = time.time(), fc_proc.clock()
-            with fc_proc.slot(fc_core.say, not fc_proc.suite(c)) as held:
+            with (contextlib.nullcontext("") if host else fc_proc.slot(fc_core.say, not fc_proc.suite(c))) as held:  # this Mac's load slots do not hold a check that runs elsewhere
                 env = {**check_env(), "COMPOSE_TEST_SLOT": held}
-                p = fc_proc.run_limited(["/bin/sh", "-c", c], cwd=repo, env=env, timeout=CHECK_TIMEOUT)  # in a group of its own: a stop ends the whole suite
+                p = check_run(c, repo, env, cfg, proj, host)
                 full = fc_core.scrub(p.stdout + p.stderr)
                 out = full[-3000:]  # the retry and the label read this one text: a suite that prints harness errors in passing tests is no tool error
                 nap = fc_proc.slept(clk) if p.returncode else 0  # a check the machine slept through fails on the sleep: its network and its clocks stopped with it
                 if p.returncode and (nap or fc_jev.tool_error(out)):
                     fc_core.say(f"check  {fc_proc.slept_text(nap) + '; run again' if nap else 'tool error; retrying once'}  {c}")
-                    p = fc_proc.run_limited(["/bin/sh", "-c", c], cwd=repo, env=env, timeout=CHECK_TIMEOUT)
+                    p = check_run(c, repo, env, cfg, proj, host)
                     full = fc_core.scrub(p.stdout + p.stderr)
                     out = full[-3000:]
             tool = bool(p.returncode) and fc_jev.tool_error(out)
@@ -145,7 +156,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
 
     checks_pass = None  # no checks ran: the reviewers are not told the tests pass
     if not review_only:
-        if cfg.get("checks") or tests:
+        if (cfg.get("checks") or tests) and not host:
             fc_load.wait(fc_core.say, getattr(a, "force", False))
         fc_fleet.stage(panes, "checks", "working", "" if tests is None else "the fix's tests")
         if tests is not None:
@@ -155,7 +166,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
     # e2e drives a browser for minutes while review and jev only wait on model calls: run them side by side, after checks
     # (which may bind the same ports as e2e_setup). Findings from both land in the same list.
     pool = ThreadPoolExecutor(max_workers=1)
-    if not a.skip_e2e and cfg.get("e2e") and not review_only:
+    if not a.skip_e2e and cfg.get("e2e") and not review_only and not fc_where.resolve(proj).e2e_runner:
         fc_load.wait(fc_core.say, getattr(a, "force", False))
     e2e = pool.submit(e2e_stage, repo, cfg, panes, report, findings, proj / "results", proj=proj) if not a.skip_e2e and cfg.get("e2e") and not review_only else None
     if not a.skip_review and cfg.get("review", True):
@@ -274,6 +285,11 @@ def cmd_verify(a):
     cfg_path = proj / "verify.json"
     cfg = json.loads(cfg_path.read_text()) if cfg_path.exists() else {}
     review_only = getattr(a, "review_only", False)
+    where = fc_where.resolve(proj)
+    if bad := fc_where.conflicts(where, proj_checks=not review_only):
+        sys.exit("verify: " + "; ".join(bad) + ". Change verify_host, verify_e2e_on, browser_host or local_runs (docs/config.md), or run `compose doctor` to see them.")
+    if where.verify_host and not review_only:  # waited for while it is offline, checked for what the work needs, kept awake: nothing starts here in its place
+        fc_vhost.at(where.verify_host, compose=bool(where.e2e_runner and cfg.get("e2e") and not a.skip_e2e))
     if review_only:
         a.fix = 0  # it only reports: the fix loop belongs to the full verify
     t0 = time.time()
@@ -306,12 +322,13 @@ def cmd_verify(a):
     except fc_models.PaymentRequired as e:
         fc_models.payment_halt(repo, proj, "verify", [], {"fix": a.fix, "skip_e2e": a.skip_e2e, "skip_review": a.skip_review}, e)
     finally:
+        fc_vhost.end_all()
         fc_sidetrees.release(repo, proj)
         fc_fanout.WIDTH = 1  # the width was this verify's: whatever the process does next is a plain loop again
         if wt is not None:
             fc_core.sh(["git", "checkout", "-q", "--detach", fc_core.current_branch(repo)], wt, check=False)  # free the top branch again
 
-def fix_answers(repo, fixed, report, install=None):
+def fix_answers(repo, fixed, report, install=None, host=None, cfg=None, proj=None):
     """Whether a fix round answers something reproduced: it removes the line a confirmed review finding or design mismatch quotes, an e2e case
     failed (the next round reruns it), a check that failed passes when run again, or it changes the file a confirmed finding
     names and adds a test of its own that fails without the fix and passes with it (a fix that only adds code, a guard)."""
@@ -323,7 +340,7 @@ def fix_answers(repo, fixed, report, install=None):
     ran = [r["cmd"] for r in report.get("checks", []) + report.get("scoped", [])]
     named = [str(i.get("file") or "").lstrip("./") for i in (report.get("review") or {}).get("confirmed", [])]
     return any(q and q in removed for q in quotes) or bool(failed(report.get("e2e", []))) or \
-        any(fc_proc.run_limited(["/bin/sh", "-c", r["cmd"]], cwd=repo, env=check_env(), timeout=CHECK_TIMEOUT).returncode == 0
+        any(check_run(r["cmd"], repo, check_env(), cfg or {}, proj, host).returncode == 0
             for r in failed(report.get("checks", []) + report.get("scoped", []))) or \
         (any(n and (f == n or f.endswith("/" + n)) and not fc_gate.TEST_FILE_RE.search(f) for n in named for f in fixed)
          and fc_gate.new_tests_prove(fc_implement.timed, repo, fixed, ran, install))
@@ -369,7 +386,7 @@ def fix_in(place, proj, cfg, model, report, text, protected, allowed, top, say=f
     why = (f"touched files outside the stack ({', '.join(stray[:8])})" if stray else
            f"changed a file of layer {', '.join(sorted({x for o in foreign.values() for x in o}))}, not the top layer {top}: {', '.join(foreign)}" if foreign else
            f"put back lines an earlier round removed ({'; '.join(b[:100] for b in back[:3])}): a finding and a task criterion disagree, and the team lead decides which stands" if back else
-           "changed no failing check and removed no line a confirmed finding cites" if fixed and not fix_answers(place, fixed, report, cfg.get("install")) else None)
+           "changed no failing check and removed no line a confirmed finding cites" if fixed and not fix_answers(place, fixed, report, cfg.get("install"), fc_where.resolve(proj).verify_host, cfg, proj) else None)
     return {"reply": reply, "tools": tools, "usage": usage, "fixed": fixed, "added": added, "stray": stray, "foreign": foreign, "why": why, "top": top}
 
 def rejection(rnd, r, group=None):
@@ -432,7 +449,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         lap = time.time()
     budget, fixing, stuck = a.fix, None, False  # the fix rounds left to start, when the first one began, and whether the last resort has the next
     for rnd in itertools.count():
-        if cfg.get("main_repo"):  # a fix round may have changed the lockfile
+        if cfg.get("main_repo") and not fc_where.resolve(proj).verify_host:  # a fix round may have changed the lockfile (a verify host installs on its own copy)
             fc_worktree.ready_checkout(cfg["main_repo"], repo, install=cfg.get("install"), generate=cfg.get("generate"))
         ok, report, findings = run_stages(repo, proj, cfg, a, tests)
         if fc_fixround.checkout_moved(stands_on, branch()):  # a fix commit stays on the branch; only a checkout moves it, and then the stages judged other code

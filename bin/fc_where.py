@@ -34,6 +34,22 @@ class Where:
         return self.browser_host if self.verify_e2e_on == "browser_host" else None
 
 
+def config_layers(cfg):
+    """[(label, settings)] of a config.json's own two levels: its top level, and the active workspace's entry when there is one."""
+    name = cfg.get("workspace") or "default"
+    ws = (cfg.get("workspaces") or {}).get(name) if name != "default" else None
+    return [("top level", cfg)] + ([(f"workspace {name}", ws)] if isinstance(ws, dict) else [])
+
+
+def raw(cfg, key):
+    """(value, level) of `key` in the config dict `cfg` as its top level and active workspace give it, the workspace winning, unchecked; (None, None) when neither has it."""
+    got = (None, None)
+    for label, layer in config_layers(cfg):
+        if key in layer:
+            got = (layer[key], label)
+    return got
+
+
 def layers(proj=None):
     """[(label, settings)] from the top level to the project: the config's top level, the active workspace's entry, the project's verify.json.
     A config that does not parse is an empty one here; compose's own commands refuse it where they read it."""
@@ -41,10 +57,7 @@ def layers(proj=None):
         cfg = fc_config.read_config()
     except (OSError, ValueError):
         cfg = {}
-    cfg = cfg if isinstance(cfg, dict) else {}
-    name = cfg.get("workspace") or "default"
-    ws = (cfg.get("workspaces") or {}).get(name) if name != "default" else None
-    out = [("top level", cfg)] + ([(f"workspace {name}", ws)] if isinstance(ws, dict) else [])
+    out = config_layers(cfg if isinstance(cfg, dict) else {})
     if proj:
         try:
             out.append((f"project {proj.name}", fc_core.project_config(proj)))
@@ -129,3 +142,20 @@ def line(w):
     e2e = {"verify_host": f"on {w.verify_host}", "local": "on this Mac",
            "browser_host": f"its browser on {w.browser_host}, the rest on {w.verify_host or 'this Mac'}"}[w.verify_e2e_on]
     return f"verify on {host(w.verify_host, 'verify_host')}, e2e {e2e}{src('verify_e2e_on')}; hand tests on {host(w.browser_host, 'browser_host')}; local runs {w.local_runs}{src('local_runs')}"
+
+
+def problems(proj=None):
+    """What stops a verify or a hand test of this project from running where the settings say: a value that cannot be used, or what deny would still run here."""
+    try:
+        return conflicts(resolve(proj))
+    except SystemExit as e:
+        return [str(e)]
+
+
+def describe(proj=None):
+    """What `compose status` and `compose doctor` print for a project (or for the top level and workspace alone): the line, and a value that cannot be
+    used said instead, never raised: both commands go on."""
+    try:
+        return line(resolve(proj))
+    except SystemExit as e:
+        return f"PROBLEM: {e}"
