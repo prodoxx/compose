@@ -7,8 +7,23 @@ import argparse, json, shutil, sys, time
 from pathlib import Path
 import fc_core, fc_herdr, fc_fleet, fc_tasks, fc_crew, fc_update
 
-LEAD_READS = ("SKILL.md, sections/0h.md, sections/0a.md, sections/0e.md, sections/0f.md, sections/0g.md, sections/4.md, sections/5.md, "
-              "sections/6.md, sections/6a.md, sections/6b.md, sections/7.md, sections/8.md and ~/.claude/skills/herdr/SKILL.md")
+# Only the core up front: every section read stays in the lead's context and is paid again on each later turn (#634).
+LEAD_READS = ("SKILL.md, sections/0h.md and sections/0f.md (the factory), then each other section only when you reach its step (SKILL.md names the file at each step's heading), "
+              "one at a time with Read, never several up front or with cat")
+HANDOFF_MAX = 4000  # characters: the handoff is read in full after every compaction and restart, so each one is paid on every later turn (#634)
+
+def handoff_warnings(proj, name, state):
+    """What a team lead's report says about its handoff: missing or stale at `done`, too long at any report."""
+    if state == "done" and (gap := fc_crew.handoff_gap(proj, name)):
+        yield f"{name} {gap}; write it before `done`, or the next story is handed to this session, not a fresh team lead"
+    try:
+        size = len(fc_crew.handoff_path(proj, name).read_text())
+    except OSError:
+        return
+    if size > HANDOFF_MAX:
+        yield (f"{name}'s handoff is {size} characters, over {HANDOFF_MAX}: it is read in full after every compaction and restart, and paid again on every "
+               "later turn. Rewrite it with one line per open item and no history; what is in Linear, the tasks and results/ stays out of it")
+
 GONE_SECONDS = 30  # how long a closed team lead's name may stay in herdr's agent list before the start gives up waiting for it
 
 def lead_name(proj):

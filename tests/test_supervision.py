@@ -722,6 +722,12 @@ class Reenter(unittest.TestCase):
         self.assertIn("Decisions so far", out)
         self.assertIn("Plan", out)
 
+    def test_a_team_lead_reads_its_handoff_and_its_brief_only_if_the_summary_lost_it(self):
+        out, _ = self.reenter({**self.env, "COMPOSE_ROLE": "orchestrator"})
+        self.assertIn("Read your handoff", out)
+        self.assertIn("only if the summary lost what you were asked", out)
+        self.assertNotIn("Re-read your brief", out)
+
     def test_the_manager_is_pointed_at_its_handoff_and_its_projects(self):
         env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
         with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[self.proj]):

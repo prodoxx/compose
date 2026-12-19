@@ -677,6 +677,14 @@ class Crew(unittest.TestCase):
                 fc.fc_crew.cmd_report(type("A", (), {"as_": who, "state": "done", "message": "NEB-1 verified".split()}))
             self.assertEqual(any("handoff" in str(c) for c in out.call_args_list), warned, who)
 
+    def test_the_team_lead_is_warned_at_any_report_when_its_handoff_is_too_long(self):
+        path = fc.fc_crew.handoff_path(self.proj, "shop-orchestrator")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        for size, warned in ((fc.fc_lead.HANDOFF_MAX, False), (fc.fc_lead.HANDOFF_MAX + 1, True)):
+            path.write_text("x" * size)
+            said = list(fc.fc_lead.handoff_warnings(self.proj, "shop-orchestrator", "working"))
+            self.assertEqual([f"{fc.fc_lead.HANDOFF_MAX + 1} characters, over" in w for w in said], [True] if warned else [], size)
+
     def test_start_in_an_untrusted_worktree_says_so_before_opening_a_tab(self):
         calls = []
         a = type("A", (), {"action": "start", "role": "orchestrator", "title": None, "brief": "x"})

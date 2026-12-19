@@ -1713,6 +1713,17 @@ class GuardCorpus(unittest.TestCase):
             self.assertEqual(e["expect"], "allow")
             self.assertIsNone(self.decision(cmd, e["role"]), f"corpus[{i}] ({e['denied_as']}): {cmd[:200]}")
 
+    def test_a_team_lead_never_runs_bp_and_no_session_dumps_the_skill_files(self):
+        co = fc.fc_core.CLI_CHECKOUT
+        for cmd in ("bp launch http://localhost:3000", "BP_HOST= bp snap 0 && echo done", "cd /tmp; /opt/compose/bp/bin/bp click 0 10 10"):
+            self.assertIn("never drives the browser", self.decision(cmd, "orchestrator"), cmd)
+            self.assertIsNone(self.decision(cmd, "crew"), cmd)
+        for cmd in (f"cat {co}/SKILL.md {co}/sections/4.md", f"cd {co} && cat sections/0h.md", f"less {co}/commands/factory.md"):
+            self.assertIn("with the Read tool", self.decision(cmd, "crew"), cmd)
+            self.assertIn("with the Read tool", self.decision(cmd, "orchestrator"), cmd)
+        for cmd in (f"sed -n 1,40p {co}/sections/4.md", f"cat {co}/README.md", f"grep -n bp {co}/sections/6a.md", "cat sections/0h.md"):
+            self.assertIsNone(self.decision(cmd, "orchestrator"), cmd)  # bounded reads, other files, and a repo's own sections/ stay open
+
     def test_scratch_is_always_the_team_leads_to_write(self):
         for cmd in ("echo hi > .compose/shop/scratch/shop-orchestrator/notes.md", "cd .compose/shop/scratch && echo hi > plan.md",
                     "S=.compose/shop/scratch/x; mkdir -p $S; cat > $S/story.md <<'EOF'\nbody > not a redirection\nEOF"):

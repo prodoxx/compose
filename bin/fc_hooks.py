@@ -146,6 +146,56 @@ def edit_paths(ev):
             at_start = w in SEPARATORS
     return [str(Path(ev.get("cwd") or ".") / p) for p in found if p]
 
+def simple_commands(cmd):
+    """Each simple command of a Bash `cmd` as its words, with leading assignments (`BP_HOST= bp ...`) dropped."""
+    lex = shlex.shlex(without_heredoc_bodies(cmd), posix=True, punctuation_chars="();<>|&\n")
+    lex.whitespace, lex.whitespace_split = " \t\r", True
+    try:
+        words = list(lex)
+    except ValueError:  # an unclosed quote: the shell does not run it either
+        return []
+    found, cur = [], []
+    for w in words + [";"]:
+        if w in SEPARATORS:
+            found += [cur] if cur else []
+            cur = []
+        elif cur or not ASSIGN.fullmatch(w):
+            cur.append(w)
+    return found
+
+DUMPS = ("cat", "less", "more", "bat")  # whole-file dumps: several skill files in one overflow into a tool-results file that is then Read again (#634)
+
+def skill_file(path):
+    """Whether `path` is one of compose's skill files (SKILL_FILES), in the skill folder or the compose checkout."""
+    p = Path(path).resolve()
+    for root in {SKILL_DIR.resolve(), Path(fc_core.CLI_CHECKOUT).resolve()}:
+        try:
+            rel = p.relative_to(root)
+        except ValueError:
+            continue
+        if any(rel.match(g) and len(rel.parts) == len(Path(g).parts) for g in SKILL_FILES):
+            return True
+    return False
+
+def bash_decision(command, cwd, role):
+    """None to allow, else why not, for a compose session's Bash call: every token it reads stays in its context for every later
+    turn (#634). A team lead never drives the browser, and no session dumps compose's skill files whole."""
+    if not role or not command:
+        return None
+    here = Path(cwd or ".")
+    for words in simple_commands(command):
+        prog = Path(words[0]).name
+        if prog == "cd" and len(words) > 1:  # a `cd` moves every later relative path
+            here = here / expand(words[1], {})
+        if role == "orchestrator" and prog == "bp":
+            return ("A team lead never drives the browser: every snapshot and screenshot would stay in your context and be paid again on each later turn. "
+                    "The hand test is `compose handtest` (6b); for other browser work (reproducing a ticket, checking a page) start a teammate with "
+                    "`compose crew start --project <slug> --role browser --title browser --brief -`, naming what to open and what to report, and read its report.")
+        if prog in DUMPS and any(skill_file(here / expand(w, {})) for w in words[1:] if not w.startswith("-")):
+            return ("Read compose's skill files with the Read tool, one file at a time and only the section your step needs, never with "
+                    f"{prog}: a dump of several overflows into a file that is then read again, and all of it is paid again on every later turn.")
+    return None
+
 FIGMA_SERVERS = ("plugin_figma_figma", "claude_ai_Figma")  # the official Figma connector, under either of its names
 FIGMA_WRITES = ("use_figma", "create_session")  # its write, and the session a write needs: every other call on it is a read
 
@@ -210,7 +260,7 @@ def linear_decision(tool, tool_input=None):
 
 def cmd_guard(a):
     """Claude Code PreToolUse hook (the plugin's hooks.json): deny the team lead's file edits inside a repository, a crew
-    session's branch switch in the shared project worktree, any compose session's read on the Figma connector, and every session's Linear MCP tool."""
+    session's branch switch in the shared project worktree, a team lead's `bp` and a dump of the skill files (bash_decision), any compose session's read on the Figma connector, and every session's Linear MCP tool."""
     try:
         ev = json.load(sys.stdin)
     except json.JSONDecodeError:
@@ -218,7 +268,8 @@ def cmd_guard(a):
     ti = ev.get("tool_input") or {}
     restore_pane_env(ev.get("cwd"))  # a restored pane has lost its env (compose.py does the same for commands)
     role = os.environ.get("COMPOSE_ROLE")
-    why = (switch_decision(ti.get("command"), ev.get("cwd"), role, os.environ.get("COMPOSE_REPO")) if ev.get("tool_name") == "Bash" else None)
+    bash = ev.get("tool_name") == "Bash"
+    why = (switch_decision(ti.get("command"), ev.get("cwd"), role, os.environ.get("COMPOSE_REPO")) or bash_decision(ti.get("command"), ev.get("cwd"), role)) if bash else None
     why = why or next(filter(None, (guard_decision(ev.get("tool_name"), p, role) for p in edit_paths(ev))), None)
     why = why or figma_decision(ev.get("tool_name"), role) or linear_decision(ev.get("tool_name"), ti)
     if why:

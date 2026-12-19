@@ -590,9 +590,11 @@ def cmd_reenter(a):
     proj = fc_core.project_dir(argparse.Namespace(repo=os.environ.get("COMPOSE_REPO") or ".", project=project))
     name = os.environ.get("COMPOSE_TEAMMATE") or crew_in_pane(proj, fc_core.session_id()) or fc_herdr.agent_name(project, role)
     print("Your context was just compacted; the session continues from its brief and handoff, not from scratch.")
-    print(f"Re-read your brief file {fc_crew.crew_dir(proj) / f'{name}.brief.md'} now.")
-    if role == "orchestrator":
-        print(f"Then read your handoff {fc_crew.handoff_path(proj, name)}: the open threads, holds, pending go's and live teammates you wrote down; keep it current.")
+    if role == "orchestrator":  # its brief and the sections are in the summary; re-reading them each compaction is paid on every later turn (#634)
+        print(f"Read your handoff {fc_crew.handoff_path(proj, name)}: the open threads, holds, pending go's and live teammates you wrote down; keep it current.",
+              f"Read your brief {fc_crew.crew_dir(proj) / f'{name}.brief.md'} only if the summary lost what you were asked, and a section only when your next step needs one you no longer hold.", sep="\n")
+    else:
+        print(f"Re-read your brief file {fc_crew.crew_dir(proj) / f'{name}.brief.md'} now.")
     print(f"Run `compose status --repo {os.environ.get('COMPOSE_REPO') or '.'} --project {project}` and "
           f"`compose watch --repo {os.environ.get('COMPOSE_REPO') or '.'} --project {project} --now` to see the board.")
     print("Re-read the feature's Decisions so far and Plan on Linear before acting.")
