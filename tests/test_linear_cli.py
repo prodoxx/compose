@@ -599,7 +599,7 @@ class AnyProjectNotFound(unittest.TestCase):
         (self.repo / ".compose").mkdir()
         (self.repo / ".compose" / "linear.json").write_text(json.dumps({"project": self.URL, "team": "Engineering"}))
         (self.repo / "body.md").write_text("hello")
-        self.sent, self.known, self.write_error = [], {"JOB-857"}, None
+        self.sent, self.known, self.write_error, self.org = [], {"JOB-857"}, None, "acme"
         fc.fc_linear.fc_linearapi.CALLS.clear()
         for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_config, "WORKSPACE", "jobscan"), (fc.fc_linear.fc_linearapi, "_linear_post", self.post),
                                  (fc.fc_linear.fc_linearapi.fc_pace, "wait", lambda *a, **k: None), (fc.fc_linear_cmd, "await_write", mock.Mock())):
@@ -607,6 +607,8 @@ class AnyProjectNotFound(unittest.TestCase):
 
     def post(self, query, variables, attempt):
         self.sent.append((" ".join(query.split())[:70], variables))
+        if "viewer" in query:
+            return {"viewer": {"organization": {"urlKey": self.org}}}
         if "projects(filter" in query:
             return {"projects": {"nodes": [{"id": "p1", "name": "Shop", "url": self.URL, "teams": {"nodes": [{"id": "t1", "name": "Engineering", "key": "JOB"}]}}]}}
         if query.lstrip().startswith("mutation"):
@@ -653,6 +655,13 @@ class AnyProjectNotFound(unittest.TestCase):
                     self.assertTrue(msg.startswith(f"linear {action}: Entity not found: Issue (Linear's own answer to the read of issue 'JOB-9', sent as an identifier "
                                                    "with the key of workspace 'jobscan'; that key cannot see an issue by that id"), msg)
                     self.assertEqual("--any-project only skips" in msg, flag)
+
+    def test_an_unseen_issue_names_the_linear_workspace_of_the_key_against_the_one_of_the_repos_project(self):
+        self.org = "other-co"  # the repo's project url is linear.app/acme/...
+        msg = self.run_verb("comment", "JOB-9", any_project=True)
+        self.assertIn("the key of workspace 'jobscan' is for the Linear workspace 'other-co', but this repo's Linear project is in 'acme': run `compose workspace <name>`", msg)
+        self.org = "acme"
+        self.assertIn("the key does reach this repo's Linear workspace 'acme', so the id is wrong", self.run_verb("update", "JOB-9"))
 
     def test_a_write_refused_after_a_good_read_says_the_issue_was_lost_between_the_two_calls(self):
         self.write_error = "Entity not found: Issue"

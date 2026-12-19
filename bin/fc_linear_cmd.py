@@ -594,7 +594,7 @@ def cmd_linear(a):
     try:
         globals()[f"verb_{a.action.replace('-', '_')}"](a)
     except (RuntimeError, OSError) as e:
-        sys.exit(f"linear {a.action}: {fc_linearapi.explain(e, getattr(a, 'any_project', False))}")
+        sys.exit(f"linear {a.action}: {fc_linearapi.explain(e, getattr(a, 'any_project', False), getattr(a, 'repo', None))}")
     finally:
         if a.action in ("create", "update", "comment", "cancel"):  # the verbs that can change an issue
             drop_get_cache(a)

@@ -2,7 +2,7 @@
 learns the hour's budget from Linear's reply headers, and a rate limit one call runs into holds the whole fleet as long as Linear says.
 The key is the active workspace's `linear_api_key`; it goes in a header, never argv or a results file."""
 import collections, http.client, json, os, re, socket, sys, threading, time, urllib.error, urllib.parse, urllib.request
-import fc_config, fc_pace, fc_states
+import fc_config, fc_core, fc_pace, fc_states
 
 LINEAR_URL = "https://api.linear.app/graphql"
 
@@ -143,7 +143,20 @@ def id_form(ident):
     """How an id reads to Linear: the identifier a person types (JOB-857), a UUID, or something else."""
     return "an identifier" if re.fullmatch(r"[A-Za-z][A-Za-z0-9]*-\d+", str(ident)) else "a UUID" if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f-]{27}", str(ident)) else "an id"
 
-def explain(e, any_project=False):
+def workspace_hint(repo):
+    """What a read that Linear answered `Entity not found` should say about the key: the Linear workspace (its url key) the active
+    compose workspace's key belongs to, against the one in the repo's linear.json project url. "" when either is unknown."""
+    try:
+        theirs = urllib.parse.urlsplit(json.loads(fc_core.repo_link(repo).read_text())["project"]).path.strip("/").split("/")[0]
+        mine = linear_gql("query { viewer { organization { urlKey } } }", {})["viewer"]["organization"]["urlKey"]
+    except Exception:  # noqa: BLE001  a hint must never hide the error it explains
+        return ""
+    if mine != theirs:
+        return (f"; the key of workspace '{fc_config.WORKSPACE}' is for the Linear workspace '{mine}', but this repo's Linear project is in '{theirs}': "
+                "run `compose workspace <name>` for the compose workspace that holds the key for it")
+    return f"; the key does reach this repo's Linear workspace '{theirs}', so the id is wrong or the issue is in another Linear workspace"
+
+def explain(e, any_project=False, repo=None):
     """`str(e)`, and for Linear's `Entity not found` also where it came from: which call (a read or a write), the id and its form,
     and the workspace whose key asked. Linear answers it for an id its key cannot see, so the id may be wrong or the workspace
     another one; compose sends the same calls with and without --any-project, which only skips its own project check."""
@@ -160,6 +173,7 @@ def explain(e, any_project=False):
     else:
         what = f"the read of issue {ident!r}"
         why = "that key cannot see an issue by that id: check the id, and that `compose workspace` names the workspace that has it"
+        why += workspace_hint(repo) if repo else ""
     out = f"{msg} (Linear's own answer to {what}, sent as {id_form(ident)} with the key of {ws}; {why})"
     return out + ("; --any-project only skips compose's project check and changes nothing sent to Linear" if any_project else "")
 

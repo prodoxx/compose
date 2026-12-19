@@ -23,7 +23,7 @@ def run(a):
     try:
         (verb_doc_search if a.action == "doc" else globals()[f"verb_{a.action.replace('-', '_')}"])(a)
     except (RuntimeError, OSError) as e:
-        sys.exit(f"linear {a.action}: {fc_linearapi.explain(e, getattr(a, 'any_project', False))}")
+        sys.exit(f"linear {a.action}: {fc_linearapi.explain(e, getattr(a, 'any_project', False), getattr(a, 'repo', None))}")
 
 def out(a, rows, line):
     """`rows` as JSON with --json, else one `line(row)` each."""
