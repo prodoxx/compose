@@ -1,6 +1,6 @@
 import hashlib, json, os, re, subprocess, tempfile
 from pathlib import Path
-import fc_core
+import fc_core, fc_layercache
 
 
 def applies_without(repo, c, drop, files):
@@ -24,8 +24,11 @@ def supersedes(repo, c, earlier):
 
 def commit_key(repo, c):
     """What names a commit across rebuilds and rebases, which change its hash: its author, author date, and the files it touches."""
-    who = fc_core.sh(["git", "show", "-s", "--format=%an <%ae> %aI", c], repo).stdout.strip()
-    files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
+    if known := fc_layercache.info(c):
+        who, files = known["who"], " ".join(known["files"]).split()
+    else:
+        who = fc_core.sh(["git", "show", "-s", "--format=%an <%ae> %aI", c], repo).stdout.strip()
+        files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
     return hashlib.sha1("\0".join([who, *sorted(files)]).encode()).hexdigest()[:16]
 
 def rewords(proj):

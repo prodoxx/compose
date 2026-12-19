@@ -38,6 +38,8 @@ class Git:
             out = self.base(g[1], g[2])
         elif g[0] == "merge-tree":  # a commit's "squashed_in": the commit that holds its whole change already, so merging it there changes nothing
             out = f"tree-{g[-2]}" if self.commits[g[-1]].get("squashed_in") == g[-2] else "tree-merged"
+        elif g[0] == "for-each-ref":  # the local branches the patterns name, as `<branch> <tip>`
+            out = "\n".join(f"{b} {c}" for p in g if p.startswith("refs/heads/") for b, c in self.refs.items() if b == p.removeprefix("refs/heads/") and not b.startswith("origin/"))
         elif g[0] == "rev-parse" and g[-1].endswith("^{tree}"):
             out = f"tree-{g[-1].removesuffix('^{tree}')}"
         elif g[0] == "show" and ("--numstat" in g or "--name-only" in g):

@@ -1,7 +1,7 @@
 """Where a stack's branches stand against each other: the trunk, the task branches and the layers must stand on one base."""
 import json, shlex
 from pathlib import Path
-import fc_core, fc_worktree, fc_layers
+import fc_core, fc_layercache, fc_worktree, fc_layers
 
 
 def contains(repo, anc, b):
@@ -10,7 +10,8 @@ def contains(repo, anc, b):
 
 def tips(repo, branches):
     """{branch: its tip} for the branches that resolve."""
-    out = {b: fc_core.sh(["git", "rev-parse", "--verify", "-q", b], repo, check=False).stdout.strip() for b in branches}
+    out = fc_layercache.heads(repo, branches)  # a local branch is found with the rest in one call (#584); a ref of another kind is asked for alone
+    out.update({b: fc_core.sh(["git", "rev-parse", "--verify", "-q", b], repo, check=False).stdout.strip() for b in branches if b not in out})
     return {b: t for b, t in out.items() if t}
 
 def put_back(repo, old):
@@ -26,6 +27,8 @@ def on_newer_base(repo, trunk, built, order):
     base that moved on. The chain rebases onto the trunk, so it would copy those commits as the task's own, and the layers (cut on
     `built`) would then conflict on them (#537)."""
     out = []
+    if contains(repo, built, trunk):  # `built` is in the trunk, so is every base a branch shares with it: no branch need ask (#584)
+        return out
     for b in order:
         shared = fc_core.sh(["git", "merge-base", b, built], repo, check=False).stdout.strip()
         if shared and not contains(repo, shared, trunk):

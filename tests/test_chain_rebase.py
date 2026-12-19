@@ -41,6 +41,8 @@ class Dag:
             out = self.base(g[1], g[2])
         elif g[0] == "rev-parse":
             out = self.tips.get(g[1], g[1])
+        elif g[0] == "for-each-ref":  # every branch and its tip
+            out = "\n".join(f"{b} {t}" for b, t in self.tips.items())
         elif g[0] == "rev-list" and g[1] == "--count":
             a, _, b = g[2].partition("..")
             out = str(len(self.anc(b) - self.anc(a)))
@@ -77,6 +79,8 @@ class Dag:
             self.on = g[2]
         elif g[0] == "diff":
             out = " ".join(self.conflicts.get((self.on, self.rebases[-1]["onto"]), ()))
+        elif g[0] == "log" and g[1] == "-g" and "--format=%gd %H" in g:  # the reflogs of the branches named, `<branch>@{n} <tip>`
+            out = "\n".join(f"{b}@{{{i}}} {c}" for b in g[3:-1] for i, c in enumerate(self.reflog.get(b, [])))
         elif g[0] == "log" and g[1] == "-g":
             out = "\n".join(self.reflog.get(g[3], []))
         elif g[0] == "log":
@@ -136,6 +140,19 @@ class Chain(unittest.TestCase):
             self.assertEqual([r["upstream"] for r in dag.rebases], [f"c{i}" for i in range(n - 1)])  # each replays only its own commit
             return len(dag.calls)
         self.assertEqual(asked(21) - asked(11), asked(31) - asked(21))
+
+    def test_a_chain_nothing_changed_in_costs_one_question_a_branch_and_reads_no_reflog_of_them(self):
+        """#584: each branch also read its tip and its reflog, though nothing above it asked; now only a branch that is rebased has its reflog read."""
+        def asked(n):
+            commits = {"T": [], **{f"c{i}": [f"c{i - 1}" if i else "T"] for i in range(n)}}
+            dag = Dag(commits, {"main": "T", **{f"p{i}": f"c{i}" for i in range(n)}}, reflog={"main": ["T"]})
+            chain = [f"p{i}" for i in range(n)]
+            self.assertEqual(self.linearize(dag, chain)[0], chain)
+            self.assertEqual(dag.rebases, [])
+            return dag.calls
+        small, large = asked(11), asked(21)
+        self.assertEqual(len(large) - len(small), 10)
+        self.assertEqual([c for c in large if c[1:3] == ["log", "-g"]], [["git", "log", "-g", "--format=%H", "main", "--"]])  # the trunk's, once
 
     def test_the_todo_editor_removes_only_the_picks_of_the_dropped_commits(self):
         todo = Path(tempfile.mkdtemp()) / "todo"

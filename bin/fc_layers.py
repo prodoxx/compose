@@ -1,7 +1,9 @@
 import json, os, re, shlex, sys, time
 from pathlib import Path
-import fc_core, fc_herdr, fc_layerapply, fc_message, fc_tasks, fc_stackhold, fc_worktree
+import fc_core, fc_herdr, fc_layerapply, fc_layercache, fc_layergroup, fc_message, fc_tasks, fc_stackhold, fc_worktree
 
+
+group_units, group_by_record = fc_layergroup.group_units, fc_layergroup.group_by_record  # moved to keep this module short; tests and callers still find them here
 
 def layer_prefix(repo, proj):
     """Review layer branches are `<prefix>layer-NN`, named from the task prefix: the prefix recorded in verify.json (written when
@@ -18,14 +20,18 @@ def layer_branches(repo, proj):
     prefix = layer_prefix(repo, proj)
     return sorted((r for r in fc_worktree.heads(repo) if re.fullmatch(rf"{re.escape(prefix)}layer-\d+", r)), key=lambda r: int(r.rsplit("layer-", 1)[1]))
 
+def branch_tips(repo, prefix):
+    """{branch: its tip} for every local branch that starts with `prefix`, in one call."""
+    out = fc_core.sh(["git", "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", f"refs/heads/{prefix}*"], repo).stdout.splitlines()
+    return dict(l.rsplit(" ", 1) for l in out if " " in l)
+
 def chain_order(repo, proj):
     """Branches bottom to top, in stack_order (deps, then id), except that ancestry wins: a branch whose tip already contains
     another's sits above it (a rebase can never move a commit below history it contains). Only real ancestry counts: a task
     based on a low layer has as many commits as the layer above its base, and is not on that layer's line."""
-    order = fc_worktree.stack_order(repo, proj)
-    tip = {b: fc_core.sh(["git", "rev-parse", b], repo).stdout.strip() for b in order}
+    order, prefix = fc_worktree.stack_order(repo, proj), fc_worktree.task_prefix(repo, proj)
+    tip = branch_tips(repo, prefix)
     below = {b: set() for b in order}  # b -> the other branches its tip contains; one at the same tip is no constraint
-    prefix = fc_worktree.task_prefix(repo, proj)
     for a in order:
         held = fc_core.sh(["git", "for-each-ref", "--contains", tip[a], "--format=%(refname)", f"refs/heads/{prefix}*"], repo).stdout.split()
         for b in (r.removeprefix("refs/heads/") for r in held):
@@ -117,6 +123,21 @@ def old_tips(repo, branch):
     """Every tip the branch's reflog holds."""
     return dict.fromkeys(fc_core.sh(["git", "log", "-g", "--format=%H", branch, "--"], repo, check=False).stdout.split())
 
+class Reflogs(dict):
+    """{branch: every tip it had}, read from git when first asked, for all of `branches` in one call: a chain nothing is rebased in never reads them (#584)."""
+    def __init__(self, repo, seed, branches):
+        super().__init__(seed)
+        self.repo, self.branches = repo, branches
+
+    def __missing__(self, b):
+        todo = [x for x in dict.fromkeys([b, *self.branches]) if x not in self]
+        out = fc_core.sh(["git", "log", "-g", "--format=%gd %H", *todo, "--"], self.repo, check=False)
+        got = {x: {} for x in todo}
+        for sel, _, c in (l.partition(" ") for l in out.stdout.splitlines()):
+            got.get(sel.rpartition("@{")[0], {})[c] = None
+        self.update(got if out.returncode == 0 else {b: old_tips(self.repo, b)})
+        return self[b]
+
 class Above(dict):
     """{commit: its parents} for the commits `b` holds that `trunk` does not, read with one git call; `depth`: how many of them each one stands on, itself included."""
     def __init__(self, repo, trunk, b):
@@ -154,9 +175,10 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
     replaced = fc_worktree.replaced_tips(repo, proj)
     prefix = fc_worktree.task_prefix(repo, proj)
     tips = list(replaced)  # (branch, a tip it no longer has): rebuilt layers, plus every layer this pass rebases
-    before, now, had = {}, {}, {trunk: old_tips(repo, trunk)}  # branch -> its tip before this pass rebased it, its tip in the chain, every tip it had
+    before, now, had = {}, {}, Reflogs(repo, {trunk: old_tips(repo, trunk)}, chain)  # branch -> its tip before this pass rebased it, its tip in the chain, every tip it had
     contains = lambda anc, b: fc_core.sh(["git", "merge-base", "--is-ancestor", anc, b], repo, check=False).returncode == 0
-    waiting, grounded = set(through), set()  # grounded: the layers whose own tip is a commit of the trunk
+    waiting, grounded, heads = set(through), {}, branch_tips(repo, prefix)  # grounded: whether a layer's own tip is a commit of the trunk, asked when needed; heads: every tip as the pass starts
+    tip = lambda b: heads.get(b) or fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
     for b in chain:
         if through and b not in through:  # held back: not in the chain, so the ones above it carry none of its commits
             continue
@@ -181,14 +203,16 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
             old += [(now[x], f"{x}, the chained layer it sits on") for x in linear if now[x] in own]
             for x in reversed(linear):
                 start = before.get(x) or now[x]
-                old += [(t, f"the old base from the reflog of {x}") for t in had[x] if t in own and (t == start or not (x in grounded or start in own and start in own.below(t)))]
+                if x not in grounded:
+                    grounded[x] = contains(start, trunk)
+                old += [(t, f"the old base from the reflog of {x}") for t in had[x] if t in own and (t == start or not (grounded[x] or start in own and start in own.below(t)))]
             old += [(t, f"the old base from the reflog of {trunk}") for t in had[trunk] if t in own]
             # The commit that b and prev share is a base the chain holds whatever was rewritten: a layer cut from the same
             # parent as prev (one that `through` left out of `linear`, so it is no candidate above) replays only its own commits.
             shared = fc_core.sh(["git", "merge-base", prev, b], repo, check=False).stdout.strip()
             old += [(shared, f"the commit it shares with {prev}")] if shared else []
             upstream, source = max(old, key=lambda o: own.depth.get(o[0], 0)) if old else (prev, "no old base found: a plain rebase")
-            before[b] = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
+            before[b] = tip(b)
             tips.append((b, before[b]))
             drop = already_in_base(repo, prev, b, upstream)
             if held := held_stop(repo, wt, b):  # git would refuse the checkout below with a traceback
@@ -197,6 +221,7 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
                 break
             fc_core.sh(["git", "checkout", "-q", b], wt)
             r = rebase_layer(wt, prev, upstream, b, drop)
+            heads.pop(b, None)  # it moved
             if r.returncode:
                 files = ", ".join(fc_core.sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, check=False).stdout.split()) or no_file_named(r)
                 at = fc_core.sh(["git", "log", "-1", "--format=%h %s", "REBASE_HEAD"], wt, check=False).stdout.strip()
@@ -211,9 +236,7 @@ def _linearize(repo, proj, trunk, wt, through=(), rebuild=()):
                 break
         linear.append(b)
         prev = b
-        now[b], had[b] = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip(), old_tips(repo, b)
-        if contains(before.get(b) or now[b], trunk):
-            grounded.add(b)
+        now[b] = tip(b)
         waiting.discard(b)
         if through and not waiting:
             break
@@ -231,10 +254,13 @@ def commit_facts(repo, c):
     commit deletes whole counts one line, as `branch_budget` sizes a task branch: the change is the deletion, not its content."""
     if c in _facts:
         return _facts[c]
-    deleted = set(fc_core.sh(["git", "show", "--diff-filter=D", "--name-only", "--no-renames", "--format=", c], repo).stdout.splitlines())
+    if known := fc_layercache.info(c):
+        deleted, stat = known["deleted"], known["numstat"]
+    else:
+        deleted = set(fc_core.sh(["git", "show", "--diff-filter=D", "--name-only", "--no-renames", "--format=", c], repo).stdout.splitlines())
+        stat = [l.split("\t", 2) for l in fc_core.sh(["git", "show", "--numstat", "--no-renames", "--format=", c], repo).stdout.splitlines()]
     files, counted, generated = [], 0, {}
-    for l in fc_core.sh(["git", "show", "--numstat", "--no-renames", "--format=", c], repo).stdout.splitlines():
-        a, d, f = l.split("\t", 2)
+    for a, d, f in stat:
         n = (int(a) if a.isdigit() else 0) + (int(d) if d.isdigit() else 0)  # a binary file shows "-"
         files.append(f)
         if fc_worktree.GENERATED_RE.search(f):
@@ -263,24 +289,6 @@ def recorded_learnings(repo, proj, base, landed=()):
         if "learnings" not in held:
             keys |= {fc_layerapply.commit_key(repo, c) for c in own.stdout.split() if learnings_only(repo, c)}
     return keys
-
-def group_units(units, budget):
-    """The `learnings` unit as the first layer, alone: a feature's learnings are reviewed and land before its code. Then
-    consecutive units into layers of at most `budget` counted lines, in order. A unit (a task with its tests, or one groundwork
-    commit) is never split, so one bigger than the budget is a layer of its own; groundwork and a task never share a layer.
-    Consecutive groundwork is the exception to the budget: its commits are the scaffold the rest builds on (an entry page, the
-    route and server it loads), nothing says which depend on which, and a cut between them can leave the lower layer unbuildable,
-    so a run of groundwork is one layer however long."""
-    layers = [[u for u in units if u["name"] == "learnings"]]
-    for u in units:
-        if u["name"] == "learnings":
-            continue
-        if layers[-1] and layers[-1][0]["name"] != "learnings" and (layers[-1][-1]["name"] == "groundwork") == (u["name"] == "groundwork") \
-                and (u["name"] == "groundwork" or sum(x["lines"] for x in layers[-1]) + u["lines"] <= budget):
-            layers[-1].append(u)
-        else:
-            layers.append([u])
-    return [l for l in layers if l]
 
 def test_writers(proj, tasks):
     """(task id, first report, last report) of each run of a task's test-writing teammate `tests-NNN`, in epoch seconds, the latest
@@ -332,7 +340,9 @@ def review_units(repo, proj, base, trunk, chain, held=(), kept=()):
         return {"name": name, "key": key or name, "commits": commits, "lines": sum(n for _, n, _ in facts), "generated": gen,
                 "owned": {c: of[c] for c in commits if c in of}}
     # slot 2i is task i's unit, 2i+1 the groundwork right above it; placed: (commit, slot, files) of each commit placed in one
-    edits = [set(fc_core.sh(["git", "log", "--no-merges", "--name-only", "--no-renames", "--format=", f"{a}..{b}"], repo).stdout.split())
+    segs = fc_layercache.segments(repo, trunk, chain, branch_tips(repo, fc_worktree.task_prefix(repo, proj)))  # each chain task's own commits, read in one call
+    edits = [set(" ".join(f for c in s for f in fc_layercache.info(c)["files"]).split()) for s in segs] if segs else \
+            [set(fc_core.sh(["git", "log", "--no-merges", "--name-only", "--no-renames", "--format=", f"{a}..{b}"], repo).stdout.split())
              for a, b in zip([trunk, *chain], chain)]  # the files each chain task's own commits touch
     ground, slots, placed, writers, of, learned = [], {}, [], test_writers(proj, protected), {}, []
     for c, at in (l.split() for l in fc_core.sh(["git", "log", "--reverse", "--no-merges", "--format=%H %at", f"{base}..{trunk}"], repo).stdout.splitlines()):
@@ -362,7 +372,7 @@ def review_units(repo, proj, base, trunk, chain, held=(), kept=()):
             placed.append((c, slot, files))
     units, prev = ground, trunk
     for i, (b, t) in enumerate(zip(chain, ids)):
-        own = fc_core.sh(["git", "rev-list", "--reverse", "--no-merges", f"{prev}..{b}"], repo).stdout.split()
+        own = segs[i] if segs else fc_core.sh(["git", "rev-list", "--reverse", "--no-merges", f"{prev}..{b}"], repo).stdout.split()
         learned += [c for c in own if learning(c)]  # a learning edited after the tasks were built sits above them
         units.append(unit(t, slots.get(2 * i, []) + [c for c in own if c not in learned]))
         units += [unit("groundwork", [c], f"groundwork after {t}") for c in slots.get(2 * i + 1, [])]
@@ -397,13 +407,14 @@ def layer_message(repo, proj, c, conv=None):
     """(message, why) for the message commit c has in a layer when it differs from its own: the one `compose reword` chose for it,
     else its own with the process scrubbed out when it breaks the commit rules (scrub_message), `why` naming that rule.
     None when its own stands."""
-    own = fc_core.sh(["git", "show", "-s", "--format=%B", c], repo).stdout.strip()
+    known = fc_layercache.info(c)
+    own = known["message"] if known else fc_core.sh(["git", "show", "-s", "--format=%B", c], repo).stdout.strip()
     chosen = fc_layerapply.rewords(proj).get(fc_layerapply.commit_key(repo, c))
     if chosen:
         return (chosen["message"], "chosen with compose reword") if chosen["message"] != own else None
     if not (why := fc_message.message_problem(own, conv)):
         return None
-    files = fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
+    files = " ".join(known["files"]).split() if known else fc_core.sh(["git", "show", "--name-only", "--no-renames", "--format=", c], repo).stdout.split()
     return fc_message.scrub_message(own, files, conv), why
 
 ALREADY = "already in the layer"
@@ -413,7 +424,7 @@ def cherry_pick_same(wt, c, message=None):
     a resubmit pushes nothing new; `message` replaces the commit's own. None when it applied, else the files it conflicts in
     (aborted, so the tree is as before). ALREADY when the commit has a change but the layer holds that change already: git stops
     on a pick that becomes empty with nothing in conflict, and the tree is as before."""
-    who = fc_core.sh(["git", "show", "-s", "--format=%cn%n%ce%n%cI", c], wt).stdout.splitlines()
+    who = fc_layercache.info(c)["committer"] if fc_layercache.info(c) else fc_core.sh(["git", "show", "-s", "--format=%cn%n%ce%n%cI", c], wt).stdout.splitlines()
     env = {**os.environ, "GIT_COMMITTER_NAME": who[0], "GIT_COMMITTER_EMAIL": who[1], "GIT_COMMITTER_DATE": who[2]}
     p = fc_core.sh(["git", "cherry-pick", "--allow-empty", c], wt, check=False, env=env)
     if p.returncode == 0:
@@ -449,38 +460,6 @@ def already_on(repo, base, unit):
         return m.returncode == 0 and m.stdout.split()[0] == tree
     return all(empty(c) for c in unit["commits"])
 
-def group_by_record(proj, units, budget, max_prs=None, landed=(), on_base=None):
-    """Groups of units: each recorded layer keeps its own tasks (groundwork commits go to the layer that held groundwork, or
-    groundwork above that task), and
-    units no layer holds yet are grouped as usual into new layers above. `max_prs` caps the groups (None: no cap): while the
-    groups outnumber it, the adjacent unrecorded pair of the same kind (both all-groundwork, or both holding tasks) with the
-    fewest combined lines folds, the lower pair on a tie, else the adjacent pair of any kind with the fewest; recorded layers
-    never fold, nor does the learnings layer. A `landed` layer gets no group: the units its keys hold are on the base already, except a
-    groundwork or learnings unit (each shares one key across rebuilds) that `on_base` says the base lacks: it is new work and goes into a new layer.
-    [(recorded branch or None, units, folded)]."""
-    rec_file = Path(proj) / "layers.json"
-    rec = json.loads(rec_file.read_text()) if rec_file.exists() else {}
-    groups, seen = [], set()
-    for b, keys in rec.items():
-        held = [i for i, u in enumerate(units) if i not in seen and u.get("key", u["name"]) in keys
-                and not (b in landed and u["name"] in ("groundwork", "learnings") and on_base and not on_base(u))]
-        seen.update(held)
-        if held and b not in landed:
-            groups.append((b, [units[i] for i in held], False))
-    if rec and any(u["name"] == "learnings" for i, u in enumerate(units) if i not in seen):
-        fc_core.say("stack  note  the learnings layer sits on top: the stack's layers were already recorded, so no new layer goes below them")
-    groups += [(None, g, False) for g in group_units([u for i, u in enumerate(units) if i not in seen], budget)]
-    kind = lambda g: "groundwork" if all(u["name"] == "groundwork" for u in g[1]) else "task"
-    while max_prs is not None and len(groups) > max_prs:
-        pairs = [(0 if kind(a) == kind(b) else 1, sum(u["lines"] for u in a[1]) + sum(u["lines"] for u in b[1]), i)
-                 for i, (a, b) in enumerate(zip(groups, groups[1:])) if a[0] is None and b[0] is None
-                 and not any(u["name"] == "learnings" for u in a[1] + b[1])]
-        if not pairs:
-            break
-        i = min(pairs)[2]
-        groups[i:i + 2] = [(None, groups[i][1] + groups[i + 1][1], True)]
-    return groups
-
 def differing_files(changed, tasks, held):
     """The files of `changed` (layers' top against the chain's) that make the layers differ from the chain: all but the protected files of the `held` tasks, which the layers leave out on purpose."""
     skip = {f for m in tasks if m["id"] in held for f in m["protected"]}
@@ -493,6 +472,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
     runs on the layer: the lowest one that holds a task's code and every test commit written for it). The layers are built on a detached HEAD and
     the layer branches move only once all of them are built and add up to the same tree as the task chain; else nothing is
     changed, STACK_STOP says why, and it returns None."""
+    fc_layercache.prime(repo, f"^{base}", trunk, chain[-1], *layer_branches(repo, proj))  # every commit's facts in one call, not three for each
     units = review_units(repo, proj, base, trunk, chain, held, recorded_learnings(repo, proj, base, landed))  # groundwork is layers of its own, never mixed into a task's
     groups = group_by_record(proj, units, budget, max_prs, landed, lambda u: already_on(repo, base, u))
     layers, tips, prev, prefix = [], [], base, layer_prefix(repo, proj)
@@ -509,9 +489,9 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
         STACK_STOP = why
         fc_core.say(f"stack  STOP  {why}")
     recorded = {b for b, _, _ in groups}
-    for i, (rec_branch, g, folded) in enumerate(groups, 1):  # a new layer is numbered above the landed ones, and never takes a recorded name
-        branch = rec_branch or next(f"{prefix}layer-{n:02d}" for n in range(i + len(landed), 1000) if f"{prefix}layer-{n:02d}" not in recorded)
-        recorded.add(branch)  # the next new layer must not take this name too (#624: two layer-03s, the second cut over the first)
+    note = lambda said, line: (said.append(line), fc_core.say(line))
+    def pick(g, i, said):
+        """Cherry-pick group `g`'s commits onto the layer below: ([each unit's commits as built], the tip, whether it adds nothing), None when one did not apply."""
         fc_core.sh(["git", "checkout", "-q", "--detach", prev], wt)
         units = []
         for u in g:
@@ -519,10 +499,10 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
             for c in u["commits"]:
                 message, why = layer_message(repo, proj, c, conv) or (None, "")
                 if message:
-                    fc_core.say(f"stack  note  {c[:7]} message: {first_line(c)!r} becomes {message.splitlines()[0]!r}: {why}")
+                    note(said, f"stack  note  {c[:7]} message: {first_line(c)!r} becomes {message.splitlines()[0]!r}: {why}")
                 conflicts = cherry_pick_same(wt, c, message)
                 if conflicts == ALREADY:  # its change is in the layer below or in this layer already: nothing to place
-                    fc_core.say(f"stack  note  {c[:7]} {first_line(c)!r} is on layer {i}'s base already; left out of the layer")
+                    note(said, f"stack  note  {c[:7]} {first_line(c)!r} is on layer {i}'s base already; left out of the layer")
                     continue
                 if conflicts is not None:
                     files = ", ".join(conflicts) or "no file git names"
@@ -534,7 +514,25 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
                         stop(f"{c[:7]} does not apply on layer {i} (conflicts in {files}); {kept}")
                     return None
                 units[-1].append(fc_core.sh(["git", "rev-parse", "HEAD"], wt).stdout.strip())
-        if len(set(fc_core.sh(["git", "rev-parse", "HEAD", prev], wt).stdout.split())) == 1:  # nothing over the layer below: the base holds it, or its tasks changed nothing
+        now = fc_core.sh(["git", "rev-parse", "HEAD", prev], wt).stdout.split()
+        return units, now[0], len(set(now)) == 1
+    cache, fresh = fc_layercache.load(proj), {}
+    rules = fc_layercache.digest()
+    below = fc_core.sh(["git", "rev-parse", base], repo).stdout.strip()  # what the next layer stands on, as its key names it
+    for i, (rec_branch, g, folded) in enumerate(groups, 1):  # a new layer is numbered above the landed ones, and never takes a recorded name
+        branch = rec_branch or next(f"{prefix}layer-{n:02d}" for n in range(i + len(landed), 1000) if f"{prefix}layer-{n:02d}" not in recorded)
+        recorded.add(branch)  # the next new layer must not take this name too (#624: two layer-03s, the second cut over the first)
+        key, said = fc_layercache.layer_key(below, [u["commits"] for u in g], proj, conv, rules), []
+        if (hit := cache.get(key)) and fc_layercache.alive(repo, hit):  # the same inputs on the same tip are the same commits: nothing to pick again (#584)
+            units, head, nothing = hit["units"], hit["tip"], hit["tip"] == below
+            said = hit["said"]
+            [fc_core.say(line) for line in said]
+        elif (built := pick(g, i, said)) is None:
+            return None
+        else:
+            units, head, nothing = built
+        fresh[key], below = {"tip": head, "units": units, "said": said}, head
+        if nothing:  # nothing over the layer below: the base holds it, or its tasks changed nothing
             fc_core.say(f"stack  note  {', '.join(dict.fromkeys(u['name'] for u in g))} adds nothing over the layers below, so it gets no layer")
             continue
         gen = {}
@@ -549,7 +547,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
                 code_at[u["name"]] = len(layers) - 1
             for ts in u.get("owned", {}).values():
                 test_at.update({t: len(layers) - 1 for t in ts})
-        prev = fc_core.sh(["git", "rev-parse", "HEAD"], wt).stdout.strip()
+        prev = head
         tips.append(prev)
     fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
     if layers and fc_core.sh(["git", "merge-base", "--is-ancestor", base, chain[-1]], repo, check=False).returncode == 0:
@@ -566,6 +564,7 @@ def build_layers(repo, proj, base, trunk, chain, wt, budget, max_prs=None, held=
     for old in layer_branches(repo, proj):
         if old not in {l["branch"] for l in layers}:
             fc_core.sh(["git", "branch", "-D", old], repo, check=False)
+    fc_layercache.save(proj, fresh)
     return layers
 
 def layer_note(l, budget):

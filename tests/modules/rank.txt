@@ -75,8 +75,10 @@ fc_pi
 fc_keys
 fc_perms
 fc_steps
+fc_layercache
 fc_layerapply
 fc_message
+fc_layergroup
 fc_layers
 fc_drift
 fc_blockers
