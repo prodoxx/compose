@@ -905,6 +905,10 @@ class ByLabel(unittest.TestCase):
         self.assertEqual(ft.turn(self.repo, self.state, 1.0), ["event factory=dispatched story=NEB-1 kind=ticket", "event factory=dispatched story=NEB-3 kind=ticket"])
         self.assertEqual(ft.turn(self.repo, self.state, 2.0), [])  # the pace is full; NEB-2 is someone's, NEB-5 is a task
 
+    def test_factory_order_newest_starts_the_newest_tickets_first(self):
+        with unittest.mock.patch.dict(ft.fc_config.FACTORY, {"order": "newest"}):
+            self.assertEqual(ft.turn(self.repo, self.state, 1.0), ["event factory=dispatched story=NEB-4 kind=ticket", "event factory=dispatched story=NEB-3 kind=ticket"])
+
     def test_a_verified_ticket_keeps_its_record_and_gives_its_place_up(self):
         ft.turn(self.repo, self.state, 1.0)
         self.verified, self.leads = True, {}

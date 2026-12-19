@@ -159,7 +159,7 @@ def status_lines(repo, state):
         head = "not running"
     lines = [f'factory: {head}, {p["mode"]} pace {p["cap"]} tickets at once']
     if fc_config.FACTORY["labels"]:
-        lines.append(f'  builds by label: {", ".join(fc_config.FACTORY["labels"])} (factory.labels; sections/0t.md)')
+        lines.append(f'  builds by label: {", ".join(fc_config.FACTORY["labels"])}, {fc_config.FACTORY["order"]} first (factory.labels, factory.order; sections/0t.md)')
     for ident, r in sorted(state["dispatched"].items()):
         lines.append(f'  dispatched: {ident} ({r["project"]}, {r["kind"]})')
     if state["offer"]:

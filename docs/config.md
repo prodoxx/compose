@@ -311,7 +311,8 @@ It is read from the active workspace, so each workspace has its own labels, and 
 ```
 
 - A label name matches in any letter case, and one name may be written without the list: `"labels": "bug"`.
-- Each turn the factory reads the repo's Linear project and starts every ticket in Todo, Backlog or Planning that carries one of the labels, oldest first.
+- Each turn the factory reads the repo's Linear project and starts every ticket in Todo, Backlog or Planning that carries one of the labels, oldest first by issue number.
+- `factory.order` sets that order: `"oldest"` (the default) or `"newest"`, which starts the newest tickets first.
 - Every ticket is its own project, with its own worktree, team lead and stack, so tickets build side by side.
   `factory.day_tickets` caps how many build at once (`night_tickets` at night), and a verified ticket gives its place up.
 - Its team lead plans it, builds it, verifies it, opens its pull requests ready for review, fixes what an AI reviewer found when the finding is valid (every valid thread of the stack in one pass, with no planner when the fixes together are a small fix of at most 30 lines, then one push), answers it when it is not, and reports done when every pull request is green.
