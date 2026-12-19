@@ -2,7 +2,7 @@
 generated from its commits and stories."""
 import hashlib, json, os, re, subprocess, sys
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack, fc_aireview, fc_reviewfix
+import fc_core, fc_config, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_drift, fc_prrisk, fc_ghstack, fc_aireview, fc_reviewfix
 
 
 TITLE_CHARS = 72  # a PR title's length before its ` (i/n)` suffix, the ticket key included
@@ -554,7 +554,7 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
             fc_core.say(f"stack  STOP  {why}")
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
             return []
-        q = gh("submit", "--auto", "--open")
+        q = gh("submit", "--auto", *(["--open"] if fc_standing.on("pr_ready", proj) else []))  # pr_ready: false opens drafts
         fc_core.say(f"submit {'ok  ' if q.returncode == 0 else 'FAIL'}  {(q.stdout + q.stderr).strip()[-400:]}")
         if q.returncode:
             fc_layers.STACK_STOP = f"gh stack submit failed: {(q.stderr or q.stdout).strip()[-300:]}"

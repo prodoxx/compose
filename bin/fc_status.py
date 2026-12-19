@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_cost, fc_core, fc_load, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews
+import fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews
 
 
 def project_head(repo, proj):
@@ -323,6 +323,7 @@ def render_status(repo, projects):
         t = fc_cost.total(crew_rows)
         out.append(f"  cost  {t['input']}in  {t['cache_created']}cc  {t['cache_read']}cr  {t['output']}out  ({t['teammates']} teammates)" + (f"  {fc_cost.money(crew_rows)}" if t["teammates"] else ""))
         out.append(submit_line(proj))
+        out.extend("  standing  " + l for l in fc_standing.lines(proj))
         out.append(f"  {'id':4} {'title':38} {'state':16} {'route':33} {'att':>3} {'esc':>3} {'fix':>3} {'time':>8} {'cost':>8}  {'model':14} note")
         for r in rows:
             note = r["note"]

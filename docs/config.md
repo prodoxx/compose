@@ -101,6 +101,12 @@ Everything else you edit by hand.
 | `notify.ntfy` | an `http://` or `https://` topic URL | none (off) | Sends a phone notification for a gate only you can clear, see [Phone notifications](#phone-notifications). |
 | `fleet.background` | `"auto"`, `true` or `false` | `"auto"` | Whether agents run in the background, with no pane drawn: `"auto"` turns it on in the Herdr app and Rex, see [Background agents](#background-agents). |
 | `fleet.foreground` | a list of role names | `["orchestrator"]` | The roles that always get a pane: teammate roles, `implementer`, or `verify`. |
+| `push_stack` | `true` or `false` | `false` | The standing go to push a verified stack (`compose stack --submit`) without asking, see [Standing permissions](#standing-permissions-and-review-policy). Also a verify.json key. |
+| `force_push_stack` | `true` or `false` | `false` | The standing go to force-push the project's own stack branches (`--update`, rebases, fix rounds) with a lease; never another branch. Also a verify.json key. |
+| `pr_ready` | `true` or `false` | `true` | Whether compose opens its PRs ready for review. `false` opens them as drafts. Also a verify.json key. |
+| `submit_after_verify` | `true` or `false` | `false` | A full `verify` that passes pushes the stack itself. Also a verify.json key. |
+| `land` | `"off"`, `"low"` or `"low,medium"` | `"off"` | The risk levels `compose land --policy` merges once checks pass and every review thread is resolved. Also a verify.json key. |
+| `max_open_stacks` | a whole number of 1 or more, or `null` | `null` (no limit) | The factory starts no new feature while this many stacks are submitted and not merged. |
 
 A command's own flag always wins over the config.
 `--parallel N` beats `parallel`, and `crew start --model` beats `models.crew`.
@@ -297,6 +303,37 @@ A name under `workspaces` holds the same keys as the top level, and the active o
 
 A `workspace` naming an entry that is not under `workspaces` stops every command.
 The key commands, the names and the billing rules are in [workspaces.md](workspaces.md).
+
+## Standing permissions and review policy
+
+`push_stack`, `force_push_stack`, `pr_ready`, `submit_after_verify`, `land` and `max_open_stacks` are the product owner's standing go.
+Each can be set at three levels, and the most specific one that names the key wins:
+
+1. The project: `.compose/<project>/verify.json`.
+2. The active workspace: `workspaces.<name>` in `~/.compose/config.json`.
+3. The top level of `~/.compose/config.json`.
+
+A setting counts as the same go as the product owner's `CLAUDE.md`, and compose reads it from those files on every action, never from memory, so a compaction or a new session cannot lose it.
+The engineering manager and the team lead do not ask for what a setting allows.
+`compose status` lists every policy that is set with the level it came from, and so does the `event standing_policies` line of `watch --now`.
+A value in the config that is not one of the key's is refused when any command starts, naming the key.
+A bad value in a project's verify.json counts as the key's default, never as the next level's, so a typo never pushes.
+
+- `push_stack` makes a full `verify` that passes submit the stack with a plain push, as `submit_after_verify` does.
+  An explicit `submit_after_verify: false` keeps the stack local.
+- `force_push_stack` also pushes changed layers with `--update` (`--force-with-lease` on the PR head).
+  It never covers `--overwrite`, a base ahead of its remote, a branch that is not the project's own, or a merge outside `land`.
+  The older verify.json key `force_push` reads as `force_push_stack`.
+- `pr_ready` is on unless it is `false`, because compose has always opened ready PRs (`gh stack submit --open`); `false` opens drafts and leaves the ready sweep off.
+- `land: low` merges a stack with `compose land --policy`: every open PR's checks pass (its required checks, or all of them when none is required), every review thread is resolved, and its `## Risk Assessment` says low.
+  `low,medium` also merges medium.
+  A stack with no risk judgment, or a level the policy does not name, waits for the product owner's go.
+  `compose stack --submit` starts `compose land --policy --wait` for a project whose `land` is not off; it looks every minute for up to 72 hours, lands the stack and reports `LANDED by the standing land policy` to the team lead.
+  Without `--wait` the command looks once.
+- `max_open_stacks` counts the repo's projects with a stack on GitHub that is not merged or closed.
+  At the limit the factory dispatches nothing new and says `event factory=held`; this reads the workspace and top level only, as a new feature has no project yet.
+
+The rest of the never-set stays: money, deletes, merging to main outside the `land` policy, and anything not named here.
 
 ## The factory builds by label
 

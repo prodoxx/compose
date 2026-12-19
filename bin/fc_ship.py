@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust
+import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -80,9 +80,21 @@ def cmd_stack(a):
         print("stack  nothing to register: no unmerged task branches")
         return
     if a.submit:
-        fc_ghevidence.ready(repo, proj)  # a PR compose opened as a draft before PRs opened ready is reviewed now
+        if fc_standing.on("pr_ready", proj):  # pr_ready: false keeps compose's PRs drafts
+            fc_ghevidence.ready(repo, proj)  # a PR compose opened as a draft before PRs opened ready is reviewed now
+        if fc_standing.land_levels(proj):
+            start_land_watch(repo, proj)
         if fc_evidence.on_github(proj):
             fc_ghevidence.publish(repo, proj)
+
+def start_land_watch(repo, proj):
+    """Start `compose land --policy --wait` for the project in a session of its own, output to results/land-policy.log: it lands the stack once the
+    `land` policy's conditions hold. A second one ends at once (it holds results/land-policy.lock)."""
+    (proj / "results").mkdir(exist_ok=True)
+    cmd = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "land", "--policy", "--wait", "--project", proj.name, "--repo", str(repo)]
+    with open(proj / "results" / "land-policy.log", "ab") as log:
+        subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    fc_core.say(f"land   policy {fc_standing.get('land', proj)[0]}: the stack lands itself once its checks pass and every review thread is resolved")
 
 def verify_record(proj, since):
     """results/verify.json when a full verify wrote it at or after `since` (smoke and review-only runs write other files), else {}."""
@@ -249,9 +261,9 @@ def pr_info(which, cwd):
     """The pull request for a PR number or a head branch, or None."""
     return pr_view(which, cwd)[0]
 
-def required_checks(n, cwd):
-    """'pass' | 'pending' | 'none' (no required checks) | 'fail: <names>' | 'error: <gh's words>' for a PR's required checks."""
-    p = gh(["pr", "checks", str(n), "--required", "--json", "name,bucket"], cwd)
+def required_checks(n, cwd, required=True):
+    """'pass' | 'pending' | 'none' (no required checks, or no checks at all with required=False) | 'fail: <names>' | 'error: <gh's words>' for a PR's required checks."""
+    p = gh(["pr", "checks", str(n), *(["--required"] if required else []), "--json", "name,bucket"], cwd)
     try:
         rows = json.loads(p.stdout)
     except ValueError:

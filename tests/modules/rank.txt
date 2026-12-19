@@ -24,6 +24,7 @@ fc_tiers
 fc_tierspend
 fc_budget
 fc_providers
+fc_standing
 fc_tasks
 fc_ac
 fc_plan
@@ -172,6 +173,8 @@ fc_run
 fc_status
 fc_recover
 fc_fleetview
+fc_autoland
+fc_openstacks
 fc_spec
 fc_sleep
 fc_stall

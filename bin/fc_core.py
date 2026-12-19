@@ -155,6 +155,16 @@ def project_config(proj):
     f = Path(proj) / "verify.json"
     return json.loads(f.read_text()) if f.exists() else {}
 
+STANDING_KEYS = ("push_stack", "force_push_stack", "pr_ready", "submit_after_verify", "land", "max_open_stacks")  # the standing-policy keys (fc_standing)
+
+def standing_problem(key, v):
+    """Why `v` is no value of the standing-policy `key` (config or verify.json), "" when it is one."""
+    if key == "land":
+        return "" if isinstance(v, str) and v.replace(" ", "") in ("off", "low", "low,medium") else 'must be "off", "low" or "low,medium"'
+    if key == "max_open_stacks":
+        return "" if v is None or (type(v) is int and v >= 1) else "must be a whole number of 1 or more, or null for no limit"
+    return "" if type(v) is bool else "must be true or false"
+
 def project_branch(proj):
     """The project's branch: `branch` in its verify.json (`init --branch`), else `compose/<name>`."""
     return project_config(proj).get("branch") or f"compose/{Path(proj).name}"

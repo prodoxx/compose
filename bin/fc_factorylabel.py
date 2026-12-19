@@ -1,5 +1,5 @@
 """The turn of a factory that builds by label: `factory.labels` in the active workspace's config (sections/0t.md)."""
-import fc_config, fc_delivery, fc_load, fc_plan, fc_tasks, fc_factorystate, fc_factoryturn
+import fc_config, fc_delivery, fc_load, fc_plan, fc_tasks, fc_factorystate, fc_factoryturn, fc_openstacks
 
 def settle(repo, tickets, state, out):
     """fc_factoryturn._settle for a factory that builds by label. A ticket that is finished, canceled or lost its label is dropped. A verified one keeps
@@ -45,7 +45,7 @@ def turn(repo, state, labels, now, stopping, saved, out):
     plan = {"tracks": [], "features": {i: {**t, "stories": [t]} for i, t in tickets.items()}}  # each ticket as its own feature, for dispatch
     fc_factoryturn._expire(plan, state)
     building = sum(not r.get("verified") for r in state["dispatched"].values())
-    free = 0 if fc_load.held() else max(0, fc_factorystate.pace(state)["cap"] - building)
+    free = 0 if fc_load.held() or fc_openstacks.hold(repo, state, out) else max(0, fc_factorystate.pace(state)["cap"] - building)
     picks = [({"id": i, "feature": i}, fc_factoryturn.TICKET) for i in sorted(tickets, key=fc_plan.issue_num, reverse=fc_config.FACTORY["order"] == "newest")
              if tickets[i]["state"].lower() in fc_factoryturn.OPEN and i not in state["dispatched"] and not fc_factoryturn.backed_off(state, i)][:free]
     fc_factoryturn._dispatch_all(repo, plan, picks, state, now, stopping, saved, out)

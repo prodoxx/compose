@@ -326,6 +326,9 @@ def apply_config(move=True, harness=None):
     FACTORY["labels"] = [l.strip() for l in labels]
     if FACTORY["order"] not in ("oldest", "newest"):
         sys.exit(f'{CONFIG_PATH}: factory.order must be "oldest" or "newest", not {FACTORY["order"]!r}')
+    for k in fc_core.STANDING_KEYS:  # standing permissions and review policy (fc_standing)
+        if k in st and (why := fc_core.standing_problem(k, st[k])):
+            sys.exit(f"{CONFIG_PATH}: {k} {why}, not {st[k]!r}")
     compact = st.get("compact", {})
     if not isinstance(compact, dict):
         sys.exit(f"{CONFIG_PATH}: compact must be an object of settings, not {compact!r}")

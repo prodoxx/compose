@@ -2,7 +2,7 @@
 import copy, hashlib, json, os, re, subprocess, sys, time, traceback
 from pathlib import Path
 import fc_change, fc_config, fc_core, fc_crew, fc_delivery, fc_linearapi, fc_herdr, fc_fleet, fc_linear, fc_load, fc_plan, fc_prd, fc_readiness, fc_reconcile, fc_repos, fc_tasks
-import fc_factorystate, fc_lead
+import fc_factorystate, fc_lead, fc_openstacks
 
 JUDGE_LIMIT = 6
 MOVE_UP_JUDGES = 2  # judges a turn spends on out-of-order tickets, beyond pick's
@@ -542,7 +542,7 @@ def _turn(repo, state, now, stopping, saved, out):
     if "herdr" in said and leads_or_none(repo) is not None:  # herdr answers again: a later outage is said again
         said.pop("herdr")
     _expire(plan, state)
-    free = 0 if fc_load.held() else max(0, fc_factorystate.pace(state)["cap"] - len(in_flight(plan, state)))
+    free = 0 if fc_load.held() or fc_openstacks.hold(repo, state, out) else max(0, fc_factorystate.pace(state)["cap"] - len(in_flight(plan, state)))
     judge = lambda s, **kw: fc_readiness.story_readiness(repo, s, **kw)
     got = pick(entries, plan, state, free, judge, own=fc_repos.repo_name(repo))
     spans = dict(got["spans"])

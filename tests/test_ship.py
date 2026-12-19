@@ -298,9 +298,15 @@ class SubmitOpensReady(unittest.TestCase):
             self.submit(pr_fields=lambda *a: pr)
         self.assertEqual(json.loads((self.proj / "results" / "prs.json").read_text()), {"compose/p-layer-01": 7})
 
-    def submit(self, pr_fields=lambda *a: None, gh_pr_text=lambda *a: None):
+    def test_pr_ready_false_opens_drafts_and_true_or_unset_opens_ready(self):  # #544
+        self.assertIn(["stack", "submit", "--auto"], self.submit(verify='{"pr_ready": false}'))
+        self.assertIn(["stack", "submit", "--auto", "--open"], self.submit(verify='{"pr_ready": true}'))
+
+    def submit(self, pr_fields=lambda *a: None, gh_pr_text=lambda *a: None, verify=""):
         proj = self.proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
         (proj / "results").mkdir(parents=True)
+        if verify:
+            (proj / "verify.json").write_text(verify)
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [{"id": "001", "protected": []}]}))
         (proj / "results" / "001.json").write_text(json.dumps({"status": "passed"}))
         gh_calls = []

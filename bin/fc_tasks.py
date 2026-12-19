@@ -1,6 +1,6 @@
 import json, os, re, sys, threading, time
 from pathlib import Path
-import fc_core, fc_config, fc_labels, fc_states, fc_tiers
+import fc_core, fc_config, fc_labels, fc_standing, fc_states, fc_tiers
 
 
 # ---------- tasks ----------
@@ -418,28 +418,30 @@ def project_flag(proj, key):
     return isinstance(cfg, dict) and cfg.get(key) is True
 
 def force_push(proj):
-    """The product owner's standing go for compose to push its own stack, force push included: verify.json `force_push` is exactly
-    true. A passed verify then submits with `--update` (--force-with-lease on each changed layer's PR head); never `--overwrite`
-    of commits compose did not push, never the base, never land."""
-    return project_flag(proj, "force_push")
+    """The product owner's standing go for compose to push its own stack, force push included: `force_push_stack` (verify.json, a workspace
+    or the config's top level, fc_standing; verify.json's older `force_push` reads the same) is exactly true. A passed verify then submits
+    with `--update` (--force-with-lease on each changed layer's PR head); never `--overwrite` of commits compose did not push, never the
+    base, never land."""
+    return fc_standing.on("force_push_stack", proj)
 
 def submit_declined(proj):
-    """verify.json says `submit_after_verify` is exactly false: an explicit no, which `force_push` does not override (a missing key is not one)."""
-    try:
-        return json.loads((proj / "verify.json").read_text()).get("submit_after_verify") is False
-    except (OSError, ValueError, AttributeError):
-        return False
+    """`submit_after_verify` is exactly false where it is set: an explicit no, which `push_stack` and `force_push_stack` do not override (a missing key is not one)."""
+    return fc_standing.declined("submit_after_verify", proj)
 
 def submit_after_verify(proj):
-    """The product owner's standing go for a submit after a passed verify: verify.json `submit_after_verify`, or `force_push`, which
-    covers it unless `submit_after_verify` is explicitly false (then the stack stays local)."""
-    return project_flag(proj, "submit_after_verify") or (force_push(proj) and not submit_declined(proj))
+    """The product owner's standing go for a submit after a passed verify: `submit_after_verify`, or `push_stack` or `force_push_stack`, which
+    cover it unless `submit_after_verify` is explicitly false (then the stack stays local)."""
+    return fc_standing.on("submit_after_verify", proj) or fc_standing.pushes_stack(proj)
 
 def standing_push(proj):
     """What a passed verify pushes without asking, one phrase for status, yolo and watch."""
     if force_push(proj):
-        return "a passed verify submits the stack and force-pushes changed layers with --force-with-lease (verify.json force_push); land and --overwrite still need your go"
-    return "a passed verify submits the stack with a plain push (verify.json submit_after_verify); --update and land still need your go"
+        return "a passed verify submits the stack and force-pushes changed layers with --force-with-lease (force_push_stack); --overwrite still needs your go" + land_note(proj)
+    return "a passed verify submits the stack with a plain push (push_stack or submit_after_verify); --update still needs your go" + land_note(proj)
+
+def land_note(proj):
+    """What the project's `land` policy adds to a standing push, or ""."""
+    return f"; land: {fc_standing.get('land', proj)[0]} merges a stack of that risk once its checks pass" if fc_standing.land_levels(proj) else "; land still needs your go"
 
 def evidence_on_github(proj):
     try:
