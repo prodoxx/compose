@@ -1742,3 +1742,17 @@ class FigmaReads(unittest.TestCase):
         for tool in ("mcp__framelink-figma__get_figma_data", "mcp__framelink-figma__download_figma_images", "mcp__claude_ai_Linear__get_issue", "Read", "Bash",
                      "mcp__plugin_figma_figma", "mcp__plugin_figma_figmax__get_screenshot", "", None):
             self.assertIsNone(fc.fc_hooks.figma_decision(tool, "crew"), tool)
+
+
+class BriefOnStdin(unittest.TestCase):
+    """crew start --brief - (#633): a brief command that failed on its arguments, piped in with 2>&1, never starts a teammate on its usage text."""
+    def read(self, text):
+        with mock.patch.object(sys, "stdin", io.StringIO(text)):
+            return fc.fc_crew.fc_crewbrief.brief_text("-", "/nonexistent/brief.md")
+
+    def test_a_usage_error_is_refused_and_a_task_that_mentions_usage_is_kept(self):
+        with self.assertRaises(SystemExit) as e:
+            self.read("usage: compose planner [-h] [--repo REPO]\n                       [--issue ISSUE]\ncompose planner: error: unrecognized arguments: --model default\n")
+        self.assertEqual(e.exception.code, "crew start: the brief on stdin is compose planner's usage error (unrecognized arguments: --model default), not a task: fix that command and start again")
+        task = "Plan NEB-9.\nusage: the CLI's usage line should name --repo\n"
+        self.assertEqual(self.read(task), task)
