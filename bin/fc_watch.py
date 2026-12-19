@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update
+import fc_core, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -237,16 +237,17 @@ def watch_stalls(proj, snap, limit, now_s=None, key="all", woke=None, agent_limi
                 and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"closable:{n}:{since}", f"closable agent={n} its turn ended and it has been idle since {hm(since)} with its last report working; "
                  f"if its work is finished, nudge: compose crew prompt --project {proj.name} --agent {n} \"If nothing is left for you, report done\" (its tab then closes)")
+    rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because` or nothing to start, its blocked only with an open waiting item
+    owner = not (rep and rep["state"] == "needs-user") and not (pending or snap["run"] or at_work(snap, working)) and any(i["stops"] for i in fc_waiting.open_items(proj))  # only the product owner's answer is open (#542)
     spells, awake = mem.get("spells", {}), max(woke[1] if woke else 0, fc_shed.quiet_from(proj.name, now_s))  # a sleep or a shed pause moved nothing: silence counts from its end
-    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, awake):
+    for what_key, what in fc_stall.limit_spells(snap, spells, now_s) + ([] if owner else fc_stall.silent_stalls(proj, snap, seen, now_s, agent_limit or fc_stall.AGENT_STALL_SECONDS, awake)):
         fire(what_key, what)  # a pane stuck on a limit or a retry loop, a teammate working for ages with nothing to show
     for n in snap.get("closed", ()):
         r = snap.get("crew", {}).get(n) or []
         if r and r[-1]["state"] != "done" and not (re.search(r"-tests-\d+$", n) and fc_briefs.test_ready(r[-1])):  # collect closes a writer after its test ready
             fire(f"ended:{n}:{r[-1]['at']}", f"ended agent={n} its tab closed with its last report {r[-1]['state']}")
     just_woke = bool(awake) and now_s - awake < limit
-    rep = (snap.get("crew", {}).get(orch) or [None])[-1]  # the team lead's newest report; its needs-user silences the rules only with `parallel: none because` or nothing to start, its blocked only with an open waiting item
-    waiting = (rep and (fc_crew.waits_on_all(rep["message"]) if rep["state"] == "needs-user" else fc_stall.waits(proj, orch, rep, (snap.get("last") or (0,))[0]))) if lead else any(st == "needs-user" for st, _ in last.values())
+    waiting = owner or ((rep and (fc_crew.waits_on_all(rep["message"]) if rep["state"] == "needs-user" else fc_stall.waits(proj, orch, rep, (snap.get("last") or (0,))[0]))) if lead else any(st == "needs-user" for st, _ in last.values()))
     if not (just_woke or last.get(orch, ("",))[0] == "done" or waiting):  # finished, or all of it waits on the product owner: silence is expected
         lt, what = snap.get("last") or (0, "")
         if (pending or on_hold or working or snap["run"]) and lt and now_s - lt >= limit:
@@ -354,25 +355,7 @@ def owner_lines(slug, before, after, push=None):
             out.append(f"done: {r['message']}")
     return [f"event tell={line!r}" for line in out]
 
-def is_info(e):
-    """A progress ping that wakes nobody alone: a session back from a load pause, a load warning or its end (the desktop was told), or a teammate's `working` report, but not a ready one (fc_briefs.ready_message: a test writer's
-    `test ready`, which the team lead collects, a design builder's `design ready`, which it reviews). It travels with the next wake, or alone after INFO_HOLD."""
-    if e.startswith(("event shed=resumed ", "event tell='load ")):
-        return True
-    m = re.match(r"event crew=\S+ state=working message=(.*)$", e)
-    return bool(m) and not fc_briefs.ready_message(m.group(1))
-
-URGENT = re.compile(r"event (?:stall=|halt=|owner=taken |sleep=(?:resumed|run-lost)|agent=\S+ status=blocked|crew=\S+ (?:state=(?:needs-user|blocked|contradiction|tool-bug|fallback)|report=refused) )|CRASHED")
-
-ATTENTION = re.compile(r"event (?:crew=\S+ state=done |tell=|ready=|sleep=woke|load=|shed=|power=ac)|sign-in", re.I)
-
-def is_quiet(a, proj, sources):
-    """Whether this watch wakes only for what needs attention: the engineering manager's `--from orchestrator` watch, or any watch given
-    `--attention`; `--all` turns it off. Then only an URGENT or ATTENTION line wakes it, and the progress lines before it (task states, a
-    verify result, a run's end, working pings) are printed in the same wake, never alone."""
-    if getattr(a, "all", False):
-        return False
-    return bool(getattr(a, "attention", False)) or (not os.environ.get("COMPOSE_ROLE") and fc_herdr.agent_name(proj.name, "orchestrator") in sources)
+is_info, URGENT, ATTENTION, is_quiet = fc_wake.is_info, fc_wake.URGENT, fc_wake.ATTENTION, fc_wake.is_quiet  # what wakes a session, and what only travels with a wake: fc_wake
 
 def yolo_mark(proj, events):
     """Under the posture on (yolo or away), a question line tells the engineering manager it answers it itself, and who set the posture when another session did.
@@ -509,7 +492,7 @@ def cmd_watch(a, rewake=False):
             ev = look(after, stalls)
             if ev and all(is_info(e) or quiet and not (URGENT.search(e) or ATTENTION.search(e)) for e in ev):  # progress alone: it waits for a wake to travel with, `before` stays put
                 held_since = held_since or time.time()
-                if quiet or time.time() - held_since < INFO_HOLD:  # a quiet watch holds it until something needs attention
+                if (cap := fc_wake.hold(ev, quiet, INFO_HOLD)) is None or time.time() - held_since < cap:  # a quiet watch holds it until something needs attention
                     ev, kept = [], stalls
             if ev:
                 if settle and not any(URGENT.search(e) for e in ev):  # the rest of the burst joins this wake
@@ -521,6 +504,7 @@ def cmd_watch(a, rewake=False):
                 if not os.environ.get("COMPOSE_ROLE"):
                     fc_waiting.sync(proj, ev)  # the list is brought up to date by a wake that is not a rewake too
                 if rewake:
+                    fc_wake.record(a.session, proj.name, len(ev))  # the Stop hook of the turn this wake starts judges whether it was acted on
                     emit(WOKE)
                     for note in fc_hooks.wake_notes(a.session, repo):  # a wake is a prompt the UserPromptSubmit hook never sees
                         emit(note)

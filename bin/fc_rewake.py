@@ -1,6 +1,6 @@
 import argparse, json, os, re, signal, sys, time, warnings
 from pathlib import Path
-import fc_config, fc_core, fc_herdr, fc_manager, fc_crew, fc_compact, fc_compactor, fc_transcript, fc_compactlog, fc_hooks, fc_watch, fc_factory
+import fc_config, fc_core, fc_herdr, fc_manager, fc_crew, fc_compact, fc_compactor, fc_transcript, fc_compactlog, fc_hooks, fc_watch, fc_factory, fc_wake
 
 # The Claude Code Stop hook (`compose rewake`): judge whether a settled turn is a good moment to compact (a qualifying verdict starts the
 # detached compactor), then park the watches whose first event wakes the idle session. Nothing here types into a pane.
@@ -166,6 +166,10 @@ def cmd_rewake(a):
     except Exception:
         pass  # the hook never fails the session because of the judge
     session = re.sub(r"[^\w-]", "", ev.get("session_id") or "")
+    try:
+        fc_wake.judge(ev.get("transcript_path"), fc_core.session_id(), session, role)  # was the wake that started this turn acted on (#542)
+    except Exception:
+        pass  # a count never fails the session
     if role == "lead":
         fc_watch.cmd_watch(argparse.Namespace(repo=repo, project=os.environ["COMPOSE_PROJECT"], now=False, from_=None, timeout=0, stall=None,
                                               interval=fc_watch.WATCH_INTERVAL, settle=fc_watch.WATCH_SETTLE, session=session), rewake=True)
@@ -174,7 +178,7 @@ def cmd_rewake(a):
     try:
         jobs = [lambda ns=ns: fc_watch.cmd_watch(ns, rewake=True) for ns in manager_targets(repo, pane, session)]
         if fc_manager.holds_factory(repo, pane):
-            jobs.append(lambda: fc_factory.verb_watch(argparse.Namespace(timeout=None), Path(repo), rewake=True))
+            jobs.append(lambda: fc_factory.verb_watch(argparse.Namespace(timeout=None, session=session), Path(repo), rewake=True))
     except Exception:
         return  # an unreadable repository: nothing to park, and the hook never fails the session
     park(jobs)

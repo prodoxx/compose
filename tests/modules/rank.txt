@@ -135,6 +135,7 @@ fc_testred
 fc_planner_brief
 fc_taskbase
 fc_briefs
+fc_wake
 fc_buildercheck
 fc_reconcile
 fc_libapi

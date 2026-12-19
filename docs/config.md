@@ -397,7 +397,7 @@ Load shedding never pauses the tree it runs in, nor a tree that holds a `compose
 It asks the host about those teammates once a minute, and resumes one paused session every 10 seconds once the load is below `low`.
 macOS memory pressure (level 2 or more) holds and pauses too, whatever the load, until it clears.
 A paused session keeps its memory, so while any is paused for it the watch tells the manager, and the desktop, every 10 minutes: how many are stopped and the largest process compose did not start.
-A resumed session, a load warning and its end never wake a watch on their own: they come with the next wake, the resumed ones as one line.
+A resumed session, a load warning and its end, and the end of a hold (`event load=released`) never wake a watch on their own: they come with the next wake, the resumed ones as one line.
 
 ## Branch names and stack size
 

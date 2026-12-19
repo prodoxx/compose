@@ -636,6 +636,7 @@ class Decide(unittest.TestCase):
         self.assertIn(f"- D5: split 004 in two along the API boundary (closes Q1) (compose ruling, unconfirmed, {TODAY})", self.linear.body)
         self.assertNotIn("Which auth?", self.linear.body)
         self.assertIn("ruled, not the product owner's: name it `ruled: D5 <decision>` in the next report", out)
+        self.assertIn("by its words and never by its id alone (D5: split 004 in two along the API boundary (closes Q1))", out)  # #542: the product owner reads the words, not D5
         self.assertIn('compose decide --project shop --quote "<their words>" D5', out)
         self.assertFalse((self.proj / "results" / "yolo.json").exists())
 

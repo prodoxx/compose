@@ -457,7 +457,7 @@ def cmd_decide(a):
               f"(a go on one issue covers no other)")
     if ruling and lines:
         ids = ", ".join(l.split(":")[0] for l in lines)
-        print(f"ruled, not the product owner's: name it `ruled: {ids} <decision>` in the next report; they confirm or overturn it with their words, "
+        print(f"ruled, not the product owner's: name it `ruled: {ids} <decision>` in the next report, by its words and never by its id alone ({'; '.join(TAG.sub('', l) for l in lines)}); they confirm or overturn it with their words, "
               f"`compose decide --project {proj.name} --quote \"<their words>\" {ids.split(', ')[0]}`, or `--new ... --replaces` (a change of course once tasks are dispatched)")
     for wid in closed_items:
         print(f"closed {wid} on the waiting list")
@@ -473,4 +473,4 @@ def cmd_decide(a):
     if any(ans is not None for _, ans in answers):
         print("note: the new form is " + NEW_FORM.format(slug=proj.name))
     print(open_left(ident, new_body))
-    tell_lead(proj, f"recorded on {ident}: {', '.join(l.split(':')[0] for l in lines)}; read Decisions so far (tell the planner, or the change architect, if live)")
+    tell_lead(proj, f"recorded on {ident}: {'; '.join(TAG.sub('', l)[:100].replace(chr(34), chr(39)) for l in lines)}; read Decisions so far (tell the planner, or the change architect, if live)")

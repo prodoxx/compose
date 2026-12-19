@@ -148,6 +148,11 @@ The watch spends few wake-ups: a task starting is not an event, a teammate's pla
 For the product owner it adds `event tell='<line>'` on a state change only: verify failed and why, fix loop started, run ended or crashed, verify passed, done.
 A teammate idle for a minute whose last report is `working` and whose pane ends on an API or network error raises `event stall=network` once, with the nudge to send when the network is back.
 A run left silent with work pending raises a stall event after 240 s.
+That `quiet` stall and the `silent` one (a teammate herdr shows working for 30 minutes with no report and no commit) are routine: they ride in the next wake that needs action and wake the session alone only after two hours.
+Neither is raised while the only thing open is a question for the product owner (the waiting list holds an item that stops work, and no task is pending, no run is live and no teammate is at work), so an overnight wait on the owner wakes no one.
+Each wake of a parked watch is recorded (`wake` in `~/.compose/compact/wakes.jsonl`: session, project, lines), and the Stop hook at the end of the turn it started logs whether the turn acted on it: it ran a tool that is not a look (not Read, Grep or Glob, and not a Bash command that starts with `compose status`, `waiting`, `decisions`, `fleet`, `cost`, `show`, `crew read` or `watch --now`).
+`compose status` prints one `wakes` line per session for the last 24 hours: wakes, acted on, with no action, and not judged yet.
+A turn that only looks counts as no action, and a wake whose turn the session never finished counts as not judged.
 You can change that limit with `stall_seconds` in `verify.json` or with `watch --stall`.
 
 Each watcher remembers what it last reported in `results/watch-<who>.json`.

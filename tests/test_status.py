@@ -307,6 +307,17 @@ class StatusLoadLine(unittest.TestCase):
         self.assertEqual(out.count("load:"), 1)
         self.assertEqual((self.status("--digest"), self.status("--history")), ("DIGEST\n", "HISTORY\n"))
 
+    def test_digest_all_repos_answers_for_every_repository_of_the_workspace_in_one_message(self):
+        """#542: a "where are we" is one answer across every project the workspace holds on this machine, not one per engineering manager."""
+        other, mine = Path("/other/shop"), Path("/wt/.compose/p")
+        pair = lambda repo: {"q": (Path("/other/shop"), Path("/other/shop/.compose/q"))} if repo == other else {"p": (Path("/wt"), mine)}
+        a = SimpleNamespace(repo="/wt", project=None, digest=True, all_repos=True, history=None, watch=False)
+        out = io.StringIO()
+        with mock.patch.object(fc.fc_core, "all_projects", side_effect=pair), mock.patch.object(fc.fc_status, "digest", side_effect=lambda wt, p: f"{p.name}: 1/2"), \
+             mock.patch.object(fc.fc_repos, "paths", return_value={"o/shop": str(other), "o/self": "/wt"}), mock.patch.object(Path, "is_dir", return_value=True), redirect_stdout(out):
+            fc.fc_status.cmd_status(a)
+        self.assertEqual(out.getvalue().splitlines(), ["p: 1/2", "shop/q: 1/2"])
+
 
 class StatusLoadWarn(unittest.TestCase):
     def lines(self, held=False, **extra):

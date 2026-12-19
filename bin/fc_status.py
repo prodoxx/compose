@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews
+import fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos
 
 
 def project_head(repo, proj):
@@ -395,8 +395,13 @@ def cmd_status(a):
     if a.digest:
         for wt, proj in projects.values():
             print(digest(wt, proj))
+        mine = {proj for _, proj in everyone.values()}
+        for other in (fc_repos.paths().values() if getattr(a, "all_repos", False) and not a.project else ()):  # one answer for every repository of the workspace on this machine (#542)
+            for wt, proj in (fc_core.all_projects(Path(other)).values() if Path(other).is_dir() else ()):
+                if proj not in mine:
+                    print(f"{Path(other).name}/{digest(wt, proj)}")
         return
-    for l in [*fc_manager.seat_lines(repo, [proj for _, proj in everyone.values()]), *load_lines()]:  # who the manager is leads: a session that is not it learns where it lives here
+    for l in [*fc_manager.seat_lines(repo, [proj for _, proj in everyone.values()]), *load_lines(), *fc_wake.lines(set(projects))]:  # who the manager is leads: a session that is not it learns where it lives here
         print(l)
     print("\n".join(render_status(wt, [proj]) for wt, proj in projects.values()), end="")
 

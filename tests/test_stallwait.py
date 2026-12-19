@@ -99,3 +99,21 @@ class WaitOnTheOwner(unittest.TestCase):
         ev = fc.fc_watch.watch_stalls(self.proj, fc.fc_watch.watch_snapshot(self.repo, self.proj, agents), 240, now_s=T0 + 1300)
         self.assertEqual(len(ev), 1, ev)
         self.assertIn("stall=quiet agent=hw-orchestrator", ev[0])
+
+    def open_ask(self):
+        fc.fc_waiting.open_item(self.proj, "answer", "ask:hw-planner:1", "NEB-4: which auth? recommendation Clerk", ids=["Q1"], issue="NEB-4")
+
+    def test_a_working_lead_with_only_an_open_owner_question_left_is_not_woken_overnight(self):
+        """#542: its last report is a `working` that names work to start, but the run is over, nothing is pending and only the owner's answer is open."""
+        self.open_ask()
+        self.assertEqual(self.wakes("working", "answer relayed; parallel: started nothing new", hours=4, again=False), [])
+
+    def test_the_same_lead_with_no_open_owner_question_still_alerts(self):
+        self.assertTrue(self.wakes("working", "answer relayed; parallel: started nothing new", hours=1, again=False))
+
+    def test_a_pending_task_keeps_alerting_whatever_waits_on_the_owner(self):
+        self.open_ask()
+        row = {"id": "002", "state": "pending", "attempts": 0, "cost": 0.0, "note": "", "linear": None, "title": "t"}
+        with mock.patch.object(fc.fc_status, "board", return_value={"rows": [row]}):
+            self.assertTrue(self.wakes("working", "run started; parallel: started 002", hours=1, again=False))
+

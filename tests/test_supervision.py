@@ -383,13 +383,13 @@ class WatchMemory(unittest.TestCase):
     def test_a_wake_whose_only_event_is_a_load_line_still_prints_it_after_the_settle(self):
         """The load log hands each line out once: a watch that waits for the rest of its burst must not look again and find nothing to print."""
         out, env = [], {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
-        lines = iter([["event load=released avg=1.0 low=4.0"]])
+        lines = iter([["event load=held avg=13.0 high=12.0 cores=8"]])
         a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.5, interval=0.01, stall=10_000, settle=0.01, rewake=False)
         with mock.patch.object(fc.fc_watch, "load_events", lambda proj, key: next(lines, [])), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap()), \
                 mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print", out.append):
             with contextlib.suppress(SystemExit):
                 fc.fc_watch.cmd_watch(a)
-        self.assertTrue(any("load=released" in line for line in out), out)
+        self.assertTrue(any("load=held" in line for line in out), out)
 
     def test_resumed_and_load_warning_lines_wait_for_the_next_wake_and_travel_with_it_as_one_line(self):
         """#586: two dozen sessions resuming one at a time woke the engineering manager two dozen times."""
@@ -397,12 +397,12 @@ class WatchMemory(unittest.TestCase):
             with self.subTest(attention=attention):
                 out, env = [], {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}
                 lines = iter([["event shed=resumed pid=1 kind=teammate project=a"], ["event tell='load cleared: 1.0 on 8 cores, below 4.0'"], ["event shed=resumed pid=2 kind=teammate project=b"],
-                              ["event load=released avg=1.0 low=4.0"]])
+                              ["event load=held avg=13.0 high=12.0 cores=8"]])
                 a = SimpleNamespace(repo=".", now=False, from_=None, timeout=5, interval=0.01, stall=10_000, settle=0, rewake=False, attention=attention)
                 with mock.patch.object(fc.fc_watch, "load_events", lambda proj, key: next(lines)), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap()), \
                         mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.dict(os.environ, env, clear=True), mock.patch("builtins.print", out.append):
                     fc.fc_watch.cmd_watch(a)
-                self.assertEqual([line.split("] ", 1)[1] for line in out], ["event tell='load cleared: 1.0 on 8 cores, below 4.0'", "event load=released avg=1.0 low=4.0", "event shed=resumed n=2 project=a,b"])
+                self.assertEqual([line.split("] ", 1)[1] for line in out], ["event tell='load cleared: 1.0 on 8 cores, below 4.0'", "event load=held avg=13.0 high=12.0 cores=8", "event shed=resumed n=2 project=a,b"])
 
     def later(self):
         snap = wsnap("passed")
@@ -1429,7 +1429,7 @@ class OwnerDigest(unittest.TestCase):
         self.assertFalse(is_info("event crew=hw-tests-001 state=working message=Test ready: abc"))
         self.assertFalse(is_info("event crew=hw-designer state=done message=x"))
         self.assertFalse(is_info("event crew=hw-design-532 state=working message='design ready: 148:222 (Job card set)'"))  # #491: the lead acts on it at once
-        for e in ("event stall=quiet x", "event halt=payment", "event crew=a state=needs-user message=q", "event crew=a state=tool-bug message=q"):
+        for e in ("event stall=idle x", "event halt=payment", "event crew=a state=needs-user message=q", "event crew=a state=tool-bug message=q"):
             self.assertTrue(urgent.search(e), e)
         self.assertFalse(urgent.search("event task=001 state=passed"))
 
@@ -1544,14 +1544,14 @@ class AttentionWatch(unittest.TestCase):
 
     def test_a_stall_and_a_sign_in_screen_are_attention(self):
         self.assertTrue(all(fc.fc_watch.ATTENTION.search(e) or fc.fc_watch.URGENT.search(e) for e in
-                            ("event stall=silent agent=hw-x", "event halt=payment provider=openai", "event crew=hw-x state=done message='x'",
+                            ("event stall=closable agent=hw-x", "event halt=payment provider=openai", "event crew=hw-x state=done message='x'",
                              "event agent=hw-x status=blocked  sign-in screen", "event tell='done: x'")))
         self.assertFalse(any(fc.fc_watch.ATTENTION.search(e) or fc.fc_watch.URGENT.search(e) for e in
                              ("event crew=hw-x state=working message='x'", "event task=001 state=passed", "event verify=pass")))
 
     def test_a_mac_sleep_and_a_limit_or_silent_stall_wake_the_attention_watch(self):
         for e in ("event sleep=woke from=01:00 to=02:00 slept=60m00.0s", "event sleep=resumed run=x", "event sleep=run-lost reason=x",
-                  "event stall=limit agent=hw-x line='usage limit reached'", "event stall=silent agent=hw-x"):
+                  "event stall=limit agent=hw-x line='usage limit reached'", "event stall=closable agent=hw-x"):
             self.assertTrue(fc.fc_watch.ATTENTION.search(e) or fc.fc_watch.URGENT.search(e), e)
 
 
@@ -1987,11 +1987,12 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
         self.assertEqual(self.json.stat().st_mtime_ns, 1)
 
     def test_load_lines_wake_a_quiet_watcher(self):
-        for l in ("event load=held avg=13.0 high=12.0 cores=8  (compose starts nothing new until the load falls below 8.0)", "event load=released avg=7.0 low=8.0"):
-            self.assertTrue(fc.fc_watch.ATTENTION.search(l), l)
+        held = "event load=held avg=13.0 high=12.0 cores=8  (compose starts nothing new until the load falls below 8.0)"
+        self.assertTrue(fc.fc_watch.ATTENTION.search(held) and not fc.fc_watch.is_info(held))
+        self.assertTrue(fc.fc_watch.is_info("event load=released avg=7.0 low=8.0"))  # #542: a hold that ended needs nothing from the manager
 
     def test_cmd_watch_prints_the_load_lines(self):
-        line, out = "event load=released avg=7.0 low=8.0", []
+        line, out = "event load=held avg=13.0 high=12.0 cores=8", []
         a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.3, interval=0.01, stall=10_000, rewake=False, settle=0, attention=True)
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_watch, "watch_key", return_value="m"), \
                 mock.patch.object(fc.fc_watch, "watch_snapshot", lambda *a, **k: wsnap("pending")), mock.patch.object(fc.fc_crew, "desktop_notify"), \
