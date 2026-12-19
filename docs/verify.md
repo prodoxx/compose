@@ -105,6 +105,7 @@ One that names no branch (a project made before init recorded it holds `main`, a
 `fix_model` names the model of the fix rounds, in place of `models.fix` in the config (Opus by default), and `fix_last_resort` and `fix_stuck_minutes` the model that takes over once they are stuck, and when ([Fixers side by side](#fixers-side-by-side)).
 `verify_parallel` is how many tasks, layers, e2e shards and fixers this project's verify works on at once ([Side by side](#side-by-side)).
 `e2e_parallel` is how many e2e shards it runs; `1` keeps every case in one stage ([e2e shards](#e2e-shards)).
+`browser_host`, `verify_host`, `verify_e2e_on` and `local_runs` choose the machine for this project's verify, its e2e stage and its hand tests, in place of the same keys in the config ([config.md](config.md#where-verify-and-hand-tests-run)); a stage on a verify host runs one stage, with no shards.
 `database` records the database targets the project started on, one entry per git-ignored env file and variable (`{".env DATABASE_URL": "localhost:5433/dtt"}`: host, port and name, never the credentials); `init` writes it, or the first `run` or `verify` of an older project.
 A start stops while a target differs from the record or an env file sets one the record lacks, until the user confirms the new target and the entry is updated, so no run touches a database the user did not confirm.
 `env_file` replaces `~/.compose/.env` for this project.
@@ -429,6 +430,8 @@ Verify shards only in the CLI's own worktree; on a plain checkout with no stack 
 - Each stage, and each shard of one, gets fresh ports `$E2E_PORT` and `$E2E_CLIENT_PORT`.
   Verify expands them in every value of a case (`url`, `goal`, its `env`) and in `e2e_env`, and sets them for `e2e_setup`, `setup`, `driver`, and `assert`.
   Never hardcode a port.
+- Each check in `checks`, and each task's `test:`, gets `$TASK_PORT`, `$TASK_CLIENT_PORT` and `$TASK_DB_PORT`, three free ports of its own.
+  A test that starts a server or a database (DynamoDB Local, say) binds those, so two tasks, or two projects' verifies, never meet on a fixed port such as 8100.
 - Start servers in `e2e_setup` with a plain `&`.
 - The cases start once every port `e2e_setup` names (`$E2E_PORT`, `$E2E_CLIENT_PORT`) accepts a connection, waiting up to 60 s, or `e2e_setup_wait` if longer.
   A setup that names neither, such as a browser of your own on a pinned port, waits a fixed `e2e_setup_wait` seconds.
@@ -438,7 +441,8 @@ Verify shards only in the CLI's own worktree; on a plain checkout with no stack 
 - Keep driver and assert scripts under `.compose/<project>/e2e/`.
 - Each stage launches its own Chromium with a throwaway profile, so verify never touches your real Chrome.
   The browser is headless, because an unattended verify runs while the display sleeps, and a headed Chromium then stops painting.
-  Set `"e2e_headed": true` to watch the browser; on macOS the whole verify keeps the Mac awake with `caffeinate -dims -w <pid>`, headless or not, so the machine does not sleep under it.
+  Where the stage runs, and where its browser opens, follows `verify_host` and `verify_e2e_on` ([config.md](config.md#keys)): a browser on the browser host is always headed, and one on the verify host is unless `"e2e_headed": false` says so (that machine is kept awake).
+  Set `"e2e_headed": true` to watch the browser on this Mac; on macOS the whole verify keeps the Mac awake with `caffeinate -dims -w <pid>`, headless or not, so the machine does not sleep under it.
 - When the stage ends, it stops everything it started.
   That covers setup processes, its browser and that browser's harness daemons, and anything listening on its ports.
   A SIGTERM or SIGHUP to verify ends them too.

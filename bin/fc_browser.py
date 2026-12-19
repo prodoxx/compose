@@ -8,7 +8,7 @@ While a hand-test browser is open on the browser host, the pane it was launched 
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import datetime, http.server, json, os, re, shlex, shutil, subprocess, sys, tempfile, threading
 from pathlib import Path
-import fc_config, fc_core, fc_hc, fc_herdr, fc_host, fc_rex
+import fc_config, fc_core, fc_hc, fc_herdr, fc_host, fc_rex, fc_where
 
 TITLE = "compose browser check"
 PAGE = f"<!doctype html><title>{TITLE}</title><body style='font:48px sans-serif;background:#e8f0fe;padding:40px'><h1>{TITLE}</h1><p>This window closes by itself.</p></body>"
@@ -221,11 +221,14 @@ def cmd_browser(a):
     if a.mark or a.unmark:
         return cmd_mark(a)
     cfg = fc_config.read_config()
-    host, machine = cfg.get("browser_host"), a.machine
+    host, level = fc_where.raw(cfg, "browser_host")  # the active workspace's wins over the top level's
+    machine = a.machine
     if machine == "list":
         print("\n".join(list_lines(host)))
     elif machine == "off":
-        if host:
+        if host and level != "top level":
+            print(f"the browser host {host} is set by the {level}, not at the top level: remove browser_host there in {fc_config.CONFIG_PATH}")
+        elif host:
             del cfg["browser_host"]
             fc_config.write_config(cfg)
             print(f"no browser host: hand tests run on this Mac again (it was {host})")
@@ -237,7 +240,7 @@ def cmd_browser(a):
                   "Replace it with `compose browser <machine>`, or remove it with `compose browser off`.")
         elif host:
             code, reason, text = host_state(host)
-            print(f"browser host: {host}" + ("" if code == 0 else f" ({reason or 'error'})"))
+            print(f"browser host: {host}" + ("" if level == "top level" else f" ({level})") + ("" if code == 0 else f" ({reason or 'error'})"))
             print(text)
         else:
             print("no browser host: hand tests run on this Mac. Set one: compose browser <machine>")
@@ -260,6 +263,8 @@ def cmd_browser(a):
         print(seen)
         fc_config.write_config({**fc_config.read_config(), "browser_host": machine})
         print(f"{machine} is the browser host: hand tests now run there")
+        if (other := fc_where.raw(fc_config.read_config(), "browser_host"))[1] != "top level":
+            print(f"but the {other[1]} sets browser_host {other[0]!r}, which wins over the top level there: change it in {fc_config.CONFIG_PATH}")
 
 
 def doctor_line():
@@ -267,7 +272,7 @@ def doctor_line():
     'browser host: air <reason> - optional', or '<value> invalid' for a stored name ssh would misread. bp host gets 4 seconds of its own
     (BP_HOST_TIMEOUT and BP_SSH_TIMEOUT), is killed after 5 as a backstop, and leaves no approval connection waiting."""
     try:
-        host = fc_config.read_config().get("browser_host")
+        host = fc_where.raw(fc_config.read_config(), "browser_host")[0]
     except (Exception, SystemExit):
         return "browser host: unknown (optional)"
     if not host:

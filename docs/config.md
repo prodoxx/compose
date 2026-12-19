@@ -65,13 +65,35 @@ Everything else you edit by hand.
 }
 ```
 
+## Where verify and hand tests run
+
+`browser_host`, `verify_host`, `verify_e2e_on` and `local_runs` are set at three levels, and the most specific wins, key by key:
+
+1. the top of `config.json`;
+2. the active workspace's entry under `workspaces.<name>`;
+3. the project's `.compose/<project>/verify.json`.
+
+A level that leaves a key out leaves the level below in force, and `null` (or `""` for a machine) at a level means none there.
+`compose status` prints a `runs` line per project with the machine for each and the level it came from, and `compose doctor` prints the same line and fails on a setting that cannot work (a `verify_e2e_on` of `verify_host` with no `verify_host`, or `local_runs: deny` with something still running here).
+`BP_HOST` and `BP_LOCAL_RUNS` in the environment beat every level for `bp`; compose sets both for the teammates and implementers of a project, which is how a project's own choice reaches `bp`.
+
+```json
+{
+  "browser_host": "reggies-macbook-air",
+  "workspaces": { "work": { "verify_host": "build-mini", "local_runs": "deny" } }
+}
+```
+
 ## Keys
 
 | Key | Takes | Default | Means |
 |---|---|---|---|
 | `workspace` | a workspace name | `default` | The active workspace. |
 | `workspaces` | a map of name to settings | none | Per-workspace overrides, see [Workspaces](#workspaces). |
-| `browser_host` | a machine name `ssh` accepts: a tailnet name, a host name, or `user@host` | none (off) | The Mac that shows the browser of `bp launch` without `--headless`, see [Browser host](cli.md#browser-host). Top level only, never per workspace. Written by `compose browser <machine>` and removed by `compose browser off`. `BP_HOST` in the environment beats it, and an empty `BP_HOST` means none. compose passes it to every implementer it starts as `BP_HOST`, since an implementer runs with a config of its own; verify's e2e stage never uses it. A relative `bp launch --profile` on the browser host is removed with the session; an absolute or `~/` one stays. |
+| `browser_host` | a machine name `ssh` accepts: a tailnet name, a host name, or `user@host`; `null` or `""` for none | none (off) | The Mac that shows the browser of `bp launch` without `--headless`, see [Browser host](cli.md#browser-host). Set at the top level, in a workspace, or in a project's `verify.json`, the most specific winning (see [Where verify and hand tests run](#where-verify-and-hand-tests-run)). `compose browser <machine>` writes the top level and `compose browser off` removes it. `BP_HOST` in the environment beats every level, and an empty `BP_HOST` means none. compose passes the project's choice to every teammate and implementer it starts as `BP_HOST`, since they run with a config of their own. Verify's e2e stage uses it only when `verify_e2e_on` is `browser_host`. A relative `bp launch --profile` on the browser host is removed with the session; an absolute or `~/` one stays. |
+| `verify_host` | a machine name, as `browser_host`; `null` or `""` for none | none (this Mac) | The machine that runs `compose verify`'s checks and, by default, its e2e stage, see [Verify host](cli.md#verify-host). Same three levels. Needs `tar` and a login shell there, and `compose` for the e2e stage. |
+| `verify_e2e_on` | `browser_host`, `verify_host` or `local` | `verify_host` when a `verify_host` is set, else `local` | Where verify's e2e stage runs. `local`: on this Mac, its browser here. `verify_host`: the whole stage (setup, drivers, asserts, the model that drives the page, and the browser) on the verify host. `browser_host`: the stage on the verify host, or on this Mac when there is none, with its browser on the browser host, headed; every case, driver and assert gets `BP_HOST`. When the verify host is also the browser host, its browser is its own. |
+| `local_runs` | `allow` or `deny` | `allow` | With `deny`, compose never runs a verify or a hand test on this Mac: no browser, test runner or container. A verify with no `verify_host`, a stage that would run here, or a hand test with no `browser_host` stops and names why; `bp launch` opens nothing here, not even headless. A host that does not answer is waited for (`waiting on <host>`), never replaced by this Mac. Same three levels; `BP_LOCAL_RUNS` in the environment beats them for bp. |
 | `models.implementer` | a model id, or `{ "model", "effort" }` | GLM 5.3 Flash on OpenRouter | The model that implements each task, see [Implementer effort](#implementer-effort). |
 | `models.fallback` | a model id, `{ "model", "effort" }`, or `null` | `null` | The model a task moves to after `fallback_after` failed attempts. |
 | `models.fallback_after` | a whole number | `2` | Failed attempts on the task's own model before the fallback takes over. |

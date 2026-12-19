@@ -69,6 +69,22 @@ class Browser(unittest.TestCase):
         self.assertTrue(shown.endswith(listed), shown)
         self.assertLess(shown.index("chromium chromium-1255"), shown.index("MACHINE"))
 
+    def test_the_workspaces_browser_host_wins_and_off_never_touches_a_level_that_is_not_the_top(self):
+        self.cfg.write_text(json.dumps({"browser_host": "air", "workspace": "work", "workspaces": {"work": {"browser_host": "studio"}}}))
+        with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)) as hs:
+            _, shown = self.run_cmd()
+        hs.assert_called_once_with("studio")
+        self.assertIn("browser host: studio (workspace work)", shown)
+        _, out = self.run_cmd("off")
+        self.assertIn("set by the workspace work, not at the top level", out)
+        self.assertEqual(json.loads(self.cfg.read_text())["browser_host"], "air")  # nothing was removed
+        self.cfg.write_text(json.dumps({"browser_host": "air", "workspace": "work", "workspaces": {"work": {}}}))
+        _, out = self.run_cmd("off")
+        self.assertIn("it was air", out)
+        self.assertNotIn("browser_host", json.loads(self.cfg.read_text()))
+        self.cfg.write_text(json.dumps({"workspace": "work", "workspaces": {"work": {"browser_host": "studio"}}}))
+        self.assertEqual(fc_browser.doctor_line().split(" ok")[0].split(" ")[:3], ["browser", "host:", "studio"])
+
     def test_show_never_passes_on_a_stored_name_ssh_would_misread(self):
         for bad in ("-oX", "a b"):
             with self.subTest(bad):

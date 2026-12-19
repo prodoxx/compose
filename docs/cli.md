@@ -173,13 +173,32 @@ Running `browser <machine>` again later is the repair path: it shows which step 
 Implementers use the browser host too.
 They run with a config of their own, so compose passes the browser host to each implementer it starts as `BP_HOST`, and a `BP_HOST` you set yourself wins over it.
 A command under `compose timed` gets it the same way.
-Verify's e2e stage never uses the browser host: its browser, setup, cases, drivers and asserts all run with an empty `BP_HOST`, so its browser is on this Mac.
+Verify's e2e stage uses the browser host only when `verify_e2e_on` is `browser_host` ([config.md](config.md#keys)): then its browser is headed there and its setup, every case, driver and assert get `BP_HOST`; otherwise they all run with an empty `BP_HOST`, so its browser is on this Mac (or on the verify host).
+With `local_runs: deny` a headless launch goes to the browser host too, and a launch while the host does not answer waits for it and says `waiting on <host>` (`BP_HOST_WAIT` seconds, default 300, then exit 4 with reason `waiting`); with no browser host it refuses with reason `local-denied`.
 On a browser host, a relative `bp launch --profile <path>` lives inside that session's directory there and is removed with it by `bp kill`.
 An absolute path, or one that starts with `~/`, stays on the browser host, so use one for a login that must outlast the session.
 
 While a hand-test browser is open on the browser host, the pane it was launched from says so in the Herdr app, Rex and herdr ([hosts.md](hosts.md#what-each-host-shows)).
 `bp` asks compose for that: `browser --mark <host>` marks the pane the command runs in and prints its id, and `browser --unmark <pane>` takes the mark off.
 Both are for `bp`; `--unmark` is also how you take off a mark that a session left behind.
+
+### Verify host
+
+`verify_host` ([config.md](config.md#keys)) names a second machine that runs `compose verify`'s checks and, by default, its e2e stage, so a verify starts no browser, test runner or container on the Mac you work on.
+This Mac keeps the orchestration (the review, the fix rounds, Linear, the results) and sends the work over ssh:
+
+- The files git lists in the verify root (tracked, or untracked and not ignored) and the project's own `verify.json` and `e2e/` folder are copied to `~/.compose/verify/<root>-<hash>` on the host, and what it had there that is gone here is removed.
+  Its `install` and `generate` run there, `install` only when a lockfile changed.
+- Each check runs there as `sh -c` under the host's login shell, with a time limit that ends its whole process group, and its output and exit code come back as if it had run here.
+  A path in a check or case that names the verify root or the project worktree reaches the copy.
+- The e2e stage runs there as `compose hostrun e2e` ([config.md](config.md#keys) for where its browser opens), and its records and screenshots come back into `results/e2e/`.
+- One `caffeinate -dims` on the host holds it awake for as long as the verify runs, and ends with it.
+- A host that does not answer is waited for, with `waiting on <host>` in the log (up to `COMPOSE_HOST_WAIT` seconds, default 6 hours), and a check or stage cut by a lost connection runs again; nothing runs on this Mac in its place.
+  A host that answers but lacks `tar`, a login shell, or `compose` (for the e2e stage) stops the verify with what to install.
+- Needs ssh that never asks (a key, or Tailscale SSH), as `compose browser` does ([new-machine.md](new-machine.md#a-second-mac-for-verify)).
+
+What still runs on this Mac: a fixer's own commands in a fix round, the layer checks (`layer_checks`), and the models.
+`compose status` and `compose doctor` print which machine runs what.
 
 ### Tiers and budget
 

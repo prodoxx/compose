@@ -1,6 +1,6 @@
 import json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
-import fc_auth, fc_browser, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos
+import fc_auth, fc_browser, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_where
 
 
 TRAIL_INIT = ["trail", "init", "--no-agents", "--no-global", "--no-build"]  # Claude Code wiring only, nothing outside the repo
@@ -252,6 +252,9 @@ def cmd_doctor(a):
     for line in warnings:
         print(line)
     print(fc_browser.doctor_line())  # optional: never counted in bad or problems
+    here = wt / ".compose" / a.project if wt else None
+    print("runs: " + fc_where.describe(here))  # verify, its e2e stage and the hand tests: which machine, and where each setting came from
+    problems += [f"runs: {c}" for c in fc_where.problems(here)]
     for line in problems:
         print("PROBLEM: " + line)
     if bad:

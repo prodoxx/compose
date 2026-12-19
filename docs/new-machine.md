@@ -116,6 +116,14 @@ Tailscale's first login asks for an approval: open the link it prints, then run 
 A second Mac with no Chromium needs `compose browser <machine> --install`, which downloads one there.
 `compose browser off` turns it off, and [cli.md](cli.md#browser-host) has every form.
 
+## A second Mac for verify
+
+This is optional too.
+`verify_host` ([config.md](config.md#keys)) names a machine that runs `compose verify`'s checks and e2e stage, so a long verify does not load, heat or sleep the Mac you work on.
+At that machine, once: let your Mac log in over SSH as above, install what the project's checks need (Node, Docker, whatever its `install` and `checks` run), and for the e2e stage install compose there (the install command above) with its keys, since the stage's models run on it.
+A verify then copies the work to `~/.compose/verify/` there, runs the checks and the stage, holds the machine awake with `caffeinate`, and waits with `waiting on <host>` when it is off.
+With `local_runs: deny` a verify and a hand test never run on your Mac at all.
+
 ## Update
 
 Run the install command again: it pulls the checkout with `--ff-only`, relinks the CLI and the skill, and runs `compose setup`, which skips what is already done.

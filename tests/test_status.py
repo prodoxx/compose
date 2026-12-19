@@ -119,6 +119,21 @@ class TestTiers(unittest.TestCase):
         self.assertTrue(any(l.startswith("  route cost ") for l in lines[:-5]), lines)
         spend.assert_called_once_with(self.proj, 40.0)
 
+    def test_the_runs_line_says_which_machine_runs_verify_and_hand_tests_and_where_each_setting_came_from(self):
+        (self.proj / "verify.json").write_text(json.dumps({"task_prefix": "compose/p-", "verify_host": "mini", "local_runs": "deny"}))
+        cfg = Path(tempfile.mkdtemp()) / "config.json"
+        cfg.write_text(json.dumps({"browser_host": "air"}))
+        with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg):
+            line = next(l for l in self.status() if l.startswith("  runs"))
+        self.assertEqual(line, "  runs  verify on mini (project p), e2e on mini; hand tests on air (top level); local runs deny (project p)")
+        with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_status.fc_where, "resolve", side_effect=SystemExit("local_runs 'x' (top level) must be one of: allow, deny")):
+            self.assertIn("runs  PROBLEM: local_runs 'x'", next(l for l in self.status() if l.startswith("  runs")))  # a bad value is said, and status goes on
+
+    def test_the_runs_line_names_what_deny_would_still_run_here(self):
+        (self.proj / "verify.json").write_text(json.dumps({"task_prefix": "compose/p-", "local_runs": "deny"}))
+        line = next(l for l in self.status() if l.startswith("  runs"))
+        self.assertIn("local runs deny (project p); PROBLEM: local_runs is deny and no verify_host is set", line)
+
     def test_a_frontier_result_shows_the_header_and_the_default_limit(self):
         (self.proj / "results" / "001.json").write_text(json.dumps({"id": "001", "status": "passed", "model": "claude:claude-opus-5-5", "cost": 0.0, "reference_cost": 0.5}))
         lines = self.status()
