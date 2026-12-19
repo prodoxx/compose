@@ -21,6 +21,7 @@ SETTLE_LIMIT = 300.0
 START_WAIT = 10.0  # how long the pane gets to start working on the handoff prompt before it counts as already done
 REQUIET_LIMIT = 60.0
 COMPACT_LIMIT = 300.0
+RESTART_LIMIT = 240.0  # `crew restart` waits for the old tab to go and for the fresh lead to boot
 MARKER_REFRESH = 60.0  # the in-flight marker expires after 900 seconds and the idle gate can wait 1800
 
 HANDOFF_WORDS = 600  # the handoff holds only what no file holds; a full restatement of the project ran to 2,000 words a compaction
@@ -160,6 +161,27 @@ def stopped(pane, role, mode, transcript, outcome):
     fc_compactlog.append("compaction", pane=pane, role=role, trigger=trigger_for(mode), transcript=str(transcript.path), outcome=outcome)
     fc_compactlog.clear_inflight(pane)
 
+def restarted(pane, role, repo, mode):
+    """Replace the team lead with a fresh one from its handoff, as `crew restart --context` does: True when it did. When it refused (the handoff
+    is stale, the lead is mid-turn) and the lead is still there, False, and the run compacts instead. When the lead's pane is gone and no
+    fresh one started, the run ends here (`restart-failed`) and True is returned, since there is nothing left to compact."""
+    step(pane, role, "restart", mode=mode)
+    argv = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "crew", "restart", "--repo", repo, "--project",
+            os.environ.get("COMPOSE_PROJECT", ""), "--role", "orchestrator", "--context"]
+    try:
+        p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=RESTART_LIMIT)
+        failed = None if p.returncode == 0 else (p.stderr or p.stdout).strip()[-300:]
+    except (OSError, subprocess.SubprocessError) as e:
+        failed = type(e).__name__
+    if failed is None:
+        step(pane, role, "restart", "restarted", mode=mode)
+        return True
+    if pane_status(pane) is None:
+        finish(pane, role, "restart", "restart-failed", error=failed)
+        return True
+    step(pane, role, "restart", "refused", error=failed)
+    return False
+
 def compact(a):
     """The run: wait for the idle window, have the session write its handoff, wait for it to settle, then type `/compact` and log the boundary
     it lands as the compaction, with the pane's new baseline."""
@@ -190,6 +212,8 @@ def compact(a):
         if time.monotonic() >= give_up:
             return finish(pane, role, "compact", "not-quiet")
         time.sleep(POLL)
+    if getattr(a, "restart", False) and restarted(pane, role, a.repo, mode):
+        return fc_compactlog.clear_inflight(pane)
     step(pane, role, "compact", mode=mode)
     compact_at = utc_second_before_now()
     if not fc_manager.tell(pane, FOCUS.format(path=handoff)):
@@ -246,8 +270,9 @@ def cmd_compactor(a):
         except Exception:
             pass
 
-def start(pane, role, transcript, mode, handoff, repo):
-    """Start the compactor detached from this process and its terminal; its pid."""
+def start(pane, role, transcript, mode, handoff, repo, restart=False):
+    """Start the compactor detached from this process and its terminal; its pid. `restart` has a team lead replaced by a fresh one
+    from its handoff instead of compacted, falling back to the compaction when that is refused."""
     return subprocess.Popen([sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "compactor", "--repo", repo, "--pane", pane,
-                             "--role", role, "--transcript", str(transcript), "--mode", mode, "--handoff", str(handoff)],
+                             "--role", role, "--transcript", str(transcript), "--mode", mode, "--handoff", str(handoff), *(["--restart"] if restart else [])],
                             start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).pid

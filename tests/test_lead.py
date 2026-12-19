@@ -234,6 +234,34 @@ class Restart(Base):
         self.assertEqual(len(self.started), 1)
         self.assertEqual(crew.crew_record(self.proj, NAME)["closed"]["why"], "crew restart --force")
 
+    def test_a_lead_over_its_context_is_restarted_mid_story_and_keeps_the_manager_it_reports_to(self):  # #634
+        self.record(NAME, "orchestrator", title="orchestrator", reports_to="manager", started_by="w1:p1")
+        self.report(NAME, "working", "NEB-11 run started")
+        self.handoff("## Open threads\nNEB-11 running\n")
+        self.record("shop-impl", "implementer")
+        self.report("shop-impl", "working", "task 3")
+        with mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}):
+            with self.assertRaises(SystemExit):
+                lead.cmd_crew(self.args())  # without --context the work in flight stops it
+            self.assertEqual(self.started, [])
+            lead.cmd_crew(self.args(context=True))
+        (a,) = self.started
+        self.assertEqual((len(self.closed()), a.action, a.reports_to, a.started_by), (1, "start", "manager", "w1:p1"))
+        self.assertEqual(crew.crew_record(self.proj, NAME)["closed"]["why"], "crew restart")
+
+    def test_a_lead_over_its_context_is_still_never_restarted_mid_turn_or_on_a_stale_handoff(self):
+        self.report(NAME, "working", "NEB-11 run started")
+        os.utime(crew.handoff_path(self.proj, NAME), (1, 1))
+        with self.assertRaises(SystemExit) as cm:
+            lead.cmd_crew(self.args(context=True, force=True))
+        self.assertIn("handoff", str(cm.exception))
+        self.handoff("## Open threads\nNEB-11 running\n")
+        self.agents[0]["agent_status"] = "working"
+        with self.assertRaises(SystemExit) as cm:
+            lead.cmd_crew(self.args(context=True, force=True))
+        self.assertIn("mid-turn", str(cm.exception))
+        self.assertEqual((self.closed(), self.started), ([], []))
+
     def test_a_lead_whose_tab_closed_after_done_is_restarted_with_the_takeover_brief_and_the_first_brief_kept(self):
         """#502: `crew restart` exited with `no live team lead`, so the restart was rebuilt by hand and lost both."""
         brief = crew.crew_dir(self.proj) / f"{NAME}.brief.md"

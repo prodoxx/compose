@@ -77,7 +77,7 @@ LOAD = {}  # `load` from the config: the keys that move limits() off its default
 FACTORY_DEFAULTS = {"day_tickets": 2, "turn_seconds": 120, "offer_snooze_minutes": 60,
                     "night_tickets": 6, "night_until": "07:00", "night_budget": 20.0, "prep_ahead": 3, "labels": [], "order": "oldest"}
 FACTORY = dict(FACTORY_DEFAULTS)  # `factory` from the config over FACTORY_DEFAULTS: the build loop's pace, turn length, offer snooze, and the labels it builds by
-COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling": 150000, "idle_seconds": 180, "cooldown": 20000}
+COMPACT_DEFAULTS = {"judged": True, "minimum": 40000, "budget": 150000, "ceiling": 150000, "idle_seconds": 180, "cooldown": 20000, "restart": 120000}
 COMPACT = dict(COMPACT_DEFAULTS)  # `compact` from the config over COMPACT_DEFAULTS: when a session is compacted at a task boundary
 FLEET_DEFAULTS = {"background": "auto", "foreground": ["orchestrator"]}
 FLEET = dict(FLEET_DEFAULTS)  # `fleet` from the config: which agents run in the background, with no pane drawn (fc_fleet.background)
@@ -335,7 +335,7 @@ def apply_config(move=True, harness=None):
     COMPACT = {**COMPACT_DEFAULTS, **compact}
     if type(COMPACT["judged"]) is not bool:
         sys.exit(f"{CONFIG_PATH}: compact.judged must be true or false, not {COMPACT['judged']!r}")
-    for k, least in (("minimum", 1), ("budget", 1), ("ceiling", 1), ("idle_seconds", 0), ("cooldown", 0)):
+    for k, least in (("minimum", 1), ("budget", 1), ("ceiling", 1), ("idle_seconds", 0), ("cooldown", 0), ("restart", 0)):
         if type(COMPACT[k]) is not int or COMPACT[k] < least:
             sys.exit(f"{CONFIG_PATH}: compact.{k} must be a whole number of {least} or more, not {COMPACT[k]!r}")
     if COMPACT["ceiling"] < COMPACT["minimum"]:  # a ceiling below the minimum would compact before the judge is ever asked

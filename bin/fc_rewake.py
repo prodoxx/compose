@@ -1,6 +1,6 @@
 import argparse, json, os, re, signal, sys, time, warnings
 from pathlib import Path
-import fc_core, fc_herdr, fc_manager, fc_crew, fc_compact, fc_compactor, fc_transcript, fc_compactlog, fc_hooks, fc_watch, fc_factory
+import fc_config, fc_core, fc_herdr, fc_manager, fc_crew, fc_compact, fc_compactor, fc_transcript, fc_compactlog, fc_hooks, fc_watch, fc_factory
 
 # The Claude Code Stop hook (`compose rewake`): judge whether a settled turn is a good moment to compact (a qualifying verdict starts the
 # detached compactor), then park the watches whose first event wakes the idle session. Nothing here types into a pane.
@@ -48,7 +48,8 @@ def judge_turn(role, handoff, repo, ev):
     verdict = fc_compact.consider(pane, role, transcript, rows=rows)
     mode = {"qualifies": "judged", "ceiling": "ceiling"}.get(verdict.get("decision"))
     if mode:
-        fc_compactlog.set_inflight(pane, "idle", fc_compactor.start(pane, role, transcript, mode, handoff, repo), mode)
+        restart = role == "lead" and 0 < fc_config.COMPACT["restart"] <= (tokens or 0)  # a lead this large is replaced by a fresh one, not compacted (#634)
+        fc_compactlog.set_inflight(pane, "idle", fc_compactor.start(pane, role, transcript, mode, handoff, repo, **({"restart": True} if restart else {})), mode)
 
 def manager_targets(repo, pane, session):
     """One watch's arguments per project the engineering manager in herdr pane `pane` holds: the project's own worktree (the repository

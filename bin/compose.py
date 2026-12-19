@@ -176,6 +176,7 @@ def main():
             for flag in ("--pane", "--role", "--transcript", "--handoff"):
                 s.add_argument(flag, required=True)
             s.add_argument("--mode", required=True, choices=("judged", "ceiling"))
+            s.add_argument("--restart", action="store_true", help="a team lead: replace it with a fresh one from its handoff instead of compacting it, and compact when that is refused")
         if name == "compactions":
             s.add_argument("--days", type=int, default=7)
             s.add_argument("--since")
@@ -421,6 +422,7 @@ def main():
             s.add_argument("--title", help="tab label, e.g. the ticket's title")
             s.add_argument("--brief", help="what to do; `-` reads it from stdin; a path to an existing file is read as the brief (never overwritten with less); restart: the fresh team lead's next job, after the handoff")
             s.add_argument("--force", action="store_true", help="stop: close it even though it has not reported done; start: start although the Mac's battery is nearly empty; restart: restart the team lead although work is in flight or its handoff is stale (never mid-turn); prompt: type into a Rex pane that reads as blocked but shows no dialog")
+            s.add_argument("--context", action="store_true", help="restart: the team lead's context is full (the compactor passes this): replace it although work is in flight, refusing only mid-turn or on a stale handoff")
             s.add_argument("--cwd", help="start: run the session in its own new worktree of this repo (a plain folder: in it) instead of the project worktree")
             s.add_argument("--work-repo", help="start: work on its own new worktree of this repo from a session in the project worktree, so a repo Claude Code never trusted (the CLI's own checkout) never shows the trust prompt")
             s.add_argument("--model", help="start, restart: claude:<model-id>, or a name under models.crew (e.g. small); default models.crew[<role>], then models.crew.default")

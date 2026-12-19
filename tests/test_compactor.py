@@ -368,6 +368,49 @@ class Typist(unittest.TestCase):
         self.assertEqual((last["kind"], last["outcome"], last["error"]), ("step", "error", "RuntimeError"))
         self.assertIsNone(fc.fc_compactlog.inflight("w1:p2"))
 
+    def lead_restart(self, returncode=0, stderr="", statuses=("idle", "idle", "working", "idle", "idle", "idle"), closes=False):
+        """Run the compactor of a lead over the restart point; the restart exits `returncode`, and `closes` takes the lead's pane down with it."""
+        self.statuses, gone = list(statuses), []
+        def run(*a, **k):
+            gone.append(closes)
+            return subprocess.CompletedProcess([], returncode, "", stderr)
+        status = fc.fc_compactor.pane_status
+        with mock.patch.dict(os.environ, {"COMPOSE_PROJECT": "hw"}), mock.patch.object(fc.fc_compactor.subprocess, "run", side_effect=run) as run, \
+                mock.patch.object(fc.fc_compactor, "pane_status", lambda pane: None if any(gone) else status(pane)):
+            fc.fc_compactor.cmd_compactor(argparse.Namespace(pane="w1:p2", role="lead", transcript=str(self.transcript), mode="judged", handoff=str(self.handoff), repo="/wt", restart=True))
+        return run
+
+    def test_a_lead_over_the_restart_point_is_replaced_after_its_handoff_and_not_compacted(self):  # #634
+        run = self.lead_restart()
+        argv = run.call_args.args[0]
+        self.assertEqual(argv[2:], ["crew", "restart", "--repo", "/wt", "--project", "hw", "--role", "orchestrator", "--context"])
+        self.assertEqual(len(self.prompts), 1)  # the handoff prompt only: no /compact, no resume
+        self.assertTrue(self.prompts[0].startswith("compose: before a compaction"))
+        self.assertEqual(self.steps()[-2:], [("restart", None), ("restart", "restarted")])
+        self.assertIsNone(fc.fc_compactlog.inflight("w1:p2"))
+
+    def test_a_refused_restart_falls_back_to_the_compaction(self):
+        run = self.lead_restart(returncode=1, stderr="shop-orchestrator was not restarted: wrote its handoff before its last story began")
+        self.assertEqual(run.call_count, 1)
+        self.assertEqual(len(self.prompts), 3)
+        self.assertTrue(self.prompts[1].startswith("/compact"))
+        self.assertEqual([s for s in self.steps() if s[0] == "restart"], [("restart", None), ("restart", "refused")])
+        self.assertIn("handoff", next(r for r in fc.fc_compactlog.read() if r.get("outcome") == "refused")["error"])
+
+    def test_a_restart_that_took_the_pane_down_without_a_fresh_lead_ends_the_run(self):
+        self.lead_restart(returncode=1, stderr="closed but its fresh replacement did not start", closes=True)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertEqual(self.steps()[-1], ("restart", "restart-failed"))
+        self.assertIsNone(fc.fc_compactlog.inflight("w1:p2"))
+
+    def test_start_passes_restart_to_the_subcommand_only_when_asked(self):
+        with mock.patch.object(fc.fc_compactor.subprocess, "Popen") as popen:
+            popen.return_value.pid = 1
+            fc.fc_compactor.start("w1:p2", "lead", Path("/t.jsonl"), "judged", Path("/h.md"), "/repo")
+            self.assertNotIn("--restart", popen.call_args.args[0])
+            fc.fc_compactor.start("w1:p2", "lead", Path("/t.jsonl"), "judged", Path("/h.md"), "/repo", restart=True)
+            self.assertIn("--restart", popen.call_args.args[0])
+
     def test_start_detaches_the_subcommand(self):
         with mock.patch.object(fc.fc_compactor.subprocess, "Popen") as popen:
             popen.return_value.pid = 4242

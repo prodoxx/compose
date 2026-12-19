@@ -183,7 +183,8 @@ A second hook exits at once, and a second `watch` of the same session is refused
 The hook does nothing in any other session, and its watch ends with the session that parked it (an engineering manager's hook passes a stop signal on to its watches and ends them itself when its session is gone).
 Every Claude Code teammate but the team lead compacts at 150k tokens, since every turn re-sends the whole session and a long one pays for its size on each of them.
 The window is `CLAUDE_CODE_AUTO_COMPACT_WINDOW` in the session's `--settings` env, because that variable outranks the `--autocompact` flag and would let a value in your own settings win.
-The team lead gets no window from compose, because the Stop hook judges its turns and compacts it at a finished moment or at the ceiling, as it does the engineering manager.
+The team lead gets a window of 200k (50k above `compact.ceiling` when that is higher), only as a backstop for a long turn, which has no Stop hook.
+The Stop hook judges its turns and compacts it at a finished moment or at the ceiling, as it does the engineering manager, and past `compact.restart` tokens (120k by default, `0` turns it off) it replaces the team lead with a fresh one instead, see below.
 It is also the one Claude teammate besides the design roles that starts with Claude Code's skills and commands, because the compactor types `/compact` into it and `--disable-slash-commands` hides the built-in commands too.
 After a context compaction, the plugin's SessionStart hook (`compose reenter`) points any teammate back at its own brief, `results/crew/<agent>.brief.md`.
 That is the file `crew start` writes: the crew preamble, then the task.
@@ -198,6 +199,8 @@ After a compaction, `compose reenter` points the team lead at its handoff as wel
 `compose crew restart --force` restarts one that has work in flight, from the handoff and the project's state; mid-turn it always refuses.
 A team lead that reported `done` has usually had its tab closed already: `crew restart` replaces it all the same, with the same takeover brief and the same copy of the first brief, and only skips closing a tab.
 `--model` on the restart starts the fresh one on another model.
+Past `compact.restart` tokens, a team lead that would be compacted is restarted instead, in the middle of a story: the compactor waits for the same quiet moment, has the lead write its handoff, then runs `compose crew restart --context`.
+`--context` ignores work in flight, since a run, a verify and the teammates live on in files and the host, and keeps who the lead reports to; it still refuses mid-turn and when the handoff was not rewritten since the story began, and the compactor then compacts the lead as before.
 A `run` or `verify` it started keeps going meanwhile.
 Those work in their own session, so a closed tab or a crashed session never ends them.
 Only outside herdr do the engineering manager and the team lead run `watch` themselves; inside herdr the hook parks the manager's watches too.

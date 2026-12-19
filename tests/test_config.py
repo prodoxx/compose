@@ -28,6 +28,14 @@ class CompactConfig(unittest.TestCase):
         self.apply({"ceiling": 180000})
         self.assertEqual(fc_config.COMPACT, {**fc_config.COMPACT_DEFAULTS, "ceiling": 180000})
 
+    def test_the_restart_point_is_a_whole_number_and_zero_turns_it_off(self):  # #634
+        self.assertEqual(fc_config.COMPACT_DEFAULTS["restart"], 120000)
+        for bad in (-1, 1.5, "120k"):
+            with self.assertRaises(SystemExit) as c: self.apply({"restart": bad})
+            self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: compact.restart must be a whole number of 0 or more, not {bad!r}")
+        self.apply({"restart": 0})
+        self.assertEqual(fc_config.COMPACT["restart"], 0)
+
     def test_the_ceiling_is_not_below_the_minimum(self):
         with self.assertRaises(SystemExit) as c: self.apply({"minimum": 90000, "ceiling": 80000})
         self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: compact.ceiling must not be below compact.minimum")
@@ -37,7 +45,7 @@ class CompactConfig(unittest.TestCase):
     def test_compact_is_an_object_of_known_settings(self):
         for compact, msg in (([1], "compact must be an object of settings, not [1]"),
                              ("off", "compact must be an object of settings, not 'off'"),
-                             ({"idle": 60}, "compact has no setting 'idle': it takes judged, minimum, budget, ceiling, idle_seconds, cooldown")):
+                             ({"idle": 60}, "compact has no setting 'idle': it takes judged, minimum, budget, ceiling, idle_seconds, cooldown, restart")):
             with self.assertRaises(SystemExit) as c: self.apply(compact)
             self.assertEqual(c.exception.code, f"{fc_config.CONFIG_PATH}: {msg}")
 

@@ -20,9 +20,11 @@ def headless_env():
             if (not k.startswith("COMPOSE_") or k == "COMPOSE_CONFIG") and not k.startswith("ANTHROPIC_")}
 
 # Every teammate but the team lead compacts at 150k: each turn re-sends the whole session, and `reenter` points a compacted one back at its brief.
-# The lead gets no window: compose judges it (the Stop hook in fc_rewake decides when it compacts), so the model's default holds.
+# The lead's window is only a backstop above the ceiling: the Stop hook in fc_rewake restarts or compacts it first, but a long turn has no Stop (#634).
 # It goes in the `--settings` env because CLAUDE_CODE_AUTO_COMPACT_WINDOW outranks the --autocompact flag, so a user's own value would win.
 AUTOCOMPACT_WINDOW = "150000"
+def lead_window():
+    return str(max(200000, fc_config.COMPACT["ceiling"] + 50000))
 NO_ATTRIBUTION = json.dumps({"attribution": {"commit": "", "pr": ""}})  # `--settings` outranks the user settings: no Co-Authored-By trailer or "Generated with" line on any commit a Claude session makes
 def crew_settings(role, cwd):
     """The `--settings` JSON of a teammate session in `cwd`."""
@@ -32,7 +34,7 @@ def crew_settings(role, cwd):
     except (OSError, ValueError):
         pass
     keep = fc_mcp.keeps_skills(role)
-    env = {"ENABLE_TOOL_SEARCH": "true", **({} if role == "orchestrator" else {"CLAUDE_CODE_AUTO_COMPACT_WINDOW": AUTOCOMPACT_WINDOW})}
+    env = {"ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": lead_window() if role == "orchestrator" else AUTOCOMPACT_WINDOW}
     deny = fc_figmaauth.check(role, cwd)[0]  # a Figma writer whose plugin server lost its sign-in goes on the claude.ai connector (#493)
     return json.dumps({"attribution": {"commit": "", "pr": ""}, "env": env,
                        "enabledPlugins": {k: False for k in enabled if not k.startswith("compose@") and not (keep and k.startswith("figma@"))},

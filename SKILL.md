@@ -329,7 +329,7 @@ route: check-only
   Never chain tasks in one session.
 - Keep the target repo's fixed context small: short AGENTS.md, no unneeded MCP servers, no duplicate skills.
 - Every turn re-sends the whole session, and every Claude teammate but the team lead compacts at 150k tokens, so spend turns and context on purpose.
-  The team lead's window stays at the model's default because compose judges its compactions, as it does the engineering manager's.
+  The team lead's window is only a backstop above the ceiling (200k): compose replaces it with a fresh team lead from its handoff past `compact.restart` tokens (120k), or compacts it as it does the engineering manager.
   Look at an image once, downscaled or cropped first (`compose shrink <png>`); export or read it again only after it changed.
   Draw Frame0 in `compose frame0 draw` lists, a page per call, never shape by shape; reorder, delete, and lint pages with `compose frame0 move|delete|links|lint`.
   A harness subagent gets a named model (`model: "sonnet"` for searches and fixes), never the session's by inheritance.

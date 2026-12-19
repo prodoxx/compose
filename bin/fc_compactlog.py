@@ -120,7 +120,7 @@ WHERE_WERE_WE = ("focus", "where were we", "how are we", "status", "what next", 
 MATCH_WINDOW = 600  # seconds between a transcript boundary and the log record written just after it
 TRIGGER_ORDER = ("compose", "ceiling", "native", "manual")
 # how a compactor run ends short of a compaction, in the order `compose compactions` prints them
-STOPPED = ("gave-up", "not-settled", "not-quiet", "refused", "disarmed-owner-typing", "aborted-owner-typing", "timeout")
+STOPPED = ("gave-up", "not-settled", "not-quiet", "refused", "disarmed-owner-typing", "aborted-owner-typing", "timeout", "restart-failed")
 
 def where_were_we(text):
     """Whether a prompt reads like asking where things stand: a phrase from the list in its first 200 characters, any case."""

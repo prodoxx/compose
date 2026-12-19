@@ -568,6 +568,21 @@ class Rewake(unittest.TestCase):
             _, _, start = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(150000), "cwd": "/r"})
         self.assertEqual(start.call_args.args[3], "ceiling")
 
+    def test_a_lead_past_the_restart_point_has_its_compaction_replaced_by_a_restart(self):  # #634
+        for tokens, restart, want in ((119000, 120000, False), (120000, 120000, True), (150000, 120000, True), (150000, 0, False)):
+            with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "qualifies"}), \
+                    mock.patch.object(fc.fc_config, "COMPACT", {**fc.fc_config.COMPACT_DEFAULTS, "restart": restart}):
+                _, _, start = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(tokens), "cwd": "/r"})
+            self.assertEqual(start.call_args.kwargs.get("restart", False), want, (tokens, restart))
+            fc.fc_compactlog.clear_inflight("s1-pane")
+
+    def test_a_manager_is_never_restarted_whatever_its_context(self):
+        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[]), \
+                mock.patch.object(fc.fc_manager, "holds_factory", return_value=False), mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "ceiling"}):
+            _, _, start = self.rewake([], env=env, hook={"transcript_path": self.transcript(200000), "cwd": str(self.proj.parent.parent)})
+        self.assertEqual((start.call_count, start.call_args.kwargs), (1, {}))
+
     def test_a_verdict_that_does_not_qualify_starts_nothing(self):
         for decision in ("off", "below-minimum", "cooldown", "error", "below-floor"):
             with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": decision}):

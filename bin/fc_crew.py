@@ -270,8 +270,8 @@ def cmd_crew(a):
     role = fc_hooks.env_role(a.role)
     env = {"COMPOSE_ROLE": role, "COMPOSE_TEAMMATE": name, "COMPOSE_PROJECT": slug, "COMPOSE_REPO": str(wt), "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1",
            **(fc_providers.pi_env(fc_models.pi_id(model)) if model.startswith("pi:") else {}), **({"COMPOSE_HARNESS": fc_config.HARNESS} if fc_config.HARNESS else {})}
-    reports_to = os.environ.get("COMPOSE_ROLE") or "manager"  # who started it is who it reports to: the engineering manager has no role
-    started_by = fc_core.session_id()  # and which session of that role: two engineering managers on one project are told apart by it
+    reports_to = getattr(a, "reports_to", None) or os.environ.get("COMPOSE_ROLE") or "manager"  # who started it is who it reports to: the engineering manager has no role (a restart the lead asked for keeps the lead's own)
+    started_by = getattr(a, "started_by", None) or fc_core.session_id()  # and which session of that role: two engineering managers on one project are told apart by it
     brief_file.write_text(fc_core.scrub(crew_preamble(proj, name, title, reports_to, work or (Path(cwd) if Path(cwd).resolve() != Path(wt).resolve() else None)) + brief))
     first = f"Your brief is the file {brief_file}. Read it now and follow it."
     try:  # pi runs no Claude hooks: watch compares the skill files with these and tells the team lead when they changed

@@ -33,7 +33,7 @@ def restart_brief(proj, prompt=None):
     handoff, first = fc_crew.handoff_path(proj, name), first_brief_path(proj, name)
     feature = _feature(proj)
     return (f"You are the team lead of project {slug} in {wt}{f', building feature {feature}' if feature else ''}, started fresh in place of the team lead before you: "
-            "compose starts a new one at each story boundary so no one context carries every story. Your name is the same, so teammates and the engineering manager "
+            "compose starts a new one at each story boundary, and when a team lead's context has grown large, so no one context carries every story. Your name is the same, so teammates and the engineering manager "
             "keep reporting to you and prompting you as before.\n"
             "What the one before you knew is in files, not in a conversation. Read, in this order:\n"
             f"1. Your handoff {handoff}: the open threads, holds, pending go's and live teammates it wrote down for you."
@@ -106,7 +106,8 @@ def _gone(name, space):
 
 def restart(a):
     """`crew restart --role orchestrator`: close the team lead (when its tab is still open) and start a fresh one under its name, briefed to read
-    the handoff. Waits for the end of its turn rather than cut it; refuses while work is in flight or the handoff is stale, unless --force."""
+    the handoff. Waits for the end of its turn rather than cut it; refuses while work is in flight or the handoff is stale, unless --force.
+    `--context` (the compactor's, when the lead's context passed compact.restart) replaces it mid-story: only mid-turn or a stale handoff refuses."""
     proj = fc_core.project_dir(a)
     if (a.role or "").strip().lower() != "orchestrator":
         sys.exit(f"usage: compose crew restart --project {proj.name} --role orchestrator [--brief \"<job>\" | --brief -] [--force]  (only the team lead restarts: its state is in its handoff)")
@@ -123,9 +124,11 @@ def restart(a):
         sys.exit(f"no team lead {name} was ever started; start one with: compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -")
     gone = fc_fleet.tab_closed(c, agents)  # a lead that reported done has its tab closed: it is replaced all the same, there is just no tab to close
     midturn, why = gaps(proj, agents)
+    if getattr(a, "context", False):  # its context is full: work in flight stays in files and teammates, only a handoff that would not carry the fresh lead stops it
+        why = [f"{name} {gap}"] if (gap := fc_crew.handoff_gap(proj, name)) else []
     if midturn:
         sys.exit(f"{name} is mid-turn; restarting it now would cut off what it is doing, with --force too. Wait for its turn to end (`compose crew read --project {proj.name} --role orchestrator --lines 40`), then run this again")
-    if why and not a.force:
+    if why and not (a.force and not getattr(a, "context", False)):
         sys.exit(f"{name} was not restarted: " + "; ".join(why) + f". Wait for the story boundary, or pass --force to restart it anyway "
                  f"(the fresh one starts from the handoff and the project's state)")
     brief = sys.stdin.read() if a.brief == "-" else a.brief
@@ -141,7 +144,8 @@ def restart(a):
     if not _gone(c.get("agent", name), c.get("space")):
         sys.exit(f"{name}'s tab is closed but the host still lists it; run `compose crew start --project {proj.name} --role orchestrator --title orchestrator --brief -` once it is gone")
     fresh = argparse.Namespace(**{**vars(a), "action": "start", "role": "orchestrator", "title": c.get("title") or "orchestrator", "brief": text,
-                                  "model": getattr(a, "model", None) or (c["model"] if c.get("model_from") == "--model" else None)})
+                                  "model": getattr(a, "model", None) or (c["model"] if c.get("model_from") == "--model" else None),
+                                  **({"reports_to": c.get("reports_to"), "started_by": c.get("started_by")} if getattr(a, "context", False) else {})})  # the lead asked for this: its own manager stays the one it reports to
     try:
         fc_crew.cmd_crew(fresh)
     except SystemExit as e:

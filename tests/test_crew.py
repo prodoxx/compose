@@ -1405,9 +1405,11 @@ class RestrictedStart(unittest.TestCase):
             args = self.start("design-003")
         self.assertNotIn("deniedMcpServers", json.loads(args[args.index("--settings") + 1]))
 
-    def test_the_team_lead_gets_no_window_and_other_roles_150k(self):
+    def test_the_team_lead_gets_a_backstop_window_above_the_ceiling_and_other_roles_150k(self):  # #634: a long turn has no Stop for compose to act at
         env = lambda role: json.loads(fc.fc_claude.crew_settings(role, "/x"))["env"]
-        self.assertNotIn("CLAUDE_CODE_AUTO_COMPACT_WINDOW", env("orchestrator"))
+        self.assertEqual(env("orchestrator")["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
+        with mock.patch.object(fc.fc_config, "COMPACT", {**fc.fc_config.COMPACT_DEFAULTS, "ceiling": 300000}):
+            self.assertEqual(env("orchestrator")["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "350000")
         self.assertEqual(env("orchestrator")["ENABLE_TOOL_SEARCH"], "true")
         self.assertEqual(env("planner")["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "150000")
 
