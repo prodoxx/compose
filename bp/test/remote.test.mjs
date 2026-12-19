@@ -481,3 +481,70 @@ test('strays of a port are ended: every master of its control path but the one h
     assert.deepEqual(await endStrays('air', w.port), [111, 222, 666]);
   } finally { for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k]; Object.assign(process.env, saved); cleanup(w); }
 });
+
+const config = (w, doc) => { mkdirSync(path.join(w.home, '.compose'), { recursive: true }); writeFileSync(path.join(w.home, '.compose/config.json'), JSON.stringify(doc)); };
+
+test('the active workspace\'s browser_host beats the top level\'s, and BP_HOST beats both', async () => {
+  const w = await world();
+  try {
+    atDesktop(w); hostBuild(w, 9999);
+    config(w, { browser_host: 'air', workspace: 'work', workspaces: { work: { browser_host: 'studio' }, play: { browser_host: 'mini' } } });
+    rbp(['host'], w);
+    assert.ok(sshCalls(w).length && sshCalls(w).every((c) => c.argv.includes('studio') && !c.argv.includes('air')), 'the workspace host was not used');
+    rmSync(w.log);
+    rbp(['host'], w, { BP_HOST: 'pro' });
+    assert.ok(sshCalls(w).every((c) => c.argv.includes('pro')), 'BP_HOST did not win');
+    rmSync(w.log);
+    config(w, { browser_host: 'air', workspace: 'work', workspaces: { work: {} } });  // a workspace that sets none leaves the top level's
+    rbp(['host'], w);
+    assert.ok(sshCalls(w).length && sshCalls(w).every((c) => c.argv.includes('air')), 'the top level host was not used');
+    rmSync(w.log);
+    config(w, { browser_host: 'air', workspace: 'work', workspaces: { work: { browser_host: null } } });  // null at a level is none
+    const none = rbp(['host'], w);
+    assert.match(none.stdout, /no browser host/);
+  } finally { cleanup(w); }
+});
+
+test('local_runs deny with no browser host refuses every launch, headless too, and starts nothing here', async () => {
+  const w = await world();
+  try {
+    const marker = path.join(w.dir, 'launched'); const chrome = path.join(w.dir, 'chrome');
+    writeFileSync(chrome, `#!/bin/sh\ntouch ${marker}\n`); chmodSync(chrome, 0o755);
+    for (const [args, env] of [[['launch', 'about:blank'], {}], [['launch', '--headless', 'about:blank'], {}], [['launch', 'about:blank'], { BP_HEADLESS: '1' }]]) {
+      const r = rbp(args, w, { BP_LOCAL_RUNS: 'deny', BP_CHROME: chrome, ...env });
+      assert.equal(r.status, 4, r.stderr);
+      assert.match(r.stderr, /local_runs is deny.*no browser host is set/);
+      assert.equal(lastLine(r.stderr), 'reason: local-denied');
+    }
+    config(w, { workspace: 'work', workspaces: { work: { local_runs: 'deny' } } });  // from the config's workspace the same
+    const r = rbp(['launch', '--headless'], w, { BP_CHROME: chrome });
+    assert.equal(r.status, 4, r.stderr);
+    assert.equal(lastLine(r.stderr), 'reason: local-denied');
+    assert.ok(!existsSync(marker), 'a browser started on this Mac although local_runs is deny');
+    const bad = rbp(['launch'], w, { BP_LOCAL_RUNS: 'maybe', BP_CHROME: chrome });
+    assert.equal(bad.status, 1, bad.stderr);
+    assert.match(bad.stderr, /neither allow nor deny/);
+  } finally { cleanup(w); }
+});
+
+test('local_runs deny with a host that does not answer waits on it, says so, and never falls back to this Mac', async () => {
+  const w = await world();
+  try {
+    const marker = path.join(w.dir, 'launched'); const chrome = path.join(w.dir, 'chrome');
+    writeFileSync(chrome, `#!/bin/sh\ntouch ${marker}\n`); chmodSync(chrome, 0o755);
+    const env = { BP_LOCAL_RUNS: 'deny', BP_HOST: 'air', FAKE_SSH_MODE: 'down', BP_CHROME: chrome };
+    const waited = rbp(['launch', '--headless'], w, { ...env, BP_HOST_WAIT: '2', BP_HOST_POLL: '300' });
+    assert.equal(waited.status, 4, waited.stderr);
+    assert.ok((waited.stderr.match(/bp: waiting on air/g) || []).length >= 1, waited.stderr);
+    assert.match(waited.stderr, /waiting on air: it still does not answer/);
+    assert.match(waited.stderr, /nothing runs on this Mac/);
+    assert.equal(lastLine(waited.stderr), 'reason: waiting');
+    assert.ok(sshCalls(w).length, 'a headless launch with local_runs deny never went to the host');
+    // With local runs allowed a down host is the plain exit 4, with no waiting, and a headless launch stays on this Mac.
+    const plain = rbp(['launch', 'about:blank'], w, { BP_HOST: 'air', FAKE_SSH_MODE: 'down', BP_CHROME: chrome });
+    assert.equal(plain.status, 4, plain.stderr);
+    assert.doesNotMatch(plain.stderr, /waiting on air/);
+    assert.equal(lastLine(plain.stderr), 'reason: unreachable');
+    assert.ok(!existsSync(marker), 'a browser started on this Mac');
+  } finally { cleanup(w); }
+});

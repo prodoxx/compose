@@ -15,30 +15,62 @@ export class HostError extends Error {
 // A name ssh reads as a host: not an option (`-oProxyCommand=...`) and not two words. Also checked on the host a session file names.
 export const sshCanTake = (name) => typeof name === 'string' && name !== '' && !name.startsWith('-') && !/\s/.test(name);
 
-// BP_HOST wins when it is set at all, so `BP_HOST= bp ...` turns the host off for one command. A name ssh would read as an option
-// (`-oProxyCommand=...`) or split in two is refused here, before any ssh runs.
+// The config.json bp reads (COMPOSE_CONFIG's directory, else ~/.compose), as the settings in force: the top level with the active
+// workspace's entry over it, key by key. Only a missing file means "no settings". A file bp cannot read must not quietly put the browser on
+// this Mac, so it stops bp with the file named.
+function configSettings() {
+  const file = path.join(process.env.COMPOSE_CONFIG ? path.dirname(process.env.COMPOSE_CONFIG) : `${process.env.HOME}/.compose`, 'config.json');
+  const broken = (why) => new Error(`cannot read the browser host from ${file}: ${why}. Fix that file, or set the browser host again with compose browser <machine>`);
+  let text = null;
+  try { text = readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw broken(e.message); }
+  if (text === null) return { file, settings: {} };
+  let doc;
+  try { doc = JSON.parse(text); } catch (e) { throw broken(`it is not valid JSON (${e.message})`); }
+  // A file that parses to a number, a string, a list or null holds no settings at all; that is a broken file, not "no browser host".
+  if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw broken(`it holds ${doc === null ? 'null' : Array.isArray(doc) ? 'a list' : `a ${typeof doc}`}, not a JSON object`);
+  const ws = doc.workspace && doc.workspace !== 'default' ? doc.workspaces?.[doc.workspace] : null;
+  return { file, settings: { ...doc, ...(ws && typeof ws === 'object' ? ws : {}) } };
+}
+
+// BP_HOST wins when it is set at all, so `BP_HOST= bp ...` turns the host off for one command; then the active workspace's browser_host
+// over the top level's. compose sets BP_HOST for a project's teammates, so a project's own browser_host reaches bp this way. A name ssh
+// would read as an option (`-oProxyCommand=...`) or split in two is refused here, before any ssh runs.
 export function hostName() {
   let name = process.env.BP_HOST; let from = 'BP_HOST';
   if (name === undefined) {
-    const file = path.join(process.env.COMPOSE_CONFIG ? path.dirname(process.env.COMPOSE_CONFIG) : `${process.env.HOME}/.compose`, 'config.json');
-    // Only a missing file or key means "no browser host". A file bp cannot read must not quietly put the browser on this Mac.
-    const broken = (why) => new Error(`cannot read the browser host from ${file}: ${why}. Fix that file, or set the browser host again with compose browser <machine>`);
-    let text = null;
-    try { text = readFileSync(file, 'utf8'); } catch (e) { if (e.code !== 'ENOENT') throw broken(e.message); }
-    let v = null;
-    if (text !== null) {
-      let doc;
-      try { doc = JSON.parse(text); } catch (e) { throw broken(`it is not valid JSON (${e.message})`); }
-      // A file that parses to a number, a string, a list or null holds no settings at all; that is a broken file, not "no browser host".
-      if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) throw broken(`it holds ${doc === null ? 'null' : Array.isArray(doc) ? 'a list' : `a ${typeof doc}`}, not a JSON object`);
-      v = doc.browser_host ?? null;
-    }
-    if (v !== null && typeof v !== 'string') throw broken(`browser_host is ${JSON.stringify(v)}, not a machine name`);
+    const { file, settings } = configSettings();
+    const v = settings.browser_host ?? null;
+    if (v !== null && typeof v !== 'string') throw new Error(`cannot read the browser host from ${file}: browser_host is ${JSON.stringify(v)}, not a machine name. Fix that file, or set the browser host again with compose browser <machine>`);
     name = v || '';
     from = `browser_host in ${file}`;
   }
   if (name && !sshCanTake(name)) throw new Error(`the browser host ${JSON.stringify(name)} (${from}) is not a name ssh can take: it starts with "-" or holds a space. Set it to a machine name or user@host with compose browser <machine>`);
   return name;
+}
+
+// `local_runs`: `deny` means nothing of a verify or a hand test runs on this Mac, so bp opens no browser here, headless or not.
+// BP_LOCAL_RUNS wins (compose sets it for a project's teammates), then the workspace's local_runs over the top level's, else allow.
+export function localRuns() {
+  let v = process.env.BP_LOCAL_RUNS; let from = 'BP_LOCAL_RUNS';
+  if (v === undefined) { const c = configSettings(); v = c.settings.local_runs ?? 'allow'; from = `local_runs in ${c.file}`; }
+  if (v !== 'allow' && v !== 'deny') throw new Error(`${from} is ${JSON.stringify(v)}, which is neither allow nor deny`);
+  return v;
+}
+
+// With local_runs deny and the browser host not answering, a launch waits for it instead of falling back to this Mac: it retries every
+// BP_HOST_POLL ms (default 15000) for BP_HOST_WAIT s (default 300) and says `waiting on <host>`, then ends with exit 4, reason `waiting`.
+// Only a host that does not answer is waited for; an approval, a taken port or a host with no Chromium need a person.
+export async function waitingOn(host, work) {
+  const limit = Date.now() + (process.env.BP_HOST_WAIT === undefined ? 300 : Number(process.env.BP_HOST_WAIT)) * 1000;
+  const poll = Number(process.env.BP_HOST_POLL) || 15000;
+  for (;;) {
+    try { return await work(); } catch (e) {
+      if (!(e instanceof HostError) || e.reason !== 'unreachable' || stopping()) throw e;
+      if (Date.now() >= limit) throw new HostError(`waiting on ${host}: it still does not answer (${e.message.split('\n')[0]})\nlocal_runs is deny, so nothing runs on this Mac: run the command again to keep waiting, or ask the product owner`, 4, 'waiting');
+      console.error(`bp: waiting on ${host}`);
+      await new Promise((r) => setTimeout(r, poll));
+    }
+  }
 }
 
 // Where bp keeps what it names by port: on this Mac the session file, the control socket and the default profile of a browser here; on

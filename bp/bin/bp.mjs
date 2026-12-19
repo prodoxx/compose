@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import { recordTabs, recordLine, lastFrame } from './record.mjs';
 import { formText } from './form.mjs';
 import path from 'node:path';
-import { HostError, withLock, endStrays, remote, hostName, paths, ssh, openMaster, closeMaster, checkHost, needProfile, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
+import { HostError, withLock, endStrays, remote, hostName, localRuns, waitingOn, paths, ssh, openMaster, closeMaster, checkHost, needProfile, openPaths, startRemote, stopRemote, portOwner, readSession, writeSession, dropSession, paneInUse, reconnect, lostSession, copyTo, loadSession, install, within, beforeClose, keepMaster, stopping } from './remote.mjs';
 
 // No default port: a shared default let a teammate attach to the product owner's own browser. Every command names its own port.
 const PORT = process.env.BP_PORT;
@@ -367,8 +367,8 @@ function hostProfile(given, dir) {
 }
 
 // The whole launch holds the port's lock, so no other bp command opens or ends this port's connection while the launch builds it.
-async function launchRemote(host, url, flags, ext) { needPort(); return withLock(PORT, () => launchRemoteLocked(host, url, flags, ext)); }
-async function launchRemoteLocked(host, url, flags, ext) {
+async function launchRemote(host, url, flags, ext, headless = false) { needPort(); return withLock(PORT, () => launchRemoteLocked(host, url, flags, ext, headless)); }
+async function launchRemoteLocked(host, url, flags, ext, headless) {
   // A port that answers here is someone's browser, unless this port's own connection is open: then it may be this Mac's earlier session
   // on the host, answering through its forward, which the host check below names.
   if (await portAnswers() && (await ssh(['-O', 'check', '-o', `ControlPath=${paths(PORT).control}`, host], { timeout: 5000 })).code !== 0) throw new Error(`a browser is already on :${PORT}; it is not yours to reuse, pick a free BP_PORT`);
@@ -401,6 +401,7 @@ async function launchRemoteLocked(host, url, flags, ext) {
       return { pid: await startRemote(host, PORT, dir, { bin: c.bin, args }), gone: () => false, stop: () => stopRemote(host, PORT, dir) };
     };
     const args = browserArgs({ profile, ext: extOnHost, vp, url, extra: [`--proxy-server=socks5://127.0.0.1:${socks}`, '--proxy-bypass-list=<-loopback>'] });
+    if (headless) args.splice(-1, 0, '--headless=new');  // the url is last, as in the local launch
     const up = await bringUp(tries, args, start, ` (a path on browser host ${host})\nOn browser host ${host}, a locked screen or a closed lid can cause this: unlock it and keep the lid open, then run the command again`);
     // The browser's proxy is this listener on the host: a connection that lost it (ended by something else) would show every page as an error while DevTools still answers.
     const listening = await remote(host, PORT, `nc -z 127.0.0.1 ${socks}`, { timeout: 15000 });
@@ -429,9 +430,12 @@ const cmds = {
       if (!st?.isDirectory()) throw new Error(`--ext (or BP_EXT) ${JSON.stringify(String(ext))} is not a directory on this Mac${st ? '' : ' (nothing is there)'}: give the directory of the unpacked extension`);
     }
     const headless = !!(flags.headless || process.env.BP_HEADLESS === '1');
-    // A headless browser takes no focus, so it gains nothing from the browser host and always runs here.
-    const host = headless ? '' : hostName();
-    if (host) return launchRemote(host, url, flags, ext);
+    // A headless browser takes no focus, so it gains nothing from the browser host and runs here, unless local_runs is deny: then nothing
+    // runs on this Mac, so a launch (headless too) goes to the browser host, and waits for it while it does not answer.
+    const deny = localRuns() === 'deny';
+    const host = headless && !deny ? '' : hostName();
+    if (deny && !host) throw new HostError('local_runs is deny, so no browser may open on this Mac, and no browser host is set\nset one with compose browser <machine> (or browser_host in the project or workspace), or ask the product owner to allow local runs', 4, 'local-denied');
+    if (host) return deny ? waitingOn(host, () => launchRemote(host, url, flags, ext, headless)) : launchRemote(host, url, flags, ext, headless);
     needPort();
     // A browser host session still on this port would send later commands (upload copies files to the host) to the wrong browser.
     if (existsSync(paths(PORT).session)) throw new Error(`port ${PORT} still has a browser host session (its session file is ${paths(PORT).session}), so a browser on this Mac cannot use it: run bp kill first, then bp launch again`);
@@ -629,7 +633,7 @@ const cmds = {
     console.log(r === 'stopped' ? `killed Chromium on ${PORT} at browser host ${host}` : `no browser of this session on ${PORT} at browser host ${host}`);
     if (localUp()) killLocal();
   },
-  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port from 1 to 65535 only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
+  async help() { console.log(`bp - drive Chromium over CDP. Env: BP_PORT (required, a port from 1 to 65535 only you use), BP_HOST (the browser host, a Mac that shows the browser over ssh; overrides browser_host in ~/.compose/config.json, empty for none), BP_LOCAL_RUNS (deny: no browser opens on this Mac, a --headless launch goes to the browser host too and waits for it while it does not answer, BP_HOST_WAIT seconds, default 300; overrides local_runs in config.json), BP_EXT, BP_PROFILE, BP_CHROME, BP_SHOT_TIMEOUT (ms a screenshot may take, and launch may wait for its first one, default 15000), BP_CDP_TIMEOUT (ms any other call may take, default 30000).
   launch [url] [--profile <dir>] [--headless] [--viewport WxH] [--ext <dir>]   start Chromium with its debug port on (--headless or BP_HEADLESS=1: no window; --viewport 390x844: window size, for mobile shots; refuses a port that already has a browser; --ext and BP_EXT must be a directory on this Mac; with a browser host and no --headless it opens there, --ext is copied there from this Mac, and the line ends with host <name>.
                                                --profile is then a path on the browser host: a relative one lives in the session's directory there and is removed by bp kill,
                                                an absolute one or one under ~/ stays, and with none the default /tmp/bp-profile-<id>-<port> stays too.
@@ -654,7 +658,7 @@ const cmds = {
                                                the approval link, exit 4 = it cannot be used (ask them what to do); the last stderr line is reason: <code>.
                                                BP_HOST_TIMEOUT: ms the whole check may take (default 45000, and 870000 with --install), then exit 4 with its connection closed.
                                                This Mac's own live session on BP_PORT is reported on the port line and still ends ok
-A browser host (BP_HOST, or browser_host set by compose browser) changes only where launch runs the browser: a headed launch opens it on
+A browser host (BP_HOST, or browser_host set by compose browser, per workspace or project) changes only where launch runs the browser: a headed launch opens it on
 that Mac, every other command talks to 127.0.0.1:BP_PORT through an ssh forward as before, and a lost connection is reopened once
 (exit 4 with reason: lost when it cannot be: bp kill, then bp launch).
 A command that works in a tab brings it to the front first, and a click that opens a tab names it and brings the clicked tab back.

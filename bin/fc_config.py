@@ -133,18 +133,6 @@ def browser_host_ok(name):
     """Whether `name` (browser_host in config.json) is a machine name ssh takes as a host, never as an option or two words."""
     return isinstance(name, str) and BROWSER_HOST_NAME.fullmatch(name) is not None
 
-def browser_host_env():
-    """{"BP_HOST": <machine>} for the env of an implementer: it runs with a scratch COMPOSE_CONFIG, where bp would find no browser_host,
-    so its headed `bp launch` would open on this Mac. BP_HOST in this process's env wins, as it does for bp (empty is none);
-    {} when neither names a machine, and for a stored value browser_host_ok refuses."""
-    if "BP_HOST" in os.environ:
-        return {"BP_HOST": os.environ["BP_HOST"]}
-    try:
-        host = read_config().get("browser_host")
-    except (OSError, ValueError, AttributeError):
-        return {}
-    return {"BP_HOST": host} if browser_host_ok(host) else {}
-
 def load_defaults(marks):
     """(high, low) as limits() uses them: a mark the config leaves out is the cores' default (1.5 and 1.0 a core)."""
     cores = os.cpu_count() or 1

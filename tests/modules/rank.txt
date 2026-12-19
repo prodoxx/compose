@@ -9,6 +9,7 @@ fc_proc
 fc_started
 fc_auth
 fc_config
+fc_where
 fc_pace
 fc_fanout
 fc_transcript

@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix
+import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -12,7 +12,7 @@ def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
         raise fc_models.PaymentRequired(fake, "Payment required to access this resource (simulated)")
     prompt = fc_core.scrub(prompt)
     if fc_harness.harness_of(model):
-        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_config.browser_host_env()},
+        p = fc_proc.run(fc_harness.once_command(model, cwd, prompt, effort=effort), cwd=cwd, env={**fc_claude.headless_env(), **fc_where.bp_env((task or {}).get("proj"))},
                         timeout=timeout or 900)  # a scratch config: the browser host reaches its headed `bp launch` as BP_HOST
         return fc_harness.once_result(model, p)
     if fc_claude.is_claude(model):
@@ -36,7 +36,7 @@ def herdr_pi(cwd, model, prompt, session, task, timeout=None, effort=None):
         guard = fc_readguard.guard_file(cwd)
         env = {**({"OPENROUTER_API_KEY": os.environ["OPENROUTER_API_KEY"]} if "OPENROUTER_API_KEY" in os.environ else {}),
                "GRAFT_NO_GITIGNORE": "1", "GRAFT_NO_IGNORE": "1", "COMPOSE_CONFIG": fc_core.scratch_config(),
-               "PI_CODING_AGENT_DIR": fc_models.pi_agent_dir(cwd), **fc_providers.pi_env(model), **fc_config.browser_host_env()}
+               "PI_CODING_AGENT_DIR": fc_models.pi_agent_dir(cwd), **fc_providers.pi_env(model), **fc_where.bp_env(proj)}
         if guard.exists():
             env["COMPOSE_READGUARD"] = fc_readguard.command(guard)
         sdir = Path(cwd).parent / (Path(cwd).name + ".pi-sessions")
@@ -137,7 +137,7 @@ def cmd_timed(argv):
     if len(argv) < 3 or argv[1] != "--":
         sys.exit("usage: compose timed <seconds> -- <command>")
     cmd = argv[2] if len(argv) == 3 else shlex.join(argv[2:])
-    r = timed(cmd, os.getcwd(), int(argv[0]), env={**os.environ, "COMPOSE_CONFIG": fc_core.scratch_config(), **fc_config.browser_host_env()},
+    r = timed(cmd, os.getcwd(), int(argv[0]), env={**os.environ, "COMPOSE_CONFIG": fc_core.scratch_config(), **fc_where.bp_env()},
               stdin=subprocess.DEVNULL if sys.stdin is None or sys.stdin.isatty() else sys.stdin, check=False, bound_wait=True)
     sys.stdout.write(r.stdout); sys.stderr.write(r.stderr if r.stderr.endswith("\n") or not r.stderr else r.stderr + "\n")
     sys.exit(r.returncode)
