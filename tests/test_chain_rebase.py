@@ -222,6 +222,25 @@ class AlreadyApplied(unittest.TestCase):
         self.assertEqual(fc.fc_layers.no_file_named(subprocess.CompletedProcess([], 1, "", "error: The following untracked working tree files\nwould be overwritten: a.ts")),
                          "no file git names (git said: error: The following untracked working tree files would be overwritten: a.ts)")
         self.assertEqual(self.pick(False, True)[1][-1], ["cherry-pick", "--abort"])
+        self.assertEqual(fc.fc_layers.no_file_named(subprocess.CompletedProcess([], 1, "", "error: Your local changes would be overwritten"), ["gen.ts", "f"]),
+                         "no file git names (git said: error: Your local changes would be overwritten); the worktree holds uncommitted gen.ts, f, which a pick will not go over: commit or remove them, then re-run")
+
+    def test_a_pick_refused_over_a_file_left_in_the_worktree_names_that_file(self):
+        """#624: `conflicts with main in no file git names` was a stack worktree holding a file the pick would overwrite."""
+        def sh(cmd, cwd=None, check=True, env=None, **kw):
+            out, rc = "", 0
+            if cmd[1] == "show":
+                out = "t\nt@t\n2030-01-01T00:00:00+00:00\n"
+            elif cmd[1] == "cherry-pick" and "--abort" not in cmd:
+                rc = 1
+            elif cmd[1] == "diff" and "--quiet" in cmd:
+                rc = 1
+            elif cmd[1] == "status":
+                out = "?? dist/gen.ts\n M f\n"
+            return subprocess.CompletedProcess(cmd, rc, out, "Aborting" if cmd[1] == "cherry-pick" else "")
+        with mock.patch.object(fc.fc_layers.fc_core, "sh", sh):
+            got = fc.fc_layers.cherry_pick_same(Path("."), "abc")
+        self.assertEqual(got, ["no file git names (git said: Aborting); the worktree holds uncommitted dist/gen.ts, f, which a pick will not go over: commit or remove them, then re-run"])
 
     def test_a_layer_leaves_out_a_commit_the_base_holds_and_a_layer_left_empty_is_not_one(self):
         L = fc.fc_layers

@@ -423,12 +423,16 @@ def cherry_pick_same(wt, c, message=None):
     conflicts = fc_core.sh(["git", "diff", "--name-only", "--diff-filter=U"], wt, check=False).stdout.split()
     empty = not conflicts and fc_core.sh(["git", "diff", "--quiet", "HEAD"], wt, check=False).returncode == 0
     fc_core.sh(["git", "cherry-pick", "--abort"], wt, check=False)
-    return ALREADY if empty else conflicts or [no_file_named(p)]
+    if empty or conflicts:
+        return ALREADY if empty else conflicts
+    return [no_file_named(p, [l[3:] for l in fc_core.sh(["git", "status", "--porcelain"], wt, check=False).stdout.splitlines()])]
 
-def no_file_named(p):
-    """What a failed git command `p` leaves to say when no file is in conflict: that, and git's own last words (an untracked file the pick would overwrite, say)."""
+def no_file_named(p, dirty=()):
+    """What a failed git command `p` leaves to say when no file is in conflict: that, git's own last words, and the files the worktree holds
+    uncommitted (`dirty`), which a pick refuses to go over: a file a check or a person left in the stack worktree (#624)."""
     words = " ".join((p.stderr or p.stdout or "").split())[-200:]
-    return "no file git names" + (f" (git said: {words})" if words else "")
+    return ("no file git names" + (f" (git said: {words})" if words else "")
+            + (f"; the worktree holds uncommitted {', '.join(dirty[:5])}{' and more' * (len(dirty) > 5)}, which a pick will not go over: commit or remove them, then re-run" if dirty else ""))
 
 def record_layers(proj, layers):
     """Remember which tasks each layer holds once the stack is submitted: from then on a layer has a PR, so its tasks stay in it.

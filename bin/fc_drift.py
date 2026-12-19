@@ -124,6 +124,22 @@ def adopted(repo, proj, layers, pushed=None):
         rec[b] = {**rec.get(b, {}), "built": now[b], "tasks": ids, **({"pushed": pushed[i]} if pushed else {})}
     write(proj, rec)
 
+def follow_pushed(repo, proj):
+    """The layers GitHub holds at the very tip compose built, pushed by hand (`git push origin <layer>`), are recorded as pushed: the base
+    they stand on (pushed_base) and the stop over a head someone else pushed (pushed_over) read that record, which only a submit wrote (#624).
+    Returns the branches recorded. One `git ls-remote`, only when a layer's tip is not its recorded push; offline it records nothing."""
+    rec = recorded(proj)
+    now = tips(repo, [b for b in fc_layers.layer_branches(repo, proj) if b in rec])
+    open_ = [b for b, t in now.items() if rec[b].get("pushed") != t and rec[b]["built"] == t]  # a tip compose did not build is layer_edits' to stop
+    ls = fc_core.sh(["git", "ls-remote", "origin", *[f"refs/heads/{b}" for b in open_]], repo, check=False) if open_ else None
+    if not ls or ls.returncode:
+        return []
+    held = dict(reversed(l.split("\t")) for l in ls.stdout.splitlines() if "\t" in l)
+    same = [b for b in open_ if held.get(f"refs/heads/{b}") == now[b]]
+    if same:
+        record_pushed(repo, proj, same)
+    return same
+
 def pushed_base(repo, proj, upstream):
     """The commit the lowest pushed layer was cut from (where it forks from `upstream`), or "" when no layer was pushed: the base the stack
     stands on on GitHub, which a rebuild keeps while the local base is behind its upstream (#602)."""

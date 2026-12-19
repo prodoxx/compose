@@ -434,6 +434,8 @@ def register_stack(repo, proj, trunk, submit=False, preview=False, gate=None, ch
         fc_worktree.rename_legacy_branches(repo, proj)
     if not fc_worktree.stack_order(repo, proj):
         return []
+    if pushed := fc_drift.follow_pushed(repo, proj):  # layers pushed by hand at the tips compose built are on GitHub as far as the rest of this step goes (#624)
+        fc_core.say(f"stack  adopt  {', '.join(pushed)} already on GitHub at the tip compose built: recorded as pushed")
     cfg = fc_core.project_config(proj)
     base = layer_base(repo, proj, trunk)
     remote = remote_of(repo, base)  # a review base that is a remote-tracking ref (origin/testing): the PRs' base is its branch

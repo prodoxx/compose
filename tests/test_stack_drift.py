@@ -212,6 +212,43 @@ class PushedBase(unittest.TestCase):
         self.assertEqual(D.pushed_base(REPO, proj, "origin/main"), "A")
 
 
+class FollowPushed(unittest.TestCase):
+    """#624: layers pushed by hand at the tips compose built left no `pushed` in the record, so the stack forgot the base they stand on and built on a newer one."""
+    LAYER = "compose/p-layer-01"
+
+    def setUp(self):
+        self.proj = Path(tempfile.mkdtemp()).resolve() / "p"
+        self.proj.mkdir()
+        self.git = Git({"A": {}, "N": {"parents": ["A"]}, "L1": {"parents": ["A"]}, "L2": {"parents": ["A"]}}, {self.LAYER: "L1", "origin/main": "N"}).patched(self, fc.fc_core)
+        p = mock.patch.object(fc.fc_layers, "layer_branches", lambda *a: [self.LAYER]); p.start(); self.addCleanup(p.stop)
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": ["001"]}})
+
+    def test_a_layer_pushed_by_hand_at_its_built_tip_is_recorded_pushed_and_keeps_its_base(self):
+        self.assertEqual(D.pushed_base(REPO, self.proj, "origin/main"), "")  # what the stack saw before: nothing pushed
+        self.git.remote = {f"refs/heads/{self.LAYER}": "L1"}
+        self.assertEqual(D.follow_pushed(REPO, self.proj), [self.LAYER])
+        self.assertEqual(D.recorded(self.proj)[self.LAYER], {"built": "L1", "tasks": ["001"], "pushed": "L1"})
+        self.assertEqual(D.pushed_base(REPO, self.proj, "origin/main"), "A")
+
+    def test_a_head_that_is_not_the_tip_a_recorded_push_and_an_offline_origin_change_nothing(self):
+        before = D.recorded(self.proj)
+        self.git.remote = {f"refs/heads/{self.LAYER}": "L2"}  # someone else's head: pushed_over judges it
+        self.assertEqual(D.follow_pushed(REPO, self.proj), [])
+        self.git.remote = {f"refs/heads/{self.LAYER}": "L1"}
+        self.git.refuse.add("ls-remote")
+        self.assertEqual(D.follow_pushed(REPO, self.proj), [])
+        self.assertEqual(D.recorded(self.proj), before)
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": [], "pushed": "L1"}})  # recorded already: not one call to the network
+        self.git.refuse.clear(); self.git.calls.clear()
+        self.assertEqual(D.follow_pushed(REPO, self.proj), [])
+        self.assertEqual([c for c in self.git.calls if c[0] == "ls-remote"], [])
+
+    def test_a_tip_compose_did_not_build_is_never_recorded(self):
+        self.git.refs[self.LAYER] = "L2"
+        self.git.remote = {f"refs/heads/{self.LAYER}": "L2"}
+        self.assertEqual(D.follow_pushed(REPO, self.proj), [])
+
+
 class ForeignPush(unittest.TestCase):
     """#547: the head GitHub holds for a layer is pushed over only when compose pushed it, or the local layer holds a copy of everything in it."""
     LAYER = "compose/p-layer-01"
