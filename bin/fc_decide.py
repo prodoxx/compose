@@ -2,7 +2,7 @@
 with the product owner's words attached, as an unconfirmed recommendation while away or yolo is on, or as compose's own ruling
 on an easily reversible decision (`--ruling`), posture or not."""
 import json, re, sys, time
-import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting
+import fc_core, fc_tasks, fc_linear, fc_linear_cmd, fc_linearlock, fc_layout, fc_plan, fc_herdr, fc_fleet, fc_change, fc_stale, fc_buildgos, fc_ask, fc_waiting, fc_clauses
 
 
 # ---------- the map's two decision sections ----------
@@ -254,6 +254,11 @@ def record_new(body, items):
     body = fc_plan.replace_section(body, heading_line(body, DECIDED), "\n".join(dec))
     return close_questions(body, [i for _, ids, _ in items for i in ids]), lines
 
+def owed_clauses(lines):
+    """[(id, text)] of the recorded decision lines that have clauses to cover: not a dropped question, a build go or an approval, and no tag or `(closes ...)` in the text."""
+    out = [(l.split(":")[0], re.sub(r"\s*\(closes [^)]*\)", "", STRUCK_TAG.sub("", l.split(": ", 1)[1]))) for l in lines]
+    return [(i, t) for i, t in out if not (t.startswith("no longer applies:") or BUILD_GO.search(t) or APPROVAL.search(t))]
+
 def check_replaces(body, ident, replaces, change, quote, ruling=False, flag="--replaces"):
     """Refuse a --replaces that names no live line, that comes after stories exist outside a change of course, or that rewrites a
     confirmed line without the product owner's words (a ruling may, inside a change of course: the struck line keeps their choice one --quote away)."""
@@ -417,6 +422,10 @@ def cmd_decide(a):
                  + [(qs[cid]["recommendation"], [cid], tag_for(max(len(quotes) - 1, 0))) for cid in accepted])
         new_body, added = record_new(new_body, items) if items else (new_body, [])
         lines += added
+        owed = owed_clauses(added)
+        stubbed = bool(owed) and any(fc_tasks.state_name(c.get("state")).lower() not in fc_tasks.CANCELED for c in fc_linear.linear_children(ident))  # work is cut under it
+        if stubbed:
+            new_body = fc_clauses.add_stubs(new_body, owed)
         if replaces:
             new_body = replace_decision(new_body, replaces, change or f"replaced by {added[0].split(':')[0]}")
         for cid in accepted:  # an accepted change-of-course question strikes what it replaces, as --replaces with its change does
@@ -456,6 +465,9 @@ def cmd_decide(a):
         print(f"cleared {', '.join(ids)} from Not yet specified on {other}")
     if unplaced:
         print(f'removed "Not shaped yet" from {ident}: it is shaped')
+    if stubbed:
+        print(f"note: {', '.join(i for i, _ in owed)} landed on {ident}, which has work under it: list its clauses under `## {fc_clauses.HEAD}` and name the criterion that "
+              "builds each (`covered by: <story id> AC<n>`); `compose spec-check` fails a clause with none")
     if note := fc_stale.reread_note(ident, new_body, lines):
         print(f"note: {note}")
     if any(ans is not None for _, ans in answers):

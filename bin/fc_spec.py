@@ -1,6 +1,6 @@
 import ast, json, re, sys
 from pathlib import Path
-import fc_ac, fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
+import fc_ac, fc_clauses, fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
 
 
 def ordered(tasks, a, b):
@@ -379,6 +379,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                         "that sets its tool up `kind: toolchain`, so its layer goes below groundwork and every layer can run the check")
     gaps += chains
     gaps += fc_stale.stale({"id": data["feature"]["id"], "description": desc})  # a sync carries no label or state of the feature: judged by what it holds
+    gaps += fc_clauses.gaps(desc, data["feature"]["id"], issues)  # a decision clause no criterion covers (#576)
+    gaps += fc_clauses.prototype_gaps(desc, [i.get("description") or "" for i in issues if not fc_tasks.task_from_issue(i) and not fc_tasks.hand_task(i) and (i.get("status") or "").lower() != "done"])
     out.append((not gaps, data["feature"]["id"], "feature", gaps))
     story_task = any("parentId" in i for i in data["issues"])
     for i in issues:
@@ -419,6 +421,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                 gaps.append("the brief points at the contract, which implementers never see: state its signatures and exact lines in the brief")
             gaps += scenario_gaps(desc)
             gaps += beyond_implementer(meta, desc)
+            gaps += [] if (meta.get("linear_state") or "").lower() in ("in review", "done") else fc_clauses.departure(data["feature"].get("description") or "", desc)  # "keep the existing X" against a decision to follow a prototype (#576)
             out.append((not gaps, i["id"], "task", gaps))
         elif fc_tasks.hand_task(i):
             out.append((True, i["id"], "hand task", []))
@@ -433,6 +436,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             if story_task and not any(j.get("parentId") == i["id"] for j in issues if fc_tasks.task_from_issue(j) or fc_tasks.hand_task(j)):
                 gaps.append("no task carries this story as its parentId (cut its code, dependency and toolchain changes into tasks)")
             gaps += fc_ac.gaps(desc, [j.get("description") or "" for j in issues if j.get("parentId") == i["id"]])
+            gaps += fc_clauses.gaps(desc, i["id"], issues)
             gaps += fc_stale.stale(i)
             out.append((not gaps, i["id"], "story", gaps))
     return out

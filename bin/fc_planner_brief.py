@@ -43,9 +43,16 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    7. Groundwork contract (contract.md) is for the test writers of protected tasks; implementers never see it. State in the brief test paths,
       every signature, export name, and exact line its test asserts; never point at the contract.
       A test that pins a line width or exact text gets that text, already wrapped as the test expects, in the brief, line by line.
+   8. Approach: each task's approach follows the Intent, Decisions so far, and any prior art or prototype they name.
+      A task whose approach departs (label-matching rules where the design says the model decides; the old code kept where a decision says to follow the prototype) is a decision gap: a Not yet specified question, never a ruling and never cut as if settled.
+   A decision recorded on an issue with work under it leaves a line under `## Decision clauses` (`compose decide` writes it, `covered by: none`).
+   Replace it with the decision's clauses, one line each: `- D5.1: <clause> - covered by: <story id> AC<n>`; a clause no criterion builds gets a criterion and a task.
+   `spec-check` fails a clause with none.
+   A decision that says to follow or port a prototype gets a criterion that names the prototype and what it does for the same input: verify compares the built behavior with the prototype's.
+   `keep the existing X` in a brief against such a decision is a departure: `spec-check` fails it until the product owner has settled it (`Departure approved: D<n>`).
    A Decisions line ending `(away recommendation, unconfirmed, <date>)` or `(yolo recommendation, unconfirmed, <date>)` is a recommendation the product owner has not confirmed:
    a story or task cut on one says so in its description (`Built on unconfirmed: <decision ids>`) and in your report line.
-   Checks 1, 3, 6 are decision gaps: put each under Not yet specified on the issue (never reuse an id),
+   Checks 1, 3, 6, 8 are decision gaps: put each under Not yet specified on the issue (never reuse an id),
    `- Q1: <question> - Recommendation: <recommendation> - <why it matters>`; `compose report` refuses less.
    Report each issue's questions in one line:
    `compose report --project {slug} --as {name} needs-user "<issue>: <n> questions <ids>; recommendation <one line>"`.

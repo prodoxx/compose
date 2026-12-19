@@ -96,6 +96,7 @@ fc_f0pages
 fc_ask
 fc_waiting
 fc_show
+fc_clauses
 fc_decide
 fc_hooks
 fc_pin
