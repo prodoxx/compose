@@ -4,6 +4,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, chmodSync, existsSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { requireSeal } from '../fixtures/sealed.mjs';
 import { formText } from '../bin/form.mjs';
@@ -192,4 +193,73 @@ test('form reports a react-select by the value it shows, with and without a clas
   inputs.push(el('form-control', [], { name: 'native' }), el('', [], { name: 'typed', value: 'abc' }), el('', [], { name: 'tick', type: 'checkbox', value: 'on', checked: false }));
   assert.deepEqual(formText({ querySelectorAll: () => inputs }).split('\n'), ['fields 7 filled 4', 'text "one" => [filled 3]', 'text "none" => [empty]', 'text "plain" => [filled 2]',
     'text "many" => [filled 7]', 'text "native" => [empty]', 'text "typed" => [filled 3]', 'checkbox "tick" => false']);
+});
+
+// A stand-in browser inside this test process (so nothing is left running): one page, a version, and every Input.dispatchMouseEvent answered
+// after `delay` ms, which is what lets two bp commands started together overlap. It keeps what a page would see: `down` is whether a button
+// is held, `overlaps` counts presses that came while one was, `log` has each mouse event's type and clickCount, and each release opens a tab.
+const stubBrowser = async (delay) => {
+  const port = await freePort(); const st = { down: false, overlaps: 0, log: [], pages: [{ type: 'page', targetId: 'T0PAGE0000', url: 'about:blank' }] };
+  const send = (sock, msg) => { const b = Buffer.from(JSON.stringify(msg)); sock.write(Buffer.concat([Buffer.from([0x81, 126, b.length >> 8, b.length & 255]), b])); };
+  const server = createServer((_, res) => res.end(JSON.stringify({ Browser: 'Stub/1', webSocketDebuggerUrl: `ws://127.0.0.1:${port}/devtools/browser/stub` })));
+  server.on('upgrade', (req, sock) => {
+    sock.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${createHash('sha1').update(req.headers['sec-websocket-key'] + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11').digest('base64')}\r\n\r\n`);
+    let buf = Buffer.alloc(0);
+    sock.on('data', (d) => {
+      buf = Buffer.concat([buf, d]);
+      for (;;) {  // masked text frames from bp's client, possibly several in one chunk or one in two
+        if (buf.length < 2) return;
+        let len = buf[1] & 127, at = 2; if (len === 126) { if (buf.length < 4) return; len = buf.readUInt16BE(2); at = 4; }
+        if (buf.length < at + 4 + len) return;
+        const mask = buf.subarray(at, at + 4); const payload = Buffer.from(buf.subarray(at + 4, at + 4 + len)).map((x, i) => x ^ mask[i % 4]); const op = buf[0] & 15;
+        buf = buf.subarray(at + 4 + len);
+        if (op === 8) return sock.end(Buffer.from([0x88, 0]));
+        if (op !== 1) continue;
+        const m = JSON.parse(payload.toString());
+        const reply = (result = {}) => send(sock, { id: m.id, result, ...(m.sessionId && { sessionId: m.sessionId }) });
+        if (m.method !== 'Input.dispatchMouseEvent') { reply(m.method === 'Target.getTargets' ? { targetInfos: st.pages } : m.method === 'Target.attachToTarget' ? { sessionId: 'S1' } : {}); continue; }
+        const { type, clickCount } = m.params;
+        if (type === 'mousePressed') { if (st.down) st.overlaps++; st.down = true; } else if (type === 'mouseReleased') { st.down = false; st.pages.push({ type: 'page', targetId: `T0OPEN${st.pages.length}00`, url: 'about:blank#new' }); }
+        st.log.push({ type, clickCount });
+        setTimeout(reply, delay);
+      }
+    });
+    sock.on('error', () => {});
+  });
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  return { st, port, close: () => server.close() };
+};
+// bp run beside the stub (not spawnSync: the stub answers from this process).
+const bpAsync = (args, port) => new Promise((resolve) => {
+  const p = spawn(process.execPath, [BP, ...args], { env: { ...base(), BP_PORT: port } }); let stdout = '', stderr = '';
+  p.stdout.on('data', (d) => { stdout += d; }); p.stderr.on('data', (d) => { stderr += d; }); p.on('exit', (status) => resolve({ status, stdout, stderr }));
+});
+
+test('two bp clicks run at the same time on one tab never interleave, so the page gets both, and each names only the tab its own click opened', async () => {
+  const { st, port, close } = await stubBrowser(150);
+  try {
+    const [a, b] = await Promise.all([bpAsync(['click', 'T0PAGE', '10', '10'], port), bpAsync(['click', 'T0PAGE', '10', '10'], port)]);
+    assert.equal(a.status, 0, a.stderr); assert.equal(b.status, 0, b.stderr);
+    assert.equal(st.overlaps, 0, 'a press came while another click held the button, so the page sees one click, not two');
+    assert.deepEqual(st.log.map((e) => e.type).filter((t) => t !== 'mouseMoved'), ['mousePressed', 'mouseReleased', 'mousePressed', 'mouseReleased']);
+    const named = [a, b].map((r) => r.stdout.match(/opened a tab: (\S+)/)?.[1]);
+    assert.ok(named[0] && named[1] && named[0] !== named[1], `each click should name its own new tab, got ${named} from ${a.stdout} and ${b.stdout}`);
+  } finally { close(); }
+});
+
+test('click and clicktext --times n send n whole clicks in one command, each with the next clickCount, and refuse a bad --times or --gap', async () => {
+  const { st, port, close } = await stubBrowser(0);
+  try {
+    const r = await bpAsync(['click', 'T0PAGE', '10', '10', '--times', '3', '--gap', '20'], port);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /clicked 10 10 \(3 clicks, 20 ms apart\)/);
+    assert.deepEqual(st.log.filter((e) => e.type !== 'mouseMoved').map((e) => `${e.type}:${e.clickCount}`),
+      ['mousePressed:1', 'mouseReleased:1', 'mousePressed:2', 'mouseReleased:2', 'mousePressed:3', 'mouseReleased:3']);
+    for (const bad of [['--times', '0'], ['--times', '2.5'], ['--times', '99'], ['--times'], ['--gap', '-1'], ['--gap', 'x']]) {
+      for (const cmd of [['click', 'T0PAGE', '1', '1'], ['clicktext', 'T0PAGE', 'x']]) {
+        const e = await bpAsync([...cmd, ...bad], port);
+        assert.equal(e.status, 1, `${cmd[0]} ${bad} was accepted`); assert.match(e.stderr, /--times takes|--gap takes/);
+      }
+    }
+  } finally { close(); }
 });

@@ -269,13 +269,33 @@ async function firstShot(first, bin, gone) {
 
 // A click: the pointer moves with no button down (a move with `left` is a drag move), presses and releases. The release is always sent, even
 // when the press got no answer, so a page is never left holding a pressed button. Every event has its own short time limit.
-async function clickAt(b, s, x, y) {
+// `count` is the click's clickCount: 2 makes the second click of a double click, which a page sees as a dblclick.
+async function clickAt(b, s, x, y, count = 1) {
   await b.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'none', buttons: 0 }, s, INPUT_MS());
   let failure;
-  try { await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: 1 }, s, INPUT_MS()); } catch (e) { failure = e; }
-  try { await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: 1 }, s, INPUT_MS()); } catch (e) { failure ??= e; }
+  try { await b.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', buttons: 1, clickCount: count }, s, INPUT_MS()); } catch (e) { failure = e; }
+  try { await b.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', buttons: 0, clickCount: count }, s, INPUT_MS()); } catch (e) { failure ??= e; }
   if (failure) throw failure;
 }
+// --times n --gap ms: n clicks in this one process, each a whole move, press and release before the next, each with the next clickCount.
+const repeats = (flags) => {
+  const times = flags.times === undefined ? 1 : Number(String(flags.times)), gap = flags.gap === undefined ? 0 : Number(String(flags.gap));  // a flag with no value is `true`: not a number
+  if (!Number.isInteger(times) || times < 1 || times > 20) throw new Error('--times takes a whole number from 1 to 20');
+  if (!(gap >= 0 && gap <= 10000)) throw new Error('--gap takes milliseconds from 0 to 10000');
+  return { times, gap };
+};
+// Clicks the point `find` gives (null: nothing to click) under the tab's own lock, so two bp commands on one tab never interleave their
+// presses and releases, and each names only the tabs its own clicks opened (the set of tabs is read inside the lock).
+const clickTab = (b, t, s, flags, wait, find) => withLock(`${PORT}-${t.targetId}`, async () => {
+  const { times, gap } = repeats(flags);
+  const before = new Set(await pageIds(b)); const p = await find();
+  if (!p) return null;
+  for (let i = 1; i <= times; i++) {
+    if (i > 1) await sleep(gap);
+    try { await clickAt(b, s, p.x, p.y, i); } catch (e) { if (times > 1) e.message += `\n${i - 1} of ${times} clicks were delivered`; throw e; }
+  }
+  return { p, said: (times > 1 ? ` (${times} clicks, ${gap} ms apart)` : '') + await afterClick(b, t, before, wait) };
+});
 const pageIds = async (b) => (await b.send('Target.getTargets')).targetInfos.filter((t) => t.type === 'page').map((t) => t.targetId);
 // What a click did to the set of tabs. A click that opens a tab puts the new one in front and hides the clicked one, so the clicked tab is
 // brought back and the new one is named, ready to be used as <sel>.
@@ -434,12 +454,12 @@ const cmds = {
   async snap([sel], flags) { const b = await connect(); const { s } = await target(b, sel); const v = await snapPage(b, s, flags.host); console.log(v.url.slice(0, 100), '|', v.title.slice(0, 50), '| viewport', v.vw + 'x' + v.vh, '|', v.n, 'interactive'); printEls(v.els); if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
   async hosts([sel], flags) { const b = await connect(); const { t, s } = await target(b, sel); const hs = await hostsPage(b, s, Number(flags.min || 20)); console.log(t.url.slice(0, 100), '|', hs.length, 'shadow hosts'); for (const h of hs) { console.log(`\n=== host ${h.i} ${h.host} @${h.box}\n--- text ---\n${h.text}\n--- controls ---`); printEls(h.els.map((e, i) => ({ i, ...e }))); } if (flags.out) console.log('shot', await shot(b, s, flags.out)); b.close(); },
   async text([sel], flags) { const b = await connect(); const { s } = await target(b, sel); console.log(await evalIn(b, s, `document.body.innerText.split('\\n').map(s=>s.trim()).filter(s=>s.length>1&&s.length<${flags.max || 200}).slice(0,${flags.lines || 80}).join('\\n')`)); b.close(); },
-  async click([sel, x, y]) { const b = await connect(); const { t, s } = await target(b, sel); const before = new Set(await pageIds(b)); await clickAt(b, s, +x, +y); console.log('clicked', x, y + await afterClick(b, t, before)); b.close(); },
+  async click([sel, x, y], flags) { repeats(flags); const b = await connect(); const { t, s } = await target(b, sel); const r = await clickTab(b, t, s, flags, 300, () => ({ x: +x, y: +y })); console.log('clicked', x, y + r.said); b.close(); },
   async clicktext([sel, text], flags) {
-    const b = await connect(); const { t, s } = await target(b, sel);
-    const before = new Set(await pageIds(b)); const m = await findTextAt(b, s, text);
-    if (!m) { console.log('not found'); await sleep(Number(flags.wait || 500)); b.close(); return; }
-    await clickAt(b, s, m.x, m.y); console.log('clicked', m.text, 'at', m.x + ',' + m.y + await afterClick(b, t, before, Number(flags.wait || 500))); b.close();
+    repeats(flags); const b = await connect(); const { t, s } = await target(b, sel);
+    const wait = Number(flags.wait || 500); const r = await clickTab(b, t, s, flags, wait, () => findTextAt(b, s, text));
+    if (!r) { console.log('not found'); await sleep(wait); b.close(); return; }
+    console.log('clicked', r.p.text, 'at', r.p.x + ',' + r.p.y + r.said); b.close();
   },
   async type([sel, text], flags) {
     const b = await connect(); const { s } = await target(b, sel);
@@ -620,7 +640,7 @@ const cmds = {
   hosts <sel> [--min n] [--out png]            text + controls of every shadow root, closed ones too
   text <sel> [--lines n]                       page text
   form <sel>                                   every form field and whether it is filled (no values)
-  click <sel> <x> <y> | clicktext <sel> <regex> (finds the label in any shadow root or iframe; both click with a real mouse press) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
+  click <sel> <x> <y> [--times n] [--gap ms] | clicktext <sel> <regex> [--times n] [--gap ms] (finds the label in any shadow root or iframe; both click with a real mouse press; --times 2 sends a double click) | type <sel> <text> [--selector css] | key <sel> <Enter|Space|Escape|Tab|Arrow*> | scroll <sel> <dy>
   eval <sel> <js> [--closed]                   run JS in the page, prints the value (--closed: globalThis.__bpClosed maps each shadow host, closed ones too, to its root)
   upload <sel> <file> [--selector css]         set a file input to one regular file (with a browser host the file is copied there first)
   shot <sel> <out.png> | reload <sel> [--wait ms] | close <sel>

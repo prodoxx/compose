@@ -54,6 +54,13 @@ So every command that works in a tab (`snap`, `hosts`, `text`, `form`, `clicktex
 There is no separate `activate` command, because a command that has to be remembered is the one that gets forgotten; `close` and `cookies` do not touch the front tab.
 `click` moves the pointer with no button down, presses, and always sends the release, even when the press got no answer, so a page is never left holding a pressed button.
 A click that opens a tab prints the new tab's id and url and brings the clicked tab back to the front; use that id as `<sel>` to work in the new tab.
+A command holds a lock on its tab while it clicks, so two `bp click` commands run at the same time on one tab never interleave their presses and releases: the page gets both clicks, one after the other.
+Each of them names only the tabs its own click opened.
+`click` and `clicktext` take `--times <n>` (1 to 20) and `--gap <ms>` (0 to 10000, default 0) to send several clicks in one command.
+Each is a whole move, press and release, and the nth one carries `clickCount` n, so `--times 2` is a real double click and the page gets a `dblclick`.
+The tab is checked for new tabs once, after the last click: `bp click <id> 150 80 --times 2 --gap 100`.
+If a click fails, the error says how many of the clicks were delivered.
+Use this, not two parallel commands, to test a double click or a fast repeat click.
 
 ## A browser host
 
