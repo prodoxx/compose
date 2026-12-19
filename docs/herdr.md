@@ -77,7 +77,7 @@ These commands start, list, and stop teammates.
 compose crew start --project <slug> --role orchestrator --title orchestrator --brief - < brief.txt
 compose explore --project <slug> | compose crew start --project <slug> --role explore --title explore --brief -
 compose architect --project <slug> --change C2 --extra - < notes.md | compose crew start --project <slug> --role architect --title architect --brief -
-compose crew start --project <slug> --role handtest --brief scratch/handtest-task.md   # a --brief that names an existing file is read as the brief
+compose crew start --project <slug> --role handtest --brief scratch/handtest-task.md   # a --brief that names an existing file is read as the brief (a relative path is read from where the command runs: a lone word that looks like a path and is no file there exits instead of becoming the task; so does a --cwd or --repo that is no folder)
 compose crew list --project <slug>
 compose crew stop --project <slug> --role architect   # refused until it reported done (not when list shows it ended); --force overrides
 compose testcrews --project <slug>                    # one test-writing teammate per task

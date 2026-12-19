@@ -252,7 +252,7 @@ def cmd_crew(a):
     if h and not fc_harness.signed_in(key):
         sys.exit(fc_harness.login_message(key))
     release_ended_slots(proj, live)  # a full pool is mostly the slots of teammates that ended
-    cwd, branch = (wt, None) if repo else crew_workdir(getattr(a, "cwd", None), wt, name, getattr(a, "leased", False))
+    cwd, branch = (wt, None) if repo else crew_workdir(fc_crewbrief.folder(getattr(a, "cwd", None), "--cwd"), wt, name, getattr(a, "leased", False))
     if not (model.startswith("pi:") or h) and (stop := fc_claude.start_refusal(a.role, Path(cwd).resolve())):
         sys.exit(stop)
     work = None  # with --work-repo the session starts in the project worktree, which Claude Code trusts; only its work is in the repo

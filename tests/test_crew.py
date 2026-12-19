@@ -950,13 +950,14 @@ class ToolBug(unittest.TestCase):
             if args[:2] == ("tab", "create"):
                 return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}}
             return {}
-        a = type("A", (), {"action": "start", "role": "toolsmith", "title": "toolsmith", "brief": "Fix it.", "cwd": "/tmp/compose"})
+        folder = tempfile.mkdtemp()  # a --cwd that is no folder exits (BriefPaths)
+        a = type("A", (), {"action": "start", "role": "toolsmith", "title": "toolsmith", "brief": "Fix it.", "cwd": folder})
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
                 mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
                 mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
             fc.fc_crew.cmd_crew(a)
         tab = next(c for c in calls if c[:2] == ("tab", "create"))
-        self.assertEqual(tab[tab.index("--cwd") + 1], "/tmp/compose")
+        self.assertEqual(tab[tab.index("--cwd") + 1], folder)
 
     def start_on_repo(self, repo, cwd=None):
         """crew start --repo with herdr faked; (herdr calls, the exit message or None). Claude Code trusts only the project worktree."""
@@ -1006,6 +1007,17 @@ class ToolBug(unittest.TestCase):
         with self.assertRaises(SystemExit) as e:
             fc.fc_core.project_dir(a)
         self.assertIn("--repo ../no-such-worktree is not a folder", str(e.exception))
+
+    def test_a_repo_with_a_tilde_the_shell_did_not_expand_is_read_from_the_home_folder(self):
+        """#625: `--repo=~/wt` (no shell expands a tilde after `=` in every shell, nor one in quotes) was looked for under the command's folder."""
+        home = Path(tempfile.mkdtemp()).resolve()
+        wt = home / "wt"
+        (wt / ".compose" / "shop").mkdir(parents=True)
+        (wt / ".compose" / "shop" / "verify.json").write_text("{}")
+        a = SimpleNamespace(repo="~/wt", project="shop")
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(fc.fc_core, "worktree_branches", return_value=[(wt, "compose/shop")]):
+            proj = fc.fc_core.project_dir(a)
+        self.assertEqual((proj, a.repo), (wt / ".compose" / "shop", str(wt)))
 
     def test_the_cli_passes_work_repo_apart_from_the_project_repo(self):
         argv = ["compose", "crew", "start", "--project", "shop", "--role", "toolsmith", "--work-repo", "/x/src", "--brief", "-"]
@@ -1746,6 +1758,28 @@ class FigmaReads(unittest.TestCase):
                      "mcp__plugin_figma_figma", "mcp__plugin_figma_figmax__get_screenshot", "", None):
             self.assertIsNone(fc.fc_hooks.figma_decision(tool, "crew"), tool)
 
+
+class BriefPaths(unittest.TestCase):
+    """#625: `crew start --brief <relative file> --repo <worktree>` run from another folder made the path itself the task; a missing --cwd went on to a host call."""
+    def test_a_lone_path_that_is_no_file_exits_naming_where_it_looked_instead_of_becoming_the_task(self):
+        for value in ("results/crew/KEY.md", ".compose/shop/brief.md", "brief.txt"):
+            with self.subTest(value), self.assertRaises(SystemExit) as e:
+                fc.fc_crew.fc_crewbrief.brief_text(value, "/nonexistent/brief.md")
+            self.assertIn(f"--brief {value} is not a file (looked for {Path(value).resolve()}, from {os.getcwd()})", str(e.exception))
+
+    def test_a_sentence_a_file_and_no_brief_are_not_refused(self):
+        f = Path(tempfile.mkdtemp()) / "brief.md"
+        f.write_text("Build it.")
+        self.assertEqual(fc.fc_crew.fc_crewbrief.brief_text(str(f), "/nonexistent/brief.md"), "Build it.")
+        for text in ("Fix the login/logout flow", "Read README.md and fix it", "go", None):
+            self.assertEqual(fc.fc_crew.fc_crewbrief.brief_text(text, "/nonexistent/brief.md"), text)
+
+    def test_a_cwd_that_is_not_a_folder_exits_naming_it(self):
+        with self.assertRaises(SystemExit) as e:
+            fc.fc_crew.fc_crewbrief.folder("rel/nowhere", "--cwd")
+        self.assertIn(f"--cwd rel/nowhere is not a folder (looked for {Path('rel/nowhere').resolve()}, from {os.getcwd()})", str(e.exception))
+        self.assertIsNone(fc.fc_crew.fc_crewbrief.folder(None, "--cwd"))
+        self.assertEqual(fc.fc_crew.fc_crewbrief.folder(tempfile.gettempdir(), "--cwd"), tempfile.gettempdir())
 
 class BriefOnStdin(unittest.TestCase):
     """crew start --brief - (#633): a brief command that failed on its arguments, piped in with 2>&1, never starts a teammate on its usage text."""
