@@ -96,6 +96,8 @@ def timed(cmd, cwd, limit, env=None, stdin=subprocess.DEVNULL, check=True, bound
     The command runs under one of the machine's slots (fc_proc.slot; only a whole suite takes a suite slot, so any other command never waits on one)
     and its group is in fc_proc.RUNNING, so a stop ends it. A `check` (every caller but `compose timed`) gets COMPOSE_CHECK=1,
     which lets compose's own `python3 -m tests.run` run the whole suite with no files named.
+    Every command gets TASK_PORT, TASK_CLIENT_PORT and TASK_DB_PORT, three free ports of its own that no other command of this process gets
+    (fc_core.run_ports), unless the caller's env already names them: a test starts its server or database on those, never on a fixed port.
     `bound_wait` (`compose timed`) keeps a suite's wait at the load gate within `limit` too: a hold that lasts that long ends the call with exit 124 and the reason, the command never started."""
     quick = not fc_proc.suite(cmd)
     if not quick and "COMPOSE_TEST_SLOT" not in os.environ:  # a suite waits at the load gate before it takes its slot
@@ -103,7 +105,7 @@ def timed(cmd, cwd, limit, env=None, stdin=subprocess.DEVNULL, check=True, bound
         if bound_wait and waited >= limit:
             return subprocess.CompletedProcess(cmd, 124, "", f"The machine's load stayed held for the whole {limit}s limit, so the command did not start. Run it again once the load has fallen.")
     with fc_proc.slot(fc_core.say, quick) as held:
-        env = {**(os.environ if env is None else env), "COMPOSE_TEST_SLOT": held} | ({"COMPOSE_CHECK": "1"} if check else {})
+        env = {**fc_core.run_ports(), **(os.environ if env is None else env), "COMPOSE_TEST_SLOT": held} | ({"COMPOSE_CHECK": "1"} if check else {})  # the caller's own TASK_* ports win
         before = fc_core.home_state()
         p = subprocess.Popen(cmd, cwd=cwd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                              stdin=stdin, start_new_session=True, env=env)

@@ -464,6 +464,23 @@ def free_port():
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
 
+_PORT_LOCK = threading.Lock()
+RUN_PORTS = set()  # the ports run_ports gave out in this process: two commands never get the same one
+
+def fresh_port(taken):
+    """A free port that is not in `taken` (a set this call adds it to): two stages or commands of one process never get the same one, which
+    a bind-and-release `free_port` alone cannot promise to threads that ask at once."""
+    with _PORT_LOCK:
+        while (p := free_port()) in taken:
+            pass
+        taken.add(p)
+        return p
+
+def run_ports():
+    """{TASK_PORT, TASK_CLIENT_PORT, TASK_DB_PORT}: three ports of this one command's own, for a test or a check that starts a server, a client or a
+    database (a DynamoDB Local on a fixed 8100 is what parallel tasks clashed on). `compose timed`, a task's test and each verify check get a fresh set."""
+    return {f"TASK_{n}": str(fresh_port(RUN_PORTS)) for n in ("PORT", "CLIENT_PORT", "DB_PORT")}
+
 def port_listening(port):
     import socket
     with socket.socket() as s:
