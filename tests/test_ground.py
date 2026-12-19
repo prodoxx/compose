@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_core, fc_herdr, fc_linear, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
+import fc_core, fc_herdr, fc_linear, fc_message, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
 
 DESC = "## Intent\nShip the widget export.\n\n## Notes\n### Codebase brief\nThe export lives in `src/a.ts`.\n"
 
@@ -243,7 +243,14 @@ class Ground(unittest.TestCase):
         out, cmds = self.end("?? .trail/learnings/a.md\n M .trail/learnings/b.md\n")
         self.assertEqual(out, "committed 2 learnings")
         self.assertEqual([c for c in cmds if c[1] == "add"], [["git", "add", "--", ".trail/learnings"]])
-        self.assertIn(["git", "commit", "-m", "Learnings from planning JOB-1", "--", ".trail/learnings"], cmds)
+        self.assertIn(["git", "commit", "-m", "Save what planning learned", "--", ".trail/learnings"], cmds)
+
+    def test_end_commits_with_the_repos_commit_convention_and_no_issue_key(self):
+        (self.proj / "verify.json").write_text(json.dumps({"commit_convention": {"types": ["feat", "fix", "chore", "docs"]}}))
+        _, cmds = self.end("?? .trail/learnings/a.md\n")
+        msg = next(c[3] for c in cmds if c[1] == "commit")
+        self.assertEqual(msg, "docs: Save what planning learned")
+        self.assertEqual(fc_message.message_problem(msg, fc_core.commit_convention(self.proj)), "")
 
     def test_end_with_ignored_trail_commits_nothing(self):
         out, cmds = self.end(ignored=0)

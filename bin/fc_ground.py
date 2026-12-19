@@ -157,7 +157,7 @@ def end(proj, feature):
         files = [l for l in fc_core.sh(["git", "status", "--porcelain", "-uall", "--", ".trail/learnings"], wt).stdout.splitlines() if l.strip()]
         if files:
             fc_core.sh(["git", "add", "--", ".trail/learnings"], wt)
-            fc_core.sh(["git", "commit", "-m", f"Learnings from planning {feature}", "--", ".trail/learnings"], wt)
+            fc_core.sh(["git", "commit", "-m", fc_core.typed("Save what planning learned", "docs", fc_core.commit_convention(proj)), "--", ".trail/learnings"], wt)  # no issue key: it belongs in the PR title (#632)
         msg = f"committed {len(files)} learnings" if files else "no new learnings"
     shutil.rmtree(index_dir(proj, feature), ignore_errors=True)
     return msg
