@@ -48,6 +48,15 @@ class ReviewCommand(unittest.TestCase):
             fc_taskreview.cmd_review(a)
         return ex.exception.code, out.getvalue(), llm, task, feature
 
+    def test_a_confirmed_departure_from_the_design_is_printed_as_needs_user(self):
+        departs = {**HIGH, "perspective": "approach", "note": "matches the label by a regex where the design says the model decides"}
+        code, out, *_ = self.run_review(only="001", rv={"pass": False, "issues": [departs], "confirmed": [departs], "malformed": 0})
+        self.assertEqual(code, 1)
+        self.assertIn("needs-user  ", out)
+        self.assertIn("the approach departs from the design: matches the label by a regex", out)
+        code, out, *_ = self.run_review(only="001", rv={"pass": False, "issues": [HIGH], "confirmed": [HIGH], "malformed": 0})
+        self.assertNotIn("needs-user", out)
+
     def test_one_task_is_reviewed_on_its_own_diff_brief_and_recorded_on_its_issue(self):
         bad = {"pass": False, "issues": [HIGH], "confirmed": [HIGH], "malformed": 0}
         code, out, llm, task, feature = self.run_review(only="001", rv=bad)

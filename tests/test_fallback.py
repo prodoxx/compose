@@ -425,7 +425,9 @@ class FixScope(unittest.TestCase):
                  {"id": "003", "kind": "design", "files": ["a.go"], "protected": [], "test": "td"},
                  {"id": "004", "kind": "hand", "files": ["a.go"], "protected": [], "test": "th"}]
         fix_tasks = lambda res: [r.get("fix_tasks", "absent") for r in res["rounds"]]
-        code, _, res = self.verify({"a.go": "fixed\n"}, tasks=tasks)
+        code, _, res = self.verify({"a.go": "fixed\n"}, tasks=tasks, reply="Ask the model for each field")
+        self.assertEqual([(f["how"], f["files"]) for f in res["fixes"]], [("Ask the model for each field", ["a.go"])])  # #568: the report names how the bug was fixed, per committed fix
+        self.assertIn("fix    how   ", "\n".join(self.said))
         self.assertEqual((code, fix_tasks(res)), (0, [["001", "002"], "absent"]))  # task order, never the design task or a hand task (nothing dispatches it); the passing round has none
         _, _, res = self.verify({"a.go": "fixed\n"}, tasks=tasks[:1])
         self.assertEqual(fix_tasks(res), [["001"], "absent"])
@@ -435,7 +437,7 @@ class FixScope(unittest.TestCase):
         self.assertEqual((code, res["rejected_fixes"], fix_tasks(res)), (1, [{"round": 1, "files": ["b.go"]}], ["absent"]))
         code, _, res = self.verify({}, tasks=tasks)
         self.assertEqual((code, fix_tasks(res)), (1, ["absent"]))  # the fixer changed nothing
-        self.assertEqual(sorted(res), ["cost", "head", "passed", "rejected_fixes", "rounds", "seconds", "submit", "submit_pid"])  # a full verify records its push decision; nothing else changed
+        self.assertEqual(sorted(res), ["cost", "fixes", "head", "passed", "rejected_fixes", "rounds", "seconds", "submit", "submit_pid"])  # a full verify records its push decision; nothing else changed
 
     def test_a_fix_round_that_changes_nothing_for_a_blocking_acceptance_criterion_says_so_and_names_the_dismissal(self):
         """#492: the fixer ran 2.8s with changed=no and verify ended "Unresolved" with nothing the team lead could act on."""

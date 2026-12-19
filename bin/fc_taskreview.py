@@ -137,6 +137,8 @@ def cmd_review(a):
         for i in rv["confirmed"]:
             print(f"           confirmed {fc_verify.issue_line(i)}\n             id {fc_review.finding_id(i)}\n             Evidence: {i.get('evidence', '')}"
                   + (f"\n             Must read: {i['fix'] or '(remove the line)'}" if "fix" in i else ""))
+        for i in fc_review.departures(rv["confirmed"]):
+            print(f"           {fc_review.departure_line(i)}")
         for d in rv.get("dismissed", []):
             print(f"           dismissed {d['id']} {d['file']}: {d['reason']}")
         if rv["confirmed"]:

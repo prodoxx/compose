@@ -18,10 +18,26 @@ PERSPECTIVES = {
     "security": "Find security and data-loss risks: injection, secrets in code, unsafe eval, missing validation at trust boundaries, "
                 "destructive operations without guards, credentials leaving the client.",
     "spec": "Check the diff against the plan and acceptance criteria: unmet criteria, scope creep, gamed or weakened tests, "
-            "hardcoded site-specific or example-specific logic where general behavior was required.",
+            "hardcoded site-specific or example-specific logic where general behavior was required. When a decision says to follow or port a prototype, "
+            "compare the behavior the diff builds with the prototype's as the plan describes it: an older path kept where the prototype's replaces it is a finding.",
+    "approach": "Check the diff's approach against the plan's Intent, Decisions so far and any prior art or prototype it names (#568, #576). Report a change "
+                "whose approach departs from them: a hardcoded rule or label match where the design says a model or a generic mechanism decides, an older "
+                "path kept where a decision says to follow the prototype, a different mechanism than the one decided. Quote the Intent or Decisions line in the note. "
+                "A bug fixed inside the agreed approach is no departure.",
     "docs": "Check whether the diff changes behavior, commands, config, or interfaces that the provided docs describe, "
             "and whether those docs were updated to match. Only flag real mismatches.",
 }
+
+DESIGNED = re.compile(r"(?mi)^#+[ \t]*(?:Intent|Decisions so far)\b")
+
+def departures(issues):
+    """The confirmed findings of the approach perspective: a change that departs from the Intent, Decisions or prior art. They are the product owner's to rule on, never a fixer's."""
+    return [i for i in issues if i.get("perspective") == "approach" and i.get("confirmed")]
+
+def departure_line(i):
+    """The `needs-user` line a confirmed departure goes up as, with the way out when it is false."""
+    return (f"needs-user  {finding_id(i)} {i['file']}: the approach departs from the design: {' '.join(str(i.get('note', '')).split())[:200]}. Not a fix round's to change and not ruled: "
+            "the team lead reports it `needs-user` with a recommendation (follow the design, or record the change with `compose decide`), or dismisses it when it is false")
 
 def finding_id(i):
     """A short id for a review finding, from its file and its words (whitespace and case aside): what a dismissal names."""
@@ -217,6 +233,8 @@ def llm_review(cfg, diff, plan, docs_text, tests_pass, dismissed=()):
     if fc_config.REVIEW_MODEL:
         env["TEXT_MODEL"] = fc_config.REVIEW_MODEL
     wanted = cfg.get("perspectives", ["correctness", "security", "spec"] + (["docs"] if docs_text else []))
+    if "approach" not in wanted and cfg.get("approach", True) and DESIGNED.search(plan):  # a plan with an Intent or Decisions has an approach to depart from
+        wanted = [*wanted, "approach"]
     schema = ('Return JSON {"issues": [{"file": str, "line": int|null, "severity": "high|medium|low", "note": str}]}. '
               "Be concrete and terse. An empty list means clean. Never invent files not in the input. "
               "Severity: high only for a bug that breaks a stated requirement, loses data, or is a security hole. Performance or style "

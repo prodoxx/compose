@@ -175,6 +175,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
             print(f"           {rv['error']}")
         held = fc_fixround.held_findings(cfg.get("main_repo") or repo, proj, rv["confirmed"])
         rv["held"] = [i for i, _, _ in held]
+        rv["departures"] = (asked := fc_review.departures(rv["confirmed"]))  # the product owner's to rule on: a fixer would only move the departure
         for i in rv["issues"]:
             mark = "carried  " if i.get("carried") else "confirmed" if i["confirmed"] else "dismissed" if i.get("dismissed") else "judge err" if i.get("judge_error") else "unjudged " if i.get("unjudged") else "dropped  "
             print(f"           {mark} {issue_line(i)}")
@@ -185,10 +186,12 @@ def run_stages(repo, proj, cfg, a, tests=None):
         for i, owners, top in held:
             print(f"           held      {fc_review.finding_id(i)} {i['file']} belongs to layer {', '.join(owners)}, not the top layer {top}: a fix round commits on the top layer and cannot land it. "
                   f"If it is false, dismiss it; if it is true, {fc_fixround.cut_top_task({i['file']: owners}, top)}")
+        for i in asked:
+            print(f"           {fc_review.departure_line(i)}")
         if rv["confirmed"]:
             print(f"           a false finding is dismissed with its id and a reason, and is left out of every later review: compose review --project {proj.name} --dismiss <id> --reason \"<why it is false>\"")
         for i in rv["confirmed"]:
-            if not any(i is h for h, _, _ in held):  # a held finding is for the team lead: a fixer would only be reverted
+            if not any(i is h for h, _, _ in held) and i not in asked:  # a held finding or a departure is for the team lead: a fixer would only be reverted
                 findings.append(fc_fixround.Finding(f"[{i['severity']}] {i['file']}: {i['note']}\nEvidence: {i.get('evidence', '')}"
                                                     + (f"\nMust read: {i['fix'] or '(remove the line)'}" if "fix" in i else ""), "review", i.get("file"), ref=i))
     if not a.skip_review and cfg.get("jev_acceptance", True) and cfg.get("depth") != "FAST":
@@ -374,7 +377,7 @@ def rejection(rnd, r, group=None):
     return {"round": rnd + 1, **({"group": group} if group else {}), "files": r["stray"] or sorted(r["foreign"]) or r["fixed"], **({} if r["stray"] else {"why": r["why"]}),
             **({"next": fc_fixround.cut_top_task(r["foreign"], r["top"])} if r["foreign"] else {})}
 
-def fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, rejected):
+def fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, rejected, fixes=None):
     """A fix round with one fixer per group of findings (fc_fixround.fix_groups), side by side, each in a side worktree stood on the
     stack top `repo` stands on, so none writes a file another reads or runs. Each fix is judged alone, as a lone fixer's is, against
     its own group's part of the report. The ones that stand are then carried to `repo` in the groups' order, one commit each. A fix
@@ -399,14 +402,17 @@ def fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, re
         finally:
             free.put(wt)
     done = []
-    for (name, _), r in zip(groups, fc_fanout.each(work, groups, len(sides))):
+    for (name, parts), r in zip(groups, fc_fanout.each(work, groups, len(sides))):
         if r["why"]:
             rejected.append(rejection(rnd, r, name))
             fc_core.say(f"fix    [{name}] REJECTED round {rnd + 1}: {r['why']}; that fix is left out" + (f"; next: {rejected[-1]['next']}" if r["foreign"] else ""))
         elif r["patch"] and (why := fc_sidetrees.apply(repo, r["patch"])):
             fc_core.say(f"fix    [{name}] left out: it does not apply on top of the fixes before it ({' '.join(why.split())}); its findings come up again next round")
         elif r["patch"]:
-            fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", fix_message(r["reply"], r["fixed"], fc_core.commit_convention(proj)), "--", *r["fixed"]], repo, check=False)
+            msg = fix_message(r["reply"], r["fixed"], fc_core.commit_convention(proj))
+            fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", msg, "--", *r["fixed"]], repo, check=False)
+            fc_core.say(fc_fixround.how_line(h := fc_fixround.how(name, msg, r["fixed"], parts[0])))
+            (fixes if fixes is not None else []).append(h)
             done += [f for f in r["fixed"] if f not in done]
     if done:
         fc_core.say(f"fix    committed on {fc_core.sh(['git', 'branch', '--show-current'], repo, check=False).stdout.strip() or 'HEAD'}: {len(done)} file(s)")
@@ -416,7 +422,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     base = fc_worktree.review_base(repo, cfg)
     allowed = set(fc_core.sh(["git", "diff", "--name-only", f"{base}...HEAD"], repo, check=False).stdout.splitlines()) if base else set()
     dirty = fc_worktree.dirty_paths(repo)  # the user's own changes, read before any stage: what a check leaves behind is verify's
-    rejected, tests, made = [], None, {}  # the first round runs the full checks; a fix round only the tests of what its fix changed
+    rejected, fixes, tests, made = [], [], None, {}  # the first round runs the full checks; a fix round only the tests of what its fix changed
     branch = lambda: fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip()
     stands_on = branch()
     lap = time.time()
@@ -459,6 +465,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         if not findings.strip():
             if (report.get("review") or {}).get("held"):
                 fc_core.say("fix    skip  every confirmed finding is in a lower layer's file (see held above): no fix round can land it; dismiss it or cut a top task")
+            elif (report.get("review") or {}).get("departures"):
+                fc_core.say("fix    skip  every confirmed finding departs from the design (see needs-user above): no fix round settles it; report it needs-user, or dismiss it when it is false")
             else:
                 fc_core.say("fix    skip  only tool errors failed (see TOOL ERROR above); nothing for a fixer to change in the app")
             break
@@ -476,7 +484,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         sides = fc_sidetrees.lease(main, proj, "HEAD", fc_fixround.fixers_at_once(model, len(groups), len(groups))) if cfg.get("main_repo") and len(groups) > 1 and fc_fanout.WIDTH > 1 else []
         if len(sides) > 1:
             before = len(rejected)
-            fixed = fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, rejected)
+            fixed = fix_beside(repo, main, proj, cfg, rnd, model, groups, sides, report, fix, rejected, fixes)
             if not fixed and len(rejected) > before:  # every fix that changed something was out of scope or answered nothing: verify ends FAIL
                 break
         else:
@@ -497,7 +505,10 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             fc_core.say(f"fix    done  {fc_core.fmt(time.time() - t1):>8}  tools={r['tools']} changed={'yes' if fixed else 'no'}  {fc_core.money(r['usage']['cost'], r['usage'].get('reference_cost'))}")
             if fixed:
                 fc_core.sh(["git", "--literal-pathspecs", "add", "-A", "--", *fixed], repo)
-                fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", fix_message(r["reply"], fixed, fc_core.commit_convention(proj)), "--", *fixed], repo, check=False)
+                msg = fix_message(r["reply"], fixed, fc_core.commit_convention(proj))
+                fc_core.sh(["git", "--literal-pathspecs", "commit", "-qm", msg, "--", *fixed], repo, check=False)
+                fc_core.say(fc_fixround.how_line(h := fc_fixround.how("", msg, fixed, findings)))
+                fixes.append(h)
                 fc_core.say("fix    committed on " + (fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip() or "HEAD"))
         if fixed:
             fc_fixround.remember(made, fc_core.sh(["git", "diff", "-U0", "--no-renames", head, "HEAD"], repo, check=False).stdout)
@@ -516,7 +527,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()  # the verified top, read before the layers are stood: that moves the worktree
     layered = fc_layergate.layer_pass(cfg["main_repo"], proj, a, (rounds[-1].get("review") or {}).get("confirmed") or ()) if ok and cfg.get("main_repo") and not left_out and not getattr(a, "review_only", False) and cfg.get("layer_checks", True) else []
     ok = ok and not layered
-    final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha}
+    final = {"rounds": rounds, "passed": ok, "rejected_fixes": rejected, "fixes": fixes, "seconds": round(time.time() - t0, 1), "cost": fc_core.LEDGER.snapshot(), "head": sha}
     full = not left_out and not getattr(a, "review_only", False)
     if full:  # compose verify (fc_ship) pushes only when this says so, and rewrites it with what happened
         final["submit"] = fc_tasks.verify_submit(proj, ok)

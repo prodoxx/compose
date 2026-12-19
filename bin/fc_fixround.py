@@ -139,6 +139,15 @@ def earlier_note(made):
     lines += [f"- {f}: added `{l[:120]}`" for f, m in sorted(made.items()) for l in sorted(m["added"])]
     return "\n".join(lines)[:OTHERS_CHARS]
 
+def how(name, message, files, finding):
+    """What a committed fix is on record as (#568): {group, how (the commit's message: the mechanism the fix uses), files, for (the first line of the finding it answers)}. A round's summary names
+    how each bug was fixed, so a change of approach shows in the report and not only the symptom it cured."""
+    return {"group": name, "how": message, "files": list(files), "for": (str(finding).strip().splitlines() or [""])[0][:160]}
+
+def how_line(h):
+    """The `fix    how` line of one committed fix."""
+    return f"fix    how   {'[' + h['group'] + '] ' if h['group'] else ''}{h['how']}  ({', '.join(h['files'][:4])})  for: {h['for']}"
+
 OTHERS_CHARS = 3000  # of the other fixers' findings a fixer is shown: the first line of each
 
 def others_note(groups, name):
@@ -184,7 +193,7 @@ def fix_prompt(root, text, protected, context="", pack="", others="", earlier=""
             "Fix the app for a real user, never for the test harness: do not add labels, text, attributes, or "
             "shortcuts aimed at the test bot or the e2e script; if a finding is the harness's fault, change nothing. "
             "Do not run tests or checks: after your turn verify runs the tests of what you changed, and every check once the rest passes. Do not explain, just edit; your whole reply is one line, "
-            "a plain description of the change you made (like 'Save submissions in one transaction'), never about this process."
+            "a plain description of how you fixed it, the mechanism you used (like 'Save submissions in one transaction', 'Ask the model for each field instead of matching its label'), never about this process."
             + ("\n\nOTHER FIXERS work beside you, each in a copy of its own, on the findings listed here. They are not yours: do not fix them, "
                "and when one of them is the cause of yours, change nothing.\n" + others if others else "")
             + ("\n\nEARLIER FIX ROUNDS of this verify already committed these lines. Never put back a removed line: if a finding "
