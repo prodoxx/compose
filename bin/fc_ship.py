@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence
+import fc_core, fc_fanout, fc_layerapply, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -446,6 +446,7 @@ def cmd_land(a):
     if not a.yes:
         print(f"land   nothing was merged or pushed. Re-run with --yes once the user has said to land this stack")
         return
+    found, started = fc_trust.answer(getattr(a, "found", None)), time.time()  # the human check is done: the answer is asked before the merges, which can take long
     fc_update.refuse_while_verifying(proj, repo)
     with fc_stackhold.stack_hold(proj, "landing the layers"):  # each layer is rebased in the CLI worktree: no other compose process works there until the last one is merged
         wt = fc_worktree.stack_worktree(repo, proj, trunk)
@@ -458,6 +459,8 @@ def cmd_land(a):
             fc_core.sh(["git", "checkout", "-q", "--detach", trunk], wt, check=False)
             fc_drift.accept(repo, proj, names)  # a land rebases the layers above a merged one: that is compose's own move, not a change of someone else's
     kept.unlink(missing_ok=True)
+    if entry := fc_trust.record_stack(repo, proj, [rec["pr"][b] for b in names], found, started, getattr(a, "kind", None)):  # best effort: a merge is never undone by its log
+        print(f"trust  {entry['work']} stack of {len(names)} PR(s), risk {entry['risk'] or 'unjudged'}, found: {entry['found']}; `compose trust` reports")
     print(f"land   done  {len(names)} layer(s) merged into {base}")
     if len(names) < m:
         print(f"land   left  {m - len(names)} layer(s) not submitted: they rebuild on {base} at the next compose stack")

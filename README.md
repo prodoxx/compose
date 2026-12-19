@@ -196,6 +196,7 @@ You only run them yourself in [manual mode](docs/cli.md#manual-mode).
 | `compose stack --project <name> --submit` | Pushes the stack and opens PRs ready for review |
 | `compose resume --project <name>` | Continues after a billing halt |
 | `compose clean --project <name>` | Removes what has merged, including a stack re-cut onto a moved base, and moves it to Done in Linear, story and feature included; names the first unmatched commit of each branch it keeps |
+| `compose trust [--project <name>]` | Reports what the product owner's check found per kind of work, from the trust log `compose land` fills: stacks, findings, escapes, and a suggestion to move a kind of work down or up a review tier |
 | `compose away --project <name> [--push] [words]\|--clear-words\|digest\|off` | Lets the engineering manager answer for you while you are away, until your first message, and prints a digest when you turn it off |
 | `compose yolo --project <name> [--push] [words]\|--clear-words\|digest\|off` | Lets the engineering manager answer for you until you send `yolo:off`, while you still steer, and prints a digest when you turn it off |
 | `compose workspace [<name>]` | Lists or switches billing workspaces; `workspace key` sets a key in `~/.compose/auth.json` |

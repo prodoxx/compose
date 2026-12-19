@@ -1,6 +1,6 @@
 import json, shutil, subprocess, sys
 from pathlib import Path
-import fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_background, fc_crew
+import fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_background, fc_crew, fc_trust
 
 # ---------- clean: remove a finished or abandoned project's worktrees, branches, tabs, and results ----------
 
@@ -257,6 +257,8 @@ def clean_project(main_repo, name, wt, proj, delete_unmerged=False, explicit=Fal
         why = merge_evidence(repo, lb, targets, has_remote)
         if why:
             layer_why[lb] = why
+    if held and all(lb in layer_why for lb in held):  # a stack merged some other way than `compose land`: it still gets its trust entry
+        fc_trust.record_merged(main_repo, proj, list(held))
     for lb, remotes in remote_layers.items():  # a push: clean never makes one on its own, so it names the merged layers and waits for --delete-remote
         for remote in remotes if lb in layer_why else []:
             if not delete_remote:

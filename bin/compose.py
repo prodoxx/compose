@@ -19,7 +19,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import fc_cost, fc_mcp  # noqa: E402
-import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_taskbase, fc_briefs, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview  # noqa: E402
+import fc_core, fc_proc, fc_readguard, fc_libapi, fc_green, fc_gate, fc_config, fc_compact, fc_transcript, fc_snapshot, fc_compactlog, fc_tasks, fc_linear, fc_linear_cmd, fc_prd, fc_delivery, fc_factorystate, fc_buildgos, fc_buildgo, fc_recover, fc_factoryturn, fc_lead, fc_factory, fc_claude, fc_models, fc_route, fc_quick, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_blockers, fc_stack, fc_change, fc_frame0, fc_f0pages, fc_ask, fc_decide, fc_hooks, fc_pin, fc_reports, fc_manager, fc_compactor, fc_crew, fc_toolbug, fc_browser, fc_init, fc_clean, fc_framelink, fc_figmatree, fc_figma, fc_taskbase, fc_briefs, fc_buildercheck, fc_reconcile, fc_format, fc_implement, fc_shrink, fc_jev, fc_accept, fc_fixround, fc_layergate, fc_detach, fc_verify, fc_taskreview, fc_evidence, fc_ghevidence, fc_ship, fc_trust, fc_reviews, fc_prove, fc_run, fc_status, fc_tiers, fc_tierpin, fc_budget, fc_spec, fc_watch, fc_rewake, fc_history, fc_yolo, fc_bench, fc_setup, fc_update, fc_readiness, fc_retro, fc_reader, fc_stages, fc_waiting, fc_show, fc_repos, fc_linearws, fc_repolist, fc_ground, fc_fleetview  # noqa: E402
 
 DETACHED = fc_detach.DETACHED
 
@@ -113,6 +113,7 @@ def main():
                             ("stack", fc_ship.cmd_stack, "cut unmerged task branches into review layers (verify.json review_layer_lines, default 300) as one gh stack on the real base; --submit checks each layer on its own tree, then pushes and opens one PR per layer"),
                             ("reword", fc_ship.cmd_reword, "list the stack layers' commits with the ones that break the commit rules flagged; --set SHA=MESSAGE rewords one and rebuilds the layers (never pushes)"),
                             ("land", fc_ship.cmd_land, "merge the submitted stack bottom up with gh pr merge, rebasing and retargeting each next PR; prints the plan, acts only with --yes"),
+                            ("trust", fc_trust.cmd_trust, "the trust log, one entry per merged stack of what the product owner's check found that the guardrails missed: per kind of work, stacks, findings, escapes and a tier suggestion; `trust found <PR> \"<what>\"`, `trust escape <PR> \"<what>\"`"),
                             ("clean", fc_clean.cmd_clean, "the post-merge step: remove task clones and merged branches, move the tasks proven merged to Done in Linear and roll their story and the feature up, and remove a merged project's worktree and branch"),
                             ("groundwork", fc_briefs.cmd_groundwork, "print the groundwork teammate's brief; --extra adds the project's notes"),
                             ("explore", fc_briefs.cmd_explore, "print the explore teammate's brief (a fast trail-only map of an existing repo); --extra adds notes"),
@@ -319,6 +320,11 @@ def main():
             s.add_argument("--yes", action="store_true", help="merge and push for real: only once the user has said to land this stack")
             s.add_argument("--method", choices=("squash", "merge", "rebase"), help="how each PR merges (default: land_method in verify.json, else squash)")
             s.add_argument("--timeout", type=float, default=30, help="minutes to wait on each PR's required checks (default 30)")
+            s.add_argument("--found", help="what your check found that verify, review and Copilot missed, one line (default: ask on a terminal, else nothing)")
+            s.add_argument("--kind", help="the kind of work of the stack for the trust log (default: from the changed files: docs, tests, ui, server, worker, config, code)")
+        if name == "trust":
+            s.add_argument("words", nargs="*", help='nothing: the report; found <PR> "<what>"; escape <PR> "<what>"')
+            s.add_argument("--check", help="escape: the verify check that would have caught it")
         if name == "bench":
             s.add_argument("--models", default="pi:openrouter-fast/z-ai/glm-5.3-flash@preset/glm-5-3-flash-fast,pi:openrouter-fast/openai/gpt-oss-120b@preset/gpt-oss-120b-cerebras,claude",
                            help="comma-separated model ids: OpenCode ids, 'pi:<provider/model>' for the pi harness, 'claude' = Claude Code one-shot")

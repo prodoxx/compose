@@ -77,7 +77,7 @@ class FakedLand(unittest.TestCase):
     def land(self, **kw):
         """The said and printed lines of `compose land` and its exit code."""
         out, buf, code = [], io.StringIO(), 0
-        a = argparse.Namespace(repo=str(self.repo), project="p", trunk="compose/p", **{"yes": True, "method": None, "timeout": 1, **kw})
+        a = argparse.Namespace(repo=str(self.repo), project="p", trunk="compose/p", **{"yes": True, "method": None, "timeout": 1, "found": "nothing", **kw})
         with mock.patch.object(fc.fc_core, "say", out.append), redirect_stdout(buf):
             try:
                 fc.fc_ship.cmd_land(a)
@@ -87,6 +87,32 @@ class FakedLand(unittest.TestCase):
 
     def merged(self):
         return [p["state"] == "MERGED" for p in self.prs.values()]
+
+
+class FakedLandTrust(FakedLand):
+    def test_a_landed_stack_gets_one_trust_entry_with_what_the_check_found_and_a_partial_land_logs_only_what_merged(self):
+        self.submitted(3, prs=2)
+        with mock.patch.object(fc.fc_trust, "fetch", lambda repo, numbers: [{"number": n, "body": "## Risk Assessment\n⚠️ Medium: a thing", "createdAt": "2020-01-01T00:00:00Z",
+                                                                             "files": [{"path": "src/panel/App.vue", "additions": 9, "deletions": 1}]} for n in numbers]):
+            out, code = self.land(found="toolbar opened the web app")
+        self.assertEqual(code, 0)
+        (e,) = fc.fc_trust.read(self.repo)
+        self.assertEqual((e["prs"], e["risk"], e["work"], e["found"], e["asked"], e["source"]), ([1, 2], "medium", "ui", "toolbar opened the web app", True, "land"))
+        self.assertGreater(e["wait_hours"], 1000)
+        self.assertIn("trust  ui stack of 2 PR(s), risk medium, found: toolbar opened the web app; `compose trust` reports", out)
+
+    def test_land_asks_nothing_off_a_terminal_so_a_run_nobody_watches_logs_nothing(self):
+        self.submitted(1)
+        with mock.patch("sys.stdin.isatty", return_value=False):
+            self.land(found=None)
+        self.assertEqual(fc.fc_trust.read(self.repo)[0]["found"], "nothing")
+
+    def test_a_plan_without_yes_and_a_stop_write_no_entry(self):
+        self.submitted(2)
+        self.land(yes=False)
+        self.prs[self.branches[0]]["refuse"] = "not mergeable"
+        self.land()
+        self.assertEqual(fc.fc_trust.read(self.repo), [])
 
 
 class FakedLandPlan(FakedLand):
