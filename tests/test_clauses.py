@@ -35,6 +35,13 @@ class ClauseGaps(unittest.TestCase):
         self.assertEqual(len(out["ENG-1"]), 1)
         self.assertIn("decision clause D1.2", out["ENG-1"][0])
         self.assertIn("covered by: <story id> AC<n>", out["ENG-1"][0])
+    def test_feature_clauses_can_name_the_features_own_criteria(self):
+        desc = SETTLED + "\n\n## Acceptance criteria\n\n- AC1: show the panel\n\n## Decision clauses\n\n"
+        desc += "- D1.1: show it - covered by: AC1\n- D1.2: show it - covered by: ENG-1 AC1\n"
+        self.assertEqual(check(desc, task("ENG-3", "001"))["ENG-1"], [])
+        desc += "- D1.3: missing - covered by: AC2\n"
+        self.assertEqual(check(desc, task("ENG-3", "001"))["ENG-1"], ["decision clause D1.3 names ENG-1 AC2, which does not exist"])
+
 
     def test_a_clause_that_names_a_criterion_the_story_does_not_have_fails(self):
         out = check(SETTLED + "\n\n## Decision clauses\n\n- D1.1: one batch - covered by: ENG-2 AC7\n- D1.2: x - covered by: ENG-9 AC1\n", task("ENG-3", "001"))
