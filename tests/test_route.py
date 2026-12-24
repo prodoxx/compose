@@ -115,11 +115,12 @@ class Record(unittest.TestCase):
         self.proj.mkdir(parents=True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
         fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [task("ENG-3", "001"), task("ENG-4", "002")]})
+        self.proof = {"proof": "1 test"}
         self.tasks, self.hash, self.calls, self.cache = fc.fc_tasks.load_tasks(self.proj), "h1", [], self.proj / "results" / "tasks.json"
         self.gql = lambda q, v: (self.calls.append((q, v)), {"issue": {"id": "U-" + v["id"], "description": "live" if v["id"] == "ENG-3" else None}} if "issue(id" in q else {})[1]
         for target, name, kw in [(fc.fc_config, "LINEAR_KEY", {"new": "lin_test"}), (fc.fc_linear, "linear_gql", {"side_effect": self.gql}), (fc.fc_linear_cmd, "await_write", {}), (fc_routectx, "route_context", {"return_value": {}}),
                                  (fc_routectx, "context_hash", {"side_effect": lambda repo, m, pols: self.hash}), (fc_policy, "read_policies", {"return_value": ([], "")}), (fc_policy, "glob_matches", {"return_value": []}), (fc_routerec, "route_reason", {"return_value": "why"}),
-                                 (fc_routerec, "parse_route", {"side_effect": lambda d: dict(zip(("workflow", "depth", "context hash", "reason"), d.split("\n")[0][2:].split(" ", 3))) if d.startswith("R ") else None}),
+                                 (fc_routerec, "parse_route", {"side_effect": lambda d: {**dict(zip(("workflow", "depth", "context hash", "reason"), d.split("\n")[0][2:].split(" ", 3))), **self.proof} if d.startswith("R ") else None}),
                                  (fc_routerec, "route_section", {"side_effect": lambda r: f"R {r['workflow']} {r['depth']} {r['hash']} {r['reason']}"}), (fc_routerec, "with_route", {"side_effect": lambda desc, sec: sec + "\n" + desc}),
                                  (fc_routejev, "decide", {"side_effect": lambda *a: {"workflow": "test-first", "depth": "STANDARD"}})]:
             setattr(self, name, mock.patch.object(target, name, **kw).start())
@@ -145,7 +146,14 @@ class Record(unittest.TestCase):
         (routes, _), out = self.route()
         self.assertEqual((self.decide.called, self.calls, self.cache.read_bytes()), (False, [], saved))
         self.assertEqual(out.splitlines(), ["001 STANDARD test-first  reused why", "002 STANDARD test-first  reused why"])
-        self.assertEqual(routes["002"], {"workflow": "test-first", "depth": "STANDARD", "reason": "why", "hash": "h1"})
+        self.assertEqual(routes["002"], {"workflow": "test-first", "depth": "STANDARD", "reason": "why", "hash": "h1", "proofs": ["test"]})
+
+    def test_a_route_recorded_before_labels_is_decided_again(self):
+        self.route()
+        self.decide.reset_mock()
+        self.proof = {}
+        self.assertNotIn("reused", self.route()[1])
+        self.assertEqual(self.decide.call_count, 2)
 
     def test_a_recorded_whole_fallback_is_decided_again_and_a_route_jev_decided_is_reused(self):
         self.route_reason.return_value = "fallback STANDARD test-first: confidence below 0.6 after a retry with dependency analysis"

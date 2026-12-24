@@ -2,55 +2,33 @@
 import re
 
 
-def rule_source(state):
-    """What the workflow rule read: the Bug label or the protected test."""
-    return "its Bug label" if (state.get("bug") or {}).get("label") else "its protected test"
-
-
-def answer_part(route, pin, name, state):
-    """One of workflow or depth: Jev's choice with its probability and confidence, the pin or the rule that decided it, or its
-    fallback with the confidence that sent it there."""
-    a, value = route["answers"].get(name), route[name]
-    if name == "workflow" and pin:
-        return f"workflow {pin} pinned"
-    if name == "workflow" and route["decided_by"].startswith("rule"):
-        return f"workflow {value} from {rule_source(state)}"
-    if name in route["fell_back"]:
-        conf = f"confidence {a['confidence']:.2f}, " if a and a.get("confidence") is not None else "no answer, "
-        return f"{name} {value} fallback ({conf}{route['fallback'].removeprefix('confidence ')})"
-    return f"{name} {a['choice'].lower().replace('_', '-') if name == 'workflow' else a['choice']} (p {a['probabilities'][a['choice']]:.2f}, confidence {a['confidence']:.2f})"
+def workflow_part(route, pin):
+    """The workflow and what decided it: the protected test, the pin, or the proof labels; and the floor that refused check-only."""
+    if route["decided_by"].startswith("rule"):
+        return f"workflow {route['workflow']} from its protected test"
+    floored = route["decided_by"] == "floor"
+    part = f"workflow {pin} pinned" if pin else f"workflow {'check-only' if floored else route['workflow']} from its proof labels"
+    return part + (", refused by the floor" if floored else "")
 
 
 def route_reason(route, state):
     """The recorded reason: Jev's answers or the fallback, the context, the Bug flags, the floor, and the policy note."""
     pin = state["pin"]
-    if route.get("fell_back"):
-        part1 = "Jev: " + ", ".join(answer_part(route, pin, k, state) for k in ("depth", "workflow"))
-    elif route["fallback"] is None:
-        w = route["answers"].get("workflow")
-        if (w and w["choice"] == "CHECK_ONLY") or (pin and "depth" not in route["answers"]):
-            if pin:
-                part1 = f"workflow {pin} pinned"
-            else:
-                part1 = (f"Jev: workflow {w['choice'].lower().replace('_', '-')}"
-                         f" (p {w['probabilities'][w['choice']]:.2f}, confidence {w['confidence']:.2f})")
-            part1 += (", refused by the floor" if route["decided_by"] == "floor"
-                      else f", depth {route['depth']} from check-only")
-        else:
-            d = route["answers"]["depth"]
-            part1 = f"Jev: depth {d['choice']} (p {d['probabilities'][d['choice']]:.2f}, confidence {d['confidence']:.2f})"
-            if pin:
-                part1 += f", workflow {pin} pinned"
-            elif w:
-                part1 += (f", workflow {w['choice'].lower().replace('_', '-')}"
-                          f" (p {w['probabilities'][w['choice']]:.2f}, confidence {w['confidence']:.2f})")
-            else:
-                part1 += f", workflow {route['workflow']}" + (f" from {rule_source(state)}" if route["decided_by"].startswith("rule") else "")
+    fell = route.get("fell_back") or []
+    if (route["fallback"] or "").startswith("Jev unavailable") and not state.get("recorded"):  # no answer to keep: `compose route` asks again
+        part1 = f"fallback {route['depth']} {route['workflow']}{' pinned' if pin else ''}: {route['fallback']}"
     else:
-        part1 = f"fallback {route['depth']} {route['workflow']}"
-        if pin:
-            part1 += " pinned"
-        part1 += f": {route['fallback']}"
+        d, part1 = route["answers"].get("depth"), workflow_part(route, pin)
+        if "depth" in fell:
+            conf = f"confidence {d['confidence']:.2f}, " if d and d.get("confidence") is not None else "no answer, "
+            part1 = f"Jev: depth STANDARD fallback ({conf}{route['fallback'].removeprefix('confidence ')}), {part1}"
+        elif d:
+            part1 = f"Jev: depth {d['choice']} (p {d['probabilities'][d['choice']]:.2f}, confidence {d['confidence']:.2f}), {part1}"
+        elif route["decided_by"] != "floor":
+            part1 += f", depth {route['depth']} from check-only"
+        unsure = [k.removeprefix("proof") for k in fell if k != "depth"]
+        if unsure:
+            part1 += f", criteri{'on' if len(unsure) == 1 else 'a'} {', '.join(unsure)} unsure so check"
     if route["retry"] is not None:
         part1 += (" after a retry with dependency analysis" if "callers" in route["retry"]
                   else " after a retry, dependency analysis unavailable")
@@ -82,11 +60,14 @@ def route_reason(route, state):
 
 
 def route_section(route):
-    """The `## Route` section text for one route."""
+    """The `## Route` section text for one route; no `proof` bullet when its criteria were never labelled."""
     confidence = f"{route['confidence']:.2f}" if route["confidence"] is not None else "-"
     checks = ", ".join(route["checks"]) if route["checks"] else "none"
+    proofs = route.get("proofs")
+    labels = [] if proofs is None else ["* proof: " + (", ".join(f"{n} {p}" for n, p in enumerate(proofs, 1)) or "none")]
     return "\n".join(["## Route", "",
                       f"* workflow: {route['workflow']}",
+                      *labels,
                       f"* depth: {route['depth']}",
                       f"* decided by: {route['decided_by']}",
                       f"* confidence: {confidence}",
@@ -107,6 +88,14 @@ def parse_route(desc):
             label, _, value = line[2:].partition(": ")
             out[label] = value
     return out
+
+
+def task_proofs(desc):
+    """The `test` or `check` label of each criterion, in order; None for an unlabelled task: no Route section or no `proof` bullet."""
+    value = (parse_route(desc) or {}).get("proof")
+    if value is None:
+        return None
+    return re.findall(r"\d+ (test|check)\b", value)
 
 
 def with_route(desc, section):

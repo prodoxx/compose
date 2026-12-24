@@ -187,7 +187,7 @@ class Fired(unittest.TestCase):
 
 
 class JevState(unittest.TestCase):
-    ROUTE = "## Route\n\n* workflow: implement-then-test\n* depth: STANDARD\n* verification requirements: make lint, make e2e\n\n"
+    ROUTE = "## Route\n\n* workflow: implement-then-test\n* proof: 1 test\n* depth: STANDARD\n* verification requirements: make lint, make e2e\n\n"
     CALLERS = {"callers": {"src/greet.py": ["src/app.py"]}}
     ANS = {"depth": {"choice": "FAST", "probabilities": {"FAST": 0.9}, "confidence": 0.9}, "policy0": {"choice": "DOES_NOT_APPLY", "probabilities": {"DOES_NOT_APPLY": 0.9}, "confidence": 0.9}}
     DOCS = {"name": "Docs", "statement": "Docs stay true.", "globs": ["docs/*"], "checks": ["make docs"]}
@@ -217,7 +217,7 @@ class JevState(unittest.TestCase):
         self.assertEqual(state["recorded"], {"workflow": "implement-then-test", "depth": "STANDARD", "checks": ["make lint", "make e2e"]})
         self.assertEqual((state["triggers"], state["pin"], state["task"]), (["diff", "scope"], "implement-then-test", "Greet"))
         self.assertEqual(("workflow" in questions, "Keys are checked." in json.dumps(questions), "Docs stay true." in json.dumps(questions)), (False, True, False))
-        self.assertEqual((self.ask.call_count, route["workflow"]), (1, "implement-then-test"))
+        self.assertEqual((self.ask.call_count, route["workflow"], route["proofs"], "proof1" in questions), (1, "implement-then-test", ["test"], False))
 
     def test_a_policy_matching_a_changed_path_outside_files_floors_deep_with_its_checks(self):
         fast = "## Route\n\n* workflow: implement-then-test\n* depth: FAST\n* verification requirements: none\n\n"  # no recorded floor under the policy's

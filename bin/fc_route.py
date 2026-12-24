@@ -1,4 +1,4 @@
-"""`compose route`: each task's workflow and depth, project policies first, Jev for the rest; recorded on the task issue
+"""`compose route`: each task's depth, proof labels and workflow, project policies first, Jev for the rest; recorded on the task issue
 when the workspace has a Linear key, printed only without one or with COMPOSE_NO_POLICIES=1."""
 import json, os, sys
 from pathlib import Path
@@ -21,9 +21,10 @@ def route_tasks(repo, proj, tasks, recalculate=False):
     for m in tasks:
         state = fc_routectx.route_context(repo, proj, m, tasks, issues)
         h = fc_routectx.context_hash(repo, m, policies)
-        rec = fc_routerec.parse_route((issues.get(m.get("linear")) or {}).get("description") or "")
-        if rec and rec.get("context hash") == h and not recalculate and not rec["reason"].startswith("fallback"):  # a whole fallback is no answer to keep
-            route = {"workflow": rec["workflow"], "depth": rec["depth"], "reason": rec["reason"], "hash": h}
+        desc = (issues.get(m.get("linear")) or {}).get("description") or ""
+        rec, proofs = fc_routerec.parse_route(desc), fc_routerec.task_proofs(desc)
+        if rec and proofs is not None and rec.get("context hash") == h and not recalculate and not rec["reason"].startswith("fallback"):  # a whole fallback is no answer to keep
+            route = {"workflow": rec["workflow"], "depth": rec["depth"], "reason": rec["reason"], "hash": h, "proofs": proofs}
             routes[m["id"]] = route
             print(f"{m['id']} {route['depth']} {route['workflow']}  reused {route['reason']}")
             continue

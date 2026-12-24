@@ -11,12 +11,11 @@ _spec.loader.exec_module(fc)
 import fc_routerec  # noqa: E402  compose.py does not import it, so reach it from bin/ on sys.path
 
 DEPTH = {"choice": "STANDARD", "probabilities": {"STANDARD": 0.72, "DEEP": 0.2, "FAST": 0.08}, "confidence": 0.65}
-FLOW = {"choice": "TEST_FIRST", "probabilities": {"TEST_FIRST": 0.81, "IMPLEMENT_THEN_TEST": 0.19}, "confidence": 0.7}
 NO_BUG = {"label": False, "documented": False, "confirmed": False}
 
 
 def route(**kv):
-    return {"workflow": "test-first", "depth": "STANDARD", "decided_by": "jev", "confidence": 0.65, "answers": {"depth": DEPTH, "workflow": FLOW},
+    return {"workflow": "implement-then-test", "depth": "STANDARD", "decided_by": "jev", "confidence": 0.65, "answers": {"depth": DEPTH},
             "retry": None, "fallback": None, "floor": [], "checks": [], **kv}
 
 
@@ -29,7 +28,7 @@ class Reason(unittest.TestCase):
     def test_jev_choices_and_floor_after_jevs_own_depth(self):
         r = route(depth="DEEP", floor=["Verification gate", "Secrets"])
         s = state([("bin/x.py", True), ("tests/test_x.py", False)], 3, other=["bin/x.py", "src/y.py"])
-        self.assertEqual(fc_routerec.route_reason(r, s), "Jev: depth STANDARD (p 0.72, confidence 0.65), workflow test-first (p 0.81, confidence 0.70); "
+        self.assertEqual(fc_routerec.route_reason(r, s), "Jev: depth STANDARD (p 0.72, confidence 0.65), workflow implement-then-test from its proof labels; "
                          "2 files under bin, tests (1 new), 3 criteria, 1 shared with other open tasks; no Bug label; floor DEEP from Verification gate, Secrets")
 
     def test_jev_pinned_after_retry_with_bug_and_note(self):
@@ -47,26 +46,19 @@ class Reason(unittest.TestCase):
         self.assertEqual(fc_routerec.route_reason(r, s), "Jev: depth STANDARD fallback (confidence 0.30, below 0.6), workflow fix-then-regression-test pinned"
                          " after a retry, dependency analysis unavailable; 3 files under tests, bin (2 new), 2 criteria, 2 shared with other open tasks; no Bug label")
 
-    def test_only_the_answer_that_fell_back_is_marked_and_a_missing_answer_says_so(self):
-        weak = {"choice": "IMPLEMENT_THEN_TEST", "probabilities": {"IMPLEMENT_THEN_TEST": 0.5}, "confidence": 0.2}
-        r = route(decided_by="jev + fallback", answers={"depth": DEPTH, "workflow": weak}, fallback="confidence below 0.6", fell_back=["workflow"])
-        self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)),
-                         f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow test-first fallback (confidence 0.20, below 0.6); {REST}")
-        sure = {**weak, "confidence": 0.9}
-        r = route(workflow="implement-then-test", decided_by="jev + fallback", answers={"workflow": sure}, fallback="confidence below 0.6", fell_back=["depth"])
-        self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)),
-                         f"Jev: depth STANDARD fallback (no answer, below 0.6), workflow implement-then-test (p 0.50, confidence 0.90); {REST}")
-
     def test_a_workflow_decided_by_the_protected_test_says_so(self):
-        r = route(decided_by="rule + jev", answers={"depth": DEPTH})
+        r = route(workflow="test-first", decided_by="rule + jev", answers={"depth": DEPTH})
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow test-first from its protected test; {REST}")
-        r = route(decided_by="rule + fallback", answers={"depth": DEPTH}, fallback="confidence below 0.6", fell_back=["depth"])
+        r = route(workflow="test-first", decided_by="rule + fallback", answers={"depth": DEPTH}, fallback="confidence below 0.6", fell_back=["depth"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: depth STANDARD fallback (confidence 0.65, below 0.6), workflow test-first from its protected test; {REST}")
-        r = route(workflow="fix-then-regression-test", decided_by="rule + jev", answers={"depth": DEPTH})
-        self.assertIn("workflow fix-then-regression-test from its Bug label;", fc_routerec.route_reason(r, state(ONE, 1, bug={**NO_BUG, "label": True})))
+
+    def test_unsure_labels_are_named_and_an_unreachable_judge_is_a_whole_fallback_so_the_next_route_asks_again(self):
+        r = route(decided_by="jev + fallback", fallback="confidence below 0.6", fell_back=["proof2", "proof3"])
+        self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow implement-then-test from its proof labels, criteria 2, 3 unsure so check; {REST}")
+        r = route(workflow="check-only", decided_by="fallback", answers={}, fallback="Jev unavailable: no key", fell_back=["depth", "proof1"])
+        self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"fallback STANDARD check-only: Jev unavailable: no key; {REST}")
 
 
-CHECK = {"choice": "CHECK_ONLY", "probabilities": {"CHECK_ONLY": 0.81, "TEST_FIRST": 0.19}, "confidence": 0.81}
 REST = "1 file under bin (0 new), 1 criterion, 0 shared with other open tasks; no Bug label"
 ONE = [("bin/x.py", True)]
 
@@ -79,22 +71,18 @@ class CheckOnlyReason(unittest.TestCase):
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1, pin="check-only")),
                          f"workflow check-only pinned, depth FAST from check-only after a retry, dependency analysis unavailable; {REST}; n")
 
-    def test_jevs_check_only_pick_leaves_out_its_depth_answer(self):
-        r = route(workflow="check-only", depth="FAST", answers={"depth": DEPTH, "workflow": CHECK})
-        self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: workflow check-only (p 0.81, confidence 0.81), depth FAST from check-only; {REST}")
-
     def test_a_floored_route_says_the_floor_refused_check_only(self):
-        r = route(decided_by="floor", depth="DEEP", answers={"depth": DEPTH, "workflow": CHECK}, floor=["Secrets", "Gate"])
+        r = route(decided_by="floor", depth="DEEP", floor=["Secrets", "Gate"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)),
-                         f"Jev: workflow check-only (p 0.81, confidence 0.81), refused by the floor; {REST}; floor DEEP from Secrets, Gate")
+                         f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow check-only from its proof labels, refused by the floor; {REST}; floor DEEP from Secrets, Gate")
         r = route(decided_by="floor", depth="DEEP", confidence=None, answers={}, floor=["Secrets"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1, pin="check-only")), f"workflow check-only pinned, refused by the floor; {REST}; floor DEEP from Secrets")
 
-R = route(workflow="implement-then-test", depth="DEEP", decided_by="pin + jev after retry", confidence=0.7, reason="Jev: depth DEEP; 1 file",
+R = route(workflow="implement-then-test", proofs=["check", "test", "check"], depth="DEEP", decided_by="pin + jev after retry", confidence=0.7, reason="Jev: depth DEEP; 1 file",
           checks=["python3 -m unittest tests.test_verify", "make e2e"], hash="0123456789abcdef", note="")
-SECTION = ("## Route\n\n* workflow: implement-then-test\n* depth: DEEP\n* decided by: pin + jev after retry\n* confidence: 0.70\n* reason: Jev: depth DEEP; 1 file\n"
+SECTION = ("## Route\n\n* workflow: implement-then-test\n* proof: 1 check, 2 test, 3 check\n* depth: DEEP\n* decided by: pin + jev after retry\n* confidence: 0.70\n* reason: Jev: depth DEEP; 1 file\n"
            "* verification requirements: python3 -m unittest tests.test_verify, make e2e\n* context hash: 0123456789abcdef")
-FIELDS = {"workflow": "implement-then-test", "depth": "DEEP", "decided by": "pin + jev after retry", "confidence": "0.70", "reason": "Jev: depth DEEP; 1 file",
+FIELDS = {"workflow": "implement-then-test", "proof": "1 check, 2 test, 3 check", "depth": "DEEP", "decided by": "pin + jev after retry", "confidence": "0.70", "reason": "Jev: depth DEEP; 1 file",
           "verification requirements": "python3 -m unittest tests.test_verify, make e2e", "context hash": "0123456789abcdef"}
 OLD = "## Route\n\n* workflow: test-first\n* depth: FAST"
 FENCE = "```compose\nid: 001\ntest: t\n```\n"
@@ -114,6 +102,12 @@ class Section(unittest.TestCase):
         self.assertEqual(fc_routerec.parse_route(f"{dashed}\n\n## Acceptance criteria\n- works: yes\n"), FIELDS)
         for desc in (f"## Goal\nDo it.\n\n{FENCE}", "### Route\n* workflow: test-first\n", ""):
             self.assertIsNone(fc_routerec.parse_route(desc), desc)
+
+    def test_task_proofs_reads_the_labels_in_order_and_an_unlabelled_task_has_none(self):
+        self.assertEqual(fc_routerec.task_proofs(SECTION), ["check", "test", "check"])
+        self.assertEqual(fc_routerec.task_proofs(fc_routerec.route_section({**R, "proofs": []})), [])
+        for desc in (OLD, fc_routerec.route_section({**R, "proofs": None}), "## Goal\nDo it.\n", ""):
+            self.assertIsNone(fc_routerec.task_proofs(desc), desc)
 
     def test_with_route_replaces_the_section_in_place(self):
         before, after = "## Goal\nDo it.\n\n", "\n\n## Acceptance criteria\n- works\n\n" + FENCE + "after the block\n"

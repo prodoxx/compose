@@ -1,25 +1,22 @@
-"""Jev's route for one task: a workflow and a depth on closed choices, one retry with more context, the fallback of each
-answer that stays unsure, and the policy floor Jev never lowers."""
+"""Jev's route for one task: a depth and a `test` or `check` label per criterion on closed choices, the workflow that follows from the
+labels, one retry with more context, the fallback of each answer that stays unsure, and the policy floor Jev never lowers."""
 
 import fc_models
 
 
 def rule_workflow(state):
-    """fix-then-regression-test for a Bug-labelled task, else test-first when the task's test is protected; None (Jev is asked)
-    when a pin decides or neither applies."""
-    if state.get("pin"):
-        return None
-    if (state.get("bug") or {}).get("label"):
-        return "fix-then-regression-test"
-    return "test-first" if state.get("test") else None
+    """test-first when the task's test is protected, whatever its pin or labels say; None otherwise, and in a reassessment, which keeps
+    the recorded workflow."""
+    return "test-first" if state.get("test") and not state.get("recorded") else None
 
 
 def route_questions(state, plain):
-    """The choice questions for one task: workflow (unless pinned or decided by its protected test), depth, and one per
-    policy without globs."""
-    workflows = {"TEST_FIRST": "Write the failing test first, then make it pass.",
-                 "IMPLEMENT_THEN_TEST": "Implement the task, then cover it with a test.",
-                 "FIX_THEN_REGRESSION_TEST": "Fix the bug and add a test that fails without the fix."}
+    """The choice questions for one task: depth, `proof<n>` per criterion (unless its protected test, a check-only pin or a recorded
+    route decides the labels), and one per policy without globs."""
+    proofs = {"TEST": "Important logic that can break without anyone seeing it at once: a branch, a loop, a parser, a data transformation, "
+                      "money, security, a contract between modules. It needs one unit or integration test.",
+              "CHECK": "Everything else: layout, wording, wiring, configuration, a delete or a rename. The repo's existing checks and a "
+                       "look at the running product prove it; no new test."}
     depths = {"FAST": "Low regression risk and low implementation uncertainty: only docs or prose change, or a one-line or "
                       "one-argument edit, or a new file nothing else uses yet; the task text says exactly what to write.",
               "STANDARD": "Some regression risk or some uncertainty: new behavior in an existing code module, up to about three "
@@ -31,14 +28,13 @@ def route_questions(state, plain):
                "DOES_NOT_APPLY": "The task cannot delete or overwrite what the user made. Files that a tool or the task itself "
                                  "creates and removes (clones, checkouts, scratch, caches, locks, logs, results) are not the "
                                  "user's work, even when the task deletes them."}
-    if state.get("check"):
-        workflows["CHECK_ONLY"] = ("Small work whose result shows by running it: state the expected behavior, do the work, "
-                                   "run the same check again; no written test and no suite")
     questions = {}
-    if not state.get("pin") and not rule_workflow(state):
-        questions["workflow"] = {"type": "choice", "criteria": workflows, "instructions": {"task": state.get("task", "")}}
-    if state.get("pin") != "check-only" or state.get("recorded"):
+    rule, recorded = rule_workflow(state), state.get("recorded")
+    if rule or recorded or state.get("pin") != "check-only":
         questions["depth"] = {"type": "choice", "criteria": depths, "instructions": {"task": state.get("task", "")}}
+        if not rule and not recorded:
+            for n, criterion in enumerate(state.get("criteria", []), 1):
+                questions[f"proof{n}"] = {"type": "choice", "criteria": proofs, "instructions": {"task": state.get("task", ""), "criterion": criterion}}
     for i, policy in enumerate(plain):
         if policy.get("globs"):
             continue
@@ -50,13 +46,14 @@ def route_questions(state, plain):
 
 def decide(env, cfg, state, matched, plain, more):
     """Ask Jev, retry once with {**state, "dependencies": more()} while an answer is unsure, let each answer that stays
-    unsure fall back on its own (workflow to test-first, depth to STANDARD), apply the floor. Returns {"workflow", "depth",
+    unsure fall back on its own (a label to check, depth to STANDARD), apply the floor. Returns {"workflow", "proofs", "depth",
     "decided_by", "confidence", "answers", "retry", "fallback", "fell_back", "floor", "checks"}."""
     questions = route_questions(state, plain)
     threshold = cfg.get("route_threshold", 0.6)
-    pin = state.get("pin")
     rule = rule_workflow(state)
-    asked = [k for k in ("workflow", "depth") if k in questions]
+    pin = None if rule else state.get("pin")
+    recorded = state.get("recorded")
+    asked = [k for k in questions if not k.startswith("policy")]
 
     def weak(a):
         return not a or (a.get("confidence") or 0) < threshold
@@ -77,19 +74,7 @@ def decide(env, cfg, state, matched, plain, more):
     answers = (reply or {}).get("answers", {})
     confs = [a["confidence"] for a in answers.values() if a.get("confidence") is not None]
     fell = asked if why else [k for k in asked if weak(answers.get(k))]
-    workflow = pin or rule or ("test-first" if "workflow" in fell else answers["workflow"]["choice"].lower().replace("_", "-"))
-    depth = "STANDARD" if "depth" not in asked or "depth" in fell else answers["depth"]["choice"]
-    recorded = state.get("recorded")
-    if workflow == "check-only" and not recorded:
-        depth, asked, fell = "FAST", [k for k in asked if k != "depth"], [k for k in fell if k != "depth"]
-    if why:
-        decided_by = "fallback"
-    elif not questions:
-        decided_by = None
-    else:
-        decided_by = "jev" if retry is None else "jev after retry"
-        if fell:
-            decided_by = "fallback" if len(fell) == len(asked) else decided_by + " + fallback"
+    depth = "FAST" if "depth" not in asked else "STANDARD" if "depth" in fell else answers["depth"]["choice"]  # only a check-only pin leaves it unasked
     floor = [p["name"] for p in matched]
     checks = [c for p in matched for c in p["checks"]]
     if reply is None:
@@ -103,11 +88,30 @@ def decide(env, cfg, state, matched, plain, more):
     checks = list(dict.fromkeys(checks))
     if floor:
         depth = "DEEP"
-        if workflow == "check-only" and not recorded:
-            workflow, decided_by, pin, rule = "test-first", "floor", None, None
+    if depth == "FAST":
+        fell = []  # every label is check, so an unsure one decided nothing
+    names = [f"proof{n}" for n in range(1, len(state.get("criteria", [])) + 1)]
+    if rule:
+        proofs = ["test"] * len(names)
+    elif depth == "FAST":
+        proofs = ["check"] * len(names)
+    else:
+        proofs = ["test" if k in asked and k not in fell and answers[k]["choice"] == "TEST" else "check" for k in names]
+    bug = (state.get("bug") or {}).get("label")
+    workflow = rule or pin or ("check-only" if "test" not in proofs else "fix-then-regression-test" if bug else "implement-then-test")
+    if why:
+        decided_by = "fallback"
+    elif not questions:
+        decided_by = None
+    else:
+        decided_by = "jev" if retry is None else "jev after retry"
+        if fell:
+            decided_by = "fallback" if len(fell) == len(asked) else decided_by + " + fallback"
+    if floor and workflow == "check-only" and not recorded:
+        workflow, decided_by, pin, rule = "test-first", "floor", None, None
     label = "pin" if pin else "rule" if rule else None
     by = label if decided_by is None else f"{label} + {decided_by}" if label else decided_by
-    return {"workflow": workflow, "depth": depth, "decided_by": by,
+    return {"workflow": workflow, "proofs": proofs, "depth": depth, "decided_by": by,
             "confidence": min(confs) if confs else None, "answers": answers, "retry": retry,
             "fallback": why or (f"confidence below {threshold}" if fell else None), "fell_back": fell,
             "floor": floor, "checks": checks}

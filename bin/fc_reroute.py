@@ -112,7 +112,8 @@ def reassess(repo, proj, meta, tasks, triggers, run_id, base, branch):
     cfg = fc_core.project_config(proj)
     env = {**fc_core.load_env(cfg.get("env_file", fc_config.ENV_FILE)), **os.environ}
     issues = fc_tasks.linear_cache(proj).get("issues", {})
-    rec = fc_routerec.parse_route((issues.get(meta["linear"]) or {}).get("description") or "") or {}
+    desc = (issues.get(meta["linear"]) or {}).get("description") or ""
+    rec = fc_routerec.parse_route(desc) or {}
     checks = rec.get("verification requirements") or "none"
     recorded = {"workflow": rec.get("workflow"), "depth": rec.get("depth"), "checks": [] if checks == "none" else checks.split(", ")}
     signals = diff_signals(repo, meta, base, branch)
@@ -124,6 +125,7 @@ def reassess(repo, proj, meta, tasks, triggers, run_id, base, branch):
     policies, note = fc_policy.read_policies(repo)
     paths = [c["path"] for c in signals["changed"]]
     route = fc_routejev.decide(env, cfg, state, fc_policy.glob_matches(policies, paths), [p for p in policies if not p["globs"]], lambda: fc_routectx.dependency_context(repo, meta))
+    route["proofs"] = fc_routerec.task_proofs(desc)  # the labels the task was built from; none for a task routed before labels
     route["checks"] = list(dict.fromkeys(recorded["checks"] + route["checks"]))
     route["note"] = f"{MARK} after {', '.join(triggers)} (run {run_id})"
     kept = recorded["depth"]
