@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 
-import fc_config, fc_core, fc_crew, fc_herdr, fc_fleet, fc_reviewfix, fc_tasks, fc_worktree
+import fc_config, fc_core, fc_crew, fc_herdr, fc_fleet, fc_reviewfix, fc_tasks, fc_testrule, fc_worktree
 
 
 def writer_branch(proj, tid):
@@ -35,6 +35,7 @@ def writer_brief(meta, diff, review=""):
             "The fix below passed. Your test must fail on the base and pass on the fix.\n"
             "Change only test files, in one commit; never edit the fix.\n"
             'Then report working "test ready: <commit> <command>", where <command> runs only your test.\n'
+            f"{fc_testrule.TEST_RULE}\n"
             f"\n## Expected behavior\n{text}{scenarios}\n\n## The fix\n```diff\n{diff}\n```")
 
 

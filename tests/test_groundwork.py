@@ -832,23 +832,6 @@ class DesignCrewsWait(unittest.TestCase):
         self.assert_waits_once(out)
 
 
-class TestWriterBrief(unittest.TestCase):
-    """A test writer is briefed for the fewest cases that guard the behavior, and told what never to test."""
-    META = {"id": "001", "title": "deny list", "test": "node --test tests/d.test.js", "protected": ["tests/d.test.js"], "files": ["d.js"], "body": "b"}
-
-    def test_it_asks_for_one_case_per_criterion_and_at_most_two_holdouts(self):
-        out = fc.fc_briefs.test_brief(self.META, "")
-        self.assertIn("fewest cases", out); self.assertIn("at most two holdout cases", out)
-        self.assertIn("Budget: at most 60 lines, holdouts included.", out)
-        self.assertNotIn("plus holdout cases it does not list", out)
-
-    def test_it_names_what_is_never_tested_and_lets_the_writer_report_blocked_instead_of_filling_the_budget(self):
-        out = fc.fc_briefs.test_brief(self.META, "")
-        for part in ("styling", "constants", "dependency lists", "glue that only forwards", "framework's own behavior", "second case for a behavior",
-                     "report `blocked` naming why; never write a test to fill the budget"):
-            self.assertIn(part, out)
-
-
 class ToolsmithBrief(unittest.TestCase):
     def setUp(self):
         self.home = Path(tempfile.mkdtemp()).resolve()

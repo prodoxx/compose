@@ -239,6 +239,8 @@ The CLI core is stdlib; `jev/` is a uv project, and `bp/` is one Node file with 
 The way `compose` organizes its agents comes from [firstmate](https://github.com/kunchenguid/firstmate).
 Its idea of one session that stays your single point of contact, with a crew that reports up to it, is what the engineering manager, team lead, and teammate roles here are adapted from.
 
+The wording of the one rule every test writer gets comes from [ponytail](https://github.com/DietrichGebert/ponytail) (MIT).
+
 ## License
 
 `compose` is released under the [MIT License](LICENSE).

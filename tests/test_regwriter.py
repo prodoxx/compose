@@ -24,14 +24,6 @@ class Brief(unittest.TestCase):
     def brief(self, body, diff="diff --git a/x b/x\n+fix"):
         return fc_regwriter.writer_brief({"id": "007", "title": "Fix the thing", "body": body}, diff)
 
-    def test_starts_with_four_lines_then_criteria_when_no_reproduction(self):
-        self.assertTrue(self.brief(BODY).startswith(
-            "Write one regression test for task 007: Fix the thing.\n"
-            "The fix below passed. Your test must fail on the base and pass on the fix.\n"
-            "Change only test files, in one commit; never edit the fix.\n"
-            'Then report working "test ready: <commit> <command>", where <command> runs only your test.\n'
-            "\n## Expected behavior\n* a\n* b\n\n## The fix\n"))
-
     def test_reproduction_wins_over_criteria(self):
         text = self.brief(BODY + "\n" + REPRO)
         self.assertIn("## Expected behavior\nrun x\nsee y\n\n## The fix\n", text)

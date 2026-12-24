@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix
+import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_testrule
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -265,7 +265,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
               "Do not run it, or any other test or build: compose runs the test after your turn ends and sends you what failed. "
               "Read the test file, edit, and end your turn.\n" +
               (f"{', '.join(owed)} is this task's test, and its old cases pass without the new behavior: add a case for each scenario of the Test plan there, "
-               "in the same turn as the code (compose fails the task while that file has no new case).\n" if owed else "") +
+               f"in the same turn as the code (compose fails the task while that file has no new case). {fc_testrule.TEST_RULE}\n" if owed else "") +
               (f"The files above include a package file, so you may run {fc_readguard.allowed(managers)} to add the dependencies "
                "the task names and update the lockfile: one command alone, from the root or a directory under it. That is the only shell command besides reading files.\n" if managers else "") +
               "The test contains cases beyond the examples listed here, so implement the described behavior, not the examples. "

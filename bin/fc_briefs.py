@@ -1,7 +1,7 @@
 import argparse, fcntl, json, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate, fc_taskbase, fc_where
+import fc_core, fc_config, fc_claude, fc_tasks, fc_herdr, fc_fleet, fc_worktree, fc_change, fc_crew, fc_crewpick, fc_toolbug, fc_testred, fc_planner_brief, fc_prd, fc_retro, fc_repolist, fc_planstate, fc_taskbase, fc_where, fc_testrule
 
 
 # ---------- groundwork: the boilerplate brief, then one test-writing teammate per task on a shared contract ----------
@@ -286,14 +286,11 @@ def test_brief(meta, contract, budget=None, conv=None, rebuilt=False):
             "a count, a layout) is not asserted either.\n"
             "Find elements by role and accessible name or by the text the brief or design gives, never by a label or class you "
             "guessed; await what renders after a fetch or an effect before asserting on it.\n"
-            "Write the fewest cases that fail if the behavior the brief names breaks: one per acceptance criterion, plus at most two holdout cases "
-            "for a real edge it does not list (empty, boundary, error); one case may loop over several inputs. One file; "
-            "test behavior through the interface the brief names, one behavior per case, each named for the behavior it checks, "
+            f"{fc_testrule.TEST_RULE}\n"
+            "Add at most two holdout cases for a real edge the brief does not list (empty, boundary, error); one case may loop over several inputs. "
+            "Test behavior through the interface the brief names, one behavior per case, each named for the behavior it checks, "
             "expected and actual in every failure; never mock what the task owns, and never assert an implementation detail "
             "(a private helper, call order, a log line) the brief does not state.\n"
-            "Never test: styling, CSS values, layout, or copy the brief does not give; constants, enums, types, or what the compiler or type checker already "
-            "guarantees; dependency lists, lint or tool configuration, or config file contents; glue that only forwards to a library or framework; "
-            "a library's or framework's own behavior; a second case for a behavior another case already checks. "
             "If nothing the brief asks for is left after that, report `blocked` naming why; never write a test to fill the budget.\n" +
             ("The TASK BRIEF's `scenarios` block gives one scenario per criterion: write a case per scenario and per negative_case, then holdouts none lists, within the budget.\n" if fc_tasks.scenarios_block(meta.get("body")) else "") +
             f"Budget: at most {budget} lines, holdouts included.\n"
