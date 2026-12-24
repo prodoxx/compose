@@ -85,8 +85,11 @@ class Proofs(unittest.TestCase):
         self.assertEqual(route["workflow"], "check-only")
 
     def test_a_protected_test_keeps_test_first_and_counts_as_test(self):
-        route = self.decide([reply(depth=ans("STANDARD", 0.9))], test={"protected": ["tests/test_x.py"], "command": "t"})
+        state = {**TWO, "test": {"protected": ["tests/test_x.py"], "command": "t"}}
+        with mock.patch.object(fc.fc_models, "jev_ask", side_effect=[reply(depth=ans("DEEP", 0.9))]) as ask:
+            route = fc_routejev.decide({}, {}, state, [], [], mock.Mock(return_value=CALLERS))
         self.assertEqual((route["workflow"], set(route["proofs"])), ("test-first", {"test"}))
+        self.assertEqual((set(ask.call_args.args[3]), ask.call_count, *pick(route, "depth", "decided_by")), ({"depth"}, 1, "DEEP", "rule + jev"))
 
     def test_a_pin_then_a_bug_label_win_over_a_protected_test_and_its_labels_stay_test(self):
         for pin, want in ((None, "fix-then-regression-test"), ("implement-then-test", "implement-then-test"), ("check-only", "check-only")):
