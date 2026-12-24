@@ -1,5 +1,6 @@
 """Jev's route for one task: a depth and a `test` or `check` label per criterion on closed choices, the workflow that follows from the
-labels, one retry with more context, the fallback of each answer that stays unsure, and the policy floor Jev never lowers."""
+labels, one retry with more context, the fallback of each answer that stays unsure, and the policy floor Jev never lowers. Also a story's
+`hand` or `auto` label per criterion."""
 
 import fc_models
 
@@ -118,3 +119,21 @@ def decide(env, cfg, state, matched, plain, more):
             "confidence": min(confs) if confs else None, "answers": answers, "retry": retry,
             "fallback": why or (f"confidence below {threshold}" if fell else None), "fell_back": fell,
             "floor": floor, "checks": checks}
+
+
+def story_labels(env, cfg, criteria, browser):
+    """`hand` (a person checks it in the running product) or `auto` for each of a story's criteria: `hand` where Jev is unsure, silent or
+    unreachable, and all `auto`, without a call, in a project with no browser product."""
+    if not browser:
+        return ["auto"] * len(criteria)
+    choices = {"HAND": "A person would check this in the running product: what is on screen, a flow, a state the user sees.",
+               "AUTO": "Nothing a user sees in the product: an API, a job, a command line, stored data. Its tasks prove it."}
+    questions = {f"s{n}": {"type": "choice", "criteria": choices, "instructions": {"criterion": c}} for n, c in enumerate(criteria, 1)}
+    try:
+        answers = fc_models.jev_ask(env, cfg, {"criteria": criteria}, questions, "Jev story labels").get("answers", {})
+    except fc_models.PaymentRequired:
+        raise
+    except Exception:  # noqa: BLE001
+        answers = {}
+    sure = lambda a: a.get("choice") == "AUTO" and (a.get("confidence") or 0) >= cfg.get("route_threshold", 0.6)
+    return ["auto" if sure(answers.get(k) or {}) else "hand" for k in questions]

@@ -21,6 +21,10 @@ def criterion_ids(meta):
     return [f"{meta['id']}.{n}:{hashlib.sha256(c.encode()).hexdigest()[:8]}"
             for n, c in enumerate(fc_tasks.parse_criteria(meta.get("body", "")), 1)]
 
+def story_criterion_id(sid, n, text):
+    """`<story id>.AC<n>:<hash of the text>`: an edited criterion gets a new id."""
+    return f"{sid}.AC{n}:{hashlib.sha256(text.encode()).hexdigest()[:8]}"
+
 def run_id(proj, tid, fresh=False):
     """The task's run id, kept in results/runs.json; a new one when it has none or `fresh` is true."""
     f = proj / "results" / "runs.json"

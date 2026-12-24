@@ -274,11 +274,11 @@ def dispatch(repo, plan, entry, kind, state, now):
 
 DECISION_ID = re.compile(r"^([A-Z]+)(\d+):")
 TAG = re.compile(r'\s*\((?:product owner[^()"]*; said: ".*"|[^()]*)\)\s*$')  # the one tag saying who or when: '(product owner, <date>; said: "<their words>")', "(away, 2026-10-26)", "(C1)"
-STORY_NOTES = re.compile(r"^#+[ \t]*(?:Open questions|Not yet specified|Decisions so far)[^\n]*$.*?(?=^#|\Z)", re.M | re.S)  # what the loop and `compose decide` write on a story
+STORY_NOTES = re.compile(r"^#+[ \t]*(?:(?:Open questions|Not yet specified|Decisions so far)[^\n]*|Proof[ \t]*)$.*?(?=^#|\Z)", re.M | re.S)  # what the loop, `compose decide` and `compose route` write on a story
 
 def fingerprint(feature_desc, story_desc):
     """What a plan change would touch: the feature's live decision lines, the story's own, and a hash of the story without the sections
-    the loop and `compose decide` write (Open questions, Not yet specified, Decisions so far: a decision added there changes no course)."""
+    the loop, `compose decide` and `compose route` write (Open questions, Not yet specified, Decisions so far, Proof: a decision added there changes no course)."""
     body = STORY_NOTES.sub("", story_desc or "").rstrip()
     return {"decisions": fc_change.decision_lines(feature_desc), "story_decisions": fc_change.decision_lines(story_desc),
             "story": hashlib.sha256(body.encode()).hexdigest()}

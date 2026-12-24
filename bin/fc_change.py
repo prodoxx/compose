@@ -1,6 +1,6 @@
 import json, os, re, sys, threading, time
 from pathlib import Path
-import fc_core, fc_config, fc_herdr, fc_fleet, fc_tasks, fc_worktree, fc_linear, fc_models, fc_stack
+import fc_core, fc_config, fc_herdr, fc_fleet, fc_plan, fc_tasks, fc_worktree, fc_linear, fc_models, fc_stack
 
 
 # ---------- changing course: reflect, hold, change ----------
@@ -275,12 +275,13 @@ def cmd_hold(a):
 CHANGE_SYNC_MAX = 300  # seconds: a change of course is read from the last sync, so that sync must be this fresh
 CHANGE_CONTENT = ("title", "description", "blockedBy")  # what a change of course edits; status moves are the run's own
 def issue_content(issue):
-    """The parts of an issue a change of course edits. A description's `## Route` and `## Evidence` sections are the CLI's own:
-    every run, verify and reroute rewrites them, so they never count as an edit."""
+    """The parts of an issue a change of course edits. A description's `## Route`, `## Proof` and `## Evidence` sections are the
+    CLI's own: every run, verify and reroute rewrites them, so they never count as an edit."""
     desc = (issue or {}).get("description")
     if desc:
         route = fc_tasks.route_text(desc)
         desc = re.sub(r"(?m)^## Evidence[ \t]*$[\s\S]*?(?=\n## |\Z)", "", desc.replace(route, "", 1) if route else desc)
+        desc = fc_plan.replace_section(desc, "## Proof", "")
         desc = re.sub(r"\n{3,}", "\n\n", desc).strip()
     return [(issue or {}).get("title"), desc, (issue or {}).get("blockedBy")]
 

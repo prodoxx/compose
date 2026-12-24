@@ -1,5 +1,8 @@
-"""The route's record: the reason the CLI composes, and the CLI-owned `## Route` section of the task issue."""
+"""The route's record: the reason the CLI composes, the CLI-owned `## Route` section of the task issue, and the
+CLI-owned `## Proof` section of a story."""
 import re
+
+import fc_plan
 
 
 def workflow_part(route, pin):
@@ -109,3 +112,17 @@ def with_route(desc, section):
     if m:
         return desc[:m.start()].rstrip("\n") + "\n\n" + section + "\n\n" + desc[m.start():]
     return desc.rstrip("\n") + "\n\n" + section
+
+
+def with_proof(desc, labels):
+    """A story's `desc` with its `## Proof` section, one `hand` or `auto` bullet per criterion number, replaced in place, else appended."""
+    return fc_plan.replace_section(desc, "## Proof", "\n".join(f"* AC{n}: {label}" for n, label in labels.items()))
+
+
+def story_proofs(desc):
+    """{criterion number: `hand` or `auto`} of a story; None without a `## Proof` section."""
+    lines = desc.split("\n")
+    span = fc_plan.section_span(lines, "## Proof")
+    if not span:
+        return None
+    return {int(n): label for n, label in re.findall(r"^[*-] AC(\d+): (hand|auto)\b", "\n".join(lines[span[0]:span[1]]), re.M)}

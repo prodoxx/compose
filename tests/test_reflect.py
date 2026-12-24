@@ -714,10 +714,10 @@ class Changes(unittest.TestCase):
         self.assertNotIn("Edited", out)
         self.assertIn("No changes: the plan stays as it was.", out)
 
-    def test_the_route_and_evidence_the_cli_writes_are_not_an_edit(self):
+    def test_the_route_proof_and_evidence_the_cli_writes_are_not_an_edit(self):
         change(self.proj, self.repo, "start", why="x")
         stamped = dict(BEFORE["ENG-3"], description=BEFORE["ENG-3"]["description"].replace(
-            "\n\n```compose", "\n\n## Route\n\nrerouted after a failed run\n\n```compose") + "\n## Evidence\n\nVerdict: passed\n")
+            "\n\n```compose", "\n\n## Route\n\nrerouted after a failed run\n\n```compose") + "\n## Proof\n\n* AC1: hand\n\n## Evidence\n\nVerdict: passed\n")
         synced(self.proj, MAP, dict(BEFORE, **{"ENG-3": stamped}), ahead=2)
         out = change(self.proj, self.repo, "done")
         self.assertNotIn("Edited", out)

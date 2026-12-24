@@ -98,6 +98,25 @@ class Proofs(unittest.TestCase):
                 self.assertEqual(pick(route, "workflow", "proofs"), (want, ["test", "test"]))
 
 
+class Stories(unittest.TestCase):
+    def labels(self, said, criteria, browser=True):
+        with mock.patch.object(fc.fc_models, "jev_ask", side_effect=said) as self.ask:
+            return fc_routejev.story_labels({}, {}, criteria, browser)
+
+    def test_story_criteria_are_labelled_hand_or_auto(self):
+        said = [reply(s1=ans("HAND", 0.9), s2=ans("AUTO", 0.9))]
+        self.assertEqual(self.labels(said, ["Given a card, Then the card shows", "Given a job, Then the job is queued"]), ["hand", "auto"])
+
+    def test_an_unsure_silent_or_unreachable_judge_means_hand_and_payment_propagates(self):
+        for said in ([reply(s1=ans("AUTO", 0.2))], [reply()], RuntimeError("no key")):
+            with self.subTest(said=said):
+                self.assertEqual(self.labels(said, ["Given a"]), ["hand"])
+        self.assertRaises(fc.fc_models.PaymentRequired, self.labels, fc.fc_models.PaymentRequired("openrouter", "top up"), ["Given a"])
+
+    def test_a_project_with_no_browser_product_is_all_auto_and_is_not_asked(self):
+        self.assertEqual((self.labels([], ["Given a"], browser=False), self.ask.called), (["auto"], False))
+
+
 GATE = {"name": "Gate", "statement": "Verify decides what ships.", "globs": ["bin/x.py"], "checks": ["v"]}
 TRIO = [{"name": "Secrets", "statement": "Keys.", "globs": [], "checks": ["t", "v"]}, {"name": "Docs", "statement": "Docs.", "globs": [], "checks": ["d"]},
         {"name": "Style", "statement": "Style.", "globs": [], "checks": ["t"]}]

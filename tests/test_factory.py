@@ -391,7 +391,7 @@ class PlanChange(unittest.TestCase):
 
     def test_open_questions_edits_are_no_change_and_scope_edits_are(self):
         a = ft.fingerprint(FEATURE, "## Scope\n\nGoogle only\n\n## Open questions\n\n- x (readiness check, 2026-10-26)\n")
-        b = ft.fingerprint(FEATURE, "## Scope\n\nGoogle only\n\n## Open questions\n\nNone\n")
+        b = ft.fingerprint(FEATURE, "## Scope\n\nGoogle only\n\n## Open questions\n\nNone\n\n## Proof\n\n* AC1: hand\n")
         self.assertEqual(ft.changed_refs(a, b, "NEB-10"), [])
         self.assertEqual(ft.changed_refs(a, ft.fingerprint(FEATURE, "## Scope\n\nGoogle and Apple\n"), "NEB-10"), ["NEB-10"])
 

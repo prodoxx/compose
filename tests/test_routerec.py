@@ -8,7 +8,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_routerec  # noqa: E402  compose.py does not import it, so reach it from bin/ on sys.path
+import fc_ledger, fc_routerec  # noqa: E402  compose.py does not import it, so reach it from bin/ on sys.path
 
 DEPTH = {"choice": "STANDARD", "probabilities": {"STANDARD": 0.72, "DEEP": 0.2, "FAST": 0.08}, "confidence": 0.65}
 NO_BUG = {"label": False, "documented": False, "confirmed": False}
@@ -131,6 +131,17 @@ class Section(unittest.TestCase):
         self.assertEqual(fc_routerec.with_route(f"{code}\n\n\n{FENCE}after\n", SECTION), f"{code.rstrip()}\n\n{SECTION}\n\n{FENCE}after\n")
         self.assertEqual(fc_routerec.with_route("## Goal\nDo it.\n\n\n", SECTION), f"## Goal\nDo it.\n\n{SECTION}")
         self.assertEqual(fc_routerec.with_route(code, SECTION), f"{code.rstrip()}\n\n{SECTION}")
+
+
+class Proof(unittest.TestCase):
+    def test_the_proof_section_round_trips_and_an_edited_criterion_gets_a_new_id(self):
+        story = "## Acceptance criteria\n- AC1: Given a"
+        self.assertIsNone(fc_routerec.story_proofs(story))
+        desc = fc_routerec.with_proof(story, {1: "hand"})
+        self.assertEqual(fc_routerec.story_proofs(desc), {1: "hand"})
+        again = fc_routerec.with_proof(desc + "\n## Notes\n\nn\n", {1: "auto", 3: "hand"})
+        self.assertEqual((fc_routerec.story_proofs(again), again.count("## Proof"), again.endswith("## Notes\n\nn\n")), ({1: "auto", 3: "hand"}, 1, True))
+        self.assertNotEqual(fc_ledger.story_criterion_id("JOB-1", 1, "Given a"), fc_ledger.story_criterion_id("JOB-1", 1, "Given b"))
 
 if __name__ == "__main__":
     unittest.main()

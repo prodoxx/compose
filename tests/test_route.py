@@ -188,6 +188,54 @@ class Record(unittest.TestCase):
         (routes, _), _ = self.route()
         self.assertEqual((sorted(routes), self.linear_gql.called), (["001"], False))
 
+class StoryProof(unittest.TestCase):
+    """Two stories against a fake Linear that keeps each description; only ENG-2 is the parent of the task that is routed."""
+    STORY = "## Acceptance criteria\n\n- AC1: Given a card\n- AC2: Given a job\n"
+
+    def setUp(self):
+        self.repo, self.proj = (r := Path(tempfile.mkdtemp()).resolve()), r / ".compose" / "p"
+        self.proj.mkdir(parents=True)
+        (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
+        story = lambda i: {"id": i, "title": "S", "description": self.STORY, "status": "Todo", "blockedBy": []}
+        issues = [story("ENG-2"), {**task("ENG-3", "001"), "parentId": "ENG-2"}, story("ENG-5"), {**task("ENG-6", "002"), "parentId": "ENG-5"}]
+        fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": issues})
+        self.live, self.updates = {i["id"]: i["description"] for i in issues}, []
+        for target, name, kw in [(fc.fc_config, "LINEAR_KEY", {"new": "lin_test"}), (fc.fc_linear, "linear_gql", {"side_effect": self.gql}), (fc.fc_linear, "linear_comment", {}),
+                                 (fc_policy, "read_policies", {"return_value": ([], "")}), (fc_routectx, "context_hash", {"return_value": "h"}), (fc_routejev, "decide", {"side_effect": lambda *a: {
+                                     "workflow": "test-first", "proofs": ["test"], "depth": "STANDARD", "decided_by": "rule", "confidence": None, "answers": {}, "retry": None, "fallback": None, "floor": [], "checks": []}}),
+                                 (fc_routejev, "story_labels", {"side_effect": lambda env, cfg, criteria, browser: ["hand", "auto"]})]:
+            setattr(self, name, mock.patch.object(target, name, **kw).start())
+        self.addCleanup(mock.patch.stopall)
+
+    def gql(self, query, variables):
+        if "issueUpdate" in query:
+            self.updates.append(variables["id"])
+            self.live[variables["id"]] = variables["in"]["description"]
+        return {"issue": {"id": "U", "description": self.live[variables["id"]]}}
+
+    def route(self, **kw):
+        self.updates.clear(), self.story_labels.reset_mock(), self.linear_comment.reset_mock()
+        with mock.patch("sys.stdout", io.StringIO()) as out:
+            fc.fc_route.route_tasks(self.repo, self.proj, [m for m in fc.fc_tasks.load_tasks(self.proj) if m["id"] == "001"], **kw)
+        return out.getvalue().splitlines()
+
+    def test_the_story_of_a_routed_task_is_labelled_once_and_again_only_on_recalculate(self):
+        self.assertIn("story ENG-2 AC1 hand, AC2 auto", self.route())
+        self.assertEqual((self.updates, self.linear_comment.call_count), (["ENG-3", "ENG-2"], 1))
+        for desc in (self.live["ENG-2"], fc.fc_tasks.linear_cache(self.proj)["issues"]["ENG-2"]["description"]):
+            self.assertEqual(fc_routerec.story_proofs(desc), {1: "hand", 2: "auto"})
+        self.route()
+        self.assertEqual((self.updates, self.story_labels.called), ([], False))
+        self.route(recalculate=True)
+        self.assertEqual((self.updates, self.story_labels.call_count), (["ENG-3", "ENG-2"], 1))
+
+    def test_no_story_is_labelled_without_a_linear_key_or_policies(self):
+        for patch in (mock.patch.object(fc.fc_config, "LINEAR_KEY", ""), mock.patch.dict(os.environ, {"COMPOSE_NO_POLICIES": "1"})):
+            with patch:
+                self.route()
+            self.assertEqual((self.updates, self.story_labels.called), ([], False))
+
+
 class RunRoutes(unittest.TestCase):
     def setUp(self):
         self.repo, self.proj = (r := Path(tempfile.mkdtemp()).resolve()), r / ".compose" / "p"
