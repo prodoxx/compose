@@ -88,6 +88,12 @@ class Proofs(unittest.TestCase):
         route = self.decide([reply(depth=ans("STANDARD", 0.9))], test={"protected": ["tests/test_x.py"], "command": "t"})
         self.assertEqual((route["workflow"], set(route["proofs"])), ("test-first", {"test"}))
 
+    def test_a_pin_then_a_bug_label_win_over_a_protected_test_and_its_labels_stay_test(self):
+        for pin, want in ((None, "fix-then-regression-test"), ("implement-then-test", "implement-then-test"), ("check-only", "check-only")):
+            with self.subTest(pin=pin):
+                route = self.decide([reply(depth=ans("STANDARD", 0.9))], test={"protected": ["tests/test_x.py"], "command": "t"}, bug={"label": True}, pin=pin)
+                self.assertEqual(pick(route, "workflow", "proofs"), (want, ["test", "test"]))
+
 
 GATE = {"name": "Gate", "statement": "Verify decides what ships.", "globs": ["bin/x.py"], "checks": ["v"]}
 TRIO = [{"name": "Secrets", "statement": "Keys.", "globs": [], "checks": ["t", "v"]}, {"name": "Docs", "statement": "Docs.", "globs": [], "checks": ["d"]},

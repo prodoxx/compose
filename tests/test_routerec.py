@@ -51,6 +51,8 @@ class Reason(unittest.TestCase):
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow test-first from its protected test; {REST}")
         r = route(workflow="test-first", decided_by="rule + fallback", answers={"depth": DEPTH}, fallback="confidence below 0.6", fell_back=["depth"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)), f"Jev: depth STANDARD fallback (confidence 0.65, below 0.6), workflow test-first from its protected test; {REST}")
+        r = route(workflow="fix-then-regression-test", decided_by="rule + jev")
+        self.assertIn("workflow fix-then-regression-test from its Bug label and protected test;", fc_routerec.route_reason(r, state(ONE, 1, bug={**NO_BUG, "label": True})))
 
     def test_unsure_labels_are_named_and_an_unreachable_judge_is_a_whole_fallback_so_the_next_route_asks_again(self):
         r = route(decided_by="jev + fallback", fallback="confidence below 0.6", fell_back=["proof2", "proof3"])

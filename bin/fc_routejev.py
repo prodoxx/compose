@@ -5,9 +5,10 @@ import fc_models
 
 
 def rule_workflow(state):
-    """test-first when the task's test is protected, whatever its pin or labels say; None otherwise, and in a reassessment, which keeps
-    the recorded workflow."""
-    return "test-first" if state.get("test") and not state.get("recorded") else None
+    """What a protected test decides without a pin: fix-then-regression-test for a Bug-labelled task, else test-first; None otherwise."""
+    if state.get("pin") or not state.get("test"):
+        return None
+    return "fix-then-regression-test" if (state.get("bug") or {}).get("label") else "test-first"
 
 
 def route_questions(state, plain):
@@ -29,10 +30,10 @@ def route_questions(state, plain):
                                  "creates and removes (clones, checkouts, scratch, caches, locks, logs, results) are not the "
                                  "user's work, even when the task deletes them."}
     questions = {}
-    rule, recorded = rule_workflow(state), state.get("recorded")
-    if rule or recorded or state.get("pin") != "check-only":
+    recorded = state.get("recorded")
+    if state.get("pin") != "check-only" or recorded:
         questions["depth"] = {"type": "choice", "criteria": depths, "instructions": {"task": state.get("task", "")}}
-        if not rule and not recorded:
+        if not state.get("test") and not recorded:
             for n, criterion in enumerate(state.get("criteria", []), 1):
                 questions[f"proof{n}"] = {"type": "choice", "criteria": proofs, "instructions": {"task": state.get("task", ""), "criterion": criterion}}
     for i, policy in enumerate(plain):
@@ -51,7 +52,7 @@ def decide(env, cfg, state, matched, plain, more):
     questions = route_questions(state, plain)
     threshold = cfg.get("route_threshold", 0.6)
     rule = rule_workflow(state)
-    pin = None if rule else state.get("pin")
+    pin = state.get("pin")
     recorded = state.get("recorded")
     asked = [k for k in questions if not k.startswith("policy")]
 
@@ -91,14 +92,14 @@ def decide(env, cfg, state, matched, plain, more):
     if depth == "FAST":
         fell = []  # every label is check, so an unsure one decided nothing
     names = [f"proof{n}" for n in range(1, len(state.get("criteria", [])) + 1)]
-    if rule:
+    if state.get("test"):
         proofs = ["test"] * len(names)
     elif depth == "FAST":
         proofs = ["check"] * len(names)
     else:
         proofs = ["test" if k in asked and k not in fell and answers[k]["choice"] == "TEST" else "check" for k in names]
     bug = (state.get("bug") or {}).get("label")
-    workflow = rule or pin or ("check-only" if "test" not in proofs else "fix-then-regression-test" if bug else "implement-then-test")
+    workflow = pin or rule or ("check-only" if "test" not in proofs else "fix-then-regression-test" if bug else "implement-then-test")
     if why:
         decided_by = "fallback"
     elif not questions:

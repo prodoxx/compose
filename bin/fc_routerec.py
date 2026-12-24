@@ -3,9 +3,10 @@ import re
 
 
 def workflow_part(route, pin):
-    """The workflow and what decided it: the protected test, the pin, or the proof labels; and the floor that refused check-only."""
+    """The workflow and what decided it: the protected test (with the Bug label), the pin, or the proof labels; and the floor that refused check-only."""
     if route["decided_by"].startswith("rule"):
-        return f"workflow {route['workflow']} from its protected test"
+        bug = "Bug label and " if route["workflow"] == "fix-then-regression-test" else ""
+        return f"workflow {route['workflow']} from its {bug}protected test"
     floored = route["decided_by"] == "floor"
     part = f"workflow {pin} pinned" if pin else f"workflow {'check-only' if floored else route['workflow']} from its proof labels"
     return part + (", refused by the floor" if floored else "")
