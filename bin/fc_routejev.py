@@ -122,10 +122,10 @@ def decide(env, cfg, state, matched, plain, more):
 
 
 def story_labels(env, cfg, criteria, browser):
-    """`hand` (a person checks it in the running product) or `auto` for each of a story's criteria: `hand` where Jev is unsure, silent or
-    unreachable, and all `auto`, without a call, in a project with no browser product."""
+    """(labels, fallback): `hand` (a person checks it in the running product) or `auto` for each of a story's criteria, and whether Jev was
+    unreachable. `hand` where Jev is unsure, silent or unreachable; all `auto`, without a call, in a project with no browser product."""
     if not browser:
-        return ["auto"] * len(criteria)
+        return ["auto"] * len(criteria), False
     choices = {"HAND": "A person would check this in the running product: what is on screen, a flow, a state the user sees.",
                "AUTO": "Nothing a user sees in the product: an API, a job, a command line, stored data. Its tasks prove it."}
     questions = {f"s{n}": {"type": "choice", "criteria": choices, "instructions": {"criterion": c}} for n, c in enumerate(criteria, 1)}
@@ -134,6 +134,6 @@ def story_labels(env, cfg, criteria, browser):
     except fc_models.PaymentRequired:
         raise
     except Exception:  # noqa: BLE001
-        answers = {}
+        return ["hand"] * len(criteria), True
     sure = lambda a: a.get("choice") == "AUTO" and (a.get("confidence") or 0) >= cfg.get("route_threshold", 0.6)
-    return ["auto" if sure(answers.get(k) or {}) else "hand" for k in questions]
+    return ["auto" if sure(answers.get(k) or {}) else "hand" for k in questions], False

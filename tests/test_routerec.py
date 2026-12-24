@@ -141,7 +141,13 @@ class Proof(unittest.TestCase):
         self.assertEqual(fc_routerec.story_proofs(desc), {1: "hand"})
         again = fc_routerec.with_proof(desc + "\n## Notes\n\nn\n", {1: "auto", 3: "hand"})
         self.assertEqual((fc_routerec.story_proofs(again), again.count("## Proof"), again.endswith("## Notes\n\nn\n")), ({1: "auto", 3: "hand"}, 1, True))
+        self.assertTrue(fc_routerec.proof_current(desc))
         self.assertNotEqual(fc_ledger.story_criterion_id("JOB-1", 1, "Given a"), fc_ledger.story_criterion_id("JOB-1", 1, "Given b"))
+
+    def test_a_fallback_keeps_its_labels_but_is_not_current(self):
+        desc = fc_routerec.with_proof("## Acceptance criteria\n- AC1: Given a", {1: "hand"}, fallback=True)
+        self.assertIn("* decided by: fallback", desc)
+        self.assertEqual((fc_routerec.story_proofs(desc), fc_routerec.proof_current(desc)), ({1: "hand"}, False))
 
 if __name__ == "__main__":
     unittest.main()

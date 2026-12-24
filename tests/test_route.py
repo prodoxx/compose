@@ -199,11 +199,11 @@ class StoryProof(unittest.TestCase):
         story = lambda i: {"id": i, "title": "S", "description": self.STORY, "status": "Todo", "blockedBy": []}
         issues = [story("ENG-2"), {**task("ENG-3", "001"), "parentId": "ENG-2"}, story("ENG-5"), {**task("ENG-6", "002"), "parentId": "ENG-5"}]
         fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": issues})
-        self.live, self.updates = {i["id"]: i["description"] for i in issues}, []
+        self.live, self.updates, self.fallback = {i["id"]: i["description"] for i in issues}, [], False
         for target, name, kw in [(fc.fc_config, "LINEAR_KEY", {"new": "lin_test"}), (fc.fc_linear, "linear_gql", {"side_effect": self.gql}), (fc.fc_linear, "linear_comment", {}),
                                  (fc_policy, "read_policies", {"return_value": ([], "")}), (fc_routectx, "context_hash", {"return_value": "h"}), (fc_routejev, "decide", {"side_effect": lambda *a: {
                                      "workflow": "test-first", "proofs": ["test"], "depth": "STANDARD", "decided_by": "rule", "confidence": None, "answers": {}, "retry": None, "fallback": None, "floor": [], "checks": []}}),
-                                 (fc_routejev, "story_labels", {"side_effect": lambda env, cfg, criteria, browser: ["hand", "auto"]})]:
+                                 (fc_routejev, "story_labels", {"side_effect": lambda env, cfg, criteria, browser: (["hand", "auto", "hand"][:len(criteria)], self.fallback)})]:
             setattr(self, name, mock.patch.object(target, name, **kw).start())
         self.addCleanup(mock.patch.stopall)
 
@@ -228,6 +228,22 @@ class StoryProof(unittest.TestCase):
         self.assertEqual((self.updates, self.story_labels.called), ([], False))
         self.route(recalculate=True)
         self.assertEqual((self.updates, self.story_labels.call_count), (["ENG-3", "ENG-2"], 1))
+
+    def test_a_story_with_a_new_criterion_is_labelled_again(self):
+        self.route()
+        self.live["ENG-2"] = self.live["ENG-2"].replace("- AC2: Given a job", "- AC2: Given a job\n- AC3: Given a list")
+        fc.fc_tasks.set_cached_description(self.proj, "ENG-2", self.live["ENG-2"])
+        self.route()
+        self.assertEqual((self.updates, fc_routerec.story_proofs(self.live["ENG-2"])), (["ENG-2"], {1: "hand", 2: "auto", 3: "hand"}))
+
+    def test_a_story_labelled_by_the_fallback_is_asked_again_until_the_judge_answers(self):
+        self.fallback = True
+        self.route()
+        self.fallback = False
+        for asked in (1, 0):
+            self.route()
+            self.assertEqual(self.story_labels.call_count, asked)
+        self.assertNotIn("decided by", self.live["ENG-2"])
 
     def test_no_story_is_labelled_without_a_linear_key_or_policies(self):
         for patch in (mock.patch.object(fc.fc_config, "LINEAR_KEY", ""), mock.patch.dict(os.environ, {"COMPOSE_NO_POLICIES": "1"})):

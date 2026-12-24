@@ -2,7 +2,9 @@
 CLI-owned `## Proof` section of a story."""
 import re
 
-import fc_plan
+import fc_ac, fc_plan
+
+FALLBACK = "* decided by: fallback"  # in a story's `## Proof` section: Jev was unreachable
 
 
 def workflow_part(route, pin):
@@ -114,15 +116,29 @@ def with_route(desc, section):
     return desc.rstrip("\n") + "\n\n" + section
 
 
-def with_proof(desc, labels):
-    """A story's `desc` with its `## Proof` section, one `hand` or `auto` bullet per criterion number, replaced in place, else appended."""
-    return fc_plan.replace_section(desc, "## Proof", "\n".join(f"* AC{n}: {label}" for n, label in labels.items()))
+def with_proof(desc, labels, fallback=False):
+    """A story's `desc` with its `## Proof` section, one `hand` or `auto` bullet per criterion number, replaced in place, else appended.
+    `fallback` adds the bullet that has the next `compose route` ask again."""
+    bullets = [f"* AC{n}: {label}" for n, label in labels.items()] + ([FALLBACK] if fallback else [])
+    return fc_plan.replace_section(desc, "## Proof", "\n".join(bullets))
+
+
+def _proof_lines(desc):
+    """The lines of a story's `## Proof` section; None without one."""
+    lines = desc.split("\n")
+    span = fc_plan.section_span(lines, "## Proof")
+    return lines[span[0]:span[1]] if span else None
 
 
 def story_proofs(desc):
     """{criterion number: `hand` or `auto`} of a story; None without a `## Proof` section."""
-    lines = desc.split("\n")
-    span = fc_plan.section_span(lines, "## Proof")
-    if not span:
+    lines = _proof_lines(desc)
+    if lines is None:
         return None
-    return {int(n): label for n, label in re.findall(r"^[*-] AC(\d+): (hand|auto)\b", "\n".join(lines[span[0]:span[1]]), re.M)}
+    return {int(m[1]): m[2] for line in lines if (m := re.match(r"[*-] AC(\d+): (hand|auto)\b", line))}
+
+
+def proof_current(desc):
+    """Whether a story's `## Proof` section labels exactly the criteria the story has, and Jev decided it, not the fallback."""
+    labels = story_proofs(desc)
+    return labels is not None and set(labels) == {n for n, _ in fc_ac.numbered(desc)} and FALLBACK[2:] not in [line[2:].strip() for line in _proof_lines(desc)]

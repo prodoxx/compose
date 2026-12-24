@@ -105,16 +105,16 @@ class Stories(unittest.TestCase):
 
     def test_story_criteria_are_labelled_hand_or_auto(self):
         said = [reply(s1=ans("HAND", 0.9), s2=ans("AUTO", 0.9))]
-        self.assertEqual(self.labels(said, ["Given a card, Then the card shows", "Given a job, Then the job is queued"]), ["hand", "auto"])
+        self.assertEqual(self.labels(said, ["Given a card, Then the card shows", "Given a job, Then the job is queued"]), (["hand", "auto"], False))
 
-    def test_an_unsure_silent_or_unreachable_judge_means_hand_and_payment_propagates(self):
-        for said in ([reply(s1=ans("AUTO", 0.2))], [reply()], RuntimeError("no key")):
+    def test_an_unsure_judge_means_hand_an_unreachable_one_is_a_fallback_and_payment_propagates(self):
+        for said, fallback in (([reply(s1=ans("AUTO", 0.2))], False), ([reply()], False), (RuntimeError("no key"), True)):
             with self.subTest(said=said):
-                self.assertEqual(self.labels(said, ["Given a"]), ["hand"])
+                self.assertEqual(self.labels(said, ["Given a"]), (["hand"], fallback))
         self.assertRaises(fc.fc_models.PaymentRequired, self.labels, fc.fc_models.PaymentRequired("openrouter", "top up"), ["Given a"])
 
     def test_a_project_with_no_browser_product_is_all_auto_and_is_not_asked(self):
-        self.assertEqual((self.labels([], ["Given a"], browser=False), self.ask.called), (["auto"], False))
+        self.assertEqual((self.labels([], ["Given a"], browser=False), self.ask.called), ((["auto"], False), False))
 
 
 GATE = {"name": "Gate", "statement": "Verify decides what ships.", "globs": ["bin/x.py"], "checks": ["v"]}

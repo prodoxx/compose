@@ -45,15 +45,16 @@ def route_tasks(repo, proj, tasks, recalculate=False):
 
 
 def label_stories(proj, env, cfg, issues, routed, recalculate):
-    """Label the criteria of each story in `routed` that has no `## Proof` section, or of each one with `recalculate`, and record the labels."""
+    """Label the criteria of each story in `routed` whose `## Proof` section is not current, or of each one with `recalculate`, and record the labels."""
     for sid, story, _ in fc_ac.stories(issues):
-        if sid not in routed or (fc_routerec.story_proofs(story["description"]) is not None and not recalculate):
+        if sid not in routed or (fc_routerec.proof_current(story["description"]) and not recalculate):
             continue
         numbers, texts = zip(*fc_ac.numbered(story["description"]))
-        labels = dict(zip(numbers, fc_routejev.story_labels(env, cfg, list(texts), cfg.get("e2e_browser", True))))
+        said, fallback = fc_routejev.story_labels(env, cfg, list(texts), cfg.get("e2e_browser", True))
+        labels = dict(zip(numbers, said))
         print(f"story {sid} " + ", ".join(f"AC{n} {label}" for n, label in labels.items()))
         try:
-            _, new = write_description(sid, lambda desc: fc_routerec.with_proof(desc, labels))
+            _, new = write_description(sid, lambda desc: fc_routerec.with_proof(desc, labels, fallback))
             fc_tasks.set_cached_description(proj, sid, new)
         except Exception as e:  # noqa: BLE001
             fc_core.say(f"linear {sid}: proof labels not recorded ({e})")
