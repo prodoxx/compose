@@ -156,6 +156,12 @@ class CheckOnlyDecide(unittest.TestCase):
         route, _ = self.decide([reply(proof1=ans("CHECK", 0.9), depth=ans("FAST", 0.9), policy0=ans("APPLIES", 0.9))], plain=PLAIN[:1])
         self.assertEqual(pick(route, "workflow", "depth", "decided_by", "floor"), ("test-first", "DEEP", "floor", ["Secrets"]))
 
+    def test_a_floored_task_counts_every_criterion_as_test(self):
+        gate = {"name": "Gate", "statement": "Verify.", "globs": ["bin/x.py"], "checks": []}
+        said = reply(depth=ans("STANDARD", 0.9), proof1=ans("CHECK", 0.9), proof2=ans("CHECK", 0.9))
+        route, _ = self.decide([said], state=TWO, matched=[gate])
+        self.assertEqual((route["workflow"], set(route["proofs"]), len(route["proofs"])), ("test-first", {"test"}, 2))
+
     def test_a_reassessment_keeps_check_only_asks_the_depth_and_a_floor_only_deepens(self):
         state = {**CHECK, **RECORDED}
         self.assertEqual(set(fc_routejev.route_questions(state, [])), {"depth"})

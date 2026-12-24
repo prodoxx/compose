@@ -200,14 +200,14 @@ class JevState(unittest.TestCase):
         (self.proj / "results").mkdir(parents=True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
 
-    def reassess(self, route=ROUTE, jev=None, policies=()):
+    def reassess(self, route=ROUTE, jev=None, policies=(), criteria="* greets"):
         """Reassess the synced task whose recorded route is `route`; Jev replies `jev` (raised when an exception), `policies` is what read_policies gives."""
-        desc = f"## Goal\nGreet.\n\n## Acceptance criteria\n* greets\n\n{route}```compose\nid: 001\ntest: t\nfiles: src/greet.py\n```\n"
+        desc = f"## Goal\nGreet.\n\n## Acceptance criteria\n{criteria}\n\n{route}```compose\nid: 001\ntest: t\nfiles: src/greet.py\n```\n"
         tasks = fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1"}, "issues": [{"id": "ENG-2", "title": "Greet", "description": desc, "status": "Todo"}]})
         kv = lambda v, d: {"side_effect" if isinstance(v, Exception) else "return_value": v or d}
         with mock.patch.object(fc.fc_models, "jev_ask", **kv(jev, {"model": "jev-test", "answers": self.ANS})) as self.ask, \
                 mock.patch.object(fc_policy, "read_policies", **kv(policies, ([], ""))), mock.patch.object(fc_reroute, "diff_callers", return_value=self.CALLERS), \
-                mock.patch.object(fc_route, "record_route"), mock.patch.object(fc_reroute, "diff_signals", return_value=SIGNALS), mock.patch.object(fc_routectx, "context_hash", return_value="h"):
+                mock.patch.object(fc_route, "record_route") as self.record, mock.patch.object(fc_reroute, "diff_signals", return_value=SIGNALS), mock.patch.object(fc_routectx, "context_hash", return_value="h"):
             return fc_reroute.reassess(self.repo, self.proj, tasks[0], tasks, ("diff", "scope"), "r1", "main", "task")
 
     def test_jev_sees_the_diff_callers_recorded_route_and_triggers_and_is_not_asked_for_the_workflow(self):
@@ -218,6 +218,13 @@ class JevState(unittest.TestCase):
         self.assertEqual((state["triggers"], state["pin"], state["task"]), (["diff", "scope"], "implement-then-test", "Greet"))
         self.assertEqual(("workflow" in questions, "Keys are checked." in json.dumps(questions), "Docs stay true." in json.dumps(questions)), (False, True, False))
         self.assertEqual((self.ask.call_count, route["workflow"], route["proofs"], "proof1" in questions), (1, "implement-then-test", ["test"], False))
+
+    def test_a_task_whose_criteria_changed_in_number_loses_its_labels_so_the_next_route_asks_again(self):
+        two = self.ROUTE.replace("1 test", "1 test, 2 check")
+        for criteria, want in (("* a\n* b", ["test", "check"]), ("* a\n* b\n* c", None)):
+            with self.subTest(criteria=criteria):
+                self.reassess(two, criteria=criteria)
+                self.assertEqual(fc_routerec.task_proofs(self.record.call_args.args[2]), want)
 
     def test_a_policy_matching_a_changed_path_outside_files_floors_deep_with_its_checks(self):
         fast = "## Route\n\n* workflow: implement-then-test\n* depth: FAST\n* verification requirements: none\n\n"  # no recorded floor under the policy's

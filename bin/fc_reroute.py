@@ -125,7 +125,8 @@ def reassess(repo, proj, meta, tasks, triggers, run_id, base, branch):
     policies, note = fc_policy.read_policies(repo)
     paths = [c["path"] for c in signals["changed"]]
     route = fc_routejev.decide(env, cfg, state, fc_policy.glob_matches(policies, paths), [p for p in policies if not p["globs"]], lambda: fc_routectx.dependency_context(repo, meta))
-    route["proofs"] = fc_routerec.task_proofs(desc)  # the labels the task was built from; none for a task routed before labels
+    labels = fc_routerec.task_proofs(desc)  # the labels the task was built from
+    route["proofs"] = labels if len(labels or ()) == len(state["criteria"]) else None  # criteria added or removed since: the next `compose route` labels them again
     route["checks"] = list(dict.fromkeys(recorded["checks"] + route["checks"]))
     route["note"] = f"{MARK} after {', '.join(triggers)} (run {run_id})"
     kept = recorded["depth"]
