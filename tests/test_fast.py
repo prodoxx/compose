@@ -126,6 +126,9 @@ class UnprovenLinear(unittest.TestCase):
         self.assertEqual(self.moved, [{"moved": {"ENG-3": "In Progress"}}])
         self.assertEqual(self.event("unproven", self.RESULT, parent=None)[2], [])
 
+    def test_watch_wakes_on_unproven_and_broken_base_and_keeps_its_other_final_states(self):
+        self.assertTrue({"unproven", "broken_base", "passed", "failed", "hand_done"} <= set(fc.fc_watch.FINAL_STATES))
+
 
 class UnprovenRun(unittest.TestCase):
     """An unproven task's dependents wait, and its run events carry no red event."""
