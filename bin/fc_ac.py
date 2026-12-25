@@ -58,13 +58,14 @@ def dismissed(proj):
         return set()
 
 def unproven(proj, sid, named):
-    """[(AC label, why)] for story `sid`: its rows in results/proof.json once fc_proof wrote that file, trusted as it is (its writer refreshes it before
-    a roll-up). In a project without one: each criterion some task names that verify's story acceptance did not prove at the tip it judged. It holds on
+    """[(AC label, why)] for story `sid`: its rows in results/proof.json when fc_proof judged it, trusted as they are (the file is refreshed before
+    a roll-up). For any other story (no labels, nothing built, no such file): each criterion some task names that verify's story acceptance did not prove at the tip it judged. It holds on
     a NOT_MET the confirm call confirmed, on a criterion the judge did not answer, and on UNCLEAR only when the gate is on (`acceptance_gate`, as for a
     task's criteria); a row that is MET, proven by a test or dismissed (also after that verify) does not. A criterion with no row at all was not judged
     (the story or its tasks changed since). [] when verify never judged the story: a story built before this is not stranded."""
-    if proof := read(proj / "results" / PROOF):
-        return [(ac, why) for ac, why in proof["stories"].get(sid, [])]
+    judged = read(proj / "results" / PROOF).get("stories") or {}
+    if sid in judged:
+        return [(ac, why) for ac, why in judged[sid]]
     data = acceptance(proj)
     rows = ((data.get("stories") or {}).get(sid) or {}).get("rows")
     if rows is None:

@@ -109,6 +109,27 @@ def main_checkout(path):
     c = checkout(path)
     return c.main if c else Path(path).resolve()
 
+def at_root(value, olds, root):
+    """`value` with every absolute path under one of `olds` (the project worktree, the main checkout) moved under `root`, in
+    every string, inside dicts and lists too. Longest prefix first, each matched as a whole path: a path already at `root` (the
+    slot lives under the main checkout) is never moved again, so a second call changes nothing, and ~/code/app never matches ~/code/app-2/x.
+    A project's `.compose/` is git-ignored: a path in it moves only when it exists under `root` (the link stack_worktree makes),
+    else it stays where the file is, so an e2e driver kept in the project worktree is still found."""
+    olds = sorted({str(o) for o in olds} - {str(root)}, key=len, reverse=True)
+    if not olds:
+        return value
+    path = re.compile(r"(?<![\w.~-])(?:" + "|".join(map(re.escape, olds)) + r")(?=/|$|[\s\"'`;:&|()<>,=])")
+    if isinstance(value, dict):
+        return {k: at_root(v, olds, root) for k, v in value.items()}
+    if isinstance(value, list):
+        return [at_root(v, olds, root) for v in value]
+    def moved(m):
+        if re.match(re.escape(str(root)) + r"(?=/|$|[\s\"'`;:&|()<>,=])", m.string[m.start():]):
+            return m.group(0)  # already at `root`, which lives under an old one: moving it again doubles it
+        tail = re.match(r"/\.compose(?:/[^\s\"'`;:&|()<>,=]*)?", m.string[m.end():])
+        return m.group(0) if tail and not Path(str(root) + tail.group(0)).exists() else str(root)
+    return path.sub(moved, value) if isinstance(value, str) else value
+
 def same_repo(a, b):
     """Whether the folders `a` and `b` belong to one repository (the same main checkout): a project's slug is unique in its repo only."""
     return main_checkout(a) == main_checkout(b)

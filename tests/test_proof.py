@@ -15,7 +15,7 @@ SAVE, API = "AC1: Given a form, When I save, Then it says Saved", "AC2: Given a 
 
 
 class Unproven(unittest.TestCase):
-    """Story JOB-1: AC1 is `hand` and AC2 `auto`. Task 001 (form.py) covers both, task 002 (other.py) neither."""
+    """Story JOB-1: AC1 is `hand` and AC2 `auto`. Task 001 (form.py) covers both and is built, task 002 (other.py) covers neither and is not."""
     def setUp(self):
         self.repo, self.proj = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp()) / "feat"
         (self.proj / "results").mkdir(parents=True)
@@ -24,6 +24,7 @@ class Unproven(unittest.TestCase):
         self.changed = set()  # the paths that differ between SEEN and TOP
         p = mock.patch.object(fc.fc_core, "sh", self.git); p.start(); self.addCleanup(p.stop)
         self.sync()
+        self.result("001", "passed")
 
     def git(self, argv, cwd, check=True):
         """What git answers: one branch, the project's, at TOP; a diff of two commits by `self.changed`."""
@@ -34,28 +35,26 @@ class Unproven(unittest.TestCase):
         sha = {"HEAD": TOP, "compose/feat": TOP, TOP: TOP, SEEN: SEEN}.get(argv[-1].removesuffix("^{commit}"), "")
         return subprocess.CompletedProcess(argv, 0 if sha else 1, sha + "\n", "")
 
-    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n"):
+    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n", other="none"):
         task = lambda issue, tid, files, covers: {"id": issue, "title": tid, "parentId": "JOB-1", "status": "In Review", "description":
             f"## Acceptance criteria\n* works\n\n```compose\nid: {tid}\nfiles: {files}\ncovers: {covers}\ntest: true\n```\n"}
-        tasks = [task("JOB-2", "001", "form.py", "AC1, AC2"), task("JOB-3", "002", "other.py", "none")]
+        tasks = [task("JOB-2", "001", "form.py", "AC1, AC2"), task("JOB-3", "002", "other.py", other)]
         story = {"title": "s", "status": "In Progress", "description": f"## Acceptance criteria\n* {save}\n* {API}{proof}"}
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks],
                                                                       "issues": {"JOB-1": story, **{t["id"]: t for t in tasks}}}))
 
-    def row(self, issue, phase, source, result, sha=TOP, tid=None, cid=(), detail=""):
-        run = fc_ledger.run_id(self.proj, tid) if tid else ""
-        fc_evidence.store(self.proj, issue, [fc_ledger.event(run, sha, [tid] if tid else [], cid, phase, source, result, None, detail)])
+    def result(self, tid, status):
+        (self.proj / "results" / f"{tid}.json").write_text(json.dumps({"status": status}))
+
+    def row(self, issue, phase, source, result, sha=TOP, cid=(), detail=""):
+        fc_evidence.store(self.proj, issue, [fc_ledger.event("", sha, [], cid, phase, source, result, None, detail)])
 
     def hand(self, result, sha=TOP, text=SAVE):
         self.row("JOB-1", "hand", "handtest", result, sha, cid=[fc_ledger.story_criterion_id("JOB-1", 1, text)])
 
-    def built(self):
-        """Task 001 passed its own check, and a verify at the top passed every check."""
-        self.row("JOB-2", "final", "run", "pass", tid="001")
-        self.checks(lint="pass", unit="pass")
-
-    def checks(self, **results):
-        for cmd, result in results.items():
+    def checks(self, results=(("lint", "pass"), ("unit", "pass"))):
+        """One verify at the top: a row per check."""
+        for cmd, result in results:
             self.row("JOB-0", "checks", "verify", result, detail=f"{cmd}: exit {int(result != 'pass')}")
 
     def accept(self, **row):
@@ -69,7 +68,7 @@ class Unproven(unittest.TestCase):
             self.assertIn(why, r["why"])
 
     def test_a_hand_criterion_needs_a_met_verdict(self):
-        self.built()
+        self.checks()
         self.check(("AC1", "hand", "no hand test verdict: compose handtest"))
         self.assertEqual(fc_proof.hand_todo(self.repo, self.proj), [{"story": "JOB-1", "ac": "AC1", "text": SAVE}])
         self.hand("fail")
@@ -78,7 +77,7 @@ class Unproven(unittest.TestCase):
         self.check()
 
     def test_a_verdict_stops_counting_when_a_covering_tasks_file_changes(self):
-        self.built()
+        self.checks()
         self.hand("pass", SEEN)
         self.changed = {"other.py"}
         self.check()
@@ -86,49 +85,79 @@ class Unproven(unittest.TestCase):
         self.check(("AC1", "hand", "the code under it changed since its hand test verdict"))
 
     def test_an_edited_criterion_is_unproven_again(self):
-        self.built()
+        self.checks()
         self.hand("pass")
         self.sync(save=SAVE + " at once")
         self.check(("AC1", "hand", "no hand test verdict"))
 
     def test_an_auto_criterion_is_proven_by_its_tasks_at_fast_depth(self):
         self.hand("pass")
-        self.check(("AC2", "auto", "task 001 has not passed its check"))
-        self.row("JOB-2", "final", "run", "pass", tid="001")
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
-        self.checks(lint="fail", unit="pass")  # one row per check: the last one passing is not the verify passing
+        self.checks([("lint", "fail"), ("unit", "pass")])  # one row per check: the last one passing is not the verify passing
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
-        self.checks(lint="pass")  # the next verify at this commit: the ledger keeps only the row that is new
+        self.checks([("lint", "pass")])  # the next verify at this commit: the ledger keeps only the row that is new
         self.check()
 
+    def test_only_the_commands_now_in_checks_are_judged_also_where_verify_moved_their_paths(self):
+        self.hand("pass")
+        (self.proj / "verify.json").write_text(json.dumps({"checks": ["lint", f"sh {self.repo}/unit.sh"]}))
+        (self.proj / "results" / "slots.json").write_text('{"stackroot": "/slot"}')
+        self.checks([("lint", "pass"), ("unit", "fail")])  # `unit` was replaced after it failed; the new command has not run yet
+        self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
+        self.checks([("sh /slot/unit.sh", "pass")])
+        self.check()
+
+    def test_a_task_done_by_hand_with_no_ledger_row_counts_once_the_checks_pass(self):
+        self.result("001", "hand_done")
+        self.hand("pass")
+        self.checks()
+        self.check()
+
+    def test_a_criterion_is_judged_only_once_a_task_that_covers_it_is_built(self):
+        self.hand("pass")
+        self.checks()
+        self.sync(other="AC2")
+        self.check(("AC2", "auto", "task 002 has not passed its check"))
+        self.result("001", "failed")
+        self.check()
+        self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
+        self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["stories"], {})  # not judged, which is not proven
+
     def test_empty_checks_prove_nothing_and_the_reason_says_so(self):
-        self.built()
+        self.checks()
         self.hand("pass")
         (self.proj / "verify.json").write_text('{"checks": []}')
         self.check(("AC2", "auto", "verify.json has no checks"))
 
-    def test_a_story_with_no_labels_is_not_held_and_is_counted(self):
+    def test_a_story_with_no_labels_is_counted_and_only_a_confirmed_not_met_holds_it(self):
         self.sync(proof="")
         self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
         self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text()), {"commit": TOP, "stories": {}, "unlabelled": 1})
+        self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [])
+        self.accept(confirmed=True, evidence="never stored")
+        self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [("AC2", "not met at the verified tip 2222222 (never stored)")])
 
     def test_a_criterion_added_after_the_labels_is_unproven_and_the_roll_up_reads_it(self):
-        self.built()
+        self.checks()
         self.hand("pass")
         self.sync(proof="\n\n## Proof\n* AC1: hand\n")
         self.check(("AC2", "?", "not labelled: compose route"))
         fc_proof.refresh(self.repo, self.proj)
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {1, 2}), [("AC2", "not labelled: compose route")])
+        self.sync()
+        fc_proof.refresh(self.repo, self.proj)
+        self.accept(confirmed=None, choice=None)  # a judged story with every criterion proven reads its empty entry, not the judge's file
+        self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {1, 2}), [])
 
     def test_a_dismissed_criterion_is_proven(self):
-        self.built()
+        self.checks()
         self.accept(id="abc", confirmed=True)
         ids = [fc_ledger.story_criterion_id("JOB-1", 1, SAVE), "abc"]  # AC1 by its own id, AC2 by the id verify printed for its NOT_MET
         (self.proj / "dismissed.json").write_text(json.dumps([{"id": i, "reason": "seen by the owner"} for i in ids]))
         self.check()
 
     def test_a_confirmed_not_met_holds_an_auto_criterion(self):
-        self.built()
+        self.checks()
         self.hand("pass")
         self.accept(confirmed=False)
         self.check()
