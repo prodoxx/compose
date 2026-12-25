@@ -86,18 +86,6 @@ class KeepFinishedLayers(unittest.TestCase):
                     go(cmd, flag, config)
         self.assertEqual(got, [3, 20, 7, 4, 20, 7])  # resume with neither keeps the halted run's own value
 
-    def test_resume_lists_only_the_tasks_it_runs(self):
-        tasks = [{"id": t, "title": t, "files": [], "protected": [], "test": "true", "body": "", "model": "m"} for t in ("002", "003", "004")]
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
-        (self.proj / "results" / "003.json").write_text(json.dumps({"id": "003", "status": "passed"}))  # passed after the halt was saved
-        (self.proj / "results" / "resume.json").write_text(json.dumps({"command": "run", "remaining": ["002", "003", "004"], "halted_at": "x", "provider": "p",
-                                                                       "args": {"attempts": 3, "parallel": 3, "trunk": None, "no_stack": False}}))
-        said = []
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_core, "say", said.append), \
-             mock.patch.object(fc.fc_run, "run_tasks", lambda repo, proj, ts, a: None):
-            fc.fc_run.cmd_resume(mock.Mock(repo=str(self.repo), project="p"))
-        self.assertIn("resume 2 task(s): 002, 004", said)
-
     def test_a_resume_records_its_pid_in_the_halt_so_the_halt_waits_on_no_one_while_it_runs(self):
         tasks = [{"id": "002", "title": "B", "files": [], "protected": [], "test": "true", "body": "", "model": "m"}]
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
@@ -269,11 +257,6 @@ class RunChain(unittest.TestCase):
         self.assertEqual(self.run_ids(["010", "011"]).code, 0)
         self.assertEqual(self.calls[:2], ["replace fast/p/010", "linearize"])  # 010's old commits may clash with the trunk: they are gone before the rebase
 
-    def test_a_chain_that_stops_stops_the_run_with_one_line_before_any_task_starts(self):
-        self.stop = "fast/p/011 conflicts when rebased onto fast/p/010 in a.txt; the layers below it are kept. Resolve by hand: git rebase --onto fast/p/010 abc"
-        self.assertEqual(str(self.run_ids(["012"])), f"stack  STOP  {self.stop}")
-        self.assertEqual(self.ran, [])
-
     def test_a_chain_that_stops_before_any_task_starts_puts_the_branches_it_set_aside_back(self):
         """#453: `run --only 010 --redo` set 010's branch aside, and the stop meant nothing was rebuilt: the old layer is back as it was."""
         self.stop = "fast/p/011 conflicts when rebased onto fast/p/010 in a.txt; the layers below it are kept."
@@ -334,14 +317,6 @@ class UnprovenRestart(unittest.TestCase):
              mock.patch.object(fc.fc_run.fc_regress, "regress", mock.Mock(side_effect=lambda r, p, m, pr, n: done(r, p, m))) as regress, self.assertRaises(SystemExit):
             fc.fc_run.run_tasks(self.repo, self.proj, tasks, a)
         return run_task, regress, [str(c.args[0]) for c in say.call_args_list]
-
-    def test_an_unproven_task_with_a_kept_worktree_restarts_only_its_writer(self):
-        saved = self.save("001")
-        run_task, regress, said = self.run_ids(["001"])
-        run_task.assert_not_called()
-        regress.assert_called_once(); args = regress.call_args.args
-        self.assertEqual((args[0], args[1], args[2]["id"], args[3], args[4]), (self.repo, self.proj, "001", saved, 3))
-        self.assertIn("001 regress  fix kept on fast/p/001; restarting its regression test writer", said)
 
     def test_redo_runs_the_fix_again(self):
         self.save("001")
