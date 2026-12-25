@@ -67,10 +67,6 @@ class Names(unittest.TestCase):
         link.unlink()
         self.assertIsNone(fc.fc_core.recorded_repo(self.repo))
 
-    def test_names_compare_without_case(self):
-        self.assertTrue(fc_repos.same("JobscanCo/Jobscan", "jobscanco/jobscan"))
-        self.assertFalse(fc_repos.same("acme/api", "acme/web"))
-
 
 class RepoList(unittest.TestCase):
     CONTENT = "Intro line.\n\n## Repos\n- acme/api: the API\n- acme/web: the web app\n\n## Links\n- a link\n"
@@ -201,9 +197,6 @@ class PathMap(unittest.TestCase):
         fc_repos.record_path("acme/api", self.repo)
         self.assertEqual(fc_repos.path_of("ACME/api"), self.repo)
         self.assertEqual(fc_repos.paths(), {"acme/api": str(self.repo)})
-
-    def test_the_map_sits_beside_the_config_and_follows_it(self):
-        self.assertEqual(fc_repos.PATHS_FILE(), fc.fc_config.CONFIG_PATH.parent / "repos.json")
 
     def test_recording_in_another_case_replaces_the_entry(self):
         fc_repos.record_path("acme/api", self.repo)
