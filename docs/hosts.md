@@ -103,6 +103,9 @@ A running `compose verify` is a `verify` entry with no name, unless a verify tea
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
+`compose fleet --manager <session>` prints only the projects that engineering manager session drives, and the flag repeats for more sessions.
+The other projects are not read, so a panel that shows a few managers polls it cheaply in a repo with many projects.
+A project with no manager record never matches.
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
 They open on the active workspace.

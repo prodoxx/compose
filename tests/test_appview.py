@@ -1,5 +1,6 @@
 import hermetic  # first: no test sees the real home
-import json, os, tempfile, unittest
+import io, json, os, tempfile, unittest
+from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
 os.environ["HERDR_ENV"] = ""
@@ -358,6 +359,32 @@ class InFleet(unittest.TestCase):
     def test_a_malformed_linear_link_never_stops_the_fleet(self):
         with mock.patch.object(fc_core, "read_link", return_value={"project": "https://[bad/project/x"}):
             self.assertIsNone(self.view()["product"])
+
+
+class ManagerFilter(unittest.TestCase):
+    """`compose fleet --manager <session>` prints that session's projects and reads nothing more of the others."""
+    def fleet(self, project=None, manager=None):
+        with tempfile.TemporaryDirectory() as tmp:
+            projects = {}
+            for slug, session in (("cart", "w1:p1"), ("shop", "w3:p4"), ("undriven", None)):
+                proj = Path(tmp) / ".compose" / slug
+                (proj / "results").mkdir(parents=True)
+                if session:
+                    (proj / "results" / "manager.json").write_text(json.dumps({"session": session}))
+                projects[slug] = (Path(tmp), proj)
+            with mock.patch.object(fc_core, "all_projects", return_value=projects), mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                    mock.patch.object(fc_fleetview, "project_view", side_effect=lambda wt, proj, live, full: {"project": proj.name}) as view:
+                fc_fleetview.cmd_fleet(SimpleNamespace(repo=tmp, project=project, json=True, manager=manager))
+        return [p["project"] for p in json.loads(out.getvalue())["projects"]], [c.args[1].name for c in view.call_args_list]
+
+    def test_only_the_projects_of_the_sessions_asked_for_are_read_and_printed(self):
+        for manager, want in ((None, ["cart", "shop", "undriven"]), (["w3:p4"], ["shop"]), (["w3:p4", "w1:p1"], ["cart", "shop"]), (["w9:p9"], [])):
+            with self.subTest(manager):
+                self.assertEqual(self.fleet(manager=manager), (want, want))
+
+    def test_it_combines_with_project(self):
+        self.assertEqual(self.fleet("shop", ["w3:p4"])[0], ["shop"])
+        self.assertEqual(self.fleet("cart", ["w3:p4"])[0], [])
 
 
 if __name__ == "__main__":

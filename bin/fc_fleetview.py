@@ -242,7 +242,8 @@ def workspaces():
             "workspaces": [{"name": n, "repos": {r: p for r, p in sorted(held.get(n, {}).items()) if Path(p).is_dir()}} for n in names]}
 
 def cmd_fleet(a):
-    """Print the projects of the repository (or --project's alone): the feature, task progress, and the stack's PRs with risk.
+    """Print the projects of the repository (or --project's alone, or those the --manager sessions drive): the feature, task
+    progress, and the stack's PRs with risk.
     With --workspaces, print the workspaces and their repositories instead; with --show-manager, take the person to --project's
     engineering manager and print what happened (exit 1 when it could not be shown)."""
     if getattr(a, "workspaces", False):
@@ -259,12 +260,14 @@ def cmd_fleet(a):
         got = show_manager(projects[a.project][1])
         print(json.dumps(got, indent=2))
         sys.exit(0 if got["shown"] else 1)
+    if managers := getattr(a, "manager", None):  # before any project is read: a project left out costs its manager.json and nothing more
+        projects = {slug: at for slug, at in projects.items() if fc_fleet.manager_record(at[1]).get("session") in managers}
     views = [project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)) for _, (wt, proj) in sorted(projects.items())]
     if a.json:
         print(json.dumps({"projects": views}, indent=2))
         return
     if not views:
-        print("no compose projects in this repository")
+        print("no compose projects in this repository" + (" driven by that manager session" if managers else ""))
     for v in views:
         f = v["feature"]
         print(f"{v['project']}  [{f['id']}]: {f['title']}  {v['tasks']['done']}/{v['tasks']['total']} tasks done  {f['url']}".rstrip())
