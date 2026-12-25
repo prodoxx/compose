@@ -5,11 +5,21 @@ from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 from tests.test_trail_setup import fc  # loads compose.py, which puts bin/ on the path
-import fc_appview, fc_ask, fc_core, fc_fleetview
+import fc_appview, fc_ask, fc_core, fc_fleetview, fc_status
 
 
-def row(state="ready", attempts=0):
+def row(state="pending", attempts=0):
     return {"id": "T1", "title": "a task", "state": state, "attempts": attempts}
+
+
+_in_flight = fc_status.in_flight  # the real one: InFleet replaces it
+
+
+def in_flight(kind, **held):
+    """The lines `fc_status.in_flight` prints for one live process of that kind."""
+    with mock.patch.object(fc_status.fc_update, "live_on", return_value=[{"kind": kind, "since": "10:41", **held}]), \
+            mock.patch.object(fc_status, "last_took", return_value=None), mock.patch.object(fc_status.fc_tasks, "fixing", return_value=False):
+        return _in_flight(Path("/repo"), Path("/repo/.compose/shop"))
 
 
 def story(built, total):
@@ -18,8 +28,8 @@ def story(built, total):
 
 class Stage(unittest.TestCase):
     """One test per row of the stage rule; the first row that matches wins."""
-    def check(self, want, rows=(), verify=None, stories=(), team=()):
-        got = fc_appview.stage(rows=list(rows), run="none", verify=verify, waiting=[], stories=list(stories), team=list(team))
+    def check(self, want, rows=(), verify=None, stories=(), team=(), **more):
+        got = fc_appview.stage(rows=list(rows), run="none", verify=verify, waiting=[], stories=list(stories), team=list(team), **more)
         self.assertEqual((got["step"], got["index"], got["note"], got["waits"]), (*want, False))
 
     def test_nothing_yet_is_shaping(self):
@@ -63,6 +73,25 @@ class Stage(unittest.TestCase):
 
     def test_one_task_is_singular(self):
         self.check(("plan", 1, "Planned · 1 task"), rows=[row()])
+        self.check(("build", 3, "Building · 0 of 1 task"), rows=[row("failed", 1)])
+
+    def test_a_first_attempt_is_building_before_its_turn_is_counted(self):
+        self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("running"), row()])
+        self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("interrupted"), row()])
+
+    def test_a_held_or_pending_task_has_not_started(self):
+        self.check(("plan", 1, "Planned · 2 tasks"), rows=[row("held"), row()])
+
+    def test_a_running_verify_shows_ahead_of_the_build_and_of_an_old_result(self):
+        lines = [l.strip().removeprefix("in flight").strip() for l in in_flight("verify", stages={"checks": 0})]
+        self.check(("verify", 5, "Verifying"), rows=[row("passed", 1)], in_flight=lines, verify={"passed": True})
+        self.check(("verify", 5, "Verifying"), rows=[row("passed", 1), row("failed", 1)], in_flight=lines)
+        self.check(("verify", 5, "Verifying"), rows=[row("passed", 1), row()], team=[{"role": "verify", "status": "working"}])
+        self.check(("plan", 1, "Planned · 1 task"), rows=[row()], in_flight=lines)  # nothing has started, so there is nothing to verify
+
+    def test_a_run_in_flight_is_no_verify(self):
+        lines = [l.strip().removeprefix("in flight").strip() for l in in_flight("run")]
+        self.check(("build", 3, "Building · 0 of 1 task"), rows=[row("running")], in_flight=lines)
 
     def test_an_item_that_does_not_stop_leaves_the_stage_running(self):
         got = fc_appview.stage(rows=[], run="none", verify=None, waiting=[{"stops": False}], stories=[], team=[])
@@ -90,8 +119,8 @@ class Team(unittest.TestCase):
             last = {"at": "2026-12-25 10:41:07", "state": state, "message": message}
             (d / f"{name}.status").write_text(json.dumps({**last, "state": "working"}) + "\n" + json.dumps(last) + "\n")
 
-    def team(self, *rows):
-        return fc_appview.team(self.proj, list(rows))
+    def team(self, *rows, **more):
+        return fc_appview.team(self.proj, list(rows), **more)
 
     def test_a_working_lead_says_what_it_does_since_when_and_where(self):
         self.crew("shop-orchestrator", "orchestrator", "working", "x" * 100, pane="w3:p4")
@@ -113,10 +142,27 @@ class Team(unittest.TestCase):
         self.crew("gone", "planner", "working", closed={"at": "2026-12-25 10:00:00", "why": "done"})
         self.assertEqual(self.team(), [])
 
-    def test_started_rows_are_one_builder_group(self):
-        rows = [row("ready", 1), row("running", 2), row("ready", 1), row(), row("passed", 1), row("merged (hand)", 1)]
-        self.assertEqual(self.team(*rows), [{"role": "builder", "name": "", "count": 3, "status": "working",
-                                             "doing": "3 building", "since": None, "session": None}])
+    def test_running_rows_are_one_builder_group_from_the_first_attempt_on(self):
+        self.assertEqual(self.team(row("running")), [{"role": "builder", "name": "", "count": 1, "status": "working",
+                                                      "doing": "1 building", "since": None, "session": None}])
+        rows = [row("running"), row("running", 2), row(), row("passed", 1), row("merged (hand)", 1)]
+        self.assertEqual([(t["count"], t["doing"]) for t in self.team(*rows)], [(2, "2 building")])
+
+    def test_paused_rows_are_one_paused_group(self):
+        self.assertEqual(self.team(row("paused", 1), row("paused")), [{"role": "builder", "name": "", "count": 2, "status": "paused",
+                                                                       "doing": "2 paused", "since": None, "session": None}])
+
+    def test_a_row_nobody_works_on_is_not_on_the_team(self):
+        for state in ("pending", "held", "unproven", "blocked", "blocked_by_001", "unclear", "unchained"):
+            with self.subTest(state):
+                self.assertEqual(self.team(row(state, 1)), [])
+
+    def test_a_running_verify_is_on_the_team_once(self):
+        entry = {"role": "verify", "name": "", "count": 1, "status": "working", "doing": "Verifying", "since": None, "session": None}
+        self.assertEqual(self.team(in_flight=["verify since 10:41"]), [entry])
+        self.assertEqual(self.team(in_flight=["run since 10:41"]), [])
+        self.crew("v", "verify", "working", "checking")
+        self.assertEqual([t["name"] for t in self.team(in_flight=["verify since 10:41"])], ["v"])
 
     def test_a_failed_row_is_a_stuck_builder_of_its_own(self):
         self.assertEqual(self.team(row("rejected_size", 2)), [{"role": "builder", "name": "T1", "count": 1, "status": "stuck",
@@ -135,9 +181,9 @@ class Team(unittest.TestCase):
         self.crew("d", "designer", "working")
         self.crew("l", "orchestrator", "working")
         self.crew("p", "planner", "needs-user")
-        got = [(t["status"], t["role"]) for t in self.team(row("ready", 1), row("failed", 1))]
+        got = [(t["status"], t["role"]) for t in self.team(row("running", 1), row("failed", 1), row("paused", 1))]
         self.assertEqual(got, [("needs_you", "planner"), ("stuck", "builder"), ("working", "lead"), ("working", "designer"),
-                               ("working", "builder"), ("done", "verify"), ("idle", "other")])
+                               ("working", "builder"), ("paused", "builder"), ("done", "verify"), ("idle", "other")])
 
     def test_a_project_with_no_crew_folder_has_no_team_and_gets_none_made(self):
         bare = self.proj / "bare"
@@ -253,6 +299,12 @@ class InFleet(unittest.TestCase):
         self.assertEqual(v["product"], {"name": "Autofill", "url": self.URL})
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
+
+    def test_a_running_verify_reaches_the_stage_the_team_and_in_flight_from_one_read(self):
+        with mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=in_flight("verify")) as read:
+            v = self.view()
+        self.assertEqual((v["in_flight"], v["stage"]["note"], read.call_count), (["verify since 10:41"], "Verifying", 1))
+        self.assertEqual([t["doing"] for t in v["team"] if t["role"] == "verify"], ["Verifying"])
 
     def test_without_state_none_of_them_is_there(self):
         v = self.view(full=False)

@@ -96,7 +96,10 @@ herdr draws every agent it holds, so there only implementers go without a pane: 
 The compose panels in the Herdr app read those labels live, and `compose fleet --json --live --state` for each project: its stack (every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes), its stories, what waits on the product owner, the run, the last verify and the cost.
 The same state holds four fields for the Mac app.
 `stage` is the step the feature is at (`shape`, `plan`, `design`, `build`, `review`, `verify` or `ship`), with its `index` from 0 to 6, a `note`, and whether it `waits` on the product owner.
+A feature is in `build` from the moment its first task runs, and in `verify` while a `compose verify` or a verify teammate works on it, even with tasks still unbuilt.
 `team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
+The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
+A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.

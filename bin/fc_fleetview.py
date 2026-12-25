@@ -166,6 +166,7 @@ def state(repo, proj, cache, feature, base):
     v, verify = proj / "results" / "verify.json", None
     if isinstance(vd := read(v, None), dict):
         verify = {"passed": bool(vd.get("passed")), "at": int(v.stat().st_mtime), "why": "" if vd.get("passed") else fc_status.verify_why(vd)}
+    in_flight = [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)]
     questions = map_questions(cache)
     try:
         waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")},
@@ -173,14 +174,14 @@ def state(repo, proj, cache, feature, base):
     except (OSError, ValueError, KeyError, TypeError):
         waiting = []
     try:
-        team = fc_appview.team(proj, rows)
+        team = fc_appview.team(proj, rows, in_flight)
     except (OSError, ValueError, KeyError, TypeError):
         team = []
     run = "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none"
     by_story = stories(cache, feature, rows, base)
     return {"board": {"total": len(rows), "built": sum(fc_status.built(r) for r in rows), "failed": [r["id"] for r in rows if r["state"] in fc_status.FAILED_STATES]},
-            "run": run, "stage": fc_appview.stage(rows, run, verify, waiting, by_story, team), "team": team,
-            "verify": verify, "in_flight": [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)],
+            "run": run, "stage": fc_appview.stage(rows, run, verify, waiting, by_story, team, in_flight=in_flight), "team": team,
+            "verify": verify, "in_flight": in_flight,
             "waiting": waiting, "manager": manager(proj), "stories": by_story, "cost": cost(repo, proj, rows)}
 
 def project_view(repo, proj, live=False, full=False):
