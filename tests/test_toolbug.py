@@ -374,6 +374,14 @@ class Cli(unittest.TestCase):
             fc.main()
         return bug, smith
 
+    def test_tool_bug_passes_its_arguments(self):
+        bug, smith = self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md", "--comment", "3")
+        a = bug.call_args.args[0]
+        self.assertEqual((a.action, a.project, a.body, a.comment, a.new, a.approved, a.entry), ("file", "shop", "b.md", 3, False, False, None))
+        smith.assert_not_called()
+        a = self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md", "--new", "--approved", "--entry", "2026-10-17 15:30:00")[0].call_args.args[0]
+        self.assertEqual((a.comment, a.new, a.approved, a.entry), (None, True, True, "2026-10-17 15:30:00"))
+
     def test_tool_bug_usage_errors(self):
         self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md")[0].assert_called_once()
         for args in (["file", "--body", "b.md", "--comment", "3", "--new"], ["file"], ["post", "--body", "b.md"], ["file", "--body", "b.md", "--comment", "x"],
