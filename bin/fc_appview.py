@@ -1,5 +1,5 @@
 """What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
-import re
+import re, urllib.parse
 import fc_core, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
@@ -103,6 +103,9 @@ def product(repo):
     url = fc_core.read_link(repo).get("project")
     if not url or not isinstance(url, str):
         return None
-    slug = url.split("/project/")[-1].strip("/").split("/")[0]
+    _, found, rest = urllib.parse.urlsplit(url).path.partition("/project/")
+    if not found:
+        return None
+    slug = rest.strip("/").split("/")[0]
     name = re.sub(r"-[0-9a-f]{6,}$", "", slug).replace("-", " ")
     return {"name": name[:1].upper() + name[1:], "url": url}

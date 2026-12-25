@@ -197,6 +197,15 @@ class Asks(unittest.TestCase):
             with self.subTest(slug):
                 self.assertEqual(self.product({"project": url, "team": "Engineering"}), {"name": name, "url": url})
 
+    def test_a_query_or_fragment_on_the_pasted_link_is_not_part_of_the_name(self):
+        for tail in ("?tab=x", "#top", "/overview?a=1#b"):
+            url = f"https://linear.app/acme/project/autofill-1a2b3c4d5e6f{tail}"
+            with self.subTest(tail):
+                self.assertEqual(self.product({"project": url}), {"name": "Autofill", "url": url})
+
+    def test_a_link_that_names_no_project_is_no_product(self):
+        self.assertIsNone(self.product({"project": "https://linear.app/acme/team/ENG"}))
+
     def test_no_linear_project_is_no_product(self):
         self.assertIsNone(self.product({}))
         self.assertIsNone(self.product({"team": "Engineering"}))
