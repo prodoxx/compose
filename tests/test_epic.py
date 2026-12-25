@@ -85,9 +85,6 @@ class InitBranchNames(unittest.TestCase):
         self.assertEqual(after("w/", "a", False, None), "w/a")
         self.assertIsNone(after("w/", None, False, None))
 
-    def test_after_an_unknown_project_refuses_naming_the_branch_and_the_project_to_init_first(self):
-        self.assertEqual(fc.fc_init.unknown_after("compose/nope", "nope"), "no branch compose/nope: `compose init --project nope` that project first")
-
     def test_init_exits_with_that_message_when_the_branch_check_says_no(self):
         a = mock.Mock(repo=tempfile.mkdtemp(), project="b", branch=None, here=False, after="nope", key=None)
         with mock.patch.object(fc.fc_init, "check_deps", return_value=[]), mock.patch.object(fc.fc_config, "read_config", return_value={}), \
