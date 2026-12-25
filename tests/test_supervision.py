@@ -411,7 +411,7 @@ class Rewake(unittest.TestCase):
 
     def test_a_wake_carries_the_footer_and_brings_the_list_up_to_date(self):
         item = {"id": "WAIT1", "project": "hw", "kind": "answer", "line": "NEB-1: which db?", "stops": True, "seen": False}
-        env = {k: v for k, v in self.env.items() if k != "COMPOSE_ROLE"}  # the engineering manager's wake
+        env = {k: v for k, v in {**os.environ, **self.env}.items() if k != "COMPOSE_ROLE"}  # the engineering manager's wake
         a = SimpleNamespace(repo="/r", project="hw", now=False, from_=None, timeout=0, stall=None, interval=0.01, settle=0, session="s1")
         err = io.StringIO()
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
