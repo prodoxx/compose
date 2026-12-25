@@ -32,8 +32,7 @@ class Stage(unittest.TestCase):
         self.check(("plan", 1, "Planning"), stories=[story(0, 0)])
 
     def test_a_passed_verify_is_ready_to_ship(self):
-        self.check(("ship", 6, "Verified · ready to ship"), rows=[row("passed", 1)], verify={"passed": True},
-                   team=[{"role": "verify", "status": "working"}])
+        self.check(("ship", 6, "Verified · ready to ship"), rows=[row("passed", 1)], verify={"passed": True})
 
     def test_a_working_or_failed_verify_is_verifying(self):
         self.check(("verify", 5, "Verifying"), rows=[row("passed", 1)], team=[{"role": "verify", "status": "working"}])
@@ -43,12 +42,29 @@ class Stage(unittest.TestCase):
         self.check(("review", 4, "Built · 2 tasks in review"), rows=[row("merged"), row("hand_done")])
 
     def test_a_state_with_words_after_it_still_counts_as_done(self):
-        self.check(("review", 4, "Built · 1 tasks in review"), rows=[row("merged (hand)")])
+        self.check(("review", 4, "Built · 1 task in review"), rows=[row("merged (hand)")])
 
     def test_otherwise_building_counts_stories_else_tasks(self):
         rows = [row("passed", 1), row("failed", 2), row()]
         self.check(("build", 3, "Building · 1 of 3 stories done"), rows=rows, stories=[story(2, 2), story(1, 2), story(0, 0)])
         self.check(("build", 3, "Building · 1 of 3 tasks"), rows=rows, team=[{"role": "designer", "status": "working"}])
+
+    def test_an_old_verify_result_never_hides_unbuilt_tasks(self):
+        rows = [row("passed", 1), row()]
+        want = ("build", 3, "Building · 1 of 2 tasks")
+        self.check(want, rows=rows, verify={"passed": True})
+        self.check(want, rows=rows, verify={"passed": False})
+
+    def test_a_working_verify_teammate_outranks_an_old_pass(self):
+        self.check(("verify", 5, "Verifying"), rows=[row("passed", 1)], verify={"passed": True},
+                   team=[{"role": "verify", "status": "working"}])
+
+    def test_one_task_is_singular(self):
+        self.check(("plan", 1, "Planned · 1 task"), rows=[row()])
+
+    def test_an_item_that_does_not_stop_leaves_the_stage_running(self):
+        got = fc_appview.stage(rows=[], run="none", verify=None, waiting=[{"stops": False}], stories=[], team=[])
+        self.assertFalse(got["waits"])
 
     def test_a_stopping_item_makes_the_stage_wait(self):
         got = fc_appview.stage(rows=[], run="none", verify=None, waiting=[{"stops": True}], stories=[], team=[])
