@@ -125,6 +125,18 @@ class TestTiers(unittest.TestCase):
         line = next(l for l in self.status() if l.startswith("  runs"))
         self.assertIn("local runs deny (project p); PROBLEM: local_runs is deny and no verify_host is set", line)
 
+    def test_a_frontier_result_shows_the_header_and_the_default_limit(self):
+        (self.proj / "results" / "001.json").write_text(json.dumps({"id": "001", "status": "passed", "model": "claude:claude-opus-5-5", "cost": 0.0, "reference_cost": 0.5}))
+        lines = self.status()
+        header = f"  {'tier spend':12} {'real $':>9} {'ref $':>9}"
+        self.assertIn(header, lines)
+        at = lines.index(header)
+        frontier = [l for l in lines[at:] if l.startswith("  frontier")]
+        self.assertEqual(len(frontier), 1, lines)
+        self.assertTrue(frontier[0].endswith("  limit 25.00"), frontier)
+        self.assertFalse(any("tier pins" in l for l in lines), lines)
+
+
 class StackNote(unittest.TestCase):
     def setUp(self):
         self.repo = Path(tempfile.mkdtemp()).resolve()
@@ -251,6 +263,9 @@ class StatusShedLine(unittest.TestCase):
         t = time.time() - 3600
         lines = self.lines({"n": 1, "at": t}, self.freed(t - 60, t, t + 10), self.HOT)
         self.assertEqual(lines, ["shed: freed 2 since " + time.strftime("%H:%M", time.localtime(t)), "shed: hottest not started by compose: node (pid 11, 55% cpu), left alone"])
+
+    def test_no_hold_gives_no_shed_lines_whatever_else_is_in_the_state(self):
+        self.assertEqual(self.lines(None, self.freed(time.time() - 60), self.HOT), [])
 
 
 class InterruptedRun(unittest.TestCase):
