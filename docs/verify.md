@@ -351,6 +351,7 @@ With no `checks` in verify.json no criterion is proven, a `hand` one neither (`v
 With `jev_acceptance` set to `false` no `auto` criterion is proven (`the acceptance judge is off in verify.json (jev_acceptance)`).
 Both hold the push and the roll-up; a judge stage that a `FAST` verify skips is no missing proof.
 On a submit that is a fix round, the layer gate's pass on the top layer counts as theirs.
+A fix round whose layer's pull request cannot be read after those checks stops with one line and pushes nothing; run the submit again.
 A review fix that an older compose left on `refs/compose/<project>/review/<task>` is started again after the update.
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 

@@ -224,10 +224,10 @@ class Unproven(unittest.TestCase):
         built = lambda *top: (self.proj / "layer-heads.json").write_text(json.dumps({"low": {"tasks": ["000"]}, "top": {"tasks": top}}))
         built("001")
         prs = {}  # each layer's pull request state, as GitHub answers it
-        heads, during = {}, {}  # each PR's head when it is not the local tip, and the heads that change while the checks run
+        heads, during, lost = {}, {}, []  # each PR's head when it is not the local tip, the heads that change while the checks run, and the PRs GitHub no longer answers for after them
         info = lambda b, wt: {"number": 1, "state": prs[b], "headRefOid": heads.get(b, "")} if b in prs else None
         def gate(checks=""):
-            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: heads.update(during) or ran.append(set(a[6])) or checks), \
+            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: heads.update(during) or [prs.pop(b) for b in lost] and None or ran.append(set(a[6])) or checks), \
                     mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", side_effect=info):
                 return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, layers, "main", self.repo)
         prs.update(low="OPEN", top="OPEN")
@@ -254,6 +254,8 @@ class Unproven(unittest.TestCase):
         with mock.patch.object(ship.fc_drift, "foreign_push", side_effect=lambda repo, proj, b, head, *a: f"({b}): GitHub holds {head[:9]}; someone pushed it"), \
                 mock.patch.object(ship, "lease_push", side_effect=AssertionError("pushed")):
             self.assertIn("layer 1 (low): GitHub holds 999999999; someone pushed it", gate())
+        during.clear(); heads.clear(); lost.append("top")  # GitHub answered for it before the checks, and not after them
+        self.assertEqual(gate(), "layer 2 (top): its pull request could not be read after the checks. Nothing was pushed; run the submit again")
 
     def test_an_unproven_hand_criterion_dismissed_with_a_reason_no_longer_refuses_the_submit(self):
         self.checks()

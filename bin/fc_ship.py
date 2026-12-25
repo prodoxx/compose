@@ -59,7 +59,8 @@ def gate_top(repo, proj, layers):
 def layer_gate(a, repo, proj, layers, trunk, wt):
     """The gate of a submit, run once the layers stand and before anything is pushed: every criterion has its proof (`unproven`), fc_layergate.layer_checks, then every layer whose open PR
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
-    On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass.
+    On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass;
+    a layer whose pull request cannot be read after the checks stops it.
     On any other submit only a verify stands them, so no pull request opens before one."""
     cfg, fixing = fc_core.project_config(proj), fix_round(proj, lambda b: (pr_info(b, wt) or {}).get("state") == "OPEN")
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
@@ -83,6 +84,8 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     for i, l in enumerate(layers, 1):  # every layer is judged before the first is pushed, so a stop leaves the PRs as they were
         b = l["branch"]
         info = pr_info(b, wt)  # read after the checks, which take minutes: `gh stack submit` would push over a commit someone added meanwhile
+        if fixing and not info:  # the read before the checks found it open: no answer now is an error, never "no change"
+            return f"layer {i} ({b}): its pull request could not be read after the checks. Nothing was pushed; run the submit again"
         tip = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
         prev, below = below, b
         if not layer_changed(info, tip):
