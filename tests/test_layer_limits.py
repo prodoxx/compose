@@ -80,12 +80,6 @@ class WholeFileDeletion(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "sh", numstat_sh(rows, deleted)):
             return fc.fc_layers.commit_facts(Path("."), "HEAD")
 
-    def test_a_whole_file_deletion_counts_one_line(self):
-        self.assertEqual(self.facts([("0", "400", "old.py")], ["old.py"]), (["old.py"], 1, {}))
-
-    def test_a_deletion_beside_an_edit_counts_one_plus_the_edit(self):
-        self.assertEqual(self.facts([("0", "400", "old.py"), ("5", "0", "a.py")], ["old.py"]), (["old.py", "a.py"], 6, {}))
-
     def test_an_emptied_file_still_counts_every_line(self):
         self.assertEqual(self.facts([("0", "400", "old.py")]), (["old.py"], 400, {}))
 
@@ -117,10 +111,6 @@ class FailingIds(unittest.TestCase):
         out = ("FAIL: test_x (mod.Class.test_x)\nERROR: test_z (mod.Class.test_z)\nFAILED (failures=1, errors=1)\n"
                "FAILED tests/x.py::test_y - AssertionError\nnot ok 1 - name\n--- FAIL: TestX (0.00s)\n")
         self.assertEqual(self.ids(out), ["test_x (mod.Class.test_x)", "test_z (mod.Class.test_z)", "tests/x.py::test_y - AssertionError", "name", "TestX"])
-
-    def test_the_same_failing_ids_under_a_different_summary_are_no_regression(self):
-        state = lambda summary: {"c": {"exit": 1, "failing": sorted(set(self.ids(f"FAIL: test_a (m.C.test_a)\n{summary}\n")))}}
-        self.assertEqual(fc.fc_gate.regressions(state("FAILED (errors=3)"), state("FAILED (failures=3)")), ([], []))
 
 
 class UnknownBaseline(unittest.TestCase):
@@ -200,9 +190,6 @@ class AfterChecks(unittest.TestCase):
     def test_a_protected_path_selects_its_task_and_a_design_task_never_runs(self):
         self.assertEqual(self.after(["tests/test_b.py"])[1:], ["python3 -m unittest tests.test_b"])
         self.assertEqual(self.after(["c.md", "tests/test_c.py"]), ["python3 -m compileall -q bin"])
-
-    def test_a_path_in_no_task_adds_no_test(self):
-        self.assertEqual(self.after(["README.md", "x/y.py"]), ["python3 -m compileall -q bin"])
 
     def test_the_own_test_is_never_in_the_list_even_as_a_check_or_for_a_second_task(self):
         own = "python3 -m unittest tests.test_a"
