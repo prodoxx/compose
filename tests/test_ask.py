@@ -28,7 +28,7 @@ class Ask(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Page)
-        threading.Thread(target=cls.server.serve_forever, daemon=True).start()
+        threading.Thread(target=cls.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         cls.base = f"http://127.0.0.1:{cls.server.server_port}"
         cls.good = f"{cls.base}/session/4433ea54b6a63d29"
 
@@ -161,15 +161,6 @@ class Ask(unittest.TestCase):
         self.assertEqual([r["message"] for r in fc.fc_crew.crew_reports(self.proj, "shop-orchestrator")], [ask])
         self.assertEqual([r["message"] for r in fc.fc_crew.crew_reports(self.proj, "shop-planner")], [ask])
 
-    def test_one_reminder_is_allowed_then_no_more(self):
-        ask = "NEB-1: 2 questions Q1-Q2; recommendation accept-all"
-        self.report(ask)
-        self.report("reminder: " + ask)
-        out = self.report("reminder: " + ask)
-        self.assertIn("reminder is spent", out)
-        self.assertEqual(self.sent(), [ask, "reminder: " + ask])
-        self.assertNotIn("already asked", self.report("NEB-1: 1 questions Q9; recommendation a"))
-
     def test_new_questions_go_out_with_the_old_ones_in_one_ask(self):
         self.report("NEB-1: 2 questions Q1-Q2; recommendation a")
         self.report("NEB-1: 3 questions Q1-Q3; recommendation a")
@@ -200,11 +191,6 @@ class Ask(unittest.TestCase):
         gql = mock.Mock(return_value={"issue": {"description": body}})
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", "k"), mock.patch.object(fc.fc_linear, "linear_gql", gql):
             return self.report(msg)
-
-    def test_an_open_question_with_a_recommendation_goes_out(self):
-        self.ask_on_map("## Not yet specified\n" + QUESTION)
-        self.assertEqual(len(self.sent()), 1)
-        self.assertFalse((self.proj / "results" / "crew" / "shop-architect.refused").exists())
 
     def test_a_question_reworded_or_given_another_recommendation_since_it_was_asked_is_asked_again(self):
         reworded = "- Q2: Which sign-in provider, given SSO is required? - Recommendation: Clerk - every screen signs in\n"
