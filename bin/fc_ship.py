@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import fcntl, json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_green, fc_ledger, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
+import fc_core, fc_ac, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_green, fc_ledger, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -42,9 +42,13 @@ def refusal(repo, proj, top, gated):
     rows, listed = unproven(repo, proj, top, gated)
     return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed]) if rows else ""
 
-def fix_round(proj, branches):
-    """Whether a submit of the layers `branches` only pushes fixes to submitted work: each has its pull request, so the stack went up behind its full proof before."""
-    return set(branches) <= pushed_layers(proj)
+def fix_round(proj):
+    """Whether a submit of the stack as last built (fc_drift.record_built) only pushes fixes to submitted work: it has the layers of the last submit
+    (layers.json, written once one went through), each with its pull request and the same tasks. A layer or task that joined or left needs a verify."""
+    tasks = lambda keys: {k for k in keys if not k.startswith(("groundwork", "learnings"))}
+    built = {b: tasks(r.get("tasks") or []) for b, r in fc_drift.recorded(proj).items()}
+    sent = {b: tasks(keys) for b, keys in fc_ac.read(Path(proj) / "layers.json").items()}
+    return bool(built) and built == sent and set(built) <= pushed_layers(proj)
 
 def pushed_layers(proj):
     """The layer branches with a pull request (results/prs.json)."""
@@ -60,7 +64,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
     On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass.
     On any other submit only a verify stands them, so no pull request opens before one."""
-    cfg, fixing = fc_core.project_config(proj), fix_round(proj, [l["branch"] for l in layers])
+    cfg, fixing = fc_core.project_config(proj), fix_round(proj)
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
     if why := refusal(repo, proj, top, gated=not fixing):
         return why

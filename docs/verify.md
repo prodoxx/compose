@@ -344,7 +344,7 @@ Every criterion needs each task that covers it passed.
 A `hand` one also needs a met hand test verdict (`compose handtest`) on the code as it stands.
 An `auto` one needs the full checks passing at that commit and no confirmed NOT_MET.
 A verify runs those checks.
-On a fix round, a submit of a stack whose layers all have a pull request, the layer gate's pass on the top layer counts as theirs.
+On a fix round, a submit of a stack whose layers all have a pull request and hold the tasks they were last submitted with, the layer gate's pass on the top layer counts as theirs.
 A review fix that an older compose left on `refs/compose/<project>/review/<task>` is started again after the update.
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 

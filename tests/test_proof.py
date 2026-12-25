@@ -204,7 +204,9 @@ class Unproven(unittest.TestCase):
     def test_a_fix_rounds_layer_gate_opens_the_proof_gate_without_a_verify_and_a_new_layer_or_a_stale_hand_verdict_still_refuses(self):
         ship, ran = fc.fc_ship, []
         layers = [{"branch": "low"}, {"branch": "top"}]
-        (self.proj / "layers.json").write_text('{"low": ["001"], "top": ["001"]}')
+        (self.proj / "layers.json").write_text('{"low": ["groundwork", "groundwork after 000", "000"], "top": ["001"]}')  # as the last submit recorded them
+        built = lambda *top: (self.proj / "layer-heads.json").write_text(json.dumps({"low": {"tasks": ["000"]}, "top": {"tasks": top}}))
+        built("001")
         prs = lambda *names: (self.proj / "results" / "prs.json").write_text(json.dumps({b: n for n, b in enumerate(names, 1)}))
         def gate(checks=""):
             with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append("checks") or checks), \
@@ -216,11 +218,11 @@ class Unproven(unittest.TestCase):
         self.assertIn("the code under it changed since its hand test verdict", gate())
         self.assertEqual(ran, [])  # refused before a check runs
         self.changed = set()
-        prs("low")  # a layer with no PR yet: only a verify can stand the checks, also after a layer gate
-        for _ in range(2):
+        for prs_of, top in ((["low"], ["001"]), (["low", "top"], ["001", "002"])):  # a layer with no PR yet, a task that joined one since: only a verify stands the checks
+            prs(*prs_of); built(*top)
             self.assertIn("no verify has passed its checks at the stack top: compose verify", gate())
         self.assertEqual((ran, [r for r in fc_evidence.stored(self.proj) if r["phase"] == "checks"]), ([], []))
-        prs("low", "top")
+        built("001")
         self.assertEqual(gate("the top fails lint"), "the top fails lint")
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
         self.assertEqual(gate(), "")
