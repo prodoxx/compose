@@ -471,6 +471,11 @@ class ReadyRule(unittest.TestCase):
         dupe = {**self.node("NEB-4", "Todo"), "state": {"name": "Duplicate", "type": "canceled"}}
         self.assertEqual(self.ready(dupe), [])
 
+    def test_relations_of_other_types_are_ignored(self):
+        rels = [(t, "NEB-1", "In Progress", ()) for t in ("related", "duplicate", "similar")]
+        self.assertEqual(self.ready(self.node("NEB-2", "Todo", *rels), self.node("NEB-3", "Todo", rels[0], ("blocks", "NEB-4", "Todo", ()))),
+                         ["NEB-2"])
+
 
 class MarkReady(unittest.TestCase):
     UPDATE = "mutation($id: String!, $labels: [String!]!) { issueUpdate(id: $id, input: {labelIds: $labels}) { success } }"
@@ -733,6 +738,24 @@ class ReadyRefresh(unittest.TestCase):
         self.mark.side_effect = RuntimeError("x" * 300)
         fc.fc_linear.refresh_ready(self.proj, "ENG-1")
         self.assertEqual(self.said, ["linear ready: " + "x" * 200])
+
+    def test_roll_up_reconcile_and_sync_from_linear_refresh_once(self):
+        gql = lambda q, v: {"issue": {"id": v["id"], "identifier": v["id"], "state": {"name": "Todo", "type": "unstarted"}, "team": {"states": {"nodes": []}},
+                                      "parent": {"identifier": "ENG-1"} if v["id"] == "ENG-2" else None, "children": {"nodes": []}}}
+        for run in (lambda: fc.fc_linear.linear_roll_up(self.proj, "ENG-2"), lambda: fc.fc_linear.linear_roll_up(self.proj, "ENG-5"),
+                    lambda: fc.fc_linear.linear_reconcile(self.proj, verified=True)):  # exits at the feature, past the top, and through reconcile
+            with mock.patch.object(fc.fc_linear, "linear_gql", gql), mock.patch.object(fc.fc_linear, "refresh_ready") as r:
+                run()
+            r.assert_called_once_with(self.proj)
+        data = {"feature": {"id": "ENG-1", "title": "F"}, "issues": [issue("ENG-3", "A", block(id="001", test="t"))]}
+        for stdin in (True, False):
+            calls = mock.Mock()
+            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
+                    mock.patch.object(fc.fc_linear, "linear_sync_payload", return_value=data), mock.patch.object(fc.fc_linear, "linear_feature_after"), \
+                    mock.patch("builtins.print", calls.print), mock.patch.object(fc.fc_linear, "refresh_ready", calls.refresh_ready):
+                fc.fc_linear.cmd_sync(SimpleNamespace(stdin=stdin, repo=str(self.proj)))
+            self.assertEqual(calls.refresh_ready.mock_calls, [] if stdin else [mock.call(self.proj)])
+            self.assertEqual(calls.mock_calls[-1][0], "print" if stdin else "refresh_ready")  # after the task list
 
 
 class RollUpNamesTheCriterion(unittest.TestCase):
