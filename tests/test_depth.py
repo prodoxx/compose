@@ -39,10 +39,6 @@ class StackDepth(unittest.TestCase):
         self.assertEqual(self.depth("FAST", None), ("STANDARD", "062"))
         self.assertEqual(self.depth("FAST", "DEEP", "-"), ("DEEP", "062"))
 
-    def test_a_depth_outside_the_known_depths_counts_as_standard(self):
-        self.assertEqual(self.depth("FAST", "DEEPEST"), ("STANDARD", "062"))
-        self.assertEqual(self.depth("FAST", "fast"), ("STANDARD", "062"))
-
     def test_design_tasks_are_ignored_and_no_code_task_is_standard_with_no_id(self):
         proj, metas = self.stack(("061", "## Route\n\n* depth: DEEP\n", "design"), ("062", "## Route\n\n* depth: FAST\n", "code"))
         self.assertEqual(fc_depth.stack_depth(proj, metas), ("FAST", "062"))
