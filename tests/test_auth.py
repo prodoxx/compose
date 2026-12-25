@@ -57,6 +57,14 @@ class AuthStore(unittest.TestCase):
             "typesafe": "ts-test"})
 
 
+class LoadEnv(unittest.TestCase):
+    def test_an_env_file_is_read_into_its_keys(self):
+        env = Path(tempfile.mkdtemp()) / ".env"
+        self.assertEqual(fc_core.load_env(env), {})  # no file
+        env.write_text('# comment\n#OFF=1\n\nno equals sign\n A = one two \nURL=http://x/?a=b\nQUOTED="q"\nEMPTY=\n')
+        self.assertEqual(fc_core.load_env(env), {"A": "one two", "URL": "http://x/?a=b", "QUOTED": '"q"', "EMPTY": ""})  # quotes stay: a caller strips them
+
+
 VALUES = ("sk-or-top", "lin-top", "sk-or-work", "sk-or-env", "sk-or-auth")
 MODELS = {"implementer": "pi:x/y"}
 ENV = "# keys\nTEXT_MODEL=pi:x/y\nTEXT_MODEL_API_KEY=sk-or-env\nTAIL=1\n"
