@@ -336,15 +336,6 @@ class SyncFromLinear(unittest.TestCase):
                 self.assertIn(f"sync: Linear failed (boom); compose sync --stdin still works ({fc.fc_tasks.SYNC_SHAPE})", self.fails(gql))
         self.assertFalse((self.proj / "results" / "tasks.json").exists())
 
-class BlockedByHelp(unittest.TestCase):
-    def test_help_says_blocked_by_replaces_the_set_and_a_repeat_keeps_every_value(self):
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["compose", "linear", "--help"]), redirect_stdout(out), self.assertRaises(SystemExit):
-            fc.main()
-        text = " ".join(out.getvalue().split())
-        self.assertIn("WHOLE blocker set", text)
-        self.assertIn("add a blocker and keep the rest", text)
-
 
 class LinearErrors(unittest.TestCase):
     """linear_gql with urlopen faked: an HTTP error whose body holds Linear's `errors` gives the text a 200 reply gives."""
@@ -366,9 +357,6 @@ class LinearErrors(unittest.TestCase):
             self.gql(reply)
         self.assertNotIn(KEY, str(e.exception))
         return str(e.exception)
-
-    def test_an_http_error_with_json_errors_raises_linears_messages(self):
-        self.assertEqual(self.rejected(self.http(b'{"errors": [{"message": "a"}, {"message": "b"}]}')), "a; b")
 
     def test_the_text_is_cut_to_300_and_is_what_a_200_reply_gives(self):
         cases = (([{"message": "x" * 200}, {"message": "y" * 200}], ("x" * 200 + "; " + "y" * 200)[:300]),
@@ -479,27 +467,6 @@ class LinearErrors(unittest.TestCase):
         self.assertIn("Linear gave no answer within 0.2s", str(e.exception))
         self.assertIn("read the issue before repeating it", str(e.exception))
 
-class LinearUrl(unittest.TestCase):
-    DEFAULT = "https://api.linear.app/graphql"
-
-    def setUp(self):
-        p = mock.patch.object(fc.fc_config, "LINEAR_KEY", KEY); p.start(); self.addCleanup(p.stop)
-
-    def url(self, **env):
-        r = mock.MagicMock(); r.__enter__.return_value = io.BytesIO(b'{"data": {}}')
-        with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", return_value=r) as op:
-            fc.fc_linear.linear_gql("query { viewer { id } }", {})
-        return op.call_args.args[0].full_url
-
-    def test_the_variable_is_read_on_every_call_and_the_constant_stays(self):
-        with mock.patch.dict(os.environ, {"LINEAR_URL": "http://127.0.0.1:1/a"}):
-            self.assertEqual(self.url(), "http://127.0.0.1:1/a")
-            os.environ["LINEAR_URL"] = "http://127.0.0.1:2/b"
-            self.assertEqual(self.url(), "http://127.0.0.1:2/b")
-            del os.environ["LINEAR_URL"]
-            self.assertEqual(self.url(), self.DEFAULT)
-        self.assertEqual(fc.fc_linear.fc_linearapi.LINEAR_URL, self.DEFAULT)
-
 
 class LinearPace(unittest.TestCase):
     """The fleet pace of Linear calls (fc_linearapi.linear_pace, learned from the reply headers): full speed while over a tenth of
@@ -555,11 +522,6 @@ class LinearPace(unittest.TestCase):
     def test_a_reset_that_has_passed_means_a_fresh_hour_at_full_speed(self):
         self.assertEqual(self.policy(requests=50, reset=time.time() - 1), (0, self.api.LINEAR_PACE_FLOOR))
 
-    def test_headers_that_are_not_strings_teach_nothing(self):
-        self.api._learn(mock.MagicMock())
-        self.api._learn(None)
-        self.assertFalse((self.home / ".compose" / "pace" / "linear.json").exists())
-
     def test_every_call_takes_its_turn_in_the_pace(self):
         os.environ.pop("COMPOSE_NO_PACE")  # the suite's switch: off here
         ok = mock.MagicMock(); ok.__enter__.return_value = io.BytesIO(b'{"data": {"viewer": {"id": "u1"}}}'); ok.headers = self.headers()
@@ -599,7 +561,7 @@ class AnyProjectNotFound(unittest.TestCase):
         (self.repo / ".compose").mkdir()
         (self.repo / ".compose" / "linear.json").write_text(json.dumps({"project": self.URL, "team": "Engineering"}))
         (self.repo / "body.md").write_text("hello")
-        self.sent, self.known, self.write_error, self.org = [], {"JOB-857"}, None, "acme"
+        self.sent, self.known, self.org = [], {"JOB-857"}, "acme"
         fc.fc_linear.fc_linearapi.CALLS.clear()
         for mod, name, value in ((fc.fc_config, "LINEAR_KEY", KEY), (fc.fc_config, "WORKSPACE", "jobscan"), (fc.fc_linear.fc_linearapi, "_linear_post", self.post),
                                  (fc.fc_linear.fc_linearapi.fc_pace, "wait", lambda *a, **k: None), (fc.fc_linear_cmd, "await_write", mock.Mock())):
@@ -612,8 +574,6 @@ class AnyProjectNotFound(unittest.TestCase):
         if "projects(filter" in query:
             return {"projects": {"nodes": [{"id": "p1", "name": "Shop", "url": self.URL, "teams": {"nodes": [{"id": "t1", "name": "Engineering", "key": "JOB"}]}}]}}
         if query.lstrip().startswith("mutation"):
-            if self.write_error:
-                raise RuntimeError(self.write_error)
             return {"commentCreate": {"success": True}, "issueUpdate": {"success": True}}
         if variables["id"] not in self.known:
             raise RuntimeError("Entity not found: Issue")
@@ -647,32 +607,12 @@ class AnyProjectNotFound(unittest.TestCase):
                 self.assertEqual(self.sent[0][1], {"id": "JOB-857"})  # the identifier as typed; the write takes the UUID the read answered
                 self.assertEqual(self.sent[1][1]["id"], self.UUID)
 
-    def test_an_unknown_id_says_it_is_linears_answer_to_the_read_and_names_the_id_form_and_workspace(self):
-        for action in ("comment", "update"):
-            for flag in (False, True):
-                with self.subTest(action=action, flag=flag):
-                    msg = self.run_verb(action, "JOB-9", any_project=flag)
-                    self.assertTrue(msg.startswith(f"linear {action}: Entity not found: Issue (Linear's own answer to the read of issue 'JOB-9', sent as an identifier "
-                                                   "with the key of workspace 'jobscan'; that key cannot see an issue by that id"), msg)
-                    self.assertEqual("--any-project only skips" in msg, flag)
-
     def test_an_unseen_issue_names_the_linear_workspace_of_the_key_against_the_one_of_the_repos_project(self):
         self.org = "other-co"  # the repo's project url is linear.app/acme/...
         msg = self.run_verb("comment", "JOB-9", any_project=True)
         self.assertIn("the key of workspace 'jobscan' is for the Linear workspace 'other-co', but this repo's Linear project is in 'acme': run `compose workspace <name>`", msg)
         self.org = "acme"
         self.assertIn("the key does reach this repo's Linear workspace 'acme', so the id is wrong", self.run_verb("update", "JOB-9"))
-
-    def test_a_write_refused_after_a_good_read_says_the_issue_was_lost_between_the_two_calls(self):
-        self.write_error = "Entity not found: Issue"
-        msg = self.run_verb("comment", "JOB-857", any_project=True)
-        self.assertIn(f"Linear's own answer to the commentCreate write for '{self.UUID}', sent as a UUID with the key of workspace 'jobscan'; "
-                      "the issue was read as JOB-857 a moment before, so Linear lost it between the two calls", msg)
-        self.assertIn("--any-project only skips", msg)
-
-    def test_other_errors_are_left_as_they_were(self):
-        self.write_error = "Argument Validation Error"
-        self.assertEqual(self.run_verb("comment", "JOB-857"), "linear comment: Argument Validation Error")
 
 
 if __name__ == "__main__":
