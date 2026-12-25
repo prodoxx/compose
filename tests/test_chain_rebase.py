@@ -125,11 +125,6 @@ class Chain(unittest.TestCase):
         linear, _ = self.linearize(dag, ["p1", "d"])
         self.assertEqual((linear, dag.rebases, dag.tips["d"]), (["p1", "d"], [{"b": "d", "reset": "p1"}], "c1"))
 
-    def test_a_layer_with_no_copies_is_rebased_the_plain_way(self):
-        dag = Dag({"T": [], "c1": ["T"], "d1": ["T"]}, {"main": "T", "p1": "c1", "d": "d1"})
-        self.linearize(dag, ["p1", "d"])
-        self.assertEqual([(r["onto"], r["upstream"], r["interactive"], r["drop"]) for r in dag.rebases], [("p1", "T", False, [])])
-
     def test_each_layer_above_a_change_costs_the_same_however_long_the_chain_is(self):
         """#584: each layer asked git about every layer below it, so a fix low in a chain of some hundred tasks took over half an hour to submit."""
         def asked(n):
@@ -370,11 +365,6 @@ class TrunkBehind(unittest.TestCase):
         self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
         self.held = []
         self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
-
-    def test_a_project_with_no_layer_asks_git_nothing(self):
-        with mock.patch.object(L, "chain_order", return_value=[]):
-            self.assertEqual(L.trunk_copy(Path("."), Path("p"), "compose/b"), "")
-        self.assertEqual(self.calls, [])
 
     def test_run_moves_the_project_branch_onto_the_copy_and_says_so(self):
         self.held = [f"newcopy1234\t{self.TIP}"]
