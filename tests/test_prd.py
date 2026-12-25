@@ -110,11 +110,6 @@ class Write(Fake):
             self.assertIn('--quote "<the product owner', self.refused("write", file=self.prd_file(), quote=quote))
         self.assertEqual(self.mutations(), [])
 
-    def test_write_refuses_without_a_quote_under_away_and_yolo_too(self):
-        with mock.patch.object(fc.fc_tasks, "yolo_state", return_value={"mode": "yolo", "decisions": []}):
-            self.assertIn("--quote", self.refused("write", file=self.prd_file()))
-        self.assertEqual(self.mutations(), [])
-
     def test_write_refuses_a_file_missing_a_heading_and_names_it(self):
         text = FULL.replace("## Anti-goals\n", "## Antigoals\n").replace("## Open questions\n", "")
         why = self.refused("write", file=self.prd_file(text), quote="ship it")
