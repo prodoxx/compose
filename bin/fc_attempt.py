@@ -1,5 +1,5 @@
 import json, shutil
-import fc_core, fc_models, fc_tasks
+import fc_core, fc_models, fc_reads, fc_tasks
 
 def branch_name(prefix, tid, tag):
     """A task's branch: the project's task prefix, the id, then the helper's tag (`-bench-x`) when a bench run built it."""
@@ -83,10 +83,10 @@ def verdict_of(code, over, new_docs, stray, broke, cannot, untested=()):
     a test file the brief owes cases to (`untested`)."""
     return "pass" if code == 0 and not over and not new_docs and not stray and not broke and not cannot and not untested else "fail"
 
-def owed_tests(meta, body):
-    """The test files of a check-only task that its brief's scenarios owe new cases: the files it owns that its `test:` command names. A task with a
-    protected test has a writer, so it owes none. The check passes on the old cases of such a file, so only a change to it shows the cases exist (#604)."""
-    return [] if meta["protected"] or not fc_tasks.scenarios_block(body) else [f for f in meta["files"] if f in meta["test"]]
+def owed_tests(meta, body, proofs):
+    """The test files a task's scenarios owe new cases: the ones it owns that its `test:` runs. None without a criterion labelled `test` in `proofs` (its
+    labels, None when it has none), nor with a protected test, which has a writer. The old cases pass, so only a change to the file shows the new exist (#604)."""
+    return [] if meta["protected"] or "test" not in (proofs or ()) or not fc_tasks.scenarios_block(body) else fc_reads.tests_run(meta["files"], meta["test"])
 
 def settled(verdict, tampered, cannot, only_delete, status):
     """The status a tested attempt ends the task on, or None when another attempt may follow: a tampered protected file, a base run that cannot be known

@@ -139,6 +139,8 @@ class Oversize(unittest.TestCase):
 
     def test_the_budget_is_the_one_the_writers_brief_gave_it(self):
         self.assertEqual(tr.told_budget(self.proj, WRITER), 60)
+        self.brief.write_text(fc.fc_briefs.test_brief({"id": "001", "test_lines": "45", "test": "t"}, ""))  # the brief `testcrews` gives a writer
+        self.assertEqual(tr.told_budget(self.proj, WRITER), 45)
         self.assertIsNone(tr.told_budget(self.proj, "p-tests-002"))
         self.brief.write_text("no budget here\n")
         self.assertIsNone(tr.told_budget(self.proj, WRITER))
@@ -152,7 +154,7 @@ class Oversize(unittest.TestCase):
         self.assertTrue(tr.oversize(self.proj, {"id": "001"}, WRITER, 91))
         (_, _, name, text), = self.sent
         self.assertEqual(name, WRITER)
-        for part in ("adds 91 lines", "budget is 60", "at most two holdouts", "styling"):
+        for part in ("adds 91 lines", "budget is 60"):
             self.assertIn(part, text)
         self.assertEqual(tr.sent_back(self.proj), {"001": 1})
         self.assertFalse(tr.oversize(self.proj, {"id": "001"}, WRITER, 200))

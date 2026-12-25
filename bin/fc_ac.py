@@ -97,15 +97,16 @@ def stories(issues):
             out.append((sid, s, kids))
     return out
 
-def print_map(issues):
-    """The AC-to-task map of `compose tasks`: per story, each criterion and the tasks that name it, then a WARNING for each gap. `issues` is the stored
-    {linear id: issue} of the feature."""
+def print_map(issues, proof):
+    """The AC-to-task map of `compose tasks`: per story, each criterion and the tasks that name it, then its labels as `proof(description)`
+    says them, then a WARNING for each gap. `issues` is the stored {linear id: issue} of the feature."""
     out, bad = [], []
     for sid, s, kids in stories(issues):
         acs, tasks = trace(s["description"], kids)
         for n, text in acs:
             who = [t for t, v in tasks.items() if n in (v or ())]
             out.append(f"    {sid} AC{n} <- {', '.join(sorted(who)) or 'NO TASK'}: {text[:60]}")
+        out.append(f"    {sid} proof {proof(s['description'])}")
         bad += [f"    {sid}: {g}" for g in gaps(s["description"], kids)]
     if out:
         print("\n  acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):\n" + "\n".join(out))

@@ -18,18 +18,23 @@ STORY = {"id": "ENG-2", "title": "Story", "description": "## Acceptance criteria
 MAP = """
   acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
     ENG-2 AC1 <- 001, 002, 003: it works
+    ENG-2 proof unlabelled
 """
 TASKS_OUT = """project p   3 tasks   stack order (bottom first): 001 <- 002 <- 003
   id   route                             title                                    after      linear    files | protected | test
   001  STANDARD test-first               T                                        -          ENG-3     a.go | 001_test.go | t
+       proof unlabelled
   002  -                                 T                                        -          ENG-4     a.go | 002_test.go | t
+       proof unlabelled
   003  DEEP fix-then-regression-test     T                                        001        ENG-5     b.go | 003_test.go | t
+       proof 1 test
 
   WARNING two tasks own the same file (they must be one task, or one must be `after:` the other):
     a.go: 001, 002
 
   acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
     ENG-2 AC1 <- 001, 002, 003: it works
+    ENG-2 proof unlabelled
 
   run waves (each wave in parallel): 001, 002  then  003
 
@@ -431,7 +436,7 @@ class SpecCheck(unittest.TestCase):
         """`compose tasks` of three synced tasks, two sharing a.go, 001 and 003 routed; `cache` edits tasks.json first."""
         clash = [routed(task("ENG-3", "001", files="a.go"), "* workflow: test-first", "* depth: STANDARD", "* decided by: jev"),
                  task("ENG-4", "002", files="a.go"),
-                 routed(task("ENG-5", "003", ["ENG-3"], files="b.go"), "- depth: DEEP", "- decided by: fallback", "- workflow: fix-then-regression-test")]
+                 routed(task("ENG-5", "003", ["ENG-3"], files="b.go"), "- depth: DEEP", "- decided by: fallback", "- workflow: fix-then-regression-test", "- proof: 1 test")]
         repo = Path(tempfile.mkdtemp())
         proj = repo / ".compose" / "p"
         proj.mkdir(parents=True)
@@ -457,9 +462,9 @@ class SpecCheck(unittest.TestCase):
     def test_route_is_a_dash_for_an_issue_missing_from_the_cache_or_a_cache_without_issues(self):
         wide = lambda r: f"{r:33}"
         _, _, out = self.clash_tasks(lambda c: {**c, "issues": {k: v for k, v in c["issues"].items() if k != "ENG-5"}})
-        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")).replace("001, 002, 003: it works", "001, 002: it works"))  # 003 is not in the cache: no child of the story
+        self.assertEqual(out, TASKS_OUT.replace("proof 1 test", "proof unlabelled").replace(wide("DEEP fix-then-regression-test"), wide("-")).replace("001, 002, 003: it works", "001, 002: it works"))  # 003 is not in the cache: no child of the story
         _, _, out = self.clash_tasks(lambda c: {k: v for k, v in c.items() if k != "issues"})
-        self.assertEqual(out, TASKS_OUT.replace(wide("DEEP fix-then-regression-test"), wide("-")).replace(wide("STANDARD test-first"), wide("-")).replace(MAP, ""))
+        self.assertEqual(out, TASKS_OUT.replace("proof 1 test", "proof unlabelled").replace(wide("DEEP fix-then-regression-test"), wide("-")).replace(wide("STANDARD test-first"), wide("-")).replace(MAP, ""))
 
     def test_synced_cache_prints_what_stdin_prints(self):
         d = data([task("ENG-3", "001"), {**STORY, "id": "ENG-11", "description": "TBD"}])
@@ -676,6 +681,50 @@ class ScenarioGaps(unittest.TestCase):
         gaps = self.gaps((1, FULL), ("", "scenario: s"))[2]
         self.assertEqual(gaps[0], "scenario 2 lacks id, given, when, then, test_type, oracle")
         self.assertEqual(gaps[1], "scenario ids 1, ? do not match the 2 criteria (expected 1 to 2)")
+
+
+class ProofLabels(unittest.TestCase):
+    """What a task's `files:`, `test:` and scenarios hold agrees with the `test` and `check` labels of its Route section."""
+    NO_TEST = "no criterion of this task is labelled `test`: "
+
+    def gaps(self, proof, workflow="implement-then-test", crit="- a\n- b", scenarios=(), status="Todo", **kv):
+        issue = task("ENG-3", "001", crit=crit, **{"protected": "", **kv})
+        if scenarios:
+            issue = with_block(issue, *scenarios)
+        return check([{**(routed(issue, f"* workflow: {workflow}", *([f"* proof: {proof}"] if proof else [])) if workflow else issue), "status": status}])["ENG-3"][2]
+
+    def test_a_task_that_owns_a_test_file_with_no_test_criterion_is_a_gap(self):
+        gaps = self.gaps("1 check, 2 check", "check-only", files="src/card.js, tests/card.test.js", test="bun test tests/card.test.js")
+        self.assertEqual(gaps, [self.NO_TEST + "drop tests/card.test.js from `files:` and make `test:` an existing check"])
+        grep = self.gaps("1 check, 2 check", "check-only", files="src/card.js", test="grep -q 'shows a badge' tests/card.test.js && bun test tests/card.test.js")
+        self.assertEqual(grep, [self.NO_TEST + "make `test:` an existing check"])
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", files="src/card.js", test="bun test tests/card.test.js"), [])  # an existing test file is an existing check
+
+    def test_a_test_criterion_whose_check_runs_no_test_file_it_owns_is_a_gap(self):
+        gap = " labelled `test`: name the unit's test file in `files:` and run it in `test:`"
+        self.assertEqual(self.gaps("1 test", crit="- a", files="src/parse.js", test="bun run typecheck"), ["criterion 1 is" + gap])
+        self.assertEqual(self.gaps("1 test, 2 test", files="src/parse.js, src/parse.test.js", test="bun run typecheck"), ["criteria 1, 2 are" + gap])
+        for files, test in (("src/parse.js, src/parse.test.js", "bun test src/parse.test.js"), ("web/src/a.ts, web/src/a.test.ts", "cd web && bun test src/a.test.ts"),
+                            ("bin/x.py, tests/test_x.py", "python3 -m unittest tests.test_x"), ("cart/cart.go, cart/cart_test.go", "go test ./cart -run TestTotal")):
+            self.assertEqual(self.gaps("1 check, 2 test", files=files, test=test), [], test)
+
+    def test_an_unlabelled_task_and_a_protected_task_are_read_as_before(self):
+        kv = {"files": "src/x.js, tests/y.test.js", "test": "grep -q z tests/y.test.js"}
+        self.assertEqual(self.gaps(None, None, route="check-only", **kv), [])
+        self.assertEqual(self.gaps(None, None, **kv), ["empty `protected:`"])
+        self.assertEqual(self.gaps("1 check, 2 check", protected="tests/x.test.js", **kv), [])
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", status="Done", **kv), [])  # a built task is judged on its code
+        self.assertEqual(self.gaps("1 test, 2 test", "test-first", files="", delete="old/", test="bun run build"), [])  # no turn, so nobody to write a test
+
+    def test_a_task_a_policy_forces_to_test_first_still_owes_a_protected_test(self):
+        self.assertEqual(self.gaps("1 test, 2 test", "test-first", files="src/x.js", test="bun run build"), ["empty `protected:`"])
+
+    def test_scenarios_name_the_criteria_labelled_test_only(self):
+        kv = {"files": "src/x.js, src/x.test.js", "test": "bun test src/x.test.js"}
+        self.assertEqual(self.gaps("1 check, 2 test", scenarios=[(2, FULL)], **kv), [])
+        self.assertEqual(self.gaps("1 check, 2 test", scenarios=[(1, FULL), (2, FULL)], **kv), ["scenario ids 1, 2 do not match the criteria labelled `test` (expected 2)"])
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", scenarios=[(1, FULL)], files="src/x.js"), ["scenario ids 1 do not match the criteria labelled `test` (expected none)"])
+        self.assertEqual(self.gaps("1 check, 2 check", scenarios=[(1, FULL), (2, FULL)], protected="src/x.test.js", files="src/x.js"), [])
 
 
 class SharedTestFile(unittest.TestCase):

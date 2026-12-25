@@ -78,6 +78,19 @@ def kind(name):
     return "*Test" + dot + rest if re.search(r"[a-z0-9](Tests?|Spec)$", stem) else None
 
 
+def test_file(path):
+    """Whether `path` names a test file, by its kind."""
+    k = kind(Path(path).name) or ""
+    return k.startswith(("test_*", "*_test", "*Test")) or not {"test", "spec"}.isdisjoint(k.split("."))
+
+
+def tests_run(files, command):
+    """The test files among `files` that a `test:` command runs: it names the file (its path, its module, a filter on its class) or, in Go, its package."""
+    words = {w.strip("'\"").removeprefix("./").rstrip("/") or "." for w in command.split()}
+    return [f for f in files if test_file(f) and (re.search(rf"(?<![\w-]){re.escape(Path(f).stem)}(?![\w-])", command)
+                                                 or f.endswith("_test.go") and str(Path(f).parent) in words)]
+
+
 def examples(wt, files):
     """{file: absolute path of an existing file to write it like} for each of `files` the clone does not hold yet (the task creates it) and
     that has a kind: a file of the same kind in the same directory, the one whose name starts most like it, then the shortest. A model

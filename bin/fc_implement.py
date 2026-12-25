@@ -1,6 +1,6 @@
 import json, os, re, shlex, shutil, subprocess, sys, time, uuid
 from pathlib import Path
-import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_testrule
+import fc_core, fc_pause, fc_config, fc_where, fc_providers, fc_readguard, fc_tasks, fc_linear, fc_claude, fc_models, fc_proc, fc_load, fc_harness, fc_herdr, fc_fleet, fc_background, fc_stackhold, fc_worktree, fc_message, fc_layers, fc_taskbase, fc_libapi, fc_reads, fc_green, fc_gate, fc_fast, fc_format, fc_started, fc_figma, fc_trailpack, fc_attempt, fc_reader, fc_retro, fc_reviewfix, fc_routerec, fc_testrule
 
 def implementer(cwd, model, prompt, session=None, task=None, timeout=None):
     """Route a turn to the harness named by the model id: `pi:<provider/model>` runs pi (as a named herdr agent when the run
@@ -197,7 +197,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     # A lockfile task builds no installs of its own, and node walks up from the clone into the project worktree's node_modules: whatever
     # an earlier layer adopted there answers for a package this base lacks, so its green run proves nothing (#536).
     leaky = fc_worktree.names_lockfile(meta) and any(Path(d).name == "node_modules" for d in fc_worktree.dep_dirs(repo))
-    check_only = not meta["protected"]  # no protected test to be red first (the planner's default `route: check-only`; spec-check refuses a code task with neither): its check runs after the turn, whatever the route cache says
+    check_only = not meta["protected"]  # no protected test to be red first (what the labels or a pin leave to the implementer): its check runs after the turn, whatever the route cache says
     state = fc_attempt.base_state(fast, red.returncode, delete, leaky, check_only)
     back = state != "go" and kept and fc_layers.restore_branch(repo, proj, branch, set_aside)
     if state == "already_green" and kept:
@@ -248,7 +248,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                if pack else "")
     if section:
         context += section + "\n\n"
-    owed = [] if review or tag else fc_attempt.owed_tests(meta, body)  # a check-only task whose plan has scenarios writes their cases: the old ones already pass (#604)
+    owed = [] if review or tag else fc_attempt.owed_tests(meta, body, fc_routerec.task_proofs(((fc_tasks.linear_cache(proj).get("issues") or {}).get(meta.get("linear")) or {}).get("description") or ""))
     root = str(wt.resolve())
     abs_files = ", ".join(str(wt.resolve() / f) for f in meta["files"]) or "files under the root as needed"
     abs_protected = ", ".join(str(wt.resolve() / f) for f in meta["protected"]) or "none"

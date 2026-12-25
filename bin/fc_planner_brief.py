@@ -11,8 +11,8 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    - Epic: one planner per feature, in parallel. An epic whose features cannot be named yet goes back to shaping (0b): report needs-user and stop. Link a feature blocked by another feature only when it needs that feature's code.
    - Feature: check it has `## Intent` (none: report `blocked "<id>: no Intent; the team lead writes it (0b)"`), `## Open questions` empty, the `### Codebase brief` and `### Grounding brief` in its Notes, and a `## Plan`.
      No plan: write it with `compose linear update <id> --section "## Plan" --file <path>`: a header (Goal,
-     Architecture, Global constraints, Review focus: the five inputs most likely to bite a user, each pinned by
-     a test), a file map, then numbered steps, each with files touched, the exact signature it adds, the test
+     Architecture, Global constraints, Review focus: the five inputs most likely to bite a user, each named in
+     a criterion of the task that owns its code), a file map, then numbered steps, each with files touched, the exact signature it adds, the check
      that proves it, and dependencies; settled decisions are not reopened. Code only where the implementer
      cannot derive it; an unknown the plan cannot settle is a spike task whose answer goes on the issue's
      Notes. Stories missing: cut them in ship order, each the thinnest slice that works end to end and
@@ -38,7 +38,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    4. Every criterion maps to a file or symbol via `trail ask` or `trail callers`; new files listed as new.
       The learnings `trail ask` prints above the code are past sessions' notes on this repo: read them, and put a watch-out that touches a task's files in that task's brief as a fact (implementers never read trail notes).
       A task you re-cut after a miss starts from its retrospective, `compose retro --project {slug} --task <id>`: each attempt, what it did, and why it missed; the new tasks name what the attempts missed.
-   5. Test runner known (verify.json `checks`, else codebase brief) and a check per task for `test:`.
+   5. Test runner known (verify.json `checks`, else codebase brief) and an existing check per task for `test:`.
    6. No open how: every "how" stated or obvious from named files.
    7. Groundwork contract (contract.md) is for the test writers of protected tasks; implementers never see it. State in the brief test paths,
       every signature, export name, and exact line its test asserts; never point at the contract.
@@ -67,9 +67,11 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    see or try (backend only, infra, tooling, a migration, a design in Figma) takes `--skip-qa` on create; a story you check that
    needs it and lacks it gets `compose linear update <story> --skip-qa`. The CLI adds the team's Skip QA label when the team keeps one,
    and adds it by itself to every task, old ones too, and to every issue with a label the workspace lists in `linear_skip_qa.always`. A story with any change a user can see or do keeps no mark.
-   Cut each checked story into task issues with `compose linear create`. A task is right-sized when all hold:
+   Cut each checked story into task issues with `compose linear create`. A task is the smallest unit worth its own review, right-sized when all hold:
    - one or two files in `files:` (a named lockfile does not count), one test command, at most five acceptance criteria
-   - `route: check-only` and no `protected:` by default: `test:` is the check that shows the work exists (the unit's test file, the build, a lint, a probe); a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` instead and gets a writer
+   - `test:` is the cheapest existing check that shows the work exists (the unit's existing test file, the build, a lint, a probe), and the task writes no test unless the judge labels one of its criteria `test` (step 5)
+   - a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` and gets a writer, whatever its labels
+   - no `route:` line: the labels decide the workflow (`compose quick` pins `check-only` when it is asked for)
    - test command runs only its own test: its file, or a name filter (-t, -k, -run, --grep) whenever another open task writes to the same test file, so its gate never fails on cases that land later
    - a task with `figma_nodes:` states the node's look in one criterion, with values measured on the node: the wrapper's fill as a hex, its border, radius or padding in px, the variant of each component it places; verify compares its code with the node, and criteria of words alone build a bare element
    - description under 2500 characters
@@ -87,9 +89,10 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    ## Goal
    First one to three plain sentences: what changes and why. Then the specifics: where, exact export names, and any width-pinned or exact text the test asserts, verbatim.
    ## Acceptance criteria
-   One observable result per bullet, in plain words, each checked by the test; long exact values go in the Goal or Test plan.
+   One observable result per bullet, in plain words; long exact values go in the Goal or Test plan.
    ## Test plan
-   Run the `test:` command; what it covers; unlisted holdout cases; then a `scenarios` block (SKILL.md).
+   Run the `test:` command and what it covers; for a protected test, that it has unlisted holdout cases.
+   A task with a criterion labelled `test` ends it with a `scenarios` block (docs/tasks.md) of its `test` criteria only: the implementer writes one case per scenario. No `test` label: no block, unless the test is protected.
    For a test the implementer writes, the CLI gives the implementer the repo's package files and, for a new test or story, an existing one of its kind to write it like: never name a test library or environment the package files lack.
    ## Constraints
    The plan's Global constraints that apply. No new dependencies beyond what the goal names. Do not edit protected files.
@@ -100,14 +103,14 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    id: 001
    files: <the one or two paths>
    test: <the check that shows the work exists>
-   route: check-only
    ```
-   Keys: id, covers, files, test, route; `covers: AC1, AC3` names the story's criteria (their AC numbers, as the story lists them) the task builds, and every criterion of the story is named by at least one task of it (`spec-check` fails one no task names, and the story does not roll up past In Progress); `delete: <paths the CLI removes>`; `kind: hand` for a task built by hand; `protected: <the test path>` replaces `route:` on a policy-matched or requested test, with `test:` running only that test; leave `model:` unset. `reads: <paths, or rev:path>` only when the task calls another module's values or types, or ports data from an older commit: the implementer reads nothing but its own files and the context pack, so name the module (`src/keywords.ts`) or the old file (`940bd04:src/cases.ts`) there, never copy it into the brief. `after` (the blocked-by links) and `title` (the issue title) are not keys.
+   Keys: id, covers, files, test; `covers: AC1, AC3` names the story's criteria (their AC numbers, as the story lists them) the task builds, and every criterion of the story is named by at least one task of it (`spec-check` fails one no task names, and the story does not roll up past In Progress); `delete: <paths the CLI removes>`; `kind: hand` for a task built by hand; `protected: <the test path>` for a policy-matched or requested test, with `test:` running only that test; leave `model:` unset. `reads: <paths, or rev:path>` only when the task calls another module's values or types, or ports data from an older commit: the implementer reads nothing but its own files and the context pack, so name the module (`src/keywords.ts`) or the old file (`940bd04:src/cases.ts`) there, never copy it into the brief. `after` (the blocked-by links) and `title` (the issue title) are not keys.
 
 5. After cutting, read the plan and the task issues once as the implementer will: every criterion has a step and a task (one a task's `covers:` names),
-   every named file is in the file map, one meaning per signature, the Review focus is covered by a test. Then `compose sync`
-   (it reads the feature and every issue under it from Linear) as sections/2.md says, then
-   `compose spec-check --project {slug}`, then `compose tasks`; fix every FAIL and WARNING.
+   every named file is in the file map, one meaning per signature, a criterion names each Review focus input. Then, as sections/2.md says:
+   1. `compose sync --project {slug}` (it reads the feature and every issue under it from Linear), then `compose route --project {slug}`: the judge labels each task criterion `test` (important logic, one test) or `check` (the existing checks are enough), and each story criterion `hand` or `auto`.
+   2. Read the labels with `compose tasks --project {slug}`. For a task with a `test` label, add the unit's test file to `files:` (the one it has, else a new one), run it in `test:`, and write the `scenarios` block. A task with none keeps its existing check and owns no test file. Never edit a `## Route` or `## Proof` section: they are the CLI's.
+   3. `compose route` again, since an edited brief is labelled again, then `compose spec-check --project {slug}`, which holds each block to its labels, then `compose tasks`; fix every FAIL and WARNING.
    Cut and re-cut are one diff: read live task issues, compare to story and design, cancel, edit, add;
    ids stay monotonic; a canceled task loses its `compose` block.
    After dispatch, edit inside `compose change start --why "<one line>"` and `compose change done` (sync first).

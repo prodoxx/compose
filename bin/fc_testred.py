@@ -1,7 +1,7 @@
 """The check before a test writer's test is collected: it must fail on the stubs for the reason its task fixes, not because it cannot load."""
 import json, re, sys
 from pathlib import Path
-import fc_core, fc_crew, fc_herdr, fc_fleet, fc_models, fc_worktree
+import fc_core, fc_crew, fc_herdr, fc_fleet, fc_models, fc_testrule, fc_worktree
 
 
 # A line that shows the test itself cannot run: a missing module or name, a syntax or compile error. An assertion or a stub's
@@ -108,8 +108,7 @@ def oversize(proj, meta, writer, added):
         fc_core.say(f"tests-{tid} collected although its test adds {added} lines, over its budget of {budget}: " + ("it was sent back once already" if live else "its writer is not running"))
         return False
     text = "\n".join([f"Your test for task {tid} adds {added} lines; the budget is {budget}.",
-                      "Cut it to the cases that fail if the behavior the TASK BRIEF names breaks: one per criterion, at most two holdouts for a real edge (empty, boundary, error).",
-                      "Drop every case on styling, copy the brief does not give, constants, types, configuration, glue that only forwards to a library, and a second case for the same behavior.",
+                      f"Cut every case this rule does not ask for: {fc_testrule.TEST_RULE}",
                       "Make a plain new commit, check the test still fails on the stubs for the missing behavior, and report test ready again."])
     if fc_fleet.prompt(writer, text)[1] is not None:
         fc_core.say(f"tests-{tid} collected although its test adds {added} lines, over its budget of {budget}: the host could not reach its writer")

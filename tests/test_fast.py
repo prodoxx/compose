@@ -21,7 +21,7 @@ CTX = {"001": ([], 0, 0, 0), "002": (["c"], 0, 0, 0), "003": ([], 0, 1, 0), "004
 
 
 class RunHolds(unittest.TestCase):
-    """run holds a FAST task with no expected behavior, and prints that an implement-then-test task runs as test-first."""
+    """run holds a FAST task with no expected behavior, and no other."""
     def setUp(self):
         self.routectx, self.routerec = (importlib.import_module(m) for m in ("fc_routectx", "fc_routerec"))  # the foundation's modules, not on every branch
         self.repo = Path(tempfile.mkdtemp()).resolve(); self.proj = self.repo / ".compose" / "p"; (self.proj / "results").mkdir(parents=True)
@@ -36,10 +36,9 @@ class RunHolds(unittest.TestCase):
         mock.patch.object(self.routerec, "parse_route", side_effect=lambda d: {"workflow": d.split("workflow: ")[1]} if "workflow: " in d else None).start()
         self.addCleanup(mock.patch.stopall)
 
-    def test_holds_a_fast_task_with_no_reproduction_confirmed_case_or_criterion_and_says_implement_then_test_runs_as_test_first(self):
+    def test_holds_a_fast_task_with_no_reproduction_confirmed_case_or_criterion(self):
         held = fc_fast.run_holds(self.repo, self.proj, self.tasks, self.routes)
         self.assertEqual(held, {"001": WHY, "008": WHY})  # a Bug label alone is no expected behavior
-        self.assertEqual([c.args for c in self.say.call_args_list], [(f"{t} route   implement-then-test is not implemented yet: it runs as test-first",) for t in ("005", "009")])
         self.assertEqual(self.ctx.call_args_list[0].args, (self.repo, self.proj, self.tasks[0], self.tasks, self.issues))
 
     def test_run_waits_the_held_task_on_the_route_and_still_dispatches_every_task_unchanged(self):
@@ -73,19 +72,21 @@ class FastBase(unittest.TestCase):
         state = fc.fc_implement.fc_attempt.base_state
         self.assertEqual([state(False, 0, [], check_only=True), state(False, 1, [], check_only=True)], ["go", "go"])
 
-    def test_a_check_only_task_whose_plan_has_scenarios_is_not_passed_until_its_test_file_changed(self):
+    def test_a_task_with_a_test_criterion_is_not_passed_until_its_test_file_changed(self):
         """#604: its `test:` ran the old, green test file, so a turn that edited only the source passed with none of the planned cases."""
         at = fc.fc_implement.fc_attempt
         plan = "## Test plan\nAdd a describe.\n```scenarios\nid: 1\ngiven: a card\n```\n"
         meta = {"files": ["src/card.tsx", "tests/card.test.mjs"], "protected": [], "test": "bun run test -- tests/card.test.mjs"}
-        owed = at.owed_tests(meta, plan)
+        owed = at.owed_tests(meta, plan, ["check", "test"])
         self.assertEqual(owed, ["tests/card.test.mjs"])
         untested = lambda changed: [f for f in owed if f not in changed]
         self.assertEqual(at.verdict_of(0, False, [], [], [], [], untested(["src/card.tsx"])), "fail")
         self.assertEqual(at.verdict_of(0, False, [], [], [], [], untested(["src/card.tsx", "tests/card.test.mjs"])), "pass")
-        self.assertEqual(at.owed_tests(meta, "## Test plan\nRun the test."), [])  # no scenarios: nothing is owed
-        self.assertEqual(at.owed_tests({**meta, "protected": ["tests/card.test.mjs"]}, plan), [])  # a writer wrote it
-        self.assertEqual(at.owed_tests({**meta, "test": "bun run build"}, plan), [])  # the check is no test file of the task's
+        for proofs in (["check", "check"], [], None):  # no criterion is labelled `test`, or none is labelled at all
+            self.assertEqual(at.owed_tests(meta, plan, proofs), [])
+        self.assertEqual(at.owed_tests(meta, "## Test plan\nRun the test.", ["test"]), [])  # no scenarios: nothing is owed
+        self.assertEqual(at.owed_tests({**meta, "protected": ["tests/card.test.mjs"]}, plan, ["test"]), [])  # a writer wrote it
+        self.assertEqual(at.owed_tests({**meta, "test": "bun run build"}, plan, ["test"]), [])  # the check is no test file of the task's
 
     def test_a_fast_attempt_that_passes_ends_unproven_and_one_that_fails_stays_failed(self):
         end = fc.fc_implement.fc_attempt.final_status

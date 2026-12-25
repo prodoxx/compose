@@ -192,6 +192,8 @@ def cmd_tasks(a):
         linear = str(m.get("linear") or "").strip() or "-"
         owned = ', '.join(m['nodes']) if m.get('kind') == 'design' else ', '.join(m['files'])
         print(f"  {m['id']:4} {route:33} {m.get('title', '')[:40]:40} {after:10} {linear:9} {owned or '-'} | {', '.join(m['protected']) or '-'} | {m['test']}")
+        if m.get("kind") not in ("design", "hand"):  # the kinds `route` never labels
+            print(f"       proof {(r or {}).get('proof', 'unlabelled')}")
     clashes = file_clashes(open_tasks)
     if clashes:
         print("\n  WARNING two tasks own the same file (they must be one task, or one must be `after:` the other):")
@@ -228,7 +230,7 @@ def cmd_tasks(a):
         print("\n  WARNING an issue holds more than one compose block (the list shows the first; `spec-check` fails it):")
         for k, more in many:
             print(f"    {k}: {more}")
-    fc_ac.print_map(issues)
+    fc_ac.print_map(issues, lambda desc: ", ".join(f"AC{n} {label}" for n, label in (fc_routerec.story_proofs(desc) or {}).items()) or "unlabelled")
     big_stories = [(k, len(fc_tasks.parse_criteria(v.get("description") or "")))
                    for k, v in issues.items()
                    if (v.get("status") or "").lower() not in fc_tasks.CANCELED and not fc_tasks.task_from_issue(dict(v, id=k))
@@ -401,9 +403,14 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             else:
                 if not meta["files"] and not meta["delete"]:
                     gaps.append("empty `files:`")
-                if not meta["protected"] and not meta["delete"] and meta.get("route") != "check-only" and meta["kind"] != "hand":  # no test to write: it deletes, its check is the proof, or it is built by hand
+                proofs = fc_routerec.task_proofs(desc)
+                unwritten = (not meta["protected"] and not meta["delete"] and meta.get("route") != "check-only" and meta["kind"] != "hand"
+                             and (proofs is None or fc_routerec.parse_route(desc).get("workflow") == "test-first"))  # else no writer's test is due: it deletes, a pin or its labels say how it is proven, or it is built by hand
+                if unwritten:
                     gaps.append("empty `protected:`")
                 built = (meta.get("linear_state") or "").lower() in ("in review", "done")  # a built task is judged on its code, not on a brief nobody builds from again
+                if not unwritten and not built:
+                    gaps += label_gaps(meta, proofs)
                 if meta["figma_nodes"] and not built and not any(fc_designmatch.MEASURED.search(b) for b in bullets):  # criteria of words alone let a build with none of the node's styling pass (#496)
                     gaps.append(f"`figma_nodes:` and no acceptance criterion states a value measured on node {', '.join(meta['figma_nodes'])}: add one with the wrapper's fill "
                                 "as a hex and its border, radius or padding in px (and the variant of each component it places), so the look is in the brief")
@@ -419,7 +426,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             gaps += whole_shared_text(whole.get(meta["id"], {}))
             if re.search(r"(?i)contract\.md|\b(?:from|in|per|see) the (?:groundwork )?contract\b", desc):
                 gaps.append("the brief points at the contract, which implementers never see: state its signatures and exact lines in the brief")
-            gaps += scenario_gaps(desc)
+            gaps += scenario_gaps(desc, None if meta["protected"] else fc_routerec.task_proofs(desc))
             gaps += beyond_implementer(meta, desc)
             gaps += [] if (meta.get("linear_state") or "").lower() in ("in review", "done") else fc_clauses.departure(data["feature"].get("description") or "", desc)  # "keep the existing X" against a decision to follow a prototype (#576)
             out.append((not gaps, i["id"], "task", gaps))
@@ -491,8 +498,21 @@ def cmd_spec_check(a):
     if bad:
         sys.exit(1)
 
-def scenario_gaps(desc):
-    """The gaps a task's ```scenarios block has against its acceptance criteria: each scenario's required keys and the ids."""
+def label_gaps(meta, proofs):
+    """Where a task's `files:` and `test:` disagree with its criteria's labels `proofs`; [] for an unlabelled task, one with a protected test and one that only deletes."""
+    if proofs is None or meta["protected"] or not meta["files"]:
+        return []
+    if tested := [str(n) for n, p in enumerate(proofs, 1) if p == "test"]:
+        return [] if fc_reads.tests_run(meta["files"], meta["test"]) else [
+            f"criteri{'on' if len(tested) == 1 else 'a'} {', '.join(tested)} {'is' if len(tested) == 1 else 'are'} labelled `test`: name the unit's test file in `files:` and run it in `test:`"]
+    own = [f for f in meta["files"] if fc_reads.test_file(f)]
+    new_case = re.match(r"grep\s+-q", meta["test"]) and any(fc_reads.test_file(w.strip("'\"")) for w in meta["test"].split())
+    drop = f"drop {', '.join(own)} from `files:` and " if own else ""
+    return [f"no criterion of this task is labelled `test`: {drop}make `test:` an existing check"] if own or new_case else []
+
+def scenario_gaps(desc, proofs=None):
+    """The gaps a task's ```scenarios block has against its acceptance criteria: each scenario's required keys and the ids, which are the
+    criteria labelled `test` in `proofs`, or every criterion with None."""
     scenarios = fc_tasks.parse_scenarios(desc)
     if scenarios is None:
         return []
@@ -507,7 +527,10 @@ def scenario_gaps(desc):
                         + (f" (`{fix}:`)" if re.fullmatch(r"[a-z_]+", fix) else ""))
     ids = [sc.get("id") or "?" for sc in scenarios]
     k = len(fc_tasks.parse_criteria(desc))
-    if ids != [str(n) for n in range(1, k + 1)]:
+    want = [str(n) for n in range(1, k + 1) if proofs is None or proofs[n - 1:n] == ["test"]]
+    if ids != want and len(want) < k:
+        gaps.append(f"scenario ids {', '.join(ids) or 'none'} do not match the criteria labelled `test` (expected {', '.join(want) or 'none'})")
+    elif ids != want:
         gaps.append(f"scenario ids {', '.join(ids) or 'none'} do not match the {k} criteria (expected 1 to {k})")
     return gaps
 

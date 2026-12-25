@@ -14,16 +14,12 @@ def workflow(proj, meta):
 
 
 def run_holds(repo, proj, tasks, routes):
-    """{id: why} for each FAST task with no expected behavior; prints that an implement-then-test task runs as test-first."""
-    import fc_core, fc_tasks, fc_routectx
+    """{id: why} for each FAST task with no expected behavior."""
+    import fc_tasks, fc_routectx
     held = {}
     for meta in tasks:
         route = routes.get(meta["id"])
-        if not route:
-            continue
-        if route["workflow"] == "implement-then-test":
-            fc_core.say(f"{meta['id']} route   implement-then-test is not implemented yet: it runs as test-first")
-        elif route["workflow"] == "fix-then-regression-test":
+        if route and route["workflow"] == "fix-then-regression-test":
             c = fc_routectx.route_context(repo, proj, meta, tasks, fc_tasks.linear_cache(proj)["issues"])
             if not c["criteria"] and not c["bug"]["documented"] and not c["bug"]["confirmed"]:
                 held[meta["id"]] = "no expected behavior: add a Reproduction section or acceptance criteria"
