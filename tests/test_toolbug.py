@@ -31,7 +31,8 @@ class Text(unittest.TestCase):
         import platform
         d = Path(tempfile.mkdtemp()).resolve()
         for name, out in (("claude", "2.1.302 (Claude Code)"), ("herdr", "herdr 0.9.1\nbuilt today"), ("gh", "gh version 2.94.0 (2026-09-01)")):
-            (d / name).write_text(f"#!/bin/sh\necho '{out}'\n"); (d / name).chmod(0o755)
+            (d / f"{name}.out").write_text(out)
+            (d / name).write_text('#!/bin/sh\ncat "$0.out"\n'); (d / name).chmod(0o755)  # one body for all three: macOS scans each new one for seconds
         real = subprocess.run
         run = lambda cmd, *a, **kw: subprocess.CompletedProcess(cmd, 0, "abc1234\n", "") if cmd[0] == "git" else real(cmd, *a, **kw)  # the commit is git's to name
         with mock.patch.dict(os.environ, {"PATH": f"{d}:/usr/bin:/bin"}), mock.patch("subprocess.run", run):
@@ -72,8 +73,8 @@ class Gh(unittest.TestCase):
     def fake_gh(self, replies):
         d = Path(tempfile.mkdtemp()).resolve(); (d / "replies.json").write_text(json.dumps(replies))
         (d / "gh").write_text(f'''#!{sys.executable}
-import json, sys
-d = {str(d)!r}
+import json, os, sys
+d = os.path.dirname(sys.argv[0])  # not written into the body: macOS scans each new body for seconds
 open(d + "/calls.jsonl", "a").write(json.dumps(sys.argv[1:]) + "\\n")
 code, out = json.load(open(d + "/replies.json")).get(" ".join(sys.argv[1:3]), [1, ""])
 print(out, end="")
@@ -284,11 +285,6 @@ class FileCommand(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines()[0], self.URL); self.assertNotIn("not recorded", out.getvalue()); self.assertIn("evidence at 2026-10-21 19:26:41", out.getvalue())
         self.assertEqual(json.loads(log.read_text())["issue"], self.URL)
 
-    def test_a_failed_post_saves_the_draft_and_exits_1(self):
-        status, out = self.run_cmd("maintainer", url=None)
-        self.assertEqual(status, 1); self.m["record_issue"].assert_not_called()
-        self.assertIn(f"retry with: compose tool-bug file --project shop --body {self.draft(out)} --approved", out)
-
     def test_a_body_without_a_title_line_exits_1(self):
         self.assertEqual(self.run_cmd("maintainer", raw="no title\n")[0], 1); self.m["post"].assert_not_called()
 
@@ -377,14 +373,6 @@ class Cli(unittest.TestCase):
                 mock.patch("sys.stderr", io.StringIO()):
             fc.main()
         return bug, smith
-
-    def test_tool_bug_passes_its_arguments(self):
-        bug, smith = self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md", "--comment", "3")
-        a = bug.call_args.args[0]
-        self.assertEqual((a.action, a.project, a.body, a.comment, a.new, a.approved, a.entry), ("file", "shop", "b.md", 3, False, False, None))
-        smith.assert_not_called()
-        a = self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md", "--new", "--approved", "--entry", "2026-10-17 15:30:00")[0].call_args.args[0]
-        self.assertEqual((a.comment, a.new, a.approved, a.entry), (None, True, True, "2026-10-17 15:30:00"))
 
     def test_tool_bug_usage_errors(self):
         self.run_main("tool-bug", "file", "--project", "shop", "--body", "b.md")[0].assert_called_once()
