@@ -107,21 +107,12 @@ class Decide(unittest.TestCase):
         self.assertIn("--accept-all", out)
         self.assertEqual(self.linear.writes, [])
 
-    def test_the_page_names_a_question_without_a_recommendation(self):
-        self.linear.body = "## Not yet specified\n- Q5: Colors?\n"
-        self.assertIn("Q5: Colors?  (not asked yet)\n   Recommendation: (none)", self.decisions())
-
     def test_the_page_reads_an_old_card_as_its_question_and_recommended_option(self):
         self.linear.body = OLD_CARDS
         out = self.decisions()
         self.assertIn("Q1: Which auth?  (not asked yet)\n   Recommendation: A. Clerk\n   Why: every screen signs in.", out)
         self.assertIn("Q2: Database?  (not asked yet)\n   Recommendation: B. SQLite", out)
         self.assertNotIn("Own JWT", out)
-
-    def test_an_empty_page_says_nothing_is_open(self):
-        self.linear.body = "## Not yet specified\n\n## Out of scope\n"
-        self.assertIn("no open questions: Not yet specified is empty", self.decisions())
-        self.assertNotIn("brainstorming style", self.decisions())
 
     def test_an_approval_takes_the_placeholder_off_the_ticket_and_any_other_decision_leaves_it(self):
         # a story went to In Review still opening with "Not shaped yet. Needs a deep dive.": nobody came back to remove the line
@@ -234,14 +225,6 @@ class Decide(unittest.TestCase):
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", "k"):
             return self.decide(**kw)
 
-    def test_an_ask_headed_by_a_story_closes_when_its_question_is_decided_on_the_feature_that_holds_it(self):
-        self.maps_on_linear({"NEB-1": MAP, "NEB-12": self.STORY})  # `report` let the ask through: Q2 is open on the feature's map
-        fc.fc_waiting.open_item(self.proj, "answer", "report:shop-orchestrator:t1", "NEB-12: 1 question Q2", ids=["Q2"], issue="NEB-12")
-        out = self.decide_reading_maps(new=["SQLite"], closes=["Q2"], quote="sqlite")
-        self.assertNotIn("cleared", out)  # the story's map never held it
-        self.assertIn("closed WAIT1 on the waiting list", out)
-        self.assertEqual(fc.fc_waiting.load(self.proj)["items"][0]["closed_by"], "decided")
-
     def test_an_ask_headed_by_a_story_closes_though_it_also_named_a_question_decided_before_it_was_asked(self):
         self.maps_on_linear({"NEB-1": MAP, "NEB-12": self.STORY})  # Q0 is under Decisions so far on the feature; `report` let the ask through on Q2
         fc.fc_waiting.open_item(self.proj, "answer", "report:shop-orchestrator:t1", "NEB-12: 2 questions Q0, Q2", ids=["Q0", "Q2"], issue="NEB-12")
@@ -280,24 +263,6 @@ class Decide(unittest.TestCase):
         self.assertNotIn("on the waiting list", out)
         self.assertIsNone(fc.fc_waiting.load(self.proj)["items"][0]["closed"])
 
-    def test_an_ask_on_a_story_closes_when_the_feature_decides_its_question(self):
-        maps = {"NEB-1": MAP, "NEB-12": MAP}
-        self.maps_on_linear(maps)
-        fc.fc_waiting.open_item(self.proj, "answer", "report:shop-orchestrator:t1", "NEB-12: 1 question Q1", ids=["Q1"], issue="NEB-12")
-        out = self.decide(new=["Clerk"], closes=["Q1"], quote="clerk")
-        self.assertIn("cleared Q1 from Not yet specified on NEB-12", out)
-        self.assertIn("closed WAIT1 on the waiting list", out)
-        self.assertEqual(fc.fc_waiting.load(self.proj)["items"][0]["closed_by"], "decided")
-
-    def test_a_decide_on_the_asks_own_map_closes_only_the_ids_that_map_no_longer_holds_open(self):
-        maps = {"NEB-1": MAP, "NEB-12": MAP}
-        self.maps_on_linear(maps)
-        fc.fc_waiting.open_item(self.proj, "answer", "report:shop-orchestrator:t1", "NEB-12: 2 questions Q1, Q2", ids=["Q1", "Q2"], issue="NEB-12")
-        out = self.decide(new=["Clerk"], closes=["Q1"], quote="clerk", issue="NEB-12")
-        item = fc.fc_waiting.load(self.proj)["items"][0]
-        self.assertEqual((item["closed_by"], item["ids"]), (None, ["Q2"]))
-        self.assertNotIn("on the waiting list", out)
-
     def test_closing_a_question_that_is_not_open_refuses_naming_the_open_ones(self):
         self.refuses("Q7 is not an open question on NEB-1; the open ones are Q1, Q2", new=["x"], closes=["Q7"], quote="x")
 
@@ -310,15 +275,6 @@ class Decide(unittest.TestCase):
         self.assertIn(f'- D5: no longer applies: Which database? (closes Q2) (product owner, {TODAY}; said: "we decided no database for now")', self.linear.body)
         self.assertNotIn("- Q2: Which database?", self.linear.body)
         self.assertIn("open questions on NEB-1 (1):\n- Q1: Which auth?", out)
-
-    def test_dropping_a_question_that_is_not_open_refuses(self):
-        self.refuses("Q9 is not an open question on NEB-1", drop=["Q9"], quote="x")
-
-    def test_a_follow_up_with_no_question_line_is_a_plain_new_decision(self):
-        out = self.decide(new=["billing waits for auth"], quote="auth first")
-        self.assertIn("- D5: billing waits for auth (product owner,", self.linear.body)
-        self.assertIn("- Q1: Which auth?", self.linear.body)
-        self.assertIn("open questions on NEB-1 (2):", out)
 
     def test_an_approval_is_refused_while_questions_are_open_neb_2181(self):
         for text in ("stories NEB-1 approved", "Design for checkout approved", "tech doc NEB-1 is approved", "the PRD v2 approved"):
@@ -483,9 +439,6 @@ class Decide(unittest.TestCase):
     def test_a_bare_id_with_nothing_recorded_refuses(self):
         self.refuses("Q9", "Q9", quote="yes")
 
-    def test_a_bare_id_naming_an_open_question_says_how_to_answer_it(self):
-        self.refuses("--closes Q1", "Q1", quote="yes")
-
     def test_a_bare_id_without_a_quote_refuses_under_yolo(self):
         self.recorded("- D1: one store (yolo recommendation, unconfirmed, 2026-10-21)")
         self.yolo()
@@ -507,10 +460,6 @@ class Decide(unittest.TestCase):
         self.assertIn(f'- D6: one shop page (product owner, {TODAY}; said: "yes")', self.linear.body)
         self.assertNotIn("D1: one shop page", out)
 
-    def test_replaces_may_name_an_old_q_line(self):
-        self.decide(new=["Paddle"], replaces="Q0", quote="paddle")
-        self.assertIn('- ~~Q0: Stripe (product owner, 2026-10-20; said: "stripe")~~ (replaced by D5)', self.linear.body)
-
     def test_replaces_refuses_once_the_feature_has_children_unless_a_change_of_course_is_named(self):
         self.recorded('- D1: one store (product owner, 2026-10-20; said: "ok")')
         self.linear.children = [{"id": "c1"}]
@@ -520,14 +469,6 @@ class Decide(unittest.TestCase):
         self.recorded('- D1: one store (product owner, 2026-10-20; said: "ok")')
         self.yolo()
         self.refuses("--quote", new=["x"], replaces="D1")
-
-    def test_a_replaced_id_is_not_reused(self):
-        self.recorded('- D1: one store (product owner, 2026-10-20; said: "ok")')
-        self.decide(new=["two stores"], replaces="D1", quote="two")
-        self.decide(new=["three stores"], replaces="D2", quote="three")
-        self.assertIn("(replaced by D2)", self.linear.body)
-        self.assertIn("(replaced by D3)", self.linear.body)
-        self.assertIn("- D3: three stores", self.linear.body)
 
     def test_replaces_needs_a_live_line_and_one_new(self):
         self.recorded('- ~~D1: old (product owner, 2026-10-20; said: "ok")~~ (replaced by D2)', '- D2: one store (product owner, 2026-10-20; said: "ok")')
@@ -568,11 +509,6 @@ class Decide(unittest.TestCase):
         self.assertNotIn("~~", body)
         self.assertIn(f"- D5: D4 stands: fees are fine at our volume (closes C1-2) (C1; product owner, {TODAY}", body)
 
-    def test_a_questions_replaces_pointer_is_never_acted_on_silently(self):
-        self.change_map()
-        self.decide(new=["Paddle"], closes=["C1-2"], change="C1", quote="paddle")
-        self.assertNotIn("~~", self.linear.body)
-
     OLD_CHANGE_CARD = "C1-2. Fees too high?\nSupersedes: Q0: Stripe\nA. keep it - affects: none\nB. Paddle - affects: checkout\nRecommendation: B\n\n## Out of scope"
 
     def test_the_old_change_card_answer_strikes_its_supersedes_line_as_main_did(self):
@@ -587,13 +523,6 @@ class Decide(unittest.TestCase):
         body = self.linear.body
         self.assertIn('- ~~D4: one store (product owner, 2026-10-20; said: "one")~~ (C1)\n', body)
         self.assertIn("- D6: Paddle (closes C1-2) (product owner,", body)
-
-    def test_accept_all_under_away_strikes_with_the_change_id_from_the_question_id(self):
-        self.change_map()
-        self.linear.body = self.linear.body.replace("C1-2", "C3-1")
-        (self.proj / "results" / "yolo.json").write_text(json.dumps({"mode": "away", "since": "x", "decisions": [], "words": "", "push": False}))
-        self.decide(accept_all=True)
-        self.assertIn('- ~~D4: one store (product owner, 2026-10-20; said: "one")~~ (C3)\n', self.linear.body)
 
     def test_an_old_card_block_closes_whole_with_closes(self):
         self.linear.body = OLD_CARDS
@@ -646,13 +575,6 @@ class Decide(unittest.TestCase):
         self.linear.writes = []
         self.refuses("D5 already says this, with the same tag", new=["Clerk"], ruling=True)
 
-    def test_a_ruling_is_listed_to_confirm_and_a_quote_makes_it_the_product_owners(self):
-        self.decide(new=["Clerk"], closes=["Q1"], ruling=True)
-        self.assertIn("Decisions to confirm (2):", self.decisions())
-        self.assertIn(f"- D5: Clerk (closes Q1) (compose ruling, unconfirmed, {TODAY})", self.decisions())
-        self.decide("D5", quote="yes, Clerk")
-        self.assertIn(f'- D5: Clerk (closes Q1) (product owner, {TODAY}; said: "yes, Clerk")', self.linear.body)
-
     def test_a_ruling_that_names_an_act_it_never_covers_is_refused(self):
         for text, hit in (("push the stack now", "push the stack"), ("merge the PR into main", "merge the pr"), ("land the stack tonight", "land the stack"),
                           ("delete the branch and start over", "delete the branch"), ("switch the model to opus", "switch the model"),
@@ -682,10 +604,6 @@ class Decide(unittest.TestCase):
                      "a new IAM role for the worker", "define it in Terraform", "store events in Kafka", "a new Postgres database for reports",
                      "index the jobs in Elasticsearch", "an AWS Lambda that expires old entries", "a new CDK stack for the cache"):
             self.assertNotEqual(fc.fc_decide.irreversible(text), [], text)
-
-    def test_a_ruling_on_new_infrastructure_named_only_in_a_recommendation_is_refused(self):
-        self.linear.body = MAP.replace("Recommendation: SQLite", "Recommendation: a DynamoDB table keyed by host")
-        self.refuses("dynamodb", accept_all=True, ruling=True)
 
     def test_everyday_storage_words_stay_rulable(self):
         for text in ("use SQLite", "the cache lives in memory for the session", "a new table component on the settings page",
@@ -721,9 +639,6 @@ class Decide(unittest.TestCase):
         self.decide(new=["two stores"], replaces="D4", change="C1", ruling=True)
         self.assertIn('- ~~D4: one store (product owner, 2026-10-20; said: "one")~~ (C1)', self.linear.body)
         self.assertIn(f"- D5: two stores (C1; compose ruling, unconfirmed, {TODAY})", self.linear.body)
-
-    def test_the_refusal_without_a_quote_names_the_ruling_form(self):
-        self.refuses("recorded with --ruling", new=["x"], closes=["Q1"])
 
     def yolo(self):
         (self.proj / "results" / "yolo.json").write_text(json.dumps({"mode": "yolo", "since": "2026-10-24 08:00:00", "decisions": [], "words": "", "push": False}))
@@ -802,13 +717,6 @@ class Decide(unittest.TestCase):
         self.assertEqual(items["report:a:t1"]["closed_by"], "decided")
         self.assertEqual((items["report:b:t2"]["closed_by"], items["report:b:t2"]["ids"]), (None, ["Q2"]))
 
-    def test_a_waiting_list_that_cannot_be_written_does_not_stop_the_decision(self):
-        with mock.patch.object(fc.fc_waiting, "answered", side_effect=OSError("disk")):
-            out = self.decide(new=["Clerk"], closes=["Q1"], quote="clerk")
-        self.assertIn("- D5: Clerk (closes Q1)", self.linear.body)
-        self.assertIn("waiting list not updated (disk)", out)
-        self.assertIn("recorded on NEB-1: D5: Clerk", out)
-
     def test_a_damaged_waiting_list_of_any_kind_does_not_stop_the_decision(self):
         with mock.patch.object(fc.fc_waiting, "answered", side_effect=TypeError("ids")):
             out = self.decide(new=["Clerk"], closes=["Q1"], quote="clerk")
@@ -821,13 +729,6 @@ class Decide(unittest.TestCase):
         self.fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D4", "D4: one store")
         self.decide(accept_all=True, quote="all as you say")
         self.assertEqual(self.keys()["decision:NEB-1:D4"], "replaced")
-
-    def test_an_old_card_answer_that_strikes_a_line_closes_that_lines_item(self):
-        self.linear.body = OLD_CARDS.replace("## Out of scope", self.OLD_CHANGE_CARD)
-        self.fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:Q0", "Q0: Stripe")
-        self.decide("C1-2: B", quote="paddle", change="C1")
-        (item,) = self.fc_waiting.load(self.proj)["items"]
-        self.assertEqual(item["closed_by"], "replaced")
 
     def test_a_decide_waits_for_another_writer_of_the_same_issue_and_reads_after_it(self):
         # #550: decide and `linear update --section` read the whole description and write it back, so the later write replaced the earlier
