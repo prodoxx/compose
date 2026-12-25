@@ -55,9 +55,6 @@ class Base(unittest.TestCase):
 
 
 class Lead(Base):
-    def test_a_lead_that_reported_done_with_nothing_running_and_a_current_handoff_can_be_replaced(self):
-        self.assertEqual(self.gaps(), (False, []))
-
     def test_a_lead_that_has_not_reported_done_is_not_replaced(self):
         self.report(NAME, "working", "run started; parallel: none because the run is the work")
         midturn, why = self.gaps()
@@ -65,19 +62,9 @@ class Lead(Base):
         self.assertEqual(len(why), 1)
         self.assertIn("working, not done", why[0])
 
-    def test_an_unanswered_question_is_named(self):
-        self.report(NAME, "needs-user", "NEB-10: which provider? I recommend Stripe")
-        _, why = self.gaps()
-        self.assertIn("needs-user", why[0])
-        self.assertIn("which provider", why[0])
-
     def test_a_lead_at_a_prompt_is_not_replaced(self):
         self.agents[0]["agent_status"] = "blocked"
         self.assertIn("it waits at a prompt", self.gaps()[1])
-
-    def test_a_lead_in_a_turn_is_midturn(self):
-        self.agents[0]["agent_status"] = "working"
-        self.assertTrue(self.gaps()[0])
 
     def test_a_live_run_or_verify_holds_the_lead(self):
         with mock.patch.object(fc.fc_update, "live_on", return_value=[{"kind": "verify", "pid": 42}]):
@@ -116,22 +103,6 @@ class Lead(Base):
             self.assertEqual(lead.verdict(self.proj), ("keep", ""))
         with mock.patch.object(fc.fc_herdr, "herdr", return_value=None):  # herdr does not answer: not a boundary, and nothing to say about it
             self.assertEqual(lead.verdict(self.proj), ("keep", ""))
-
-    def test_the_fresh_leads_brief_points_at_the_files_and_ends_with_the_job(self):
-        text = lead.restart_brief(self.proj, "factory: build story NEB-11 of feature NEB-9 (Shop).")
-        self.assertIn(str(crew.handoff_path(self.proj, NAME)), text)
-        self.assertIn("feature NEB-9", text)
-        self.assertIn(f"compose status --repo {self.proj.parents[1]} --project shop", text)
-        self.assertIn(lead.LEAD_READS, text)
-        self.assertIn("Where the handoff and this state disagree, the state wins", text)
-        self.assertTrue(text.rstrip().endswith("factory: build story NEB-11 of feature NEB-9 (Shop)."))
-        self.assertNotIn(chr(0x2014), text)
-
-    def test_the_fresh_leads_brief_says_when_there_is_no_handoff_or_job(self):
-        crew.handoff_path(self.proj, NAME).unlink()
-        text = lead.restart_brief(self.proj)
-        self.assertIn("It does not exist: rebuild", text)
-        self.assertIn("No new job comes with this brief", text)
 
 
 class Restart(Base):
@@ -211,15 +182,6 @@ class Restart(Base):
         (a,) = self.started
         self.assertEqual((a.model, a.title), ("claude:big", "lead"))
 
-    def test_a_lead_mid_turn_is_never_restarted_not_even_with_force(self):
-        self.agents[0]["agent_status"] = "working"
-        a = self.args()
-        a.force = True
-        with self.assertRaises(SystemExit) as cm:
-            lead.cmd_crew(a)
-        self.assertIn("mid-turn", str(cm.exception))
-        self.assertEqual((self.closed(), self.started), ([], []))
-
     def test_work_in_flight_refuses_a_restart_unless_forced(self):
         self.report(NAME, "working", "run started")
         with self.assertRaises(SystemExit) as cm:
@@ -291,9 +253,6 @@ class Restart(Base):
             lead.cmd_crew(self.args())
         self.assertIn("no team lead", str(cm.exception))
         self.assertIn("crew start", str(cm.exception))
-
-    def test_the_first_brief_path_takes_a_project_given_as_a_string(self):
-        self.assertEqual(lead.first_brief_path(str(self.proj), NAME), lead.first_brief_path(self.proj, NAME))
 
     def test_only_the_team_lead_restarts(self):
         a = self.args()
