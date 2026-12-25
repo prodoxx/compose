@@ -362,6 +362,10 @@ class PlanChange(unittest.TestCase):
         self.assertEqual(ft.changed_refs(a, ft.fingerprint(FEATURE, scope.replace("Google", "Apple") + "## Decisions so far\n\n- D1: use bun (product owner)\n"),
                                          "NEB-10"), ["NEB-10"])
 
+    def test_a_print_from_before_story_decisions_were_kept_is_adopted(self):
+        old = {"decisions": ft.fingerprint(FEATURE, "s")["decisions"], "story": "hash of the whole text"}
+        self.assertEqual(ft.changed_refs(old, ft.fingerprint(FEATURE, "## Scope\n\nGoogle only\n"), "NEB-10"), [])
+
     def test_hold_changed_holds_what_rests_on_the_refs_or_says_nothing_does(self):
         self.rests_on.return_value = {"002": "cites D1", "003": "under NEB-10"}
         line = ft.hold_changed(self.repo, self.proj, "NEB-10", ["D1"], "D1 changed on NEB-9")
@@ -709,6 +713,12 @@ class Turn(unittest.TestCase):
         self.assertIn("event factory=dropped story=NEB-50  (it left the product delivery plan)", ft.turn(self.repo, self.state, 100.0))
         self.assertNotIn("NEB-50", self.state["dispatched"])
 
+    def test_planning_older_than_a_day_no_longer_holds_offers(self):
+        self.make_nothing_ready(missing="scope: What is out?")
+        self.state["planning"] = {"id": "NEB-30", "at": 1.0}
+        self.assertEqual(ft.turn(self.repo, self.state, 1.0 + 23 * 3600), [])
+        self.assertEqual(len(ft.turn(self.repo, self.state, 1.0 + 25 * 3600)), 1)
+
     def test_move_up_judges_at_most_two_stories_a_turn(self):
         self.state["out_of_order"] = ["NEB-30"]
         for n in range(31, 36):
@@ -1026,6 +1036,15 @@ class Verbs(unittest.TestCase):
         self.assertIsNone(st.load_state(self.repo)["planning"])
         self.assertEqual(self.verb("plan", "NEB-10"), "factory: planning NEB-10\n")
         self.assertEqual(st.load_state(self.repo)["out_of_order"], ["NEB-30"])
+
+    def test_plan_prd_pauses_offers_and_is_never_out_of_order(self):
+        self.save(offer={"id": "NEB-10", "layer": "story", "at": 1.0})
+        self.assertEqual(self.verb("plan", "PRD"), "factory: planning PRD\n")
+        s = st.load_state(self.repo)
+        self.assertEqual((s["planning"]["id"], s["out_of_order"]), ("PRD", []))
+        self.assertEqual(self.verb("plan", "prd"), "factory: planning PRD\n")
+        self.verb("plan", done=True)
+        self.assertIsNone(st.load_state(self.repo)["planning"])
 
 
 
