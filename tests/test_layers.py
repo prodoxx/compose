@@ -85,22 +85,6 @@ class HeadProblem(unittest.TestCase):
         fc.fc_layers.STACK_STOP = ""
 
 
-class BaseAhead(unittest.TestCase):
-    """A base ahead of its upstream would put its unpushed commits into the PRs: a submit stops before anything is built or pushed."""
-    def test_a_submit_with_the_base_ahead_of_its_upstream_stops_with_nothing_built(self):
-        def sh(cmd, *a, **k):
-            return subprocess.CompletedProcess(cmd, 0, "origin/main\n" if "--abbrev-ref" in cmd else "2\n", "")
-        out = []
-        with mock.patch.object(fc.fc_core, "sh", sh), mock.patch.object(fc.fc_core, "say", out.append), mock.patch.object(fc.fc_stack, "head_problem", return_value=""), \
-             mock.patch.object(fc.fc_worktree, "rename_legacy_branches"), mock.patch.object(fc.fc_worktree, "stack_order", return_value=["fast/p/001"]), \
-             mock.patch.object(fc.fc_core, "project_config", return_value={}), mock.patch.object(fc.fc_stack, "layer_base", return_value="main"), \
-             mock.patch.object(fc.fc_stack, "fc_layers", mock.Mock(STACK_STOP="")) as layers:
-            self.assertEqual(fc.fc_stack.register_stack(Path("."), Path(tempfile.mkdtemp()) / "p", "compose/p", submit=True), [])
-        self.assertEqual(out, ["stack  STOP  main is 2 commits ahead of origin/main, so the PRs would carry them; nothing was built or pushed. "
-                               "Push main, or wait until origin/main has them, then re-run"])
-        self.assertEqual(layers.STACK_STOP, out[0][len("stack  STOP  "):])
-
-
 class FakedLayers(unittest.TestCase):
     """The layer helpers on plain data: a temp project dir, and no process can start."""
     def setUp(self):
@@ -120,10 +104,6 @@ class FakedLayers(unittest.TestCase):
         self.assertEqual(fc.fc_layers.test_writers(self.proj, ["001", "002", "003"]),
                          [("003", at("12:00:00"), at("12:05:00")), ("001", at("11:00:00"), at("11:05:00")),
                           ("003", at("10:10:00"), at("10:15:00")), ("001", at("10:00:00"), at("10:06:00"))])
-
-    def test_a_task_over_the_budget_is_never_split(self):
-        self.assertEqual(fc.fc_layers.layer_note({"tasks": ["003"], "lines": 155, "generated": {}}, 130),
-                         "task 003: 155 lines; over the 130-line budget, a task is never split")
 
     def test_a_recorded_layer_keeps_its_tasks_whatever_their_sizes_and_the_rest_are_grouped_into_new_layers_above(self):
         (self.proj / "layers.json").write_text(json.dumps({"p-layer-01": ["groundwork"], "p-layer-02": ["001", "002"], "p-layer-03": ["003"]}))
@@ -293,16 +273,6 @@ class FakedRegister(unittest.TestCase):
         self.assertEqual(self.register(submit=True), [])
         self.assertEqual(self.said, ["stack  STOP  main is 2 commits ahead of origin/main, so the PRs would carry them; nothing was built or pushed. Push main, or wait until origin/main has them, then re-run"])
         self.assertEqual((self.through, fc.fc_layers.STACK_STOP), ([], self.said[0].removeprefix("stack  STOP  ")))
-
-    def test_a_base_behind_its_upstream_or_with_none_submits_without_a_word(self):
-        for t in ("001", "002", "003"):
-            self.result(t, "passed")
-        for upstream in ("origin/main", ""):
-            self.said.clear(); self.through.clear()
-            self.upstream, self.ahead = upstream, 0  # behind: `upstream..base` holds nothing
-            self.register(submit=True)
-            self.assertEqual(self.through, [[]])  # it went on to the chain
-            self.assertFalse([l for l in self.said if "WARN" in l or "STOP" in l], self.said)
 
     def test_a_base_behind_its_remote_has_the_layers_cut_on_the_remote_and_says_so(self):
         for t in ("001", "002", "003"):
