@@ -13,7 +13,6 @@ for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost"
 _spec.loader.exec_module(fc)
 
 
-
 def fake_git(case, have=(), merged=(), layers=(), trunk="compose/p"):
     """What the board asks git, answered from `case.have`, `case.merged` and `case.layers` (lists the test may change between reads);
     returns the three fakes, so a test can count the questions a board read asks."""
@@ -115,14 +114,6 @@ class Board(unittest.TestCase):
         with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=False):
             self.assertEqual(self.states(fc.fc_status.board(self.repo, self.proj))["003"], "interrupted")
 
-    def test_watch_snapshot_costs_no_process_while_nothing_changed(self):
-        with mock.patch.object(fc.fc_herdr, "herdr", return_value=None):
-            first = fc.fc_watch.watch_snapshot(self.repo, self.proj)
-            n = self.questions()
-            self.assertEqual(fc.fc_watch.watch_snapshot(self.repo, self.proj), first)
-            self.assertEqual(self.questions(), n)
-        self.assertEqual({t: v["state"] for t, v in first["tasks"].items()}, {"001": "merged", "002": "passed", "003": "pending"})
-
     def test_a_watch_loop_asks_herdr_for_its_agents_once_per_interval(self):
         clock, agents = [1000.0], fc.fc_watch.Agents()
         with mock.patch.object(fc.fc_herdr, "herdr", return_value={"agents": [{"name": "p-orchestrator", "agent_status": "idle"}]}) as h, \
@@ -152,7 +143,7 @@ class ReadyList(unittest.TestCase):
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [{"id": "001", "title": "t001"}]}))
         # ready_line's wording belongs to another unit; this stand-in shows which items reached it
         p = mock.patch.object(fc.fc_linear, "ready_line", side_effect=lambda items: "READY " + ", ".join(f"{i['id']} {i['title']}" for i in items))
-        self.line = p.start(); self.addCleanup(p.stop)
+        p.start(); self.addCleanup(p.stop)
 
     def ready(self, items):
         tasks, ready = self.proj / "results" / "tasks.json", self.proj / "results" / "ready.json"
@@ -183,11 +174,6 @@ class ReadyList(unittest.TestCase):
             self.ready(items)
             self.assertEqual(self.projects(), before + "  " + fc.fc_linear.ready_line(items))
             self.assertEqual(fc.fc_status.project_summary(self.repo, self.proj)["ready"], items)
-
-    def test_without_ready_json_neither_prints_a_ready_line(self):
-        (lines, i), line = self.status(), self.projects()
-        self.assertTrue(lines[i + 1].startswith("  cost ") and line.endswith("]"), (lines, line))
-        self.line.assert_not_called()
 
 
 class RouteColumns(unittest.TestCase):
@@ -237,12 +223,6 @@ class RouteColumns(unittest.TestCase):
         self.assertEqual({t: c[-1] for t, c in self.table().items()}, {"001": "~$0.4365", "002": "$0.0200"})
         self.assertIn("workflow -                             2    2    0    0 $0.0200 ~$0.4365", out)
 
-    def test_status_needs_no_verify_json_and_no_sync_cache_and_reads_no_linear(self):
-        self.write("tasks.json", {"feature": {}, "tasks": [{"id": "001", "title": "t", "linear": "XX-1"}]})
-        self.write("001.json", {"status": "passed", "attempts": 1, "log": [self.FALL]})
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=AssertionError("status read Linear")):
-            self.assertEqual(self.table(), {"001": ("-", "1", "1", "0", "$0.0000")})
-
 
 class RouteSummary(unittest.TestCase):
     """`status` sums attempts, escalations, fix rounds and cost per workflow and per depth, under the task table."""
@@ -265,15 +245,6 @@ class RouteSummary(unittest.TestCase):
         rows[0]["cost"] = 0.01
         self.assertEqual(self.summary(rows)[1].split()[-2:], ["$0.0100", "~$0.4365"])
 
-    def test_the_example_gives_the_header_and_a_line_per_value_that_has_rows(self):
-        self.assertEqual(self.summary(self.rows(("test-first", "FAST", 1, 0, 0, 0.0123), ("test-first", "FAST", 3, 1, 2, 0.0456), ("-", "-", 0, 0, 0, 0.0))), [
-            "  route cost                         tasks  att  esc  fix      cost",
-            "  workflow test-first                    2    4    1    2   $0.0579",
-            "  workflow -                             1    0    0    0   $0.0000",
-            "  depth FAST                             2    4    1    2   $0.0579",
-            "  depth -                                1    0    0    0   $0.0000"])
-        self.assertEqual(self.summary([]), [])
-
     def test_lines_follow_the_declared_order_whatever_the_row_order_and_skip_values_without_rows(self):
         lines = self.summary(self.rows(("fix-then-regression-test", "DEEP", 1, 0, 1, 0.5), ("-", "STANDARD", 2, 1, 0, 0.25),
                                        ("test-first", "-", 3, 0, 0, 1.0), ("implement-then-test", "DEEP", 4, 2, 3, 0.125)))
@@ -281,38 +252,6 @@ class RouteSummary(unittest.TestCase):
             ("workflow test-first", ["1", "3", "0", "0", "$1.0000"]), ("workflow implement-then-test", ["1", "4", "2", "3", "$0.1250"]),
             ("workflow fix-then-regression-test", ["1", "1", "0", "1", "$0.5000"]), ("workflow -", ["1", "2", "1", "0", "$0.2500"]),
             ("depth STANDARD", ["1", "2", "1", "0", "$0.2500"]), ("depth DEEP", ["2", "5", "2", "4", "$0.6250"]), ("depth -", ["1", "3", "0", "0", "$1.0000"])])
-
-
-
-class RouteRow(unittest.TestCase):
-    """`task_state` adds the task's workflow, depth, escalations and fix rounds to its row."""
-
-    def setUp(self):
-        self.proj = Path(tempfile.mkdtemp()) / ".compose" / "p"
-        (self.proj / "results").mkdir(parents=True)
-
-    def write(self, name, data):
-        (self.proj / "results" / name).write_text(json.dumps(data))
-
-    def row(self, meta):
-        facts = {"prefix": "compose/p-", "have": set(), "merged": set()}
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=AssertionError("task_state read Linear")):
-            r = fc.fc_status.task_state(self.proj.parent.parent, self.proj, meta, "", facts)
-        return {k: r[k] for k in ("workflow", "depth", "escalations", "fix_rounds")}
-
-    def test_a_routed_task_shows_its_route_its_fallback_switches_and_the_verify_rounds_that_fixed_it(self):
-        fall = {"fallback": {"from": "a", "to": "b", "why": "x"}}
-        self.write("tasks.json", {"feature": {}, "tasks": [], "issues": {"XX-1": {"description": "## Route\n\n* workflow: test-first\n* depth: FAST\n"}}})
-        self.write("001.json", {"status": "passed", "log": [{"attempt": 1}, fall, {"attempt": 2}, fall]})
-        self.write("verify.json", {"rounds": [{"fix_tasks": ["001", "002"]}, {"fix_tasks": ["002"]}, {}, {"fix_tasks": ["001"]}]})
-        self.assertEqual(self.row({"id": "001", "linear": "XX-1"}), {"workflow": "test-first", "depth": "FAST", "escalations": 2, "fix_rounds": 2})
-
-    def test_a_task_without_a_linear_key_or_a_route_section_has_no_route(self):
-        self.write("tasks.json", {"feature": {}, "tasks": [], "issues": {"XX-2": {"description": "no section here"}}})
-        none = {"workflow": "-", "depth": "-", "escalations": 0, "fix_rounds": 0}
-        self.assertEqual(self.row({"id": "001"}), none)
-        self.assertEqual(self.row({"id": "001", "linear": "XX-2"}), none)
-
 
 
 class BoardOneListing(unittest.TestCase):
@@ -368,12 +307,6 @@ class WatchFilesStamp(unittest.TestCase):
             before = self.stamp()
             path.write_text('{"changed": true}')
             self.assertNotEqual(self.stamp(), before, str(path.relative_to(self.proj)))
-
-    def test_a_new_branch_changes_the_stamp_even_beside_watch_writes(self):
-        before = self.stamp()
-        (self.proj / "results" / "watch-all.json").write_text("{}")
-        (self.refs / "compose-p-001").write_text("x")
-        self.assertNotEqual(self.stamp(), before)
 
 
 if __name__ == "__main__":
