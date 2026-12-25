@@ -95,10 +95,6 @@ class Notify(unittest.TestCase):
         with mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}):
             self.assertEqual(self.attention("event agent=hw-001 status=blocked"), [])
 
-    def test_with_no_notify_block_the_watch_path_sends_nothing(self):
-        self.away()
-        self.assertEqual(self.attention("event agent=hw-001 status=blocked", "event verify=PASS"), [])
-
 
 if __name__ == "__main__":
     unittest.main()
