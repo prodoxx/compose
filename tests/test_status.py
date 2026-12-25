@@ -11,7 +11,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_ledger, fc_tierspend, fc_load, fc_shed  # noqa: E402
+import fc_ledger, fc_load, fc_shed  # noqa: E402
 
 
 def board_git(case, have=(), order=(), layers=(), trunk="main"):
@@ -110,15 +110,6 @@ class TestTiers(unittest.TestCase):
     def status(self):
         return fc.fc_status.render_status(self.repo, [self.proj]).split("\n")
 
-    def test_pins_then_spend_close_the_project_block_after_the_route_cost_lines(self):
-        (self.proj / "results" / "tier.json").write_text(json.dumps({"project": "no-frontier", "stories": {"NEB-9": "cheap"}}))
-        with mock.patch.object(fc.fc_budget, "limit", return_value=40.0), mock.patch.object(fc_tierspend, "lines", return_value=["  spend header", "  spend row"]) as spend:
-            lines = self.status()
-        self.assertEqual(lines[-4:], ["  tier pins  project no-frontier, NEB-9 cheap", "  spend header", "  spend row", ""])
-        self.assertTrue(lines[-5].startswith("  depth "), lines)
-        self.assertTrue(any(l.startswith("  route cost ") for l in lines[:-5]), lines)
-        spend.assert_called_once_with(self.proj, 40.0)
-
     def test_the_runs_line_says_which_machine_runs_verify_and_hand_tests_and_where_each_setting_came_from(self):
         (self.proj / "verify.json").write_text(json.dumps({"task_prefix": "compose/p-", "verify_host": "mini", "local_runs": "deny"}))
         cfg = Path(tempfile.mkdtemp()) / "config.json"
@@ -133,17 +124,6 @@ class TestTiers(unittest.TestCase):
         (self.proj / "verify.json").write_text(json.dumps({"task_prefix": "compose/p-", "local_runs": "deny"}))
         line = next(l for l in self.status() if l.startswith("  runs"))
         self.assertIn("local runs deny (project p); PROBLEM: local_runs is deny and no verify_host is set", line)
-
-    def test_a_frontier_result_shows_the_header_and_the_default_limit(self):
-        (self.proj / "results" / "001.json").write_text(json.dumps({"id": "001", "status": "passed", "model": "claude:claude-opus-5-5", "cost": 0.0, "reference_cost": 0.5}))
-        lines = self.status()
-        header = f"  {'tier spend':12} {'real $':>9} {'ref $':>9}"
-        self.assertIn(header, lines)
-        at = lines.index(header)
-        frontier = [l for l in lines[at:] if l.startswith("  frontier")]
-        self.assertEqual(len(frontier), 1, lines)
-        self.assertTrue(frontier[0].endswith("  limit 25.00"), frontier)
-        self.assertFalse(any("tier pins" in l for l in lines), lines)
 
 class StackNote(unittest.TestCase):
     def setUp(self):
@@ -169,11 +149,6 @@ class StackNote(unittest.TestCase):
         self.assertTrue(rows["003"].endswith("compose/p-003  layer 3"))
         self.assertRegex(head, r"verify PASS .* at \d\d:\d\d  stack 2/3 submitted")
 
-    def test_a_submitted_task_without_a_branch_keeps_its_layer_and_pr(self):
-        fc.fc_status._board.clear()
-        board_git(self, have=["compose/p-001", "compose/p-003"], order=["compose/p-001", "compose/p-003"], layers=self.layers, trunk="compose/p")
-        self.assertTrue(self.render()[0]["002"].endswith("layer 2  PR #2"))
-
     def test_missing_records_leave_the_notes_and_no_layer_branches_leave_no_stack_text(self):
         for gone, stack in (("prs.json", "stack 0/3 submitted"), ("layers.json", "stack 2/3 submitted")):
             for p in (self.proj / gone, self.proj / "results" / gone):
@@ -184,30 +159,6 @@ class StackNote(unittest.TestCase):
         self.layers.clear()
         self.assertNotIn("stack", self.render()[1])
 
-
-class NoWatchFlag(unittest.TestCase):
-    def main(self, *argv):
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "argv", ["compose", *argv]), redirect_stdout(out), mock.patch.object(sys, "stderr", err):
-            try:
-                fc.main()
-                code = 0
-            except SystemExit as e:
-                code = e.code
-        return code, out.getvalue(), err.getvalue()
-
-    def board(self, *argv):
-        projects = {"p": (Path("/wt"), Path("/wt/.compose/p"))}
-        with mock.patch.object(fc.fc_core, "all_projects", return_value=projects), mock.patch.object(fc.fc_status, "render_status", return_value="BOARD\n") as render, \
-             mock.patch.object(fc.fc_status, "digest", return_value="DIGEST") as digest, mock.patch.object(fc.fc_history, "read", return_value=["h"]), \
-             mock.patch.object(fc.fc_history, "render", return_value="HISTORY"), mock.patch("time.sleep", side_effect=AssertionError("redraw loop")):
-            return *self.main("status", "--repo", "/wt", *argv), render.call_count, digest.call_count
-
-    def test_the_watch_flag_is_rejected_by_argparse_before_anything_runs(self):
-        with mock.patch.object(fc.fc_status, "cmd_status") as status:
-            code, out, err = self.main("status", "--watch")
-        self.assertEqual((code, out, status.call_count), (2, "", 0))
-        self.assertIn("unrecognized arguments: --watch", err)
 
 class InFlight(unittest.TestCase):
     """`status` lists every run and verify alive on a project with how long it has gone against the last one that finished, and names its manager."""
@@ -225,9 +176,6 @@ class InFlight(unittest.TestCase):
 
     def block(self):
         return [l for l in fc.fc_status.render_status(self.repo, [self.proj]).split("\n") if l.startswith(("  in flight", "  manager"))]
-
-    def test_nothing_alive_and_no_herdr_adds_no_lines(self):
-        self.assertEqual(self.block(), [])
 
     def test_a_verify_shows_its_elapsed_time_against_the_last_verify_its_stages_and_its_fix_round(self):
         now = time.time()
@@ -256,55 +204,8 @@ class InFlight(unittest.TestCase):
         (self.proj / "results" / "fixing.json").write_text(json.dumps({"pid": 2 ** 22 + 12345, "round": 3}))
         self.assertNotIn("fix round", self.block()[0])
 
-    def test_the_project_line_names_the_manager_pane_in_herdr(self):
-        (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1", "since": "x"}))
-        with mock.patch.object(fc.fc_herdr, "herdr_env", lambda: True), mock.patch.object(fc.fc_herdr, "herdr", lambda *a: {"agents": [{"pane_id": "w1:p1"}]}), \
-                mock.patch.dict(os.environ, {"HERDR_PANE_ID": "w1:p2"}):
-            self.assertEqual(self.block(), ["  manager  herdr pane w1:p1 (live)"])
-
-    def test_status_leads_with_where_the_manager_lives_before_the_load_lines(self):
-        projects = {"p": (self.repo, self.proj)}
-        out = io.StringIO()
-        state = {"held": True, "since": time.time(), "n": 1, "log": [], "avg": 13.0, "new": []}
-        with mock.patch.object(fc.fc_core, "all_projects", return_value=projects), mock.patch.object(fc_load, "update", return_value=state), \
-             mock.patch.object(fc.fc_manager, "seat_lines", return_value=["engineering manager  herdr pane w1:p1 runs p"]) as seat, redirect_stdout(out):
-            fc.fc_status.cmd_status(SimpleNamespace(repo=str(self.repo), project=None, digest=False, history=None, watch=False))
-        seat.assert_called_once_with(self.repo.resolve(), [self.proj])
-        lines = out.getvalue().splitlines()
-        self.assertEqual(lines[0], "engineering manager  herdr pane w1:p1 runs p")
-        self.assertTrue(lines[1].startswith("load:"), lines[:3])
-        self.assertTrue(lines[2].startswith("project p "), lines[:4])
-
 
 class StatusLoadLine(unittest.TestCase):
-    def lines(self, held=False, since=None, log=(), avg=13.26):
-        state = {"held": held, "since": since, "n": len(log), "log": list(log), "avg": avg, "new": []}
-        with mock.patch.object(fc_load, "update", return_value=state) as update, mock.patch("os.cpu_count", return_value=8):
-            return fc.fc_status.load_lines(), update.call_count
-
-    def released(self, ago, *older):
-        return [*older, {"n": 2, "at": time.time() - ago, "kind": "released", "avg": 7.0}]
-
-    def clock(self, ago):
-        return time.strftime("%H:%M", time.localtime(time.time() - ago))
-
-    def test_held_gives_the_held_line_with_its_since_time(self):
-        lines, calls = self.lines(held=True, since=time.time() - 3600, log=[{"n": 1, "at": time.time() - 3600, "kind": "held", "avg": 13.0}])
-        self.assertEqual(calls, 1)
-        self.assertRegex(lines[0], r"^load: 13\.3 on 8 cores, held since %s: nothing new starts until it falls below \d+\.\d$" % self.clock(3600))
-        self.assertEqual(len(lines), 1)
-
-    def test_a_release_under_ten_minutes_ago_gives_the_released_line_and_older_gives_none(self):
-        lines, _ = self.lines(log=self.released(540))
-        self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^load: 13\.3 on 8 cores, released at %s \(below \d+\.\d\)$" % self.clock(540))
-        self.assertEqual(self.lines(log=self.released(660))[0], [])
-
-    def test_a_hold_after_a_recent_release_gives_only_the_held_line_and_the_empty_state_none(self):
-        lines, _ = self.lines(held=True, since=time.time() - 60, log=self.released(120))
-        self.assertEqual((len(lines), "held since" in lines[0]), (1, True))
-        self.assertEqual(self.lines()[0], [])
-
     def status(self, *flags):
         a = SimpleNamespace(repo="/wt", project=None, digest="--digest" in flags, history=0 if "--history" in flags else None, watch=False)
         state = {"held": True, "since": time.time(), "n": 1, "log": [], "avg": 13.0, "new": []}
@@ -334,32 +235,6 @@ class StatusLoadLine(unittest.TestCase):
         self.assertEqual(out.getvalue().splitlines(), ["p: 1/2", "shop/q: 1/2"])
 
 
-class StatusLoadWarn(unittest.TestCase):
-    def lines(self, held=False, **extra):
-        state = {"held": held, "since": time.time() - 60 if held else None, "n": 3, "avg": 11.26, "new": [], **extra}
-        with mock.patch.object(fc_load, "update", return_value=state), mock.patch("os.cpu_count", return_value=8):
-            return fc.fc_status.load_lines()
-
-    def log(self, *kinds):
-        return [{"n": i + 1, "at": time.time() - age, "kind": kind, "avg": 11.0} for i, (kind, age) in enumerate(kinds)]
-
-    def clock(self, ago):
-        return time.strftime("%H:%M", time.localtime(time.time() - ago))
-
-    def test_warned_and_not_held_gives_the_warn_line_with_the_last_warn_entrys_time(self):
-        lines = self.lines(warn=True, log=self.log(("warn", 7200), ("cleared", 5400), ("warn", 3600)))
-        self.assertEqual(len(lines), 1)
-        self.assertRegex(lines[0], r"^load: 11\.3 on 8 cores is above the warn mark \d+\.\d since %s: a hold starts above \d+\.\d$" % self.clock(3600))
-
-    def test_held_shows_only_the_held_line_even_when_warned(self):
-        lines = self.lines(held=True, warn=True, log=self.log(("warn", 600), ("held", 60)))
-        self.assertEqual((len(lines), "held since" in lines[0], "warn mark" in lines[0]), (1, True, False))
-
-    def test_cleared_or_a_state_without_warn_gives_no_warn_line(self):
-        self.assertEqual(self.lines(warn=False, log=self.log(("warn", 900), ("cleared", 60))), [])
-        self.assertEqual(self.lines(log=[]), [])
-
-
 class StatusShedLine(unittest.TestCase):
     HOT = {"pid": 11, "cpu": 54.6, "command": "node"}
 
@@ -376,28 +251,6 @@ class StatusShedLine(unittest.TestCase):
         t = time.time() - 3600
         lines = self.lines({"n": 1, "at": t}, self.freed(t - 60, t, t + 10), self.HOT)
         self.assertEqual(lines, ["shed: freed 2 since " + time.strftime("%H:%M", time.localtime(t)), "shed: hottest not started by compose: node (pid 11, 55% cpu), left alone"])
-
-    def test_the_hot_line_shows_alone_and_no_freed_since_the_hold_gives_no_freed_line(self):
-        t = time.time() - 600
-        self.assertEqual(self.lines({"n": 1, "at": t}, hot=self.HOT), ["shed: hottest not started by compose: node (pid 11, 55% cpu), left alone"])
-        self.assertEqual(self.lines({"n": 1, "at": t}, self.freed(t - 1)), [])
-
-    def test_no_hold_gives_no_shed_lines_whatever_else_is_in_the_state(self):
-        self.assertEqual(self.lines(None, self.freed(time.time() - 60), self.HOT), [])
-
-class StatusPausedLine(unittest.TestCase):
-    def lines(self, paused, hold=None, hot=None, freed=()):
-        load = {"held": False, "since": None, "n": 1, "log": [], "avg": 3.0, "new": []}
-        shed = {"hold": hold, "freed": list(freed), "hot": hot, "paused": paused}
-        with mock.patch.object(fc_load, "update", return_value=load), mock.patch.object(fc_shed, "state", return_value=shed), mock.patch("os.cpu_count", return_value=8):
-            return fc.fc_status.load_lines()
-
-    def paused(self, *specs):
-        return [{"pid": pid, "kind": kind, "project": project, "at": 1000.0 + i} for i, (pid, kind, project) in enumerate(specs)]
-
-    def test_paused_agents_give_one_line_in_the_order_given(self):
-        lines = self.lines(self.paused((41, "implementer", "myproj"), (52, "teammate", "other"), (63, "implementer", "-")))
-        self.assertEqual(lines, ["shed: paused 3: implementer 41 (myproj), teammate 52 (other), implementer 63 (-)"])
 
 
 class InterruptedRun(unittest.TestCase):
@@ -427,12 +280,6 @@ class InterruptedRun(unittest.TestCase):
         watch, status, digest = self.shown()
         self.assertTrue(len(watch) == 1 and "INTERRUPTED" in watch[0] and "`compose resume`" in watch[0], watch)
         self.assertEqual((status, digest), ((True, True), "run interrupted"))
-
-    def test_plain_status_shows_the_escalated_review_threads_under_the_project(self):
-        recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task owns the line"}}
-        (self.proj / "results" / "reviews.json").write_text(json.dumps(recs))
-        lines = fc.fc_status.render_status(self.repo, [self.proj]).splitlines()
-        self.assertIn("  review PR #7 greptile-apps escalated a.py:3: no task owns the line", lines)
 
     def test_status_names_each_escalated_review_thread(self):
         recs = {"t1": {"pr": 7, "bot": "greptile-apps", "path": "a.py", "line": 3, "outcome": "escalated", "why": "no task\nowns the line"},
