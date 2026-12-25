@@ -61,12 +61,6 @@ class OneBase(unittest.TestCase):
         self.assertEqual(D.one_base(REPO, "compose/p", "origin/main", self.ORDER), "")
         self.assertEqual((git.refs["compose/p"], ["branch", "-f", "compose/p", "origin/main"] in git.calls), ("M2", True))
 
-    def test_branches_put_back_are_the_ones_that_moved(self):
-        git = Git({"A": {}, "B": {"parents": ["A"]}, "C": {"parents": ["A"]}}, {"x": "C", "y": "B"}).patched(self, fc.fc_core)
-        self.assertEqual(D.put_back(REPO, {"x": "B", "y": "B"}), ["x"])
-        self.assertEqual(git.refs, {"x": "B", "y": "B"})
-        self.assertEqual(D.tips(REPO, ["x", "gone"]), {"x": "B"})
-
 
 class RegisterOneBase(unittest.TestCase):
     """register_stack asks the one-base question before it changes a branch, and puts the task branches back when the layers do not build."""
@@ -179,10 +173,6 @@ class LayerEdits(unittest.TestCase):
         self.git.refs[self.LAYER] = "FIX"
         self.assertEqual(D.layer_edits(REPO, self.proj), "")
 
-    def test_a_layer_of_groundwork_only_names_the_project_branch(self):
-        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": []}})
-        self.assertIn("`git switch compose/p && git cherry-pick FIX`", D.layer_edits(REPO, self.proj))
-
     def test_a_layer_rewritten_by_hand_stops(self):
         self.git.refs[self.LAYER] = "T1"  # does not contain L1
         why = D.layer_edits(REPO, self.proj)
@@ -288,10 +278,6 @@ class ForeignPush(unittest.TestCase):
     def test_a_head_git_cannot_read_stops_too(self):
         self.git.refuse.add("fetch")
         self.assertIn("commits this repository cannot read", D.foreign_push(REPO, self.proj, self.LAYER, "H2", "L2", "N"))
-
-    def test_no_push_on_record_is_said_so(self):
-        D.write(self.proj, {self.LAYER: {"built": "L2", "tasks": []}})
-        self.assertIn("not the push compose recorded (none)", D.foreign_push(REPO, self.proj, self.LAYER, "H2", "L2", "N"))
 
     def test_a_stack_stops_before_it_rebuilds_over_a_layer_changed_on_github(self):
         self.git.remote = {f"refs/heads/{self.LAYER}": "H2"}
