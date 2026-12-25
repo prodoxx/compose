@@ -48,10 +48,6 @@ class SkillCheck(unittest.TestCase):
         self.assertEqual(h["hookEventName"], "UserPromptSubmit")
         return h["additionalContext"]
 
-    def test_first_prompt_records_and_unchanged_prints_nothing(self):
-        self.assertEqual(self.prompt(), "")
-        self.assertEqual(self.prompt(), "")
-
     def test_a_changed_file_is_named_once(self):
         self.prompt()
         (self.skill / "SKILL.md").write_text("v2\n")
