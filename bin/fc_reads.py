@@ -85,10 +85,12 @@ def test_file(path):
 
 
 def tests_run(files, command):
-    """The test files among `files` that a `test:` command runs: it names the file (its path, its module, a filter on its class) or, in Go, its package."""
+    """The files a task lists that its `test:` command runs as its test: the ones of a test kind it names (their path, their module, a filter on
+    their class) or, in Go, whose package it names; else every path it names, whatever the file is called (`spec/user_spec.rb`)."""
     words = {w.strip("'\"").removeprefix("./").rstrip("/") or "." for w in command.split()}
     return [f for f in files if test_file(f) and (re.search(rf"(?<![\w-]){re.escape(Path(f).stem)}(?![\w-])", command)
-                                                 or f.endswith("_test.go") and str(Path(f).parent) in words)]
+                                                 or f.endswith("_test.go") and str(Path(f).parent) in words)
+            ] or [f for f in files if f in command or any(f.endswith("/" + w) for w in words)]
 
 
 def examples(wt, files):

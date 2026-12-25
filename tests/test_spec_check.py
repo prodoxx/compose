@@ -705,7 +705,8 @@ class ProofLabels(unittest.TestCase):
         self.assertEqual(self.gaps("1 test", crit="- a", files="src/parse.js", test="bun run typecheck"), ["criterion 1 is" + gap])
         self.assertEqual(self.gaps("1 test, 2 test", files="src/parse.js, src/parse.test.js", test="bun run typecheck"), ["criteria 1, 2 are" + gap])
         for files, test in (("src/parse.js, src/parse.test.js", "bun test src/parse.test.js"), ("web/src/a.ts, web/src/a.test.ts", "cd web && bun test src/a.test.ts"),
-                            ("bin/x.py, tests/test_x.py", "python3 -m unittest tests.test_x"), ("cart/cart.go, cart/cart_test.go", "go test ./cart -run TestTotal")):
+                            ("bin/x.py, tests/test_x.py", "python3 -m unittest tests.test_x"), ("cart/cart.go, cart/cart_test.go", "go test ./cart -run TestTotal"),
+                            ("app/user.rb, spec/user_spec.rb", "bundle exec rspec spec/user_spec.rb")):
             self.assertEqual(self.gaps("1 check, 2 test", files=files, test=test), [], test)
 
     def test_an_unlabelled_task_and_a_protected_task_are_read_as_before(self):

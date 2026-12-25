@@ -77,14 +77,14 @@ class FastBase(unittest.TestCase):
         at = fc.fc_implement.fc_attempt
         plan = "## Test plan\nAdd a describe.\n```scenarios\nid: 1\ngiven: a card\n```\n"
         meta = {"files": ["src/card.tsx", "tests/card.test.mjs"], "protected": [], "test": "bun run test -- tests/card.test.mjs"}
-        owed = at.owed_tests(meta, plan, ["check", "test"])
+        bare = "## Test plan\nRun the test."
+        owed = at.owed_tests(meta, bare, ["check", "test"])  # the label owes it, with or without a scenarios block
         self.assertEqual(owed, ["tests/card.test.mjs"])
         untested = lambda changed: [f for f in owed if f not in changed]
         self.assertEqual(at.verdict_of(0, False, [], [], [], [], untested(["src/card.tsx"])), "fail")
         self.assertEqual(at.verdict_of(0, False, [], [], [], [], untested(["src/card.tsx", "tests/card.test.mjs"])), "pass")
-        for proofs in (["check", "check"], [], None):  # no criterion is labelled `test`, or none is labelled at all
-            self.assertEqual(at.owed_tests(meta, plan, proofs), [])
-        self.assertEqual(at.owed_tests(meta, "## Test plan\nRun the test.", ["test"]), [])  # no scenarios: nothing is owed
+        self.assertEqual(at.owed_tests(meta, plan, ["check", "check"]), [])  # no criterion is labelled `test`
+        self.assertEqual((at.owed_tests(meta, plan, None), at.owed_tests(meta, bare, None)), (owed, []))  # unlabelled: the block decides
         self.assertEqual(at.owed_tests({**meta, "protected": ["tests/card.test.mjs"]}, plan, ["test"]), [])  # a writer wrote it
         self.assertEqual(at.owed_tests({**meta, "test": "bun run build"}, plan, ["test"]), [])  # the check is no test file of the task's
 

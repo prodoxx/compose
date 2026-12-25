@@ -248,7 +248,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                if pack else "")
     if section:
         context += section + "\n\n"
-    owed = [] if review or tag else fc_attempt.owed_tests(meta, body, fc_routerec.task_proofs(((fc_tasks.linear_cache(proj).get("issues") or {}).get(meta.get("linear")) or {}).get("description") or ""))
+    proofs = fc_routerec.task_proofs(((fc_tasks.linear_cache(proj).get("issues") or {}).get(meta.get("linear")) or {}).get("description") or "")
+    owed = [] if review or tag else fc_attempt.owed_tests(meta, body, proofs)
     root = str(wt.resolve())
     abs_files = ", ".join(str(wt.resolve() / f) for f in meta["files"]) or "files under the root as needed"
     abs_protected = ", ".join(str(wt.resolve() / f) for f in meta["protected"]) or "none"
@@ -264,7 +265,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
               f"Done means this command exits 0: {meta['test']}\n"
               "Do not run it, or any other test or build: compose runs the test after your turn ends and sends you what failed. "
               "Read the test file, edit, and end your turn.\n" +
-              (f"{', '.join(owed)} is this task's test, and its old cases pass without the new behavior: add a case for each scenario of the Test plan there, "
+              (f"{', '.join(owed)} is this task's test, and its old cases pass without the new behavior: {fc_attempt.owed_cases(body, proofs)}, "
                f"in the same turn as the code (compose fails the task while that file has no new case). {fc_testrule.TEST_RULE}\n" if owed else "") +
               (f"The files above include a package file, so you may run {fc_readguard.allowed(managers)} to add the dependencies "
                "the task names and update the lockfile: one command alone, from the root or a directory under it. That is the only shell command besides reading files.\n" if managers else "") +
@@ -471,7 +472,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                             + (f"What failed:\n{summary}\n" if summary else "") + f"Output (its head, the lines from its first failure, its tail; a cut says how much it dropped):\n{fc_core.excerpt(output, 2000)}"
                             + f"\nFull output: {log_path.resolve()}; read it before you change anything.")
         if untested:
-            problems.append(f"{', '.join(untested)} has no new case. The Test plan's scenarios need a case each there: add them, and keep the test passing.")
+            problems.append(f"{', '.join(untested)} has no new case: {fc_attempt.owed_cases(body, proofs)}, and keep the test passing.")
         if over:
             problems.append(f"Your change is {lines} lines (added plus deleted); the hard limit is {fc_config.MAX_DIFF_LINES}. Shrink it: revert "
                             "unrelated edits, drop new files that are not named in the task, remove long comments and duplication.")

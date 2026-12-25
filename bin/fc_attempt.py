@@ -84,9 +84,22 @@ def verdict_of(code, over, new_docs, stray, broke, cannot, untested=()):
     return "pass" if code == 0 and not over and not new_docs and not stray and not broke and not cannot and not untested else "fail"
 
 def owed_tests(meta, body, proofs):
-    """The test files a task's scenarios owe new cases: the ones it owns that its `test:` runs. None without a criterion labelled `test` in `proofs` (its
-    labels, None when it has none), nor with a protected test, which has a writer. The old cases pass, so only a change to the file shows the new exist (#604)."""
-    return [] if meta["protected"] or "test" not in (proofs or ()) or not fc_tasks.scenarios_block(body) else fc_reads.tests_run(meta["files"], meta["test"])
+    """The test files a task owes new cases: the ones it owns that its `test:` runs, when a criterion is labelled `test` in `proofs`. In an unlabelled
+    task (None) a scenarios block owes them instead. A task with a protected test has a writer, so it owes none. The old cases pass without the new
+    behavior, so only a change to the file shows the new ones exist (#604)."""
+    if meta["protected"]:
+        return []
+    if proofs is None:
+        return [f for f in meta["files"] if f in meta["test"]] if fc_tasks.scenarios_block(body) else []
+    return fc_reads.tests_run(meta["files"], meta["test"]) if "test" in proofs else []
+
+def owed_cases(body, proofs):
+    """What to add to the files of `owed_tests`, for the implementer: a test per criterion labelled `test`, by its number, or a case per scenario when unlabelled."""
+    if proofs is None:
+        return "add a case for each scenario of the Test plan there"
+    nums = [str(n) for n, p in enumerate(proofs, 1) if p == "test"]
+    return (f"add one test for {'criterion' if len(nums) == 1 else 'each of criteria'} {', '.join(nums)} there"
+            + (" (see the Test plan's scenarios)" if fc_tasks.scenarios_block(body) else ""))
 
 def settled(verdict, tampered, cannot, only_delete, status):
     """The status a tested attempt ends the task on, or None when another attempt may follow: a tampered protected file, a base run that cannot be known

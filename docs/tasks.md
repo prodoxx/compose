@@ -39,12 +39,13 @@ test: node --test tests/snapshot.test.js
 
 - `test`: important logic that can break without anyone seeing it (a branch, a loop, a parser, money, security).
   The implementer writes one small test for it, so the task names the unit's test file in `files:` and runs it in `test:`.
+  `run` does not pass the task until that file has changed, with or without a `scenarios` block.
 - `check`: everything else.
   The repo's existing checks are the proof, so the task owns no test file, and `test:` is the cheapest existing check that shows the work exists.
 
 `sync` needs an `id:` and a `test:` in the block, so a new task starts with an existing check, and its test file is added once `route` has labelled a criterion `test`.
 An edited brief is labelled again, so run `route` once more before `spec-check`.
-`spec-check` fails a task with no `test` criterion that owns a test file or whose `test:` starts with `grep -q` on one, and a task with a `test` criterion whose `test:` runs no test file it owns.
+`spec-check` fails a task with no `test` criterion that owns a test file or whose `test:` starts with `grep -q` on one, and a task with a `test` criterion whose `test:` names no file it lists.
 It leaves a task with a `protected:` test, and one with no labels, to the rules below.
 
 `## Interfaces` names, with exact signatures, what the task takes from other tasks (Consumes) and what other tasks take from it (Produces); a task nothing crosses omits it.
@@ -67,7 +68,7 @@ oracle: the returned list
 - A line `id: <n>` starts a scenario, and the ids are the numbers of those criteria, in order.
 - The keys are `id`, `scenario`, `given`, `when`, `then`, `test_type` and `oracle`, all required, and `negative_cases`, optional.
   A key is lowercase letters and `_`, and a line that is not `key: value` joins the previous value after one space.
-- The implementer writes a case per scenario in the task's test file, and `run` does not pass the task until that file has changed.
+- The implementer writes a case per scenario in the task's test file.
 - A protected test's writer writes a case per scenario and per negative case, then adds holdout cases none of them lists.
   The regression writer's brief carries the block too.
 - `spec-check` fails a task whose scenario lacks a required key, whose ids do not match those criteria, or that has a line shaped like a key with a capital or a digit (`Given:`, `step2:`), which would join the value above it.
