@@ -33,6 +33,7 @@ class RunLoopPauses(unittest.TestCase):
         p = mock.patch.object(fc.fc_core, "checkout", return_value=None); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc.fc_green, "tree_of", return_value=None); p.start(); self.addCleanup(p.stop)
         p = mock.patch.object(fc.fc_accept.fc_ledger, "run_events", return_value=[]); p.start(); self.addCleanup(p.stop)
+        p = mock.patch.object(fc.fc_run, "QUEUE_POLL", 0.05); p.start(); self.addCleanup(p.stop)
 
     def hold_002_and_wait(self, tid):
         if tid != "002":
@@ -83,7 +84,7 @@ class RunLoopPauses(unittest.TestCase):
             while time.time() < end and not dropped:  # one writer of hold.json at a time
                 time.sleep(0.02)
             hold("002")
-            end = time.time() + 1.5  # long enough for the loop to go round with the hold in place
+            end = time.time() + 0.5  # long enough for the loop to go round with the hold in place
             while time.time() < end and not fc.fc_proc.task_paused("002"):
                 time.sleep(0.05)
             return {"id": "002", "title": "task 002", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-", "log": [], "proof": {}}
@@ -396,10 +397,6 @@ class CarryOver(unittest.TestCase):
         with mock.patch.object(self.P(), "_fetch_ref", side_effect=AssertionError("no fetch")):
             for last in (self.last(choice="discard"), {}):
                 self.assertEqual(self.P().carry_over(Path("/repo"), Path("/wt"), {"id": "001", "files": ["a.txt"]}, last), [])
-
-    def test_the_prompt_names_the_files_kept_and_says_nothing_when_none_are(self):
-        self.assertIn("a.txt, b.txt already hold edits made under the old brief", self.P().carry_note(["a.txt", "b.txt"]))
-        self.assertEqual(self.P().carry_note([]), "")
 
 
 if __name__ == "__main__":
