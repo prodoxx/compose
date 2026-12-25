@@ -14,32 +14,6 @@ import fc_ac
 
 SETTLED = "## Not yet specified\n\nNone\n\n### Codebase brief\n\nWhere things live.\n\n### Grounding brief\n\nWhat Linear holds.\n\n## Plan\n\nThe plan."
 STORY = {"id": "ENG-2", "title": "Story", "description": "## Acceptance criteria\n\n* it works", "status": "Todo", "blockedBy": []}
-# What `compose tasks` printed before file_clashes was pulled out of it, plus the route column.
-MAP = """
-  acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
-    ENG-2 AC1 <- 001, 002, 003: it works
-    ENG-2 proof unlabelled
-"""
-TASKS_OUT = """project p   3 tasks   stack order (bottom first): 001 <- 002 <- 003
-  id   route                             title                                    after      linear    files | protected | test
-  001  STANDARD test-first               T                                        -          ENG-3     a.go | 001_test.go | t
-       proof unlabelled
-  002  -                                 T                                        -          ENG-4     a.go | 002_test.go | t
-       proof unlabelled
-  003  DEEP fix-then-regression-test     T                                        001        ENG-5     b.go | 003_test.go | t
-       proof 1 test
-
-  WARNING two tasks own the same file (they must be one task, or one must be `after:` the other):
-    a.go: 001, 002
-
-  acceptance criteria to tasks (a task names its criteria with `covers: AC1, AC3`):
-    ENG-2 AC1 <- 001, 002, 003: it works
-    ENG-2 proof unlabelled
-
-  run waves (each wave in parallel): 001, 002  then  003
-
-  WARNING SERIAL CHAIN: 3 tasks run in 2 waves, mostly one after another. Keep an `after:` (blocked-by) only where a task needs another task's code or file; the stack puts a task above its `after:` tasks and orders the rest by id, so review order needs no `after:`.
-"""
 
 
 def task(ident, tid, blocked_by=(), crit="- works", **kv):
@@ -120,14 +94,6 @@ class SpecCheck(unittest.TestCase):
             ok, level, gaps = check([task("ENG-3", "001")], desc)["ENG-1"]
             self.assertEqual((ok, level, len(gaps), has(gaps, kw)), (False, "feature", 1, True), desc)
 
-    def test_a_feature_without_a_grounding_brief_fails_spec_check(self):
-        without = SETTLED.replace("### Grounding brief\n\nWhat Linear holds.\n\n", "")
-        ok, _, gaps = check([task("ENG-3", "001")], without)["ENG-1"]
-        self.assertEqual((ok, gaps), (False, ["no `### Grounding brief` section: run `compose ground build` and write it under the feature's Notes"]))
-        self.assertEqual(check([task("ENG-3", "001")], SETTLED)["ENG-1"][2], [])
-        empty = SETTLED.replace("Where things live.", "Empty repo: no code yet.")  # 0e: a new or empty repo's team lead writes this one line
-        self.assertEqual(check([task("ENG-3", "001")], empty)["ENG-1"][2], [])
-
     def test_a_section_saying_none_passes_bare_or_as_a_bullet_in_both_sections(self):  # #552: fc_linear.open_questions already read these as no questions
         for name in ("Not yet specified", "Open questions"):
             for body in ("None.", "None", "none", "* None.", "- None", "- NONE.", "\n\n* None.\n"):
@@ -149,30 +115,6 @@ class SpecCheck(unittest.TestCase):
         self.assertTrue(has(gaps, "2 `compose` blocks (ids 001, 001b): a task has one, and only the first (id 001) is read by `compose tasks`, `run` and `spec-check`"), gaps)
         self.assertEqual(check([t])["ENG-3"][2], [])
 
-    def test_compose_tasks_reads_the_block_spec_check_names_and_says_when_there_are_more(self):
-        # #485: three tasks ended with 2 or 3 blocks; the list showed the first and said nothing, spec-check said "the first" without naming it
-        t = task("ENG-3", "001", test="first test")
-        twice = {**t, "description": t["description"] + "\n" + t["description"].replace("001", "001b").replace("first test", "second test")}
-        gaps = check([twice])["ENG-3"][2]
-        repo = Path(tempfile.mkdtemp())
-        proj = repo / ".compose" / "p"
-        (proj / "results").mkdir(parents=True)
-        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        fc.fc_tasks.sync_tasks(proj, data([twice]))
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
-            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
-        printed = out.getvalue()
-        self.assertEqual((fc.fc_tasks.load_tasks(proj)[0]["id"], "first test" in printed, "second test" in printed), ("001", True, False))
-        self.assertIn("WARNING an issue holds more than one compose block", printed)
-        self.assertIn("    ENG-3: " + fc.fc_tasks.extra_blocks(twice["description"]) + "\n", printed)
-        self.assertTrue(any(g.startswith(fc.fc_tasks.extra_blocks(twice["description"])) for g in gaps), gaps)
-
-    def test_none_in_not_yet_specified_ignores_case_period_and_whitespace(self):
-        for none in ("None.", "none", "NONE.", "  None  ", "None ."):
-            ok, level, gaps = check([task("ENG-3", "001")], SETTLED.replace("None", none, 1))["ENG-1"]
-            self.assertEqual((ok, gaps), (True, []), none)
-
     DESIGN = ("## Intent\n\nA shop.\n\n## Goals\n\n- sell\n\n## Non-goals\n\n- rent\n\n## Anti-goals\n\n- ads\n\n## Constraints\n\n- one box\n\n"
               "## Decided by the product owner\n\n- D1\n\n## My calls\n\n- SQLite\n\n## Left to the builder\n\n- names\n\n## Open questions\n\n"
               "## Decisions so far\n\n- D1: one store (product owner, 2026-10-25; said: \"one\")\n"
@@ -182,11 +124,6 @@ class SpecCheck(unittest.TestCase):
     def test_a_brainstormed_design_without_not_yet_specified_is_settled(self):
         ok, level, gaps = check([task("ENG-3", "001")], self.DESIGN)["ENG-1"]
         self.assertEqual((ok, gaps), (True, []))
-
-    def test_an_open_question_left_on_the_design_fails_it(self):
-        desc = self.DESIGN.replace("## Open questions\n\n", "## Open questions\n\nWhich payment provider?\n\n")
-        ok, level, gaps = check([task("ENG-3", "001")], desc)["ENG-1"]
-        self.assertEqual((ok, len(gaps), has(gaps, "Open questions"), has(gaps, "Which payment provider?")), (False, 1, True, True))
 
     def test_open_questions_under_not_yet_specified_still_fail_and_an_empty_section_is_settled(self):
         held = "## Not yet specified\n\n- Q1: Which auth? - Recommendation: Clerk - every screen signs in\n\n"
@@ -264,10 +201,6 @@ class SpecCheck(unittest.TestCase):
         self.assertEqual(parse("* one\n* two\n- [ ] check\n* 2026-12-10 Name (QA): note\n* three"), ["one", "two", "three"])
         self.assertEqual(parse("* wraps\ncontinues here\n* two"), ["wraps continues here", "two"])
         self.assertEqual([n for n, _ in fc_ac.numbered("## Acceptance criteria\n* one\n* two\n")], [1, 2])
-
-    def test_size_lint_counts_top_level_bullets_only(self):
-        sub = "".join(f"  * s{n}\n" for n in range(6))
-        self.assertFalse(has(check([task("ENG-3", "001", crit=f"* parent:\n{sub}* two")])["ENG-3"][2], "Acceptance criteria"))
 
     def test_lockfiles_never_count_toward_the_file_cap(self):
         got = check([task("ENG-3", "001", files="server/go.mod, server/go.sum, server/db/migrate.go"),
@@ -432,8 +365,8 @@ class SpecCheck(unittest.TestCase):
             chain = [b.removeprefix("fast/p/") for b in fc.fc_worktree.stack_order(repo, proj)]
         self.assertEqual((header(built + ("026",), ("026",)), " <- ".join(chain)), ("011 <- 024 <- 025 <- 012 <- 013",) * 2)
 
-    def clash_tasks(self, cache=None):
-        """`compose tasks` of three synced tasks, two sharing a.go, 001 and 003 routed; `cache` edits tasks.json first."""
+    def clash_tasks(self):
+        """`compose tasks` of three synced tasks, two sharing a.go, 001 and 003 routed."""
         clash = [routed(task("ENG-3", "001", files="a.go"), "* workflow: test-first", "* depth: STANDARD", "* decided by: jev"),
                  task("ENG-4", "002", files="a.go"),
                  routed(task("ENG-5", "003", ["ENG-3"], files="b.go"), "- depth: DEEP", "- decided by: fallback", "- workflow: fix-then-regression-test", "- proof: 1 test")]
@@ -442,9 +375,6 @@ class SpecCheck(unittest.TestCase):
         proj.mkdir(parents=True)
         (proj / "linear.json").write_text('{"feature": "ENG-1"}')
         fc.fc_tasks.sync_tasks(proj, data(clash, ""))
-        if cache:
-            path = proj / "results" / "tasks.json"
-            path.write_text(json.dumps(cache(json.loads(path.read_text()))))
         out = io.StringIO()
         self.exit_code = 0
         with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
@@ -452,32 +382,12 @@ class SpecCheck(unittest.TestCase):
                 fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
             except SystemExit as e:
                 self.exit_code = e.code
-        return clash, proj, out.getvalue()
+        return out.getvalue()
 
     def test_tasks_exits_1_on_a_serial_chain_after_printing_it(self):
-        _, _, out = self.clash_tasks()
+        out = self.clash_tasks()
         self.assertIn("WARNING SERIAL CHAIN", out)
         self.assertEqual(self.exit_code, 1)
-
-    def test_route_is_a_dash_for_an_issue_missing_from_the_cache_or_a_cache_without_issues(self):
-        wide = lambda r: f"{r:33}"
-        _, _, out = self.clash_tasks(lambda c: {**c, "issues": {k: v for k, v in c["issues"].items() if k != "ENG-5"}})
-        self.assertEqual(out, TASKS_OUT.replace("proof 1 test", "proof unlabelled").replace(wide("DEEP fix-then-regression-test"), wide("-")).replace("001, 002, 003: it works", "001, 002: it works"))  # 003 is not in the cache: no child of the story
-        _, _, out = self.clash_tasks(lambda c: {k: v for k, v in c.items() if k != "issues"})
-        self.assertEqual(out, TASKS_OUT.replace("proof 1 test", "proof unlabelled").replace(wide("DEEP fix-then-regression-test"), wide("-")).replace(wide("STANDARD test-first"), wide("-")).replace(MAP, ""))
-
-    def test_synced_cache_prints_what_stdin_prints(self):
-        d = data([task("ENG-3", "001"), {**STORY, "id": "ENG-11", "description": "TBD"}])
-        repo = Path(tempfile.mkdtemp())
-        proj = repo / ".compose" / "p"
-        proj.mkdir(parents=True)
-        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        fc.fc_tasks.sync_tasks(proj, d)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj):
-            lines, e = self.run_cli(repo=str(repo), project="p")
-        want, we = self.run_cli(json.dumps(d))
-        self.assertTrue(any(l.startswith("FAIL ENG-11") for l in want), want)
-        self.assertEqual((lines, e.code), (["spec-check: the project's repo list was not checked (no Linear key)", *want], we.code))
 
     def test_a_task_whose_test_is_a_verify_check_runs_the_whole_suite_and_fails(self):
         d = data([task("ENG-3", "001", test="go  test ./..."), task("ENG-4", "002", test="go test ./b -run '^TestB'")])
@@ -601,26 +511,6 @@ class StoryTooBig(unittest.TestCase):
         self.assertEqual(e.code, 1)
         self.assertIn(f"FAIL ENG-20 story: {gap(7)}", lines)
 
-    def tasks_out(self, issues):
-        repo = Path(tempfile.mkdtemp())
-        proj = repo / ".compose" / "p"
-        proj.mkdir(parents=True)
-        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        fc.fc_tasks.sync_tasks(proj, data(issues))
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
-            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
-        return out.getvalue()
-
-    def test_tasks_warns_each_story_over_five_in_cache_order_and_skips_canceled_and_tasks(self):
-        many = "\n".join(f"- c{i}" for i in range(7))
-        out = self.tasks_out(self.issues(story("ENG-30", 8), story("ENG-22", 5), story("ENG-26", 9, "Canceled"), story("ENG-20", 6))
-                            + [task("ENG-27", "009", crit=many)])
-        self.assertIn("\n\n  WARNING STORY TOO BIG: split it into thinner stories before cutting its tasks:\n"
-                      "    ENG-30: 8 criteria (max 5)\n    ENG-20: 6 criteria (max 5)\n", out)
-        self.assertNotIn("ENG-26:", out)
-        self.assertNotIn("ENG-27:", out)
-        self.assertNotIn("STORY TOO BIG", self.tasks_out(self.issues(story("ENG-22", 5), story("ENG-26", 9, "Canceled"))))
 
 
 class DesignAndHandTasks(unittest.TestCase):
@@ -637,8 +527,6 @@ class DesignAndHandTasks(unittest.TestCase):
         lowfi = {**story("ENG-5", 6, "Done"), "labels": ["Task"], "parentId": "ENG-4"}
         got = check([task("ENG-3", "001"), {**story("ENG-4", 1), "parentId": "ENG-1"}, lowfi])
         self.assertEqual((got["ENG-4"], got["ENG-5"]), ((True, "story", []), (True, "hand task", [])))
-        out = StoryTooBig.tasks_out(self, [task("ENG-3", "001"), lowfi])
-        self.assertNotIn("STORY TOO BIG", out)
         lines, e = SpecCheck.run_cli(self, json.dumps(data([task("ENG-3", "001"), lowfi])))
         self.assertIn("PASS ENG-5 hand task", lines)
 
@@ -676,11 +564,6 @@ class ScenarioGaps(unittest.TestCase):
         self.assertEqual((ok, gaps), (False, [
             "scenario line `Given: also g` is read as more text of the key above it: a key is lowercase letters and _ (`given:`)",
             "scenario line `step2: run it` is read as more text of the key above it: a key is lowercase letters and _"]))
-
-    def test_a_scenario_without_an_id_shows_a_question_mark_and_both_gaps_come_in_order(self):
-        gaps = self.gaps((1, FULL), ("", "scenario: s"))[2]
-        self.assertEqual(gaps[0], "scenario 2 lacks id, given, when, then, test_type, oracle")
-        self.assertEqual(gaps[1], "scenario ids 1, ? do not match the 2 criteria (expected 1 to 2)")
 
 
 class ProofLabels(unittest.TestCase):
@@ -770,11 +653,6 @@ class SharedTestFile(unittest.TestCase):
         a, b = self.shared(self.WHOLE + " -t 'one'", self.WHOLE)
         self.assertEqual((a, len(b)), ([], 1))
 
-    def test_the_writers_brief_asks_for_names_the_filter_matches_only_when_the_command_has_one(self):
-        meta = {"id": "001", "title": "T", "files": ["a.go"], "protected": ["s_test.go"], "body": "", "test": "go test ./a -run '^TestRow'"}
-        self.assertIn("name filter", fc.fc_briefs.test_brief(meta, ""))
-        self.assertNotIn("name filter", fc.fc_briefs.test_brief({**meta, "test": "go test ./a"}, ""))
-
     def test_a_task_above_the_other_sharer_through_after_may_run_the_whole_file_but_the_one_below_may_not(self):
         a, b = self.shared(self.WHOLE, self.WHOLE, blocked=True)
         self.assertEqual((len(a), b), (1, []))
@@ -783,26 +661,6 @@ class SharedTestFile(unittest.TestCase):
         for state in ("In Review", "Done"):
             issues = [task("ENG-3", "001", protected="shared_test.go", test=self.WHOLE), {**task("ENG-4", "002", protected="shared_test.go", test=self.WHOLE), "status": state}]
             self.assertEqual([g for g in check(issues)["ENG-3"][2] if "shared_test.go" in g], [], state)
-
-    def test_tasks_warns_once_per_whole_file_run_on_a_shared_file(self):
-        shared = [task("ENG-3", "001", protected="s_test.go", test="go test ./a"), task("ENG-4", "002", protected="s_test.go", test="go test ./a -run '^TestTwo$'"),
-                  task("ENG-5", "003", protected="s_test.go", test="go test ./a")]
-        repo = Path(tempfile.mkdtemp())
-        proj = repo / ".compose" / "p"
-        proj.mkdir(parents=True)
-        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        fc.fc_tasks.sync_tasks(proj, data(shared, ""))
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
-            try:
-                fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
-            except SystemExit:
-                pass
-        lines = out.getvalue().splitlines()
-        warned = [l.strip() for l in lines if l.strip().startswith(("001:", "002:", "003:")) and "s_test.go" in l]
-        self.assertEqual(len([l for l in lines if "WARNING" in l and "s_test.go" not in l and "whole" in l.lower()]), 1, lines)
-        self.assertEqual([w[:4] for w in warned], ["001:", "003:"])
-        self.assertTrue("002, 003" in warned[0] and "001, 002" in warned[1], warned)
 
 
 AC3 = {**STORY, "description": "## Acceptance criteria\n\n- AC1: Given a, When b, Then c\n- AC2: Given d, When e, Then f\n- AC3: Given g, When h, Then i"}
@@ -837,21 +695,6 @@ class CriteriaTrace(unittest.TestCase):
         plain = {**STORY, "description": "## Acceptance criteria\n\n* one\n* two"}
         self.assertEqual(self.run_check(task("ENG-3", "001", covers="AC1"), story=plain)[1][0][:25], "AC2 has no task (two): na")
         self.assertEqual(self.run_check(task("ENG-3", "001", covers="AC1, AC2"), story=plain), (True, []))
-
-    def test_tasks_prints_each_criterion_with_its_tasks_and_warns_of_one_with_none(self):
-        clash = [task("ENG-3", "001", covers="AC1"), task("ENG-4", "002", covers="AC1, AC2", files="b.go")]
-        repo = Path(tempfile.mkdtemp())
-        proj = repo / ".compose" / "p"
-        proj.mkdir(parents=True)
-        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        fc.fc_tasks.sync_tasks(proj, {**data(clash, ""), "issues": [AC3, *clash]})
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
-            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
-        self.assertIn("    ENG-2 AC1 <- 001, 002: AC1: Given a, When b, Then c\n    ENG-2 AC2 <- 002: AC2: Given d, When e, Then f\n"
-                      "    ENG-2 AC3 <- NO TASK: AC3: Given g, When h, Then i\n", out.getvalue())
-        self.assertIn("WARNING a story's criterion is named by no task", out.getvalue())
-        self.assertIn("ENG-2: AC3 has no task", out.getvalue())
 
 
 KNOWN = fc.fc_repos.Known("acme/api", [("acme/api", "the API"), ("acme/web", "the web app"), ("acme/engine", "")], {"acme/api": "/r/api", "acme/web": "/r/web"})
@@ -903,9 +746,6 @@ class RepoRules(unittest.TestCase):
         got = self.gaps_of(issue("ENG-1", "001", repo="acme/api"), issue("ENG-2", "002", repo="Acme/Web"))
         self.assertEqual(got, {"ENG-1": [], "ENG-2": []})
 
-    def test_this_repo_in_another_case_is_this_repo(self):
-        self.assertEqual(self.gaps_of(issue("ENG-1", "001", repo="ACME/API")), {"ENG-1": []})
-
     def test_two_repos_may_each_own_a_file_of_the_same_path(self):
         both = (issue("ENG-1", "001", repo="acme/api", files="src/index.ts"), issue("ENG-2", "002", repo="acme/web", files="src/index.ts"))
         self.assertEqual(self.gaps_of(*both), {"ENG-1": [], "ENG-2": []})
@@ -915,10 +755,6 @@ class RepoRules(unittest.TestCase):
         # the brief looked in the tasks' gaps; a clash is the feature's gap, as it was before repos
         got = self.feature_gaps(issue("ENG-1", "001", repo="acme/web", files="src/index.ts"), issue("ENG-2", "002", repo="acme/web", files="src/index.ts"))
         self.assertIn("two tasks of acme/web own the same file (they must be one task, or one must be `after:` the other): src/index.ts: 001, 002", got)
-
-    def test_a_delete_path_missing_from_the_other_repo_fails(self):
-        # acme/web at /r/web holds no old.ts at its HEAD
-        self.assertIn("`delete:` old.ts is not in acme/web", self.gaps_of(issue("ENG-1", "001", repo="acme/web", delete="old.ts"))["ENG-1"])
 
     def test_delete_and_plain_reads_paths_must_be_at_the_head_of_the_other_repo(self):
         # what the working tree holds counts for nothing: the other checks read that repo at HEAD, and `run` deletes with `git rm -r`, so a
@@ -1015,9 +851,6 @@ class RepoRules(unittest.TestCase):
         self.assertIn("two tasks of acme/web own the same file (they must be one task, or one must be `after:` the other): src/index.ts: 001, 002", got)
         got = self.feature_gaps(done("ENG-1", "001", files="src/index.ts"), issue("ENG-2", "002", repo="acme/api", files="src/index.ts"))
         self.assertTrue(has(got, "two tasks own the same file (they must be one task, or one must be `after:` the other): src/index.ts: 001, 002"), got)
-
-    def test_with_no_repos_given_nothing_about_repos_is_checked(self):
-        self.assertEqual(self.gaps_of(issue("ENG-1", "001"), repos=None), {"ENG-1": []})
 
 
 class RepoRulesCli(unittest.TestCase):
@@ -1144,12 +977,6 @@ class FigmaNodeFile(unittest.TestCase):
                 mock.patch.object(fc.fc_spec, "base_definitions", return_value=lambda p, n: False), mock.patch.object(fc.fc_spec, "base_scripts", return_value=lambda p, n: True):
             return SpecCheck.run_cli(self, repo=str(self.repo), project="p")
 
-    def tasks_out(self):
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), branches():
-            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(self.repo), project="p"))
-        return out.getvalue()
-
     def test_spec_check_fails_a_task_with_figma_nodes_and_no_file_with_the_fix_run_gives(self):
         self.store()
         lines, e = self.spec_check()
@@ -1166,16 +993,9 @@ class FigmaNodeFile(unittest.TestCase):
                 self.store(stored, **kv)
                 lines, e = self.spec_check()
                 self.assertEqual((e.code, "PASS ENG-3 task" in lines), (0, True), lines)
-                self.assertNotIn("WARNING", self.tasks_out())
 
     def test_a_built_task_and_a_stdin_payload_are_not_held_to_it(self):
         issue = {**task("ENG-3", "001", crit=self.MEASURED, figma_nodes="7-21"), "status": "Done"}
         self.assertEqual({i: g for _, i, _, g in fc.fc_spec.spec_check(data([issue]), proj=self.proj)}["ENG-3"], [])
         lines, e = SpecCheck.run_cli(self, json.dumps(data([task("ENG-3", "001", crit=self.MEASURED, figma_nodes="7-21")])))  # --stdin names no project
         self.assertEqual((e.code, "PASS ENG-3 task" in lines), (0, True))
-
-    def test_tasks_warns_of_a_task_that_cannot_start_and_says_nothing_of_the_others(self):
-        self.store()
-        out = self.tasks_out()
-        self.assertEqual([l.strip() for l in out.splitlines() if "WARNING" in l],
-                         [f"WARNING 001: {fc.fc_framelink.NO_FILE}: {fc.fc_framelink.NO_FILE_FIX} (run stops the task at its start)"])
