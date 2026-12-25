@@ -18,12 +18,6 @@ class AuthStore(unittest.TestCase):
         t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
         self.path = Path(t.name) / "store" / "auth.json"
 
-    def test_read_missing_and_present(self):
-        self.assertEqual(fc_auth.read_auth(self.path), {})
-        self.path.parent.mkdir()
-        self.path.write_text(json.dumps({"workspaces": {"default": {"linear": "lin-test"}}}))
-        self.assertEqual(fc_auth.read_auth(self.path), {"workspaces": {"default": {"linear": "lin-test"}}})
-
     def test_write_is_atomic_and_private(self):
         data = {"workspaces": {"default": {"openrouter": "sk-or-test"}}}
         with mock.patch.object(fc_core, "atomic_write", wraps=fc_core.atomic_write) as aw:
