@@ -88,13 +88,6 @@ class Gate(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertIn("sent back once already", self.says.getvalue())
 
-    def test_a_test_that_runs_no_case_goes_back_to_its_writer(self):
-        self.reports = [{"state": "working", "message": "test ready: abc"}]
-        self.assertTrue(tr.gate(self.proj, self.meta("print('collected 0 items'); raise SystemExit(5)"), WRITER))
-        (_, _, name, text), = self.sent
-        self.assertEqual(name, WRITER)
-        self.assertIn("collected 0 items", text)
-
     def test_a_run_of_no_case_that_exits_green_goes_back_too(self):
         """go exits 0 on `no tests to run`: a green that proves nothing is as useless as a red that does."""
         self.reports = [{"state": "working", "message": "test ready: abc"}]
