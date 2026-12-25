@@ -364,6 +364,12 @@ class LinearCreate(unittest.TestCase):
         code, said = self.fails(fc.fc_linear_cmd.cmd_linear, self.args("create", title="Fix it", file=str(self.repo / "two.md")))
         self.assertEqual((code, "the body would hold 2 compose blocks and the issue has 0" in said, [q for q, _ in self.calls if self.CREATE in q]), (1, True, []))
 
+    def test_add_label_or_drop_label_on_create_is_refused_and_creates_nothing(self):
+        for kw in ({"add_label": ["Bug"]}, {"drop_label": ["Bug"]}):
+            self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("create", title="Fix it", **kw)),
+                             (1, "--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label"))
+        self.assertEqual(self.calls, [])
+
     def test_a_story_is_created_with_its_planning_under_the_log(self):
         self.team["labels"]["nodes"].append({"id": "l3", "name": "Story"})
         (body := self.repo / "body.md").write_text("Shoppers keep their cart.\n\n## Notes\n\nuse the cookie\n\n## Acceptance criteria\n\n- kept\n")
@@ -525,6 +531,24 @@ class LinearUpdate(unittest.TestCase):
         self.assertEqual([c for c in self.calls if self.UPDATE in c[0]], [])
         self.assertIn("### X is not on the issue: it was added as a new section at the end of the body", self.write("### X\n\nx\n", section="### X")[1])
         self.assertNotIn("not on the issue", self.write("## Notes\n\nnew\n", section="## Notes")[1])
+
+    def test_update_milestone_sets_or_clears_the_issues_project_milestone(self):
+        # #594
+        gql = self.gql
+        def answer(query, variables):
+            if "projectMilestones" in query:
+                self.calls.append((" ".join(query.split()), variables))
+                return {"project": {"projectMilestones": {"nodes": [{"id": "m1", "name": "Beta", "targetDate": "2026-12-31"}, {"id": "m2", "name": "GA", "targetDate": None}]}}}
+            return gql(query, variables)
+        with mock.patch.object(fc.fc_linear, "linear_gql", answer):
+            self.assertEqual(self.update(milestone="GA")[0], {"projectMilestoneId": "m2"})
+            self.assertEqual([v for q, v in self.calls if "projectMilestones" in q], [{"id": "p1"}])  # the issue's own project
+            self.assertEqual(self.update(milestone="none")[0], {"projectMilestoneId": None})
+            code, text = self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="Alpha"))
+            self.assertEqual((code, text), (1, "the project has no milestone 'Alpha': Beta, GA"))
+            self.issue["project"] = None
+            self.assertIn("in no project", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="GA", any_project=True))[1])
+        self.assertIn("--milestone sets an issue's project milestone", self.fails(fc.fc_linear_cmd.cmd_linear, self.args("get", "ENG-7", milestone="GA"))[1])
 
     TASK = "## Goal\n\ng\n\n## Constraints\n\nold\n\n```compose\nid: t1\nfiles: a.py\ntest: t\n```\n\n## Route\n\nroute\n"
 
@@ -757,6 +781,18 @@ class LinearTypeLabels(unittest.TestCase):
         with mock.patch.object(fc.fc_linear, "linear_blocked_by", return_value=[]), redirect_stdout(io.StringIO()) as out:
             getattr(fc.fc_linear_cmd, f"verb_{verb}")(self.args(verb, *target, **kw))
         return out.getvalue().strip().splitlines()
+
+    def test_update_assignee_sets_it_in_the_issue_update_and_none_clears_it(self):
+        users = [{"id": "u2", "name": "Bob Ray", "displayName": "bob", "email": "bob@acme.co"}]
+        gql = self.gql
+        self.gql = lambda q, v: {"users": {"nodes": users}} if "users(first: 5" in q else gql(q, v)
+        with mock.patch.object(fc.fc_linear, "linear_gql", self.gql):
+            for given, want in (("bob", "u2"), ("none", None)):
+                self.assertEqual(self.updated(assignee=given)[0], {"assigneeId": want})
+            users.clear()
+            self.calls.clear()
+            self.assertIn("0 users are called 'zed'", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", assignee="zed"))[1])
+            self.assertFalse([q for q, _ in self.calls if self.UPDATE in q])
 
     def created(self, *names):
         out = self.run_verb("create", title="Fix it", label=list(names))
@@ -1213,6 +1249,11 @@ class LinearCancel(unittest.TestCase):
             self.assertEqual(self.order(), ["commentCreate", "issueUpdate"])
             self.assertEqual(self.comment_body(), "Same slice.\n\n" + fc.fc_linear_cmd.CANCEL_GO.format(date=time.strftime("%Y-%m-%d"), quote="yes, cancel 'ENG-7'"))
             self.assertEqual(self.moved_to(), "s-canceled")
+
+    def test_cancel_under_yolo_without_words_still_refuses_and_says_how_to_pass_them(self):
+        self.under("yolo")
+        code, text = self.fails(fc.fc_linear_cmd.cmd_linear, self.a("cancel", "ENG-7", body="x", quote="  "))
+        self.assertEqual(code, 1); self.assertIn('--quote "<their message, verbatim>"', text); self.assertEqual(self.writes(), [])
 
     def test_cancel_minds_only_the_posture_of_the_project_the_issue_belongs_to(self):
         def project(name, feature, mode=None):
