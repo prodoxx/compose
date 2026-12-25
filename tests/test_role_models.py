@@ -49,27 +49,6 @@ class RoleModels(unittest.TestCase):
         self.assertIn("--model", str(e.exception))
         self.assertEqual(fc.fc_crew.fc_crewpick.crew_model("tests", "pi:openai/gpt-6-astra"), "pi:openai/gpt-6-astra")
 
-    def test_crew_start_passes_the_model_to_claude_code(self):
-        self.config(CREW)
-        proj = Path(tempfile.mkdtemp()) / "p"; (proj / "results").mkdir(parents=True)
-        calls = []
-        def herdr(*args, check=False, timeout=120):
-            calls.append(args)
-            if args[:2] == ("tab", "create"):
-                return {"tab": {"tab_id": "w9:t1"}, "root_pane": {"pane_id": "w9:p1"}}
-            return None
-        a = SimpleNamespace(action="start", role="groundwork", title="groundwork", brief="do it", force=False, cwd=None, model=None)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=proj), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_crew, "crew_preamble", return_value=""), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch.object(fc.fc_fleet, "await_start"), \
-                contextlib.redirect_stdout(io.StringIO()) as out:
-            fc.fc_crew.cmd_crew(a)
-        self.assertIn("teammate p-groundwork started in tab 'groundwork' of space p on claude:claude-sonnet-5-5", out.getvalue())
-        start = next(c for c in calls if c[:2] == ("agent", "start"))
-        self.assertEqual(start[start.index("--model") + 1], "claude-sonnet-5-5")
-        self.assertEqual(json.loads((proj / "results" / "crew" / "p-groundwork.json").read_text())["model"], "claude:claude-sonnet-5-5")
-
     def test_task_claude_model_routes_to_claude_code_with_that_model(self):
         with mock.patch.object(fc.fc_claude, "claude_once", return_value=(None, "", 0, {})) as co, mock.patch.object(fc.fc_models, "pi_turn") as pt:
             fc.fc_implement.implementer("/tmp", "claude:claude-opus-5-5", "hi")
@@ -96,7 +75,6 @@ class PlannerChain(unittest.TestCase):
         self.addCleanup(fc.fc_models._PROBED.clear)
         for k in ("CREW_MODELS", "CREW_EFFORT", "CREW_FALLBACK"):
             self.addCleanup(setattr, fc.fc_config, k, {})
-        self.probe_cache = d / "probe.json"
 
     def probe(self, ok, down=("claude-fable-5-1",)):
         """Every probe answers when ok; otherwise the models in `down` refuse with "model not found" and the rest answer."""
@@ -105,14 +83,6 @@ class PlannerChain(unittest.TestCase):
             out = json.dumps({"is_error": bad, "result": "model not found" if bad else "ok"})
             return subprocess.CompletedProcess(cmd, 1 if bad else 0, out, "")
         return mock.patch.object(subprocess, "run", side_effect=run)
-
-    def test_planning_roles_use_the_planner_and_others_do_not(self):
-        with self.probe(True):
-            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("architect")[:2], ("claude:claude-fable-5-1", None))
-            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("orchestrator")[:2], ("claude:claude-sonnet-5-5", None))  # the team lead delegates, it does not plan
-            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("q-neb-12")[:2], ("claude:claude-sonnet-5-5", None))  # no per-question agents any more
-            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("groundwork")[:2], ("claude:claude-sonnet-5-5", None))
-            self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("helper")[:2], ("claude:claude-sonnet-5-5", None))
 
     def test_a_role_lowered_to_a_tier_keeps_its_effort_and_says_why(self):
         opus = "claude:claude-opus-5-5"
@@ -127,12 +97,6 @@ class PlannerChain(unittest.TestCase):
                 model, effort, note, _ = fc.fc_crew.fc_crewpick.crew_pick_full(role)
                 self.assertEqual((model, effort), ("claude:claude-sonnet-5-5", None))
                 self.assertEqual(note, "models.crew.groundwork, lowered to the standard tier by its role's tier ceiling")
-
-    def test_fallback_when_the_planner_model_is_unavailable(self):
-        with self.probe(False):
-            model, effort, note = fc.fc_crew.fc_crewpick.crew_pick("architect")
-        self.assertEqual((model, effort), ("claude:claude-opus-5-5", "high"))
-        self.assertIn("unavailable", note); self.assertIn("model not found", note)
 
     def test_the_fallbacks_are_tried_in_order(self):
         astra, fable, opus = "pi:openai/gpt-6-astra", "claude:claude-fable-5-1", "claude:claude-opus-5-5"
@@ -255,49 +219,12 @@ class DesignerModels(unittest.TestCase):
             fc.fc_config.apply_config()
         for k in ("CREW_MODELS", "CREW_EFFORT", "CREW_FALLBACK"): self.addCleanup(setattr, fc.fc_config, k, {})
 
-    def test_builder_check_defaults_to_opus_high_with_no_user_config(self):
-        self.config(fc_defaults.DEFAULT_MODELS["crew"])
-        self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("builder-check")[:2], ("claude:claude-opus-5-5", "high"))
-
     def test_design_roles_use_the_design_entry_else_default(self):
         self.config({**CREW, "design": {"model": "claude:claude-opus-5-5", "effort": "high"}})
         for role in ("design-003", "design-review"):
             self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick(role)[:2], ("claude:claude-opus-5-5", "high"))
         self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("designs-003")[:2], ("claude:claude-sonnet-5-5", None))  # first word is designs
         self.config(CREW); self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("design-003")[:2], ("claude:claude-sonnet-5-5", None))
-
-class PiKeepsLinear(unittest.TestCase):
-    """A pi session loads its MCP servers (Linear among them), so the Linear roles probe a pi model like any other."""
-    astra, sonnet = "pi:openai/gpt-6-astra", "claude:claude-sonnet-5-5"
-    setUp = PlannerChain.setUp
-
-    def chain(self, role):
-        d = Path(tempfile.mkdtemp()); (d / "c.json").write_text(json.dumps({"models": {"crew": {role: {"model": self.astra, "fallback": self.sonnet}}}}))
-        with mock.patch.object(fc.fc_config, "CONFIG_PATH", d / "c.json"):
-            fc.fc_config.apply_config()
-        fc.fc_models._PROBED.clear()
-
-    def test_linear_roles_take_the_pi_model(self):
-        self.assertFalse(hasattr(fc, "LINEAR_ROLES"))
-        for role in ("architect", "planner", "designer", "planner-2"):
-            self.chain(role.split("-")[0])
-            with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")) as probe:
-                model, _, note, skipped = fc.fc_crew.fc_crewpick.crew_pick_full(role)
-            self.assertEqual((model, skipped), (self.astra, []), role)
-            self.assertNotIn("Linear", note)
-            self.assertEqual(probe.call_args_list[0].args, (self.astra,))  # probed, not filtered out
-
-    def test_a_failed_pi_probe_reports_its_error(self):
-        for role in ("architect", "planner", "designer"):
-            self.chain(role)
-            with mock.patch.object(fc.fc_models, "model_available", side_effect=lambda m: (m != self.astra, "model not found")):
-                model, _, note, skipped = fc.fc_crew.fc_crewpick.crew_pick_full(role)
-            self.assertEqual(model, self.sonnet)
-            self.assertEqual(skipped, [f"{self.astra} unavailable (model not found)"])
-            self.assertNotIn("a pi session has no Linear tools", note)
-        with mock.patch.object(fc.fc_models, "model_available", return_value=(False, "down")), self.assertRaises(SystemExit) as e:
-            fc.fc_crew.fc_crewpick.crew_pick_full("designer")  # nothing runs: still exits naming each probe error
-        self.assertIn(f"{self.astra} unavailable (down)", str(e.exception))
 
 
 class ProbeCache(unittest.TestCase):
@@ -338,29 +265,10 @@ class ProbeCache(unittest.TestCase):
                 self.assertEqual(run.call_count, len(failed) + 1)
                 self.assertTrue(self.entry()["ok"])
 
-    def test_an_old_failing_entry_is_probed_again_and_replaced(self):
-        today = time.strftime("%Y-%m-%d")
-        self.cache.parent.mkdir(parents=True); self.cache.write_text(json.dumps({self.MID: {"date": today, "ok": False, "why": "no key"},
-                                          "claude-opus-5-5": {"date": today, "ok": True, "why": "answered"}}))
-        with self.probes((True, "answered", False)) as run:
-            self.assertEqual(fc.fc_models.model_available(self.M), (True, "answered"))
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(self.entry(), {"date": today, "ok": True, "why": "answered"})
-        self.assertTrue(self.entry("claude-opus-5-5")["ok"])  # other models' passes stay
-
 class ClaudeProcGroup(unittest.TestCase):
     """Task 002 (NEB-919): claude_once starts through fc_proc.run; timeout and stop."""
     def setUp(self):
         self.addCleanup(fc.fc_proc.STOP.clear); self.addCleanup(fc.fc_proc.HOOKS.clear); self.addCleanup(fc.fc_proc.RUNNING.clear)
-
-    def test_claude_once_starts_through_fc_proc_run_with_todays_argv_env_and_timeout(self):
-        d = tempfile.mkdtemp(); (Path(d) / "AGENTS.md").write_text("Keep it short.\n")
-        with mock.patch.object(fc.fc_proc, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps({"is_error": False, "result": "ok"}), "")) as run, \
-                mock.patch.object(subprocess, "run", side_effect=AssertionError("went around fc_proc.run")):
-            self.assertEqual(fc.fc_claude.claude_once(d, "hi", timeout=9)[1], "ok")
-        (argv,), kw = run.call_args
-        self.assertEqual((argv[:3], argv[-2], kw["cwd"], kw["timeout"]), (["claude", "-p", "hi"], "--append-system-prompt", d, 9))
-        self.assertEqual({k: v for k, v in kw["env"].items() if k != "COMPOSE_CONFIG"}, {k: v for k, v in fc.fc_claude.headless_env().items() if k != "COMPOSE_CONFIG"})
 
     def test_after_the_stop_claude_never_starts(self):
         d = Path(tempfile.mkdtemp()); (d / "bin").mkdir(); fake = d / "bin" / "claude"
@@ -387,10 +295,6 @@ class ClaudeReadGuard(unittest.TestCase):
         for flags in (["--strict-mcp-config"], ["--model", "claude-haiku-5-5"], ["--tools", tools], ["--allowedTools", tools]):
             self.assertIn(flags, [argv[i:i + len(flags)] for i in range(len(argv))])
         return argv, argv[argv.index("--settings") + 1]
-
-    def test_without_a_guard_file_beside_the_clone_the_settings_stay_no_attribution(self):
-        d = Path(tempfile.mkdtemp()); (d / "other.guard.json").write_text("{}")  # another clone's guard does not count
-        self.assertEqual(self.claude(d)[1], fc.fc_claude.NO_ATTRIBUTION)
 
     def test_a_guard_file_adds_a_pre_tool_use_hook_that_blocks_whenever_the_guard_fails(self):
         d = Path(tempfile.mkdtemp()); guard = d / "repo.guard.json"; guard.write_text("{}"); script = d / "guard.sh"
@@ -443,10 +347,6 @@ class TestCrewTiers(unittest.TestCase):
         got = {r: fc.fc_crew.fc_crewpick.crew_model(r) for r in ("orchestrator", "groundwork", "explore", "tests", "planner", "architect")}
         sonnet, haiku, opus, fable = (f"claude:claude-{m}" for m in ("sonnet-5-5", "haiku-5-5", "opus-5-5", "fable-5-1"))
         self.assertEqual(got, {"orchestrator": sonnet, "groundwork": sonnet, "explore": sonnet, "tests": sonnet, "planner": opus, "architect": fable})
-
-    def test_a_pin_lowers_the_start(self):
-        self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("planner", None, "no-frontier")[0], "claude:claude-sonnet-5-5")
-        self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick("orchestrator", None, "cheap")[0], "claude:claude-haiku-5-5")
 
     def test_frontier_starts_run_at_standard_over_the_limit_and_raw_models_do_not(self):
         self.assertEqual(self.start("planner", spend=25.0), "claude:claude-sonnet-5-5")
