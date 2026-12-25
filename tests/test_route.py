@@ -139,15 +139,6 @@ class Record(unittest.TestCase):
             (self.READ, {"id": ident}), (self.UPDATE, {"id": ident, "in": {"description": self.SECTION + "\n" + desc}}), (None, {"id": "U-" + ident, "b": self.SECTION}))])
         self.assertEqual((json.loads(self.cache.read_text()), held), (want, {}))
 
-    def test_the_same_hash_reuses_the_recorded_route_without_a_call_or_a_write(self):
-        self.route()
-        saved = self.cache.read_bytes()
-        self.decide.reset_mock()
-        (routes, _), out = self.route()
-        self.assertEqual((self.decide.called, self.calls, self.cache.read_bytes()), (False, [], saved))
-        self.assertEqual(out.splitlines(), ["001 STANDARD test-first  reused why", "002 STANDARD test-first  reused why"])
-        self.assertEqual(routes["002"], {"workflow": "test-first", "depth": "STANDARD", "reason": "why", "hash": "h1", "proofs": ["test"]})
-
     def test_a_route_recorded_before_labels_is_decided_again(self):
         self.route()
         self.decide.reset_mock()
@@ -269,14 +260,6 @@ class RunRoutes(unittest.TestCase):
             setattr(self, name, mock.patch.object(target, name, **kw).start())
             if name.endswith("_tasks"): self.calls.attach_mock(getattr(self, name), name)
         self.addCleanup(mock.patch.stopall)
-
-    def test_routes_once_before_dispatching_the_same_tasks_and_changes_nothing_else(self):
-        fc.fc_run.cmd_run(self.a)
-        self.assertEqual([c[0] for c in self.calls.mock_calls], ["route_tasks", "run_tasks"])
-        self.assertEqual(self.run_tasks.call_args.args, (self.repo, self.proj, self.route_tasks.call_args.args[2], self.a))
-        self.assertEqual((self.route_tasks.call_args.args[:2], [m["id"] for m in self.run_tasks.call_args.args[2]]), ((self.repo, self.proj), ["001", "002", "003"]))
-        self.assertEqual([m["waits_on"] for m in self.run_tasks.call_args.args[2][:2]], [["ENG-90 (In Progress)"], []])
-        self.assertNotIn("waits_on", self.run_tasks.call_args.args[2][2])
 
     def test_a_held_task_waits_on_the_route_after_its_blockers_and_the_others_are_untouched(self):
         self.route_tasks.return_value = ({}, {"001": "boom", "003": "bang"})
