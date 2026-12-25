@@ -262,6 +262,11 @@ class SeatLines(Seat):
         self.assertNotIn("this session", out[0])
         self.assertTrue(any(f"this session is herdr pane {NEW} and runs nothing here" in l and "--takeover" in l for l in out), out)
 
+    def test_a_gone_manager_pane_says_so(self):
+        self.claim(OLD, "chat-ui")
+        self.herdr.live = [NEW]
+        self.assertIn("(gone", self.lines(NEW)[0])
+
     def test_each_project_says_which_session_manages_it(self):
         self.claim(OLD, "chat-ui")
         agents, _ = fc.fc_manager.panes()
