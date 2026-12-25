@@ -88,6 +88,16 @@ class CriticalPath(unittest.TestCase):
     def lines(self, lanes):
         return fc_plan.critical_path_text(lanes).strip("\n").split("\n")
 
+    def test_longest_chain_runs_across_lanes_first_blocker_first(self):
+        lanes = [lane("NEB-90", story("NEB-2"), story("NEB-3", "Todo", ("NEB-2", "Todo")), story("NEB-5", "In Progress", ("NEB-4", "Todo")),
+                      story("NEB-7", "Todo", ("NEB-6", "Todo"), ("NEB-2", "Todo"))),
+                 lane("NEB-91", story("NEB-6", "Todo", ("NEB-5", "In Progress")), story("NEB-4"))]
+        self.assertEqual(self.lines(lanes), ["1. NEB-4 -> NEB-5 -> NEB-6 -> NEB-7 (4 stories)"])
+        sections = fc_plan.plan_sections(lanes)
+        self.assertEqual(sections["## Critical path"], fc_plan.critical_path_text(lanes))
+        keys = list(sections)
+        self.assertEqual(keys.index("## Critical path"), keys.index("## Waves") + 1)
+
     def test_every_chain_tied_for_longest_is_listed_by_issue_number(self):
         lanes = [lane("NEB-90", story("NEB-13"), story("NEB-21", "Todo", ("NEB-20", "Todo")), story("NEB-20", "Todo", ("NEB-9", "Todo"), ("NEB-13", "Todo")),
                       story("NEB-5"), story("NEB-6", "Todo", ("NEB-5", "Todo"))),
