@@ -10,7 +10,6 @@ __pycache__/
 /.gemini/
 /.mcp.json
 /opencode.json
-/AGENTS.md
 /GEMINI.md
 /.ignore
 .venv/
