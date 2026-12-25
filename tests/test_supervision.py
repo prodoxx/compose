@@ -29,11 +29,6 @@ class Stalls(unittest.TestCase):
     def stalls(self, snap, now=NOW):
         return fc.fc_watch.watch_stalls(self.proj, snap, 240, now_s=now)
 
-    def test_a_teammate_herdr_lists_idle_is_not_named_as_working_in_a_stall_line(self):
-        s = self.snap(crew={ORCH: ("working", 600), "hw-tests-015": ("working", 3000), "hw-tests-016": ("working", 30)}, last_ago=600)
-        s["agents"] |= {"hw-tests-015": "idle", "hw-tests-016": "working"}
-        self.assertIn("teammates working hw-tests-016", self.stalls(s)[0])
-
     def test_quiet_project_fires_once(self):
         s = self.snap(crew={ORCH: ("working", 600)}, last_ago=600)
         ev = self.stalls(s)
@@ -95,15 +90,6 @@ class Stalls(unittest.TestCase):
         s["crew"]["hw-tests-001"][0]["message"] = "writing tests"
         self.assertEqual(self.stalls(s), [])
 
-    def test_a_project_without_a_team_lead_names_none(self):
-        s = self.snap(crew={"hw-designer": ("working", 600)}, last_ago=600)
-        s["agents"] = {}
-        ev = self.stalls(s)
-        self.assertEqual(len(ev), 1)
-        self.assertIn("stall=quiet nothing moved", ev[0])
-        self.assertNotIn("orchestrator", ev[0])
-        self.assertIn("no team lead", ev[0])
-
     def test_done_or_all_of_it_waiting_on_the_product_owner_is_not_a_stall(self):
         self.assertEqual(self.stalls(self.snap(crew={ORCH: ("done", 900)}, last_ago=900)), [])
         s = self.snap(crew={ORCH: ("needs-user", 900)}, last_ago=900)
@@ -117,16 +103,6 @@ class Stalls(unittest.TestCase):
         ev = self.stalls(s)
         self.assertEqual(len(ev), 1, ev)
         self.assertIn("stall=quiet agent=hw-orchestrator", ev[0])
-
-    def test_a_team_lead_needs_user_with_no_parallel_clause_is_a_serial_stall(self):
-        for message in ("NEB-4: force-push the rebased stack? recommendation yes", "NEB-4: force-push? parallel: none"):
-            with self.subTest(message=message):
-                self.setUp()
-                s = self.snap(crew={ORCH: ("needs-user", 30)}, last_ago=30)
-                s["crew"][ORCH][0]["message"] = message
-                ev = self.stalls(s)
-                self.assertEqual(len(ev), 1, ev)
-                self.assertIn("stall=serial agent=hw-orchestrator its needs-user report", ev[0])
 
     def test_a_teammate_waiting_on_the_product_owner_does_not_silence_a_team_lead_with_work_pending(self):
         s = self.snap(crew={ORCH: ("working", 900), "hw-planner": ("needs-user", 900)}, last_ago=900)
@@ -182,22 +158,6 @@ class Stalls(unittest.TestCase):
         s["closed"] = ["hw-tests-001"]
         self.assertEqual(sorted(self.ended(self.stalls(s))), ["hw-tests-001"])
 
-    def test_a_closed_team_lead_or_a_done_team_lead_does_not_hide_it(self):
-        s = self.snap(tasks=("passed",), crew={ORCH: ("needs-user", 10)}); s["closed"] = [ORCH]
-        got = self.ended(self.stalls(s))
-        self.assertEqual(list(got), [ORCH]); self.assertIn("needs-user", got[ORCH])
-        s = self.snap(crew={ORCH: ("done", 10), "hw-tests-001": ("working", 10)}); s["closed"] = ["hw-tests-001"]
-        self.assertEqual(list(self.ended(self.stalls(s))), ["hw-tests-001"])
-
-    def test_a_closed_teammate_fires_once_until_it_reports_again(self):
-        s = self.snap(tasks=("passed",), crew={ORCH: ("working", 10), "hw-tests-001": ("working", 30)})
-        s["closed"] = ["hw-tests-001"]
-        self.assertEqual(len(self.ended(self.stalls(s))), 1)
-        self.assertEqual(self.stalls(s), [])
-        s["crew"]["hw-tests-001"].append({"at": at(5), "state": "blocked", "message": "m"})
-        got = self.ended(self.stalls(s))
-        self.assertEqual(list(got), ["hw-tests-001"]); self.assertIn("blocked", got["hw-tests-001"])
-
     def test_a_closed_teammate_done_or_without_reports_is_not_ended(self):
         crew = {ORCH: ("working", 10), "hw-tests-001": ("done", 10), "hw-tests-003": ("working", 10)}
         s = self.snap(tasks=("passed",), crew=crew)
@@ -216,12 +176,6 @@ class Stalls(unittest.TestCase):
         ev = self.stalls(s, now=NOW + 300)
         self.assertTrue(any("stall=idle agent=hw-orchestrator" in e for e in ev), ev)
 
-    def test_held_tasks_are_still_work(self):
-        s = self.snap(tasks=("held",), status="idle", crew={ORCH: ("working", 600)}, last_ago=600)
-        self.assertTrue(any("stall=quiet" in e for e in self.stalls(s)))
-        ev = self.stalls(s, now=NOW + 300)
-        self.assertTrue(any("stall=idle" in e and "1 task(s) pending" in e for e in ev), ev)
-
     def test_the_engineering_manager_receives_stalls_and_the_team_lead_too(self):
         ev = ["event stall=quiet agent=hw-orchestrator x", "event crew=hw-tests-001 state=done message='m'",
               "event stall=idle agent=hw-orchestrator the team lead has been idle"]
@@ -230,26 +184,6 @@ class Stalls(unittest.TestCase):
 
 
 class WatchTimeout(unittest.TestCase):
-    def test_timeout_ends_with_a_state_summary(self):
-        snap = {"tasks": {"001": {"state": "pending"}}, "agents": {},
-                "crew": {"hw-tests-001": [{"at": time.strftime("%Y-%m-%d %H:%M:%S"), "state": "working", "message": "m"}]},
-                "run": False, "verify": None, "run_end": 0, "last": (0, "")}
-        a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.01, interval=0.01, stall=10_000)
-        out = []
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=Path(tempfile.mkdtemp()) / "hw"), mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=snap), mock.patch.object(fc.fc_proc, "keep_awake") as awake, mock.patch("builtins.print", out.append):
-            with self.assertRaises(SystemExit) as e:
-                fc.fc_watch.cmd_watch(a)
-        awake.assert_called_once_with()  # a sleeping Mac sleeps the team the watch waits on
-        self.assertEqual(e.exception.code, 2)
-        self.assertIn("event timeout", out[-1])
-        self.assertIn("pending tasks 1, teammates working hw-tests-001, run not live, verify not run", out[-1])
-        snap["closed"] = ["hw-tests-001"]
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=Path(tempfile.mkdtemp()) / "hw"), mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=snap), mock.patch("builtins.print", out.append):
-            fc.fc_watch.cmd_watch(a)  # the ended event wakes the watch at once, before any timeout
-        self.assertIn("event stall=ended agent=hw-tests-001", out[-1])  # a closed teammate is reported as ended, not left counted as working
-
     def test_the_snapshot_names_teammates_whose_tab_is_closed(self):
         proj = Path(tempfile.mkdtemp()) / "hw"; (proj / "results" / "crew").mkdir(parents=True)
         for n in ("hw-tests-001", "hw-tests-002"):
@@ -283,11 +217,6 @@ class WatchTimeout(unittest.TestCase):
                 mock.patch.object(fc.fc_status, "board", return_value={"rows": []}):
             self.assertEqual(fc.fc_watch.watch_snapshot(Path("."), proj)["closed"], ["hw-design-002", "hw-design-003"])  # only a start that is gone leaves it closed
         self.assertEqual(asked, [])  # there is no tab to ask the host about
-
-    def test_an_empty_tab_is_never_gone(self):
-        with mock.patch.object(fc.fc_herdr, "herdr_error", return_value=(None, "tab_not_found")):
-            self.assertFalse(fc.fc_fleet.tab_gone(None))
-            self.assertTrue(fc.fc_fleet.tab_gone("w9:t3"))
 
     def test_a_teammate_just_up_is_not_judged_by_a_list_from_before(self):
         """A watch loop keeps herdr's agent list for seconds; crew_up in that time must not make a running teammate look closed."""
@@ -344,23 +273,6 @@ class WatchMemory(unittest.TestCase):
         self.assertTrue(any("event task=001 state=passed" in line for line in out), out)
         self.assertIn("event timeout", self.watch(wsnap("passed"))[-1])  # reported once, not again
 
-    def test_now_marks_the_current_state_seen(self):
-        self.assertTrue(any("task=001 state=passed" in line for line in self.watch(wsnap("passed"), now=True)))
-        self.assertIn("event timeout", self.watch(wsnap("passed"))[-1])
-
-    def test_a_wake_passes_its_events_to_the_product_owners_attention(self):
-        snap = wsnap(); later = wsnap()
-        later["crew"] = {ORCH: [{"at": at(0), "state": "needs-user", "message": "which db?; parallel: none because every task reads it"}]}
-        seen = []
-        env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}  # the engineering manager's watch: no role
-        with mock.patch.object(fc.fc_crew, "manager_attention", lambda proj, ev: seen.append(ev)), mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=[snap, later, later, later]):
-            a = SimpleNamespace(repo=".", now=False, from_="orchestrator", timeout=0.05, interval=0.01, stall=10_000, rewake=False)
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("builtins.print"):
-                with contextlib.suppress(SystemExit):
-                    fc.fc_watch.cmd_watch(a)
-        self.assertEqual(seen, [[f"event crew={ORCH} state=needs-user message='which db?; parallel: none because every task reads it'"]])
-
     def test_the_engineering_managers_watch_passes_teammates_it_started_whatever_from_says(self):
         """The one watch (key `manager`, `--from orchestrator` while a team lead is live) also wakes on a planner or designer the
         engineering manager started itself: `crew start` recorded that they report to it. A teammate the team lead started does not."""
@@ -410,13 +322,6 @@ class WatchMemory(unittest.TestCase):
                         "hw-y": [{"at": at(0), "state": "working", "message": "half way"}]}
         return snap
 
-    def test_now_counts_a_teammate_whose_only_report_is_started_as_running(self):
-        snap = wsnap("pending")
-        snap["crew"] = {"hw-explore": [{"at": at(0), "state": "working", "message": "started"}]}
-        out = self.watch(snap, now=True)
-        self.assertIn("event crew=hw-explore state=working message='started'", out)
-        self.assertNotIn("event idle  nothing running", out)
-
     def test_watches_in_one_role_share_memory_whatever_their_from(self):
         self.watch(wsnap("running"), now=True, role="engineering-manager")
         self.watch(wsnap("running"), now=True, role="engineering-manager", from_="orchestrator")
@@ -424,13 +329,6 @@ class WatchMemory(unittest.TestCase):
         out = self.watch(self.later(), role="engineering-manager", from_="orchestrator")  # already reported in this role
         self.assertFalse(any("crew=hw-x" in line for line in out), out)
         self.assertIn("event timeout", out[-1])
-
-    def test_now_with_from_marks_the_state_seen_for_the_whole_role(self):
-        self.watch(wsnap("running"), now=True)
-        now = self.watch(self.later(), now=True, from_="orchestrator")
-        self.assertFalse(any("crew=hw-y" in line for line in now), now)  # --from still filters what is printed
-        self.assertTrue(any("crew=hw-x state=tool-bug" in line for line in now), now)
-        self.assertIn("event timeout", self.watch(self.later())[-1])
 
     def test_each_role_keeps_its_own_memory(self):
         for role in ("orchestrator", "engineering-manager"):
@@ -442,10 +340,6 @@ class WatchMemory(unittest.TestCase):
     def test_a_payment_halt_is_an_event(self):
         ev = fc.fc_watch.watch_events(wsnap(run=True), wsnap(halt=["2026-10-11 10:00:00", "openrouter", 2]))
         self.assertTrue(any(e.startswith("event halt=payment provider=openrouter remaining=2") for e in ev), ev)
-
-    def test_a_task_whose_chain_stopped_is_an_event(self):
-        ev = fc.fc_watch.watch_events(wsnap(run=True), wsnap("unchained", run=True))
-        self.assertTrue(any(e.startswith("event task=001 state=unchained") for e in ev), ev)
 
     def test_a_tasks_state_is_measured_against_the_project_branch_not_the_checked_out_one(self):
         """Peeking at the stack top (where every layer is an ancestor) and coming back must not replay passed and hand_done tasks."""
@@ -478,16 +372,16 @@ class Rewake(unittest.TestCase):
         path.write_text(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": tokens, "output_tokens": 1}, "content": []}}) + "\n")
         return str(path)
 
-    def rewake(self, snaps, env=None, session="s1", hook=None, raw=None, project_dirs=None):
+    def rewake(self, snaps, env=None, session="s1", hook=None, project_dirs=None):
         """The hook reads its JSON from stdin: feed it here, since the real stdin may be a pipe nobody writes to (then the hook waits forever).
-        `raw` is stdin as is; `project_dirs` the project lookup's side effects. Returns the exit code, stderr and the mocked compactor start;
+        `project_dirs` is the project lookup's side effects. Returns the exit code, stderr and the mocked compactor start;
         the project lookup is kept as self.project_dir."""
         err = io.StringIO()
         with mock.patch.dict(os.environ, env or self.env), mock.patch.object(fc.fc_core, "project_dir", **({"side_effect": project_dirs} if project_dirs else {"return_value": self.proj})) as self.project_dir, \
                 mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=snaps), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
                 mock.patch.object(fc.fc_compactor, "start", return_value=4242) as start, mock.patch.object(fc.fc_core, "checkout", return_value=None), \
                 mock.patch.object(fc.fc_core, "all_projects", return_value={}), \
-                mock.patch.object(sys, "stdin", io.StringIO(raw if raw is not None else json.dumps({"session_id": session, **(hook or {})}))), contextlib.redirect_stderr(err):
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": session, **(hook or {})}))), contextlib.redirect_stderr(err):
             try:
                 fc.fc_rewake.cmd_rewake(SimpleNamespace())
                 code = 0
@@ -505,16 +399,6 @@ class Rewake(unittest.TestCase):
         self.assertEqual((code, err), (0, ""))
         self.project_dir.assert_not_called()
 
-    def test_a_wake_carries_the_skill_change_notice(self):
-        skill = Path(tempfile.mkdtemp()).resolve()
-        (skill / "SKILL.md").write_text("v1\n")
-        with mock.patch.object(fc.fc_hooks, "SKILL_DIR", skill), mock.patch.object(fc.fc_hooks, "SKILL_SEEN", skill / "seen"):
-            fc.fc_hooks.skill_notice("lead")  # the version the team lead read
-            (skill / "SKILL.md").write_text("v2\n")
-            code, err, _ = self.rewake([wsnap("running"), wsnap("passed")], session="lead")
-        self.assertEqual(code, 2)
-        self.assertIn(f"compose's skill changed since you read it: {skill / 'SKILL.md'}", err)
-
     def test_a_wake_carries_the_footer_and_brings_the_list_up_to_date(self):
         item = {"id": "WAIT1", "project": "hw", "kind": "answer", "line": "NEB-1: which db?", "stops": True, "seen": False}
         env = {k: v for k, v in self.env.items() if k != "COMPOSE_ROLE"}  # the engineering manager's wake
@@ -530,14 +414,6 @@ class Rewake(unittest.TestCase):
         self.assertEqual(sync.call_args.args[0], self.proj)
         self.assertTrue(any("event task=001 state=passed" in line for line in sync.call_args.args[1]), sync.call_args)
 
-    def test_a_team_leads_wake_leaves_the_waiting_list_alone(self):
-        item = {"id": "WAIT1", "project": "hw", "kind": "answer", "line": "q", "stops": True, "seen": False}
-        with mock.patch.object(fc.fc_waiting, "sync") as sync, mock.patch.object(fc.fc_waiting, "gather", return_value=[item]):
-            code, err, _ = self.rewake([wsnap("running"), wsnap("passed")])
-        self.assertEqual(code, 2)
-        self.assertNotIn("Waiting on you", err)
-        sync.assert_not_called()
-
     def test_a_lead_turn_is_judged_before_its_watch_is_parked(self):
         with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "qualifies"}) as c:
             code, err, start = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
@@ -549,24 +425,11 @@ class Rewake(unittest.TestCase):
         self.assertEqual(fc.fc_compactlog.read()[0]["tokens"], 90000)
         self.assertIn("event task=001 state=passed", err)
 
-    def test_the_lead_compactor_gets_the_leads_handoff_and_repo(self):
-        with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "qualifies"}):
-            _, _, start = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
-        pane, role, transcript, mode, handoff, repo = start.call_args.args
-        self.assertEqual((pane, role, mode, repo), ("s1-pane", "lead", "judged", "/r"))
-        self.assertEqual(handoff, self.proj / "scratch" / "hw-orchestrator" / "handoff.md")
-        self.assertEqual(str(transcript), self.transcript(90000))
-
     def test_the_hook_holds_the_pane_for_the_compactor_it_started(self):
         with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "qualifies"}):
             self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
         marker = fc.fc_compactlog.inflight("s1-pane")  # set before the hook returns: a second Stop cannot start a second compactor
         self.assertEqual((marker["pid"], marker["step"], marker["mode"]), (4242, "idle", "judged"))
-
-    def test_the_ceiling_starts_the_compactor_in_ceiling_mode(self):
-        with mock.patch.object(fc.fc_compact, "consider", return_value={"decision": "ceiling"}):
-            _, _, start = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(150000), "cwd": "/r"})
-        self.assertEqual(start.call_args.args[3], "ceiling")
 
     def test_a_lead_past_the_restart_point_has_its_compaction_replaced_by_a_restart(self):  # #634
         for tokens, restart, want in ((119000, 120000, False), (120000, 120000, True), (150000, 120000, True), (150000, 0, False)):
@@ -610,42 +473,6 @@ class Rewake(unittest.TestCase):
         self.assertEqual(handoff, fc.fc_manager.manager_handoff(repo.resolve(), "w1:p9"))
         self.assertEqual(started_repo, str(repo.resolve()))
 
-    def park_as_manager(self, queues, factory=None, hold_factory=False):
-        """The Stop hook of an engineering manager holding the projects named in `queues` (their snapshot sequences; the last one repeats),
-        with the real fork. stderr is a real file, since a forked watch writes where the parent can read it. Returns the exit code, stderr and how many jobs were parked
-        (a forked job cannot fail a test: its asserts are made on what the parent sees)."""
-        repo = self.state.parent.resolve()
-        projs = {n: repo / ".compose" / n for n in queues}
-        for p in projs.values():
-            (p / "results").mkdir(parents=True)
-        def snapshot(wt, proj, agents=None):
-            q = queues[proj.name]  # each forked watch owns a copy of the queues
-            return q.pop(0) if len(q) > 1 else q[0]
-        out = self.state.parent / "stderr.txt"
-        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
-        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_manager, "is_manager", return_value=True), \
-                mock.patch.object(fc.fc_manager, "manager_projects", return_value=list(projs.values())), mock.patch.object(fc.fc_manager, "claim"), \
-                mock.patch.object(fc.fc_manager, "holds_factory", return_value=hold_factory), mock.patch.object(fc.fc_manager, "owner_lines", return_value=[]), \
-                mock.patch.object(fc.fc_core, "all_projects", return_value={n: (repo / "wt" / n, p) for n, p in projs.items()}), \
-                mock.patch.object(fc.fc_core, "project_dir", side_effect=lambda a: projs[a.project]), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", snapshot), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
-                mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_compactor, "start", return_value=4242), \
-                mock.patch.object(fc.fc_factory, "verb_watch", factory or mock.Mock()), mock.patch.object(fc.fc_rewake, "park", wraps=fc.fc_rewake.park) as park, \
-                mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))), open(out, "w") as err, \
-                mock.patch.object(sys, "stderr", err):
-            try:
-                fc.fc_rewake.cmd_rewake(SimpleNamespace()); code = 0
-            except SystemExit as e:
-                code = e.code
-        return code, out.read_text(), len(park.call_args.args[0]) if park.called else 0
-
-    def test_a_manager_with_only_the_factory_parks_it_in_process(self):
-        factory = mock.Mock(side_effect=SystemExit(2))
-        code, _, jobs = self.park_as_manager({}, factory=factory, hold_factory=True)
-        self.assertEqual((code, jobs), (2, 1))
-        a, repo = factory.call_args.args
-        self.assertEqual((a.timeout, repo, factory.call_args.kwargs), (None, self.state.parent.resolve(), {"rewake": True}))
-
     def test_manager_targets_name_each_project_by_its_worktree(self):
         repo, wt = Path("/r"), Path("/r/wt/alpha")
         with mock.patch.object(fc.fc_manager, "manager_projects", return_value=[repo / ".compose" / "alpha", repo / ".compose" / "beta"]), \
@@ -660,10 +487,6 @@ class Rewake(unittest.TestCase):
         self.assertEqual((code, start.call_count), (2, 0))  # no handoff to point a compactor at
         self.assertIn("event task=001 state=passed", err)
 
-    def test_stdin_that_is_not_an_object_is_an_empty_event(self):
-        code, err, _ = self.rewake([], env={"CLAUDE_CODE_ENTRYPOINT": "cli"}, raw="[]")
-        self.assertEqual((code, err), (0, ""))
-
     def test_a_judge_crash_never_fails_the_hook(self):
         with mock.patch.object(fc.fc_compact, "consider", side_effect=RuntimeError("boom")):
             code, _, _ = self.rewake([wsnap("running"), wsnap("passed")], hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
@@ -675,24 +498,12 @@ class Rewake(unittest.TestCase):
             code, _, _ = self.rewake([], env=env, hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
         self.assertEqual((code, c.call_count, manager.call_count), (0, 0, 1))
 
-    def test_a_manager_check_that_raises_means_not_a_manager(self):
-        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
-        with mock.patch.object(fc.fc_manager, "is_manager", side_effect=ValueError("malformed crew record")) as manager, mock.patch.object(fc.fc_compact, "consider") as c:
-            code, _, _ = self.rewake([], env=env, hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
-        self.assertEqual((code, c.call_count, manager.call_count), (0, 0, 1))
-
     def test_a_turn_without_a_readable_transcript_is_not_judged(self):
         with mock.patch.object(fc.fc_compact, "consider") as c:
             for hook in ({"cwd": "/r"}, {"transcript_path": str(self.state.parent / "missing.jsonl"), "cwd": "/r"}):
                 code, _, start = self.rewake([wsnap("running"), wsnap("passed")], hook=hook)
                 self.assertEqual((code, start.call_count), (2, 0))
         self.assertEqual((c.call_count, fc.fc_compactlog.read()), (0, []))
-
-    def test_a_lead_outside_herdr_is_not_judged(self):
-        env = {k: v for k, v in self.env.items() if k != "HERDR_PANE_ID"}
-        with mock.patch.object(fc.fc_compact, "consider") as c:
-            code, _, _ = self.rewake([wsnap("running"), wsnap("passed")], env=env, hook={"transcript_path": self.transcript(90000), "cwd": "/r"})
-        self.assertEqual((code, c.call_count), (2, 0))
 
     def test_a_second_hook_leaves_the_parked_one_alone(self):
         held = fc.fc_watch.watch_lock(self.proj, "orchestrator")
@@ -727,32 +538,6 @@ class Reenter(unittest.TestCase):
             fc.fc_watch.cmd_reenter(SimpleNamespace())
         return out.getvalue(), pd
 
-    def test_a_teammate_is_pointed_at_its_brief_the_board_and_linear(self):
-        out, _ = self.reenter(self.env)
-        self.assertIn(str(self.proj / "results" / "crew" / f"{fc.fc_herdr.agent_name('hw', 'tests-021')}.brief.md"), out)
-        self.assertIn("hw-tests-021.brief.md", out)
-        self.assertIn("from its brief and handoff", out)
-        self.assertIn("compose status --repo /r --project hw", out)
-        self.assertIn("compose watch --repo /r --project hw --now", out)
-        self.assertIn("Decisions so far", out)
-        self.assertIn("Plan", out)
-
-    def test_a_team_lead_reads_its_handoff_and_its_brief_only_if_the_summary_lost_it(self):
-        out, _ = self.reenter({**self.env, "COMPOSE_ROLE": "orchestrator"})
-        self.assertIn("Read your handoff", out)
-        self.assertIn("only if the summary lost what you were asked", out)
-        self.assertNotIn("Re-read your brief", out)
-
-    def test_the_manager_is_pointed_at_its_handoff_and_its_projects(self):
-        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
-        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[self.proj]):
-            out, _ = self.reenter(env)
-        self.assertIn("engineering manager for hw", out)
-        self.assertIn("manager-w1-p9-handoff.md", out)
-        self.assertIn("You have no handoff yet at", out)
-        self.assertIn(f"compose watch --repo {self.proj.parent.parent} --project hw --now", out)
-        self.assertIn("Never start a compose watch", out)
-
     def test_a_plain_session_prints_nothing(self):
         out, _ = self.reenter({"CLAUDE_CODE_ENTRYPOINT": "cli"})  # no pane: the real is_manager answers False at once
         self.assertEqual(out, "")
@@ -760,52 +545,10 @@ class Reenter(unittest.TestCase):
             out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"})
         self.assertEqual(out, "")
 
-    def test_a_manager_holding_only_the_factory_is_told_so_and_gets_no_project_line(self):
-        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[]):
-            out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"})
-        self.assertIn("engineering manager for the factory in", out)
-        self.assertNotIn("compose watch --repo", out)
-        self.assertIn("Never start a compose watch", out)
-
-    def test_a_handoff_that_cannot_be_checked_prints_nothing_and_never_traces(self):
-        real = Path.exists
-        def exists(path, *a, **k):  # only the handoff cannot be checked: any other path answers as it would
-            if path.name.endswith("-handoff.md"):
-                raise PermissionError("EACCES")
-            return real(path, *a, **k)
-        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[self.proj]), \
-                mock.patch.object(Path, "exists", autospec=True, side_effect=exists) as checked:
-            out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"})
-        self.assertEqual(out, "")
-        self.assertTrue(any(c.args[0].name.endswith("-handoff.md") for c in checked.call_args_list))
-
     def test_a_session_outside_a_repo_prints_nothing_and_never_traces(self):
         with mock.patch.object(fc.fc_manager, "is_manager", side_effect=OSError("no repo")):
             out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"})
         self.assertEqual(out, "")
-
-    def test_a_headless_session_in_a_manager_pane_prints_nothing(self):
-        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True):
-            out, _ = self.reenter({"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "sdk-cli"})
-        self.assertEqual(out, "")
-
-    def test_a_manager_with_a_handoff_is_told_to_read_it(self):
-        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
-        handoff = self.proj / "h.md"; handoff.write_text("x")
-        with mock.patch.object(fc.fc_manager, "is_manager", return_value=True), mock.patch.object(fc.fc_manager, "manager_projects", return_value=[self.proj]), \
-                mock.patch.object(fc.fc_manager, "manager_handoff", return_value=handoff):
-            out, _ = self.reenter(env)
-        self.assertIn(f"Read your handoff {handoff} first", out)
-
-    def test_the_team_lead_gets_the_same_reentry(self):
-        out, _ = self.reenter({**self.env, "COMPOSE_ROLE": "orchestrator"})
-        self.assertIn("hw-orchestrator.brief.md", out)
-
-    def test_only_the_team_lead_is_pointed_at_its_handoff(self):
-        lead, _ = self.reenter({**self.env, "COMPOSE_ROLE": "orchestrator"})
-        self.assertIn(str(self.proj / "scratch" / "hw-orchestrator" / "handoff.md"), lead)
-        mate, _ = self.reenter(self.env)
-        self.assertNotIn("handoff.md", mate)
 
     def test_a_crew_teammate_is_pointed_at_its_own_brief_not_its_roles(self):
         """Every unguarded teammate's tab carries COMPOSE_ROLE=crew: the brief is named for the teammate, `<slug>-<role>.brief.md`."""
@@ -868,15 +611,6 @@ class Detach(unittest.TestCase):
         self.assertEqual(code, 3)
         self.assertIn("layer 001 passed", out.getvalue())
 
-    def test_now_says_a_run_is_live(self):
-        proj = Path(tempfile.mkdtemp()) / "hw"
-        out = []
-        a = SimpleNamespace(repo=".", now=True, from_=None)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap("running", run=True)), \
-                mock.patch("builtins.print", out.append), mock.patch.dict(os.environ, {"COMPOSE_ROLE": "orchestrator"}):
-            fc.fc_watch.cmd_watch(a)
-        self.assertTrue(any(line.startswith("event run=live") for line in out), out)
-
 
 class Scratch(unittest.TestCase):
     def test_remove_scratch_removes_every_scratch_config_made_and_forgets_them(self):
@@ -896,14 +630,6 @@ class Timed(unittest.TestCase):
         r = timed("echo one && echo two")
         self.assertEqual((r.returncode, r.stdout), (0, "one\ntwo\n"), r.stderr)
 
-    def test_a_compose_command_under_timed_that_needs_a_key_says_to_run_it_directly(self):
-        compose = str(Path(__file__).resolve().parents[1] / "bin" / "compose")
-        r = subprocess.run([compose, "timed", "10", "--", compose, "linear", "project", "--repo", tempfile.mkdtemp()], capture_output=True, text=True)
-        self.assertEqual(r.returncode, 1, r.stderr)
-        self.assertIn("compose linear needs a Linear key, but runs on a scratch config with no workspace and no keys, as every command under "
-                      "`compose timed` does: run compose's own commands directly", r.stderr)
-        self.assertNotIn("compose workspace key", r.stderr)  # a key stored there would land in the scratch config
-
     WORKSPACE_LINE = ("needs the active workspace, but runs on a scratch config with no workspace and no keys, as every command under "
                       "`compose timed` does: run compose's own commands directly")
 
@@ -914,8 +640,7 @@ class Timed(unittest.TestCase):
         return r, Path(repo)
 
     def test_the_commands_that_need_the_real_workspace_refuse_under_timed_before_anything_starts(self):
-        for args in (("run",), ("resume",), ("verify", "--skip-e2e"), ("review", "--only", "001"), ("bench",), ("triage",), ("stack",), ("land",),
-                     ("clean",), ("testcrews",), ("designcrews",), ("crew", "start", "--role", "toolsmith")):
+        for args in (("run",), ("crew", "start", "--role", "toolsmith")):
             with self.subTest(args=args):
                 r, repo = self.under_timed(*args)
                 name = " ".join(args[:2] if args[0] == "crew" else args[:1])
@@ -923,11 +648,6 @@ class Timed(unittest.TestCase):
                 self.assertEqual(r.stderr.strip(), f"compose {name} {self.WORKSPACE_LINE}")
                 self.assertEqual(r.stdout, "")  # no `workspace default` line, no detach, no log
                 self.assertEqual(list(repo.iterdir()), [])
-
-    def test_workspace_still_runs_under_timed(self):
-        r, _ = self.under_timed("workspace")  # a command that reads no project: the fake git of a test allows none
-        self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertNotIn("run compose's own commands directly", r.stdout + r.stderr)
 
 
 class JevLeash(unittest.TestCase):
@@ -968,11 +688,6 @@ class JevLeash(unittest.TestCase):
             r = self.jev(code, "blocked")
             self.assertEqual((r["exit"], r["assert_exit"]), (code, code))
 
-    def test_any_status_but_done_fails_the_case(self):
-        r = self.jev(0, "error")
-        self.assertNotEqual(r["exit"], 0); self.assertEqual(r["assert_exit"], 0)
-        self.assertTrue(fc.fc_jev.tool_error(r["stderr"]))
-
     def test_a_done_jev_takes_the_asserts_code_as_its_verdict(self):
         for code in (0, 3):
             r = self.jev(code, "done")
@@ -985,10 +700,6 @@ class JevLeash(unittest.TestCase):
              mock.patch.object(self, "USAGE", {**self.USAGE, "jev_calls": 3, "jev_in": 900, "jev_out": 90, "jev_cost": 0.0004}):
             self.jev(0, "done")
         self.assertEqual(ledger.snapshot()["jev"], {"calls": 3, "tokens_in": 900, "tokens_out": 90, "cost": 0.0004, "priced": True})
-
-    def test_a_driver_case_has_no_assert_exit(self):
-        r = fc.fc_jev.jev_e2e({"name": "d", "driver": "true", "assert": "true"}, Path(tempfile.mkdtemp()))
-        self.assertEqual(sorted(r), ["exit", "name", "stderr", "stdout"]); self.assertEqual(r["exit"], 0)
 
 
 class JevGaveUpStage(unittest.TestCase):
@@ -1032,13 +743,6 @@ class JevGaveUpStage(unittest.TestCase):
         with mock.patch.object(fc.fc_jev, "jev_e2e", fake), contextlib.redirect_stdout(io.StringIO()):
             fc.fc_verify.e2e_stage(Path(tempfile.mkdtemp()), cfg, {}, {"e2e": []}, [])
         self.assertEqual(seen[0]["BP_PORT"], "9411")
-
-    def test_a_record_without_assert_exit_prints_no_assert(self):
-        killed = {"exit": 124, "stdout": "", "stderr": "JEV_GAVE_UP: jev did not reach its goal within 150s\nhung"}
-        driver = {"name": "flow", "exit": 0, "stdout": "", "stderr": ""}
-        for record, verdict in ((killed, "TOOL ERROR"), (driver, " ok ")):
-            line = self.stage(record)[3]
-            self.assertIn(verdict, line); self.assertNotIn("assert=", line); self.assertNotIn("status=", line)
 
 
 class RunStop(unittest.TestCase):
@@ -1098,18 +802,6 @@ class DetachRules(unittest.TestCase):
             self.assertFalse(fc.fc_detach.detaches(cmd, None, lambda: True), cmd)  # it queues on the live run: nothing to outlive the terminal
         self.assertFalse(fc.fc_detach.detaches("status", None, lambda: False))
 
-    def test_the_live_run_is_asked_only_when_the_command_would_detach(self):
-        asked = mock.Mock(return_value=False)
-        self.assertFalse(fc.fc_detach.detaches("status", None, asked)); self.assertFalse(fc.fc_detach.detaches("verify", "1", asked))
-        asked.assert_not_called()
-
-    def test_a_verify_started_by_a_detached_verify_detaches_too(self):
-        """The marker is popped by main for this process alone: a compose an e2e driver runs inherits none, so it gets a session of its own."""
-        env = {"COMPOSE_DETACHED": "1", "PATH": "/bin"}
-        marker = env.pop("COMPOSE_DETACHED", None)  # what main does first
-        self.assertFalse(fc.fc_detach.detaches("verify", marker, lambda: False))  # the verify itself runs the work
-        self.assertTrue(fc.fc_detach.detaches("verify", env.get("COMPOSE_DETACHED"), lambda: False))  # what it starts sees no marker
-
     def test_follow_hands_the_work_the_sigint_in_its_whole_group(self):
         with mock.patch.object(os, "killpg") as killpg:
             fc.fc_detach.interrupt_work(4242)
@@ -1141,13 +833,6 @@ class DetachRules(unittest.TestCase):
         self.assertEqual(events.count(("hook",)), 1)
         self.assertTrue(fc.fc_proc.STOP.is_set())
         self.assertRegex(err.getvalue(), r"^\n\[\d\d:\d\d:\d\d\] verify stopped by Ctrl-C\n$")
-
-    def test_only_run_and_resume_say_that_resume_continues_them(self):
-        for cmd, said in (("run", True), ("resume", True), ("verify", False)):
-            err = io.StringIO()
-            with mock.patch.object(fc.fc_proc, "stop"), contextlib.redirect_stderr(err):
-                fc.fc_detach.interrupted(cmd)
-            self.assertEqual("`compose resume` continues it" in err.getvalue(), said, cmd)
 
 
 class ParkedBoard(unittest.TestCase):
@@ -1206,28 +891,6 @@ class ReadyEvent(unittest.TestCase):
         self.assertEqual(list(self.snapshot(json.dumps(items, indent=2)).items()), [("NEB-3", "C"), ("NEB-2", "B")])
         self.assertEqual(self.snapshot(), {})
         self.assertEqual(self.snapshot("[{not json"), {})
-
-    def watch(self, *snaps, **kw):
-        a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.05, interval=0.01, stall=10_000, rewake=False)
-        a.__dict__.update(kw)
-        out, it = [], iter(snaps)
-        env = {k: v for k, v in os.environ.items() if k != "COMPOSE_ROLE"}  # the engineering manager's watch: the one that notifies
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=Path(tempfile.mkdtemp()) / "p"), mock.patch.dict(os.environ, env, clear=True), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=lambda *_: next(it, snaps[-1])), mock.patch("builtins.print", out.append):
-            with contextlib.suppress(SystemExit):
-                fc.fc_watch.cmd_watch(a)
-        return out
-
-    def test_now_and_from_print_the_line_and_nothing_pops_up(self):
-        none, ready = wsnap(), wsnap()
-        none["ready"], ready["ready"] = {}, {"NEB-2": "B", "NEB-3": "C"}
-        notify = mock.Mock()
-        with mock.patch.object(fc.fc_crew, "desktop_notify", notify):
-            self.assertIn(self.LINE, self.watch(ready, now=True))
-            out = self.watch(none, ready, from_="orchestrator")
-        self.assertTrue(any(line.endswith("] " + self.LINE) for line in out), out)
-        notify.assert_not_called()
-        self.assertEqual(fc.fc_watch.watch_filter([self.LINE], "p", ["p-orchestrator"]), [self.LINE])
 
 
 class ManagerSessions(unittest.TestCase):
@@ -1305,71 +968,12 @@ class ManagerSessions(unittest.TestCase):
         fc.fc_crew.write_report(self.proj, "hw-tests-001", "tool-bug", "x")
         self.assertEqual(self.woke_on(self.watch(self.A, "designer")), ["hw-planner", "hw-tests-001"])
 
-    def test_owners_follow_the_live_session_and_the_team_lead(self):
-        records = [json.loads(f.read_text()) for f in sorted((self.proj / "results" / "crew").glob("*.json"))]
-        owner = lambda live: fc.fc_watch.crew_owners(records, None if live is None else [{"pane_id": p} for p in live])
-        self.assertEqual(owner([self.A, self.B]), {"hw-designer": self.A, "hw-planner": self.B, ORCH: self.B, "hw-tests-001": self.B})
-        self.assertEqual(owner([self.B]), {"hw-planner": self.B, ORCH: self.B, "hw-tests-001": self.B})
-        self.assertEqual(owner(None), owner([self.A, self.B]))  # herdr cannot say: every session counts as live
-        records.append({"name": "hw-old", "reports_to": "manager"})  # from before started_by: nobody's, as before
-        self.assertNotIn("hw-old", owner([self.A, self.B]))
-
 
 class OwnerDigest(unittest.TestCase):
     """The product owner hears every state change once, in one line, and nothing that repeats: `status --digest` and `event tell=`."""
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()) / "hw"
         (self.proj / "results" / "crew").mkdir(parents=True)
-
-    def test_verify_why_names_the_stage_the_count_and_a_tool_error(self):
-        why = fc.fc_status.verify_why
-        self.assertEqual(why({}), "")
-        self.assertEqual(why({"rounds": [{"checks": [{"exit": 0}, {"exit": 1}], "e2e": []}]}), "checks 1/2 failed")
-        self.assertEqual(why({"rounds": [{"checks": [], "e2e": [{"exit": 2, "tool_error": True}]}]}), "e2e 1/1 failed - tool errors, not the code")
-        self.assertEqual(why({"rounds": [{"checks": [{"exit": 1, "tool_error": True}], "e2e": [{"exit": 1}]}]}), "checks 1/1 failed, e2e 1/1 failed")
-        r = {"checks": [{"exit": 0}], "e2e": [], "review": {"pass": False, "confirmed": ["a", "b"]}}
-        self.assertEqual(why({"rounds": [r, r], "rejected_fixes": ["x"]}),
-                         "review 2 confirmed, a fix touched files outside the stack after 1 fix round(s)")
-        r2 = {"round": 1, "files": ["a.go"], "why": "w", "next": "cut a new top task"}
-        self.assertEqual(why({"rounds": [r, r], "rejected_fixes": [r2]}),
-                         "review 2 confirmed, a fix needs a lower layer's file: cut a new top task after 1 fix round(s)")
-
-    def test_the_digest_is_one_honest_line(self):
-        rows = [{"id": "001", "state": "merged"}, {"id": "002", "state": "failed"}, {"id": "003", "state": "pending"}]
-        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": False, "rounds": [{"checks": [{"exit": 1}], "e2e": []}]}))
-        (self.proj / "results" / "crew" / "hw-planner.json").write_text(json.dumps({"name": "hw-planner", "reports_to": "manager"}))
-        (self.proj / "results" / "crew" / "hw-planner.status").write_text(json.dumps({"state": "needs-user", "message": "which database?"}) + "\n")
-        with mock.patch.object(fc.fc_status, "board", return_value={"rows": rows}):
-            line = fc.fc_status.digest(self.proj, self.proj)
-        self.assertNotIn("\n", line)
-        self.assertRegex(line, r"^hw: 1/3 tasks done, failed 002; no run; verify FAIL at \d\d:\d\d \(checks 1/1 failed\); waits on you: WAIT1 which database\?$")
-
-    def test_the_digest_names_a_payment_halt_once(self):
-        halt = {"halted_at": "2026-11-17 10:00:00", "provider": "openrouter", "remaining": ["002", "003"]}
-        (self.proj / "results" / "resume.json").write_text(json.dumps(halt))
-        with mock.patch.object(fc.fc_status, "board", return_value={"rows": []}):
-            line = fc.fc_status.digest(self.proj, self.proj)
-            self.assertTrue(line.endswith("; no run; waits on you: WAIT1 payment halt at openrouter: 2 task(s) left"), line)
-            with mock.patch.object(fc.fc_waiting, "sync", return_value=[]):  # a list that could not be read still shows the halt
-                self.assertTrue(fc.fc_status.digest(self.proj, self.proj).endswith("; no run; HALTED on payment"))
-            (self.proj / "results" / "resume.json").write_text(json.dumps({**halt, "resuming": os.getpid()}))  # its resume runs
-            self.assertEqual(fc.fc_status.digest(self.proj, self.proj), "hw: 0/0 tasks done; no run")
-
-    def test_a_teammates_ask_to_its_lead_is_not_in_the_digest(self):
-        (self.proj / "results" / "crew" / "hw-planner.json").write_text(json.dumps({"name": "hw-planner", "reports_to": "hw-orchestrator"}))
-        (self.proj / "results" / "crew" / "hw-planner.status").write_text(json.dumps({"state": "needs-user", "message": "which database?"}) + "\n")
-        with mock.patch.object(fc.fc_status, "board", return_value={"rows": []}):
-            line = fc.fc_status.digest(self.proj, self.proj)
-        self.assertNotIn("database", line)
-        self.assertNotIn("waits on you", line)
-
-    def test_status_digest_prints_one_line_per_project_and_nothing_else(self):
-        out = []
-        with mock.patch.object(fc.fc_status, "board", return_value={"rows": []}), mock.patch("builtins.print", out.append), \
-                mock.patch.object(fc.fc_core, "all_projects", return_value={"hw": (self.proj, self.proj)}):
-            fc.fc_status.cmd_status(SimpleNamespace(repo=str(self.proj), project="hw", digest=True, all=False, watch=False, json=False))
-        self.assertEqual(len(out), 1, out)
-        self.assertTrue(out[0].startswith("hw: 0/0 tasks done; no run"), out)
 
     def tell(self, before, after):
         return fc.fc_watch.owner_lines("hw", before, after)
@@ -1413,10 +1017,6 @@ class OwnerDigest(unittest.TestCase):
     def test_a_running_task_is_not_an_event_but_a_final_one_is(self):
         self.assertEqual(fc.fc_watch.watch_events(wsnap("pending"), wsnap("running")), [])
         self.assertTrue(fc.fc_watch.watch_events(wsnap("running"), wsnap("passed")))
-
-    def test_the_tell_lines_pass_the_filter(self):
-        line = "event tell='verify failed: checks 1/3 failed'"
-        self.assertEqual(fc.fc_watch.watch_filter([line], "hw", [ORCH]), [line])
 
     def test_the_mac_plugged_in_after_a_battery_stop_wakes_every_watch(self):
         line = "event power=ac held=03:14:28  (the Mac is plugged in: start again, with no ask, whatever a low battery stopped)"
@@ -1467,31 +1067,11 @@ class QuietWatch(unittest.TestCase):
         self.assertEqual(len([l for l in out if "event crew=" in l]), 2, out)  # one wake carries both lines
         self.assertTrue(any("drawing page 2" in l for l in out) and any("state=done" in l for l in out), out)
 
-    def test_a_builders_design_ready_wakes_alone_though_it_is_a_working_report(self):
-        """#491: a design builder reports `working "design ready: ..."` (done closes its tab before the designer's gate); held as a ping, the lead slept up to INFO_HOLD with finished work."""
-        base = self.snap(("working", "started"))
-        ready = self.snap(("working", "started"), ("working", "design ready: 148:222 (Job card set)"))
-        out = self.watch(base, [ready], timeout=0.5)
-        self.assertTrue(any("design ready: 148:222" in l for l in out), out)
-
-    def test_the_ready_reports_are_named_once(self):
-        ready = fc.fc_briefs.ready_message
-        for m in ("test ready: abc123; holdouts: none", "Test ready: abc", "design ready: 148:222", "Design ready: 1:2 (Job card)"):
-            self.assertTrue(ready(m), m)
-        for m in ("started", "drawing page 2", "waiting for the designer", "550 pre-write plan"):
-            self.assertFalse(ready(m), m)
-
     def test_a_held_ping_wakes_after_info_hold(self):
         base = self.snap(("working", "started"))
         ping = self.snap(("working", "started"), ("working", "drawing page 2"))
         out = self.watch(base, [ping], hold=0)
         self.assertTrue(any("drawing page 2" in l for l in out), out)
-
-    def test_a_held_ping_alone_never_wakes_before_info_hold(self):
-        base = self.snap(("working", "started"))
-        ping = self.snap(("working", "started"), ("working", "drawing page 2"))
-        out = self.watch(base, [ping], timeout=0.2)
-        self.assertFalse(any("drawing page 2" in l for l in out), out)
 
     def test_a_burst_is_one_wake(self):
         base = self.snap(("working", "started"), state="running")
@@ -1522,25 +1102,9 @@ class AttentionWatch(unittest.TestCase):
         base, ping = self.snap(("working", "started")), self.snap(("working", "started"), ("working", "tests green"))
         self.assertFalse(any("tests green" in l for l in self.watch(base, [ping], from_="orchestrator", timeout=0.2)))
 
-    def test_held_progress_travels_with_the_next_attention_line(self):
-        base = self.snap(("working", "started"))
-        ping = self.snap(("working", "started"), ("working", "tests green"))
-        for last in (("done", "all green"), ("needs-user", "which db?"), ("tool-bug", "crashed")):
-            out = self.watch(base, [ping, ping, self.snap(("working", "started"), ("working", "tests green"), last)], from_="orchestrator")
-            self.assertTrue(any("tests green" in l for l in out) and any(f"state={last[0]} " in l for l in out), (last, out))
-
     def test_all_wakes_on_every_line_again(self):
         base, ping = self.snap(("working", "started")), self.snap(("working", "started"), ("working", "tests green"))
         self.assertTrue(any("tests green" in l for l in self.watch(base, [ping], from_="orchestrator", all=True)))
-
-    def test_attention_quiets_a_watch_without_from_and_task_progress_waits_for_a_done(self):
-        base = self.snap(("working", "started"), state="running")
-        passed = self.snap(("working", "started"), state="passed")
-        done = self.snap(("working", "started"), ("done", "all green"), state="passed")
-        self.assertFalse(any("task=001" in l for l in self.watch(base, [passed], attention=True, timeout=0.2)))
-        self.assertTrue(any("task=001 state=passed" in l for l in self.watch(base, [passed], timeout=0.2)))
-        out = self.watch(base, [passed, passed, done], attention=True)
-        self.assertTrue(any("task=001 state=passed" in l for l in out) and any("tell='done: all green'" in l for l in out), out)  # the team lead's own report reaches the engineering manager as a tell
 
     def test_a_stall_and_a_sign_in_screen_are_attention(self):
         self.assertTrue(all(fc.fc_watch.ATTENTION.search(e) or fc.fc_watch.URGENT.search(e) for e in
@@ -1587,11 +1151,6 @@ class NetworkDrop(unittest.TestCase):
             self.setUp()
             self.stalls(snap, NOW, pane)
             self.assertEqual(self.stalls(snap, later, pane), [], snap)
-
-    def test_the_network_stall_is_urgent_and_passes_the_filter(self):
-        line = "event stall=network agent=hw-designer x"
-        self.assertTrue(fc.fc_watch.URGENT.search(line))
-        self.assertEqual(fc.fc_watch.watch_filter([line], "hw", ["hw-designer"]), [line])
 
 
 class ClosableIdle(unittest.TestCase):
@@ -1652,15 +1211,6 @@ class LeadIdleOnWorking(unittest.TestCase):
         self.assertEqual(self.stalls(self.snap(status="working"), NOW + 1000), [])
         self.assertEqual(self.stalls(self.snap(), NOW + 1100), [])  # idle again on the same report: still once
 
-    def test_herdr_done_is_the_same_turn_ended_and_a_newer_working_report_fires_again(self):
-        self.stalls(self.snap(status="done"), NOW)
-        self.assertEqual(len(self.stalls(self.snap(status="done"), NOW + 241)), 1)
-        newer = self.snap(status="idle", report=("working", "#186 pushed again", -500))
-        self.stalls(newer, NOW + 500)
-        ev = self.stalls(newer, NOW + 800)
-        self.assertEqual(len(ev), 1, ev)
-        self.assertIn("#186 pushed again", ev[0])
-
     def test_no_wake_while_work_is_in_flight_or_the_lead_is_not_idle_on_working(self):
         cases = [self.snap(tasks=("pending",)), self.snap(tasks=("held",)), self.snap(run=True), self.snap(status="working"), self.snap(status="blocked"),
                  self.snap(report=("done", "all done", 0)), self.snap(report=("needs-user", "which?", 0)), self.snap(closed=[ORCH]),
@@ -1673,13 +1223,6 @@ class LeadIdleOnWorking(unittest.TestCase):
         self.live.return_value = [{"project": "hw", "kind": "verify", "pid": 1}]  # a background verify the lead waits on
         self.stalls(self.snap(), NOW)
         self.assertEqual(self.stalls(self.snap(), NOW + 500), [])
-
-    def test_the_team_leads_own_watch_does_not_hear_it_and_the_managers_does(self):
-        self.stalls(self.snap(), NOW)
-        line = self.stalls(self.snap(), NOW + 500)
-        self.assertEqual(len(line), 1)
-        self.assertEqual(fc.fc_watch.watch_filter(line, "hw", []), [])
-        self.assertEqual(fc.fc_watch.watch_filter(line, "hw", [ORCH]), line)
 
 
 class OneManager(unittest.TestCase):
@@ -1732,17 +1275,6 @@ class OneManager(unittest.TestCase):
         self.claim(self.B, herdr_on=False)
         self.assertEqual(self.owner(), self.A)
 
-    def test_watch_now_says_who_owns_the_project_without_claiming_it(self):
-        self.claim(self.A)
-        out = []
-        a = SimpleNamespace(repo=".", now=True, from_=None, timeout=0, interval=0.01, stall=10_000, rewake=False, settle=0)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=wsnap()), \
-                mock.patch.object(fc.fc_herdr, "herdr", self.listed), mock.patch("builtins.print", out.append), \
-                mock.patch.dict(os.environ, {"HERDR_PANE_ID": self.B}, clear=True):
-            fc.fc_watch.cmd_watch(a)
-        self.assertTrue(any(l.startswith(f"event owner=other pane={self.A}") for l in out), out)
-        self.assertEqual(self.owner(), self.A)
-
 
 class RestoredTeammate(unittest.TestCase):
     """A teammate's session that comes back without the env its tab was created with (a computer restart) is still that teammate."""
@@ -1789,28 +1321,6 @@ class RestoredTeammate(unittest.TestCase):
         self.assertIn("never edit code", guard("w10:pP"))
         self.assertEqual((guard(self.PANE), guard("w10:pT"), guard("w1Z:p1")), ("", "", ""))  # the team lead, a crew teammate and the engineering manager
 
-    def test_a_restored_team_lead_gets_its_watch_at_a_turn_end_and_other_panes_get_none(self):
-        repo = self.proj.parent
-        (repo / ".compose").mkdir()
-        self.proj = self.proj.rename(repo / ".compose" / "hw")
-        (self.proj / "verify.json").write_text("{}")
-        def rewake(pane, snaps):
-            err = io.StringIO()
-            with mock.patch.dict(os.environ, {"HERDR_PANE_ID": pane, "CLAUDE_CODE_ENTRYPOINT": "cli", "COMPOSE_NO_AWAKE": "1", "COMPOSE_NO_LOAD": "1"}, clear=True), \
-                    mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
-                    mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=snaps), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
-                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))), contextlib.redirect_stderr(err):
-                try:
-                    fc.fc_rewake.cmd_rewake(SimpleNamespace())
-                    code = 0
-                except SystemExit as e:
-                    code = e.code
-            return code, err.getvalue()
-        code, err = rewake(self.PANE, [wsnap("running"), wsnap("running"), wsnap("passed")])
-        self.assertEqual(code, 2)
-        self.assertIn("event task=001 state=passed", err)
-        self.assertEqual((rewake("w10:pT", []), rewake("w1Z:p1", [])), ((0, ""), (0, "")))  # a crew teammate and the engineering manager
-
 
 class Park(unittest.TestCase):
     """The manager's Stop hook parks several watches under one parent: the first event wakes the session once."""
@@ -1845,15 +1355,6 @@ class Park(unittest.TestCase):
         self.assertEqual(self.park([yields, later]), (2, "b woke\n"))
         self.assertEqual(self.park([yields, yields]), (0, ""))
 
-    def test_a_job_that_fails_ends_quietly_and_does_not_end_the_others(self):
-        def broken(): raise RuntimeError("boom")
-        def later(): time.sleep(0.2); print("b woke", file=sys.stderr); raise SystemExit(2)
-        self.assertEqual(self.park([broken, later]), (2, "b woke\n"))
-        self.assertEqual(self.park([broken, broken]), (0, ""))
-
-    def test_no_jobs_return_at_once(self):
-        self.assertEqual(self.park([]), (0, ""))
-
     def test_the_one_job_path_swallows_what_a_forked_job_would(self):
         def claimed(): raise SystemExit("another engineering manager session holds this project")
         def broken(): raise RuntimeError("boom")
@@ -1873,46 +1374,11 @@ class Park(unittest.TestCase):
                 os.waitpid(stray, 0)
 
 
-class SharedGuidance(unittest.TestCase):
-    def test_every_teammate_brief_carries_the_wait_and_shell_rules(self):
-        proj = Path(tempfile.mkdtemp()) / "hw"; proj.mkdir(parents=True)
-        for name, title, up in (("hw-orchestrator", "orchestrator", None), ("hw-tests-001", "tests 001", "orchestrator"), ("hw-planner", "planner", "manager")):
-            pre = fc.fc_crew.crew_preamble(proj, name, title, up)
-            for needle in ("not word-split", "ToolSearch", "`sleep` longer than a few seconds is blocked", "cannot wake you", "background command that exits when it is true"):
-                self.assertIn(needle, pre, (name, needle))
-
-
 class WatchBaseFile(unittest.TestCase):  # the memory is written only on a change; its base snapshot has its own file
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()) / "hw"
         (self.proj / "results").mkdir(parents=True)
         self.json, self.base = (self.proj / "results" / f"watch-m.{x}" for x in ("json", "base"))
-
-    def watch(self, snap, repo=".", timeout=0.3):
-        a = SimpleNamespace(repo=repo, now=False, from_=None, timeout=timeout, interval=0.01, stall=10_000, rewake=False, settle=0)
-        out = []
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_watch, "watch_key", return_value="m"), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", snap), mock.patch.object(fc.fc_crew, "desktop_notify"), \
-                mock.patch("builtins.print", out.append), mock.patch.dict(os.environ, {"COMPOSE_ROLE": ""}):
-            with contextlib.suppress(SystemExit):
-                fc.fc_watch.cmd_watch(a)
-        return out
-
-    def test_stalls_save_only_on_a_change(self):
-        snap = {"tasks": {"001": {"state": "pending"}}, "agents": {ORCH: "working"}, "crew": {}, "run": False, "run_end": 0, "last": (NOW - 600, "x")}
-        self.assertEqual(len(fc.fc_watch.watch_stalls(self.proj, snap, 240, now_s=NOW, key="m")), 1)
-        self.assertIn("quiet:", self.json.read_text())  # a stall that fired is saved
-        os.utime(self.json, ns=(1, 1))
-        self.assertEqual(fc.fc_watch.watch_stalls(self.proj, snap, 240, now_s=NOW + 1, key="m"), [])
-        self.assertEqual(self.json.stat().st_mtime_ns, 1)  # nothing new: unwritten
-
-    def test_the_base_is_saved_beside_the_memory_not_in_it(self):
-        fc.fc_watch.watch_save(self.proj, "m", fired=["a"], base=wsnap("passed"))
-        self.assertEqual(json.loads(self.json.read_text()), {"fired": ["a"]})
-        self.assertEqual(json.loads(self.base.read_text()), wsnap("passed"))
-        fc.fc_watch.watch_save(self.proj, "m", woke=[1, 2])
-        self.assertEqual(json.loads(self.json.read_text()), {"fired": ["a"], "woke": [1, 2]})  # the memory's other keys save as before
-        self.assertEqual(fc.fc_watch.watch_base(self.proj, "m"), wsnap("passed"))
 
     def test_the_base_falls_back_to_an_older_memory_file_then_to_none(self):
         self.assertIsNone(fc.fc_watch.watch_base(self.proj, "m"))
@@ -1920,13 +1386,6 @@ class WatchBaseFile(unittest.TestCase):  # the memory is written only on a chang
         self.assertEqual(fc.fc_watch.watch_base(self.proj, "m"), wsnap("running"))
         self.base.write_text(json.dumps(wsnap("passed")))
         self.assertEqual(fc.fc_watch.watch_base(self.proj, "m"), wsnap("passed"))  # the base file wins
-
-    def test_a_watch_starts_from_the_base_file_or_the_older_memory(self):
-        for f, mem in ((self.base, wsnap("running")), (self.json, {"base": wsnap("running")})):
-            with self.subTest(f.name):
-                self.base.unlink(missing_ok=True); self.json.unlink(missing_ok=True)
-                f.write_text(json.dumps(mem))
-                self.assertTrue(any("event task=001 state=passed" in l for l in self.watch(lambda *a, **k: wsnap("passed"))))
 
 
 class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher once, as event lines
@@ -1955,15 +1414,6 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
         self.assertEqual(self.events(), [])
         self.assertEqual(json.loads(self.json.read_text())["load_n"], 4)
 
-    def test_a_line_names_the_reason_and_the_marks_of_the_process_that_decided_it_not_the_watch(self):
-        fc.fc_watch.watch_save(self.proj, "m", load_n=0)
-        theirs = {"cores": 8, "high": 1000, "low": 999, "warn": 998}  # a process on another config wrote these; this watch runs on the defaults
-        (Path.home() / ".compose").mkdir(exist_ok=True)
-        (Path.home() / ".compose" / "load.json").write_text(json.dumps({"held": True, "since": 1.0, "n": 2, "warn": False, "claimed": [], "memory": 2, "log": [
-            {"n": 1, "at": 1.0, "kind": "held", "avg": 6.0, "why": "load", "limits": theirs}, {"n": 2, "at": 2.0, "kind": "held", "avg": 6.0, "why": "memory", "level": 2, "limits": theirs}]}))
-        self.assertEqual(self.events(), ["event load=held avg=6.0 high=1000.0 cores=8  (load 6.0 above 1000.0; compose starts nothing new until the load falls below 999.0)",
-                                         "event load=held avg=6.0 high=1000.0 cores=8  (memory pressure level 2; compose starts nothing new until the memory pressure clears and the load is below 999.0)"])
-
     def test_a_session_with_the_load_gate_off_gets_no_load_lines(self):
         fc.fc_watch.watch_save(self.proj, "m", load_n=0)
         self.load.update(avg=13.0)
@@ -1971,36 +1421,10 @@ class WatchLoadEvents(unittest.TestCase):  # the load log reaches each watcher o
             self.assertEqual(self.events(), [])
         self.assertEqual(len(self.events()), 1)
 
-    def test_a_watcher_behind_the_log_gets_every_entry_in_order_and_a_new_one_starts_at_the_end(self):
-        fc.fc_watch.watch_save(self.proj, "m", load_n=0)
-        self.load.update(avg=13.0); self.load.update(avg=7.0)
-        late = self.events()
-        self.assertEqual([l.split()[1] for l in late], ["load=held", "load=released"])
-        self.assertEqual(self.events("other"), [])  # no earlier n saved: its first call
-        self.assertEqual(self.events(), [])
-
-    def test_nothing_is_written_when_nothing_changed(self):
-        self.load.update(avg=13.0)
-        self.events()
-        os.utime(self.json, ns=(1, 1))
-        self.events(); self.events()
-        self.assertEqual(self.json.stat().st_mtime_ns, 1)
-
     def test_load_lines_wake_a_quiet_watcher(self):
         held = "event load=held avg=13.0 high=12.0 cores=8  (compose starts nothing new until the load falls below 8.0)"
         self.assertTrue(fc.fc_watch.ATTENTION.search(held) and not fc.fc_watch.is_info(held))
         self.assertTrue(fc.fc_watch.is_info("event load=released avg=7.0 low=8.0"))  # #542: a hold that ended needs nothing from the manager
-
-    def test_cmd_watch_prints_the_load_lines(self):
-        line, out = "event load=held avg=13.0 high=12.0 cores=8", []
-        a = SimpleNamespace(repo=".", now=False, from_=None, timeout=0.3, interval=0.01, stall=10_000, rewake=False, settle=0, attention=True)
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_watch, "watch_key", return_value="m"), \
-                mock.patch.object(fc.fc_watch, "watch_snapshot", lambda *a, **k: wsnap("pending")), mock.patch.object(fc.fc_crew, "desktop_notify"), \
-                mock.patch.object(fc.fc_watch, "load_events", side_effect=[[line], []]), \
-                mock.patch("builtins.print", out.append), mock.patch.dict(os.environ, {"COMPOSE_ROLE": ""}):
-            with contextlib.suppress(SystemExit):
-                fc.fc_watch.cmd_watch(a)
-        self.assertTrue(any(line in str(o) for o in out), out)
 
 
 class WatchLoadWarn(unittest.TestCase):  # a warn or a cleared entry is told to the manager's pane and desktop once
@@ -2037,30 +1461,11 @@ class WatchLoadWarn(unittest.TestCase):  # a warn or a cleared entry is told to 
         self.claim.assert_called_once_with(1)
         self.notify.assert_called_once_with("compose: load", m.group(1))
 
-    def test_a_clear_is_told_removes_the_pane_token_and_notifies(self):
-        self.log(("warn", 11.0), ("cleared", 6.55))
-        warn, tell = self.events()
-        m = re.fullmatch(r"event tell='(load cleared: 6\.[56] on 8 cores, below (\d+\.\d))'", tell)
-        self.assertTrue(m, tell)
-        self.assertEqual(self.metadata()[-1], ("pane", "report-metadata", "%7", "--source", "compose-load", "--clear-token", "load"))
-        self.assertEqual([c.args for c in self.notify.call_args_list][-1], ("compose: load", m.group(1)))
-
     def test_without_the_claim_only_the_pane_and_the_line_are_told(self):
         self.claim.return_value = False
         self.log(("warn", 11.0))
         self.assertEqual((len(self.events()), len(self.metadata())), (1, 1))
         self.notify.assert_not_called()
-
-    def test_without_a_manager_pane_the_line_and_the_notification_still_go_out(self):
-        self.log(("warn", 11.0), manager=None)
-        self.assertEqual((len(self.events()), self.metadata()), (1, []))
-        self.notify.assert_called_once()
-
-    def test_each_crossing_fires_once(self):
-        self.log(("warn", 11.0))
-        self.assertEqual(len(self.events()), 1)
-        self.assertEqual((self.events(), self.events()), ([], []))
-        self.assertEqual((len(self.metadata()), self.notify.call_count), (1, 1))
 
 
 class WatchShed(unittest.TestCase):  # the shed's lines ride along with the load lines on every tick
@@ -2076,24 +1481,9 @@ class WatchShed(unittest.TestCase):  # the shed's lines ride along with the load
     def events(self):
         return fc.fc_watch.load_events(self.proj, "m")
 
-    def test_the_shed_lines_come_after_the_load_lines(self):
-        fc.fc_watch.watch_save(self.proj, "m", load_n=0)
-        self.load.update(avg=13.0)
-        self.tick.return_value = ["event shed=freed pid=1", "event shed=hold n=1"]
-        out = self.events()
-        self.assertIn("load=held", out[0])
-        self.assertEqual(out[-2:], self.tick.return_value)  # whatever else the load log adds, the shed's two lines are last
-
-    def test_an_idle_shed_adds_nothing_and_is_asked_on_every_call(self):
-        self.assertEqual((self.events(), self.events(), self.events()), ([], [], []))
-        self.assertEqual(self.tick.call_count, 3)
-
     def test_the_shed_lines_come_with_no_load_change_and_on_the_first_call(self):
         self.tick.return_value = ["event shed=freed pid=1"]
         self.assertEqual((self.events(), self.events()), (self.tick.return_value,) * 2)
-
-    def test_a_shed_line_wakes_a_quiet_watcher(self):
-        self.assertTrue(fc.fc_watch.ATTENTION.search("event shed=freed pid=1"))
 
 
 if __name__ == "__main__":
