@@ -30,7 +30,7 @@ Change no code and no file outside {run}.
 Finish when every criterion is judged or noted in {findings} as not reached, and the driver wrote `DONE` after your last request: end your `bp record`, send `qa: finished`, and report `done "<n> findings, <the blocking ones in a line>; {findings}"`.
 """
 
-# The words of the briefs that depend on the list: walk and judge only the listed criteria, or every story's when no story is labelled.
+# The words of the briefs that depend on the list: walk and judge only the listed criteria, or every story's when no story can be judged (no labels, or tasks with no `covers:`).
 LISTED = {"stories": "the stories listed below", "journeys": "the journeys of the listed stories only,", "listed": "listed "}
 EVERY = {"stories": "each story's acceptance criteria", "journeys": "every story's journey", "listed": "", "todo": "", "record": ""}
 RECORD = """Record the verdict of each listed criterion as soon as it is judged, with the frame that shows it: `compose handtest --project {slug} --verdict <story>:AC<n>=met --seen "<what was seen, under 100 characters>" --frame {run}/frames/<file>`, or `=unmet` when it is not met. The frame is the file in {run}: the verdict counts for the build this run started on. A criterion not reached gets no verdict: say so in {findings}. A later verdict replaces the one before.
@@ -100,18 +100,20 @@ def todo_text(todo):
 def cmd_handtest(a):
     """Start the hand test of the stack top as two teammates: `handtest` drives the browser the way a user would, `handtest-qa` watches its
     screen and pane, records a verdict per criterion, writes the findings, and sends it edge cases. Both share one BP_PORT and one run folder
-    under results/handtest/. They get the unproven `hand` criteria, and with none nothing starts; a project where no story is labelled
-    gets every story's criteria. `--print` shows the briefs and starts nothing. `--verdict` records one verdict instead."""
+    under results/handtest/. They get the unproven `hand` criteria, and with none nothing starts; a project where no story can be judged
+    (none is labelled, or the labelled ones' tasks have no `covers:`) gets every story's criteria. `--print` shows the briefs and starts nothing. `--verdict` records one verdict instead."""
     proj = fc_core.project_dir(a)
     if a.verdict is not None:
         return record_verdict(a, proj)
     wt, repo = fc_herdr.project_worktree(proj), Path(a.repo)
     words, top = EVERY, fc_layers.stack_top(repo, proj)
-    stories = [s for _, s, _ in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {})]
-    bare = [s for s in stories if fc_routerec.story_proofs(s["description"]) is None]
-    if len(bare) < len(stories):
-        if m := sum(s.get("status") != "Done" for s in bare):
-            print(f"{m} stories unlabelled: compose route --recalculate labels them")
+    stories = fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {})
+    labelled = lambda s: fc_routerec.story_proofs(s["description"]) is not None
+    bare = [s for _, s, _ in stories if not labelled(s)]
+    loose = [s for _, s, kids in stories if labelled(s) and not fc_ac.checked(fc_ac.trace(s["description"], kids)[1])]  # no task of it has `covers:`: started the old way, like a story with no labels
+    for line in fc_proof.blind_lines(*(sum(s.get("status") != "Done" for s in found) for found in (bare, loose))):
+        print(line)
+    if len(bare) + len(loose) < len(stories):
         todo = fc_proof.hand_todo(repo, proj, top)
         if not todo:
             return print(f"no hand criterion is unproven at {top[:7]}")

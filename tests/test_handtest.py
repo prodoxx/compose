@@ -29,6 +29,28 @@ class Verdict(unittest.TestCase):
         self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, False, "nothing shows", self.frame, "qa")["result"], "fail")
         self.assertEqual(proof(), ["AC1", "AC2"])
 
+    def test_the_hand_test_starts_on_the_unproven_hand_criteria_on_none_when_all_are_proven_and_the_old_way_without_covers(self):
+        def start():
+            out, started = io.StringIO(), []
+            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), mock.patch.object(fc.fc_core, "free_port", return_value=9411), \
+                    mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=started.append):
+                fc_handtest.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="feat", extra=None, print_=False, verdict=None))
+            return out.getvalue(), [s.brief for s in started]
+        out, briefs = start()
+        self.assertEqual(len(briefs), 2)
+        for brief in briefs:  # only the unproven `hand` criterion, not the `auto` one
+            self.assertIn(f"The criteria this hand test has to see, by story:\nJOB-1\n- {SAVE}\n", brief)
+            self.assertNotIn("row is stored", brief)
+        test_proof.Unproven.hand(self, "pass")
+        self.assertEqual(start(), (f"no hand criterion is unproven at {TOP[:7]}\n", []))
+        self.sync(first=None, other=None)  # labelled, and its tasks predate `covers:`: nothing says which criteria are built
+        out, briefs = start()
+        self.assertIn("1 stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks\n", out)
+        self.assertEqual(len(briefs), 2)
+        for brief in briefs:
+            self.assertIn("each story's acceptance criteria", brief)
+            self.assertNotIn("The criteria this hand test has to see", brief)
+
     def test_a_verdict_names_the_commit_of_the_hand_test_its_frame_is_from(self):
         runs = self.proj / "results" / "handtest"
         for run, sha in (("20261224-090000", SEEN), ("20261225-090000", TOP)):

@@ -36,11 +36,11 @@ class Unproven(unittest.TestCase):
         sha = {"HEAD": TOP, "compose/feat": TOP, TOP: TOP, SEEN: SEEN}.get(argv[-1].removesuffix("^{commit}"), "")
         return subprocess.CompletedProcess(argv, 0 if sha else 1, sha + "\n", "")
 
-    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n", other="none", state="In Review", here=True):
-        """The synced story and tasks; task 002 covers `other`, stands in `state`, and is another repo's unless `here`."""
+    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n", other="none", state="In Review", here=True, first="AC1, AC2"):
+        """The synced story and tasks; task 001 covers `first` and task 002 `other` (None: its block has no `covers:`), which stands in `state` and is another repo's unless `here`."""
         task = lambda issue, tid, files, covers: {"id": issue, "title": tid, "parentId": "JOB-1", "status": "In Review", "description":
-            f"## Acceptance criteria\n* works\n\n```compose\nid: {tid}\nfiles: {files}\ncovers: {covers}\ntest: true\n```\n"}
-        tasks = [task("JOB-2", "001", "form.py", "AC1, AC2"), task("JOB-3", "002", "other.py", other)]
+            f"## Acceptance criteria\n* works\n\n```compose\nid: {tid}\nfiles: {files}\n" + (f"covers: {covers}\n" if covers else "") + "test: true\n```\n"}
+        tasks = [task("JOB-2", "001", "form.py", first), task("JOB-3", "002", "other.py", other)]
         tasks[1]["status"] = state
         story = {"title": "s", "status": "In Progress", "description": f"## Acceptance criteria\n* {save}\n* {API}{proof}"}
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks[:1 + here]], "elsewhere": [] if here else [{"id": "002"}],
@@ -149,6 +149,15 @@ class Unproven(unittest.TestCase):
         self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
         self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["stories"], {})  # not judged, which is not proven
 
+    def test_a_labelled_story_whose_tasks_name_no_criteria_is_counted_as_not_judged_and_never_as_proven(self):
+        self.checks()
+        self.sync(first=None, other=None)  # planned before `covers:`, labelled by a later run
+        self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
+        kept = json.loads((self.proj / "results" / "proof.json").read_text())
+        self.assertEqual((kept["stories"], kept["unlabelled"], kept.get("uncovered")), ({}, 0, 1))
+        self.assertEqual(fc_proof.hand_todo(self.repo, self.proj), [])
+        self.assertIn("1 stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks", fc_proof.verify_lines(self.repo, self.proj, TOP))
+
     def test_empty_checks_prove_nothing_and_the_reason_says_so(self):
         self.checks()
         self.hand("pass")
@@ -158,7 +167,8 @@ class Unproven(unittest.TestCase):
     def test_a_story_with_no_labels_is_counted_and_only_a_confirmed_not_met_holds_it(self):
         self.sync(proof="")
         self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
-        self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text()), {"commit": TOP, "stories": {}, "holds_push": 0, "unlabelled": 1})
+        kept = json.loads((self.proj / "results" / "proof.json").read_text())
+        self.assertEqual([kept[k] for k in ("commit", "stories", "holds_push", "unlabelled")], [TOP, {}, 0, 1])
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [])
         self.accept(confirmed=True, evidence="never stored")
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [("AC2", "not met at the verified tip 2222222 (never stored)")])

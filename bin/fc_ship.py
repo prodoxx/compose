@@ -31,11 +31,11 @@ REFUSED = "submit refused: "  # how the stop of a stack with unproven criteria s
 
 def unproven(repo, proj, top=None, gated=True):
     """(the criteria whose missing proof holds a push at `top`, by default the stack top, judged now; the lines that list them, with the hand test's
-    command when it can prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push. On a fix
+    command when it can prove one, then the dismissal's, then what the gate leaves out: fc_proof.left_out). One that waits only for another repo's tasks holds its story, never the push. On a fix
     round whose layer gate has not run (`gated` False) one that waits only for the checks is left out: that gate runs them."""
     rows = [r for r in fc_proof.refresh(repo, proj, top or fc_layers.stack_top(repo, proj)) if not r["elsewhere"] and (gated or not r["not_run"])]
     hand = [f"  the hand test proves the hand criteria: compose handtest --project {proj.name}"] if any(r["label"] == "hand" for r in rows) else []
-    return rows, fc_proof.lines(rows) + hand + fc_proof.dismiss_line(rows, proj.name)
+    return rows, fc_proof.lines(rows) + hand + fc_proof.dismiss_line(rows, proj.name) + fc_proof.left_out(proj)
 
 def refusal(repo, proj, top, gated):
     """The refusal of a submit whose criteria are not all proven at `top`, "" when they are."""
@@ -65,6 +65,8 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
     if why := refusal(repo, proj, top, gated=not fixing):
         return why
+    for line in fc_proof.left_out(proj):  # a submit that goes on says it too: these criteria hold nothing
+        fc_core.say(line)
     fc_fanout.widen(cfg, getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:
         why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), {l["branch"] for l in layers} if fixing else frozenset())

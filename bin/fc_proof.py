@@ -1,7 +1,7 @@
 """Which story criteria are unproven, and why: one rule over the evidence ledger, by each criterion's label (fc_routerec.story_proofs).
 Each needs every task that covers it passed. Then `hand` needs a met hand test verdict on the code as it stands, and `auto` the full checks
 passing at the stack top and no confirmed NOT_MET. A criterion with no covering task passed yet is not judged, nor is a Done story; a story
-with no labels is only counted. fc_ac, which ranks below, reads the answer from results/proof.json."""
+with no labels is only counted, and so is a labelled one whose tasks name no criteria (no `covers:`). fc_ac, which ranks below, reads the answer from results/proof.json."""
 import json
 
 import fc_ac, fc_core, fc_evidence, fc_ledger, fc_routerec, fc_tasks
@@ -64,21 +64,22 @@ def hand_gap(repo, proj, sid, cid, files, top):
 
 def judge(repo, proj, top):
     """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)
-    and whether it waits only for tasks of another repo (`elsewhere`) or, of this repo, only for the checks to run at `top` (`not_run`)} of every story judged, how many stories have no labels) at the commit `top`."""
+    and whether it waits only for tasks of another repo (`elsewhere`) or, of this repo, only for the checks to run at `top` (`not_run`)} of every story judged,
+    what the rule cannot judge: how many stories are `unlabelled`, and how many labelled ones are `uncovered`, their tasks naming no criteria) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
     built, aside = passed_tasks(proj, issues), {t["id"] for t in fc_tasks.elsewhere(proj)}
     accepted, dismissed = fc_ac.acceptance(proj), fc_ac.dismissed(proj)
-    checks, out, unlabelled = checks_gap(repo, proj, feature, top), {}, 0
+    checks, out, blind = checks_gap(repo, proj, feature, top), {}, {"unlabelled": 0, "uncovered": 0}
     for sid, story, kids in fc_ac.stories(issues):
         if story.get("status") == "Done":
             continue
         labels = fc_routerec.story_proofs(story["description"])
-        if labels is None:
-            unlabelled += 1
-            continue
         acs, tasks = fc_ac.trace(story["description"], kids)
+        if labels is None or not fc_ac.checked(tasks):  # no `covers:` at all: nothing says which criteria are built
+            blind["unlabelled" if labels is None else "uncovered"] += 1
+            continue
         verdicts = {r["ac"]: r for r in ((accepted.get("stories") or {}).get(sid) or {}).get("rows") or []}
         for n, text in acs:
             cover = sorted(t for t, v in tasks.items() if n in (v or ()))
@@ -104,7 +105,7 @@ def judge(repo, proj, top):
             why += [f"task {t} has not passed its check" for t in unbuilt if t in aside]
             if why := "; ".join(filter(None, why)):
                 found.append({"story": sid, "ac": f"AC{n}", "id": cid, "label": label, "why": why, "text": text, "unseen": bool(gap), "elsewhere": not here, "not_run": here == [NOT_RUN]})
-    return out, unlabelled
+    return out, blind
 
 
 def listed(stories, *keys):
@@ -133,12 +134,23 @@ def dismiss_line(rows, name):
     return [f"  a criterion nobody can prove (no browser for the hand test, say) is dismissed with a reason: compose review --project {name} --dismiss {r['story']}:{r['ac']} --reason \"<why it counts as met>\"" for r in rows[:1]]
 
 
+def blind_lines(unlabelled, uncovered):
+    """One line for the stories with no labels and one for the labelled stories whose tasks have no `covers:`: the rule judges neither, and neither holds a push."""
+    return ([f"{unlabelled} stories unlabelled: compose route --recalculate labels them"] if unlabelled else []) + (
+        [f"{uncovered} stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks"] if uncovered else [])
+
+
+def left_out(proj):
+    """What a submit says of the criteria the last judging (results/proof.json) left out of its gate: the stories whose tasks have no `covers:`."""
+    return blind_lines(0, fc_ac.read(proj / "results" / fc_ac.PROOF).get("uncovered"))
+
+
 def verify_lines(repo, proj, top):
     """What every verify says of the proof at the commit it stood on, judged now and kept: each unproven criterion, then what leaves the rule blind."""
     rows, cfg = refresh(repo, proj, top), fc_core.project_config(proj)
-    bare = fc_ac.read(proj / "results" / fc_ac.PROOF).get("unlabelled")
+    kept = fc_ac.read(proj / "results" / fc_ac.PROOF)
     return ([f"proof  {len(rows)} unproven" if rows else "proof  ok", *lines(rows), *dismiss_line(rows, proj.name)]
-            + ([f"{bare} stories unlabelled: compose route --recalculate labels them"] if bare else [])
+            + blind_lines(kept.get("unlabelled"), kept.get("uncovered"))
             + (["verify WARN  the acceptance judge is off in verify.json"] if not cfg.get("jev_acceptance", True) else [])
             + (["verify WARN  verify.json has no checks"] if not cfg.get("checks") else []))
 
@@ -146,10 +158,11 @@ def verify_lines(repo, proj, top):
 def refresh(repo, proj, top=None):
     """`unproven`, also kept in results/proof.json for the readers that rank below this module or run no git: `stories` has an entry for each
     story judged, empty when all of it is proven, and `holds_push` counts the criteria a submit waits for. A row whose `elsewhere` is true waits only
-    for tasks of another repo: those are Done once merged, so two repos' stacks would wait for each other if it held the push."""
+    for tasks of another repo: those are Done once merged, so two repos' stacks would wait for each other if it held the push. `unlabelled` and
+    `uncovered` count the stories the rule cannot judge (`judge`); a file written before a key existed lacks it."""
     sha = commit_of(repo, proj, top)
-    stories, unlabelled = judge(repo, proj, sha)
+    stories, blind = judge(repo, proj, sha)
     (proj / "results").mkdir(parents=True, exist_ok=True)
     fc_core.atomic_write(proj / "results" / fc_ac.PROOF, json.dumps(
-        {"commit": sha, "stories": {sid: [[r["ac"], r["why"]] for r in rows] for sid, rows in stories.items()}, "holds_push": sum(not r["elsewhere"] for rows in stories.values() for r in rows), "unlabelled": unlabelled}, indent=2))
+        {"commit": sha, "stories": {sid: [[r["ac"], r["why"]] for r in rows] for sid, rows in stories.items()}, "holds_push": sum(not r["elsewhere"] for rows in stories.values() for r in rows), **blind}, indent=2))
     return listed(stories, "story", "ac", "label", "why", "elsewhere", "not_run")
