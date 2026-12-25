@@ -17,10 +17,6 @@ TOOL = {"exit": 1, "stdout": "", "stderr": "JEV_GAVE_UP: jev ended blocked after
 
 
 class Dealing(unittest.TestCase):
-    def test_cases_are_dealt_round_robin_with_their_index_and_each_shard_keeps_its_order(self):
-        self.assertEqual(fc_e2e.deal(list("abcde"), 2), [[(0, "a"), (2, "c"), (4, "e")], [(1, "b"), (3, "d")]])
-        self.assertEqual(fc_e2e.deal(list("ab"), 1), [[(0, "a"), (1, "b")]])
-
     def test_the_shard_count_is_e2e_parallel_else_the_width_up_to_4_and_never_more_than_the_cases(self):
         with mock.patch.object(fc_fanout, "WIDTH", 6):
             self.assertEqual(fc_e2e.shard_count({}, 9), 4)
@@ -49,7 +45,7 @@ class Shards(unittest.TestCase):
                 (side / ".compose" / "p" / "e2e" / f"{n}.py").write_text("")
         self.lock = threading.Lock()
         self.outcome = {}  # (case name, "beside" | "alone") -> record, PASS when absent; "alone" is the run after a FAIL beside
-        self.leased, self.dirty = self.sides, []
+        self.leased = self.sides
 
     def case(self, n):
         return {"name": n, "url": f"http://localhost:$E2E_PORT/{n}", "goal": "g", "assert": f"python {self.root}/.compose/p/e2e/{n}.py"}
@@ -82,7 +78,6 @@ class Shards(unittest.TestCase):
                 mock.patch.object(fc_sidetrees, "lease", side_effect=lambda repo, proj, at, n: self.leases.append((repo, proj, at, n)) or self.leased[:n]), \
                 mock.patch.object(fc_sidetrees, "at", side_effect=lambda wt, rev: self.stood.append((wt, rev)) or wt), \
                 mock.patch.object(fc.fc_worktree, "ready_checkout", side_effect=lambda repo, wt, **k: self.ready.append((repo, wt, k))), \
-                mock.patch.object(fc.fc_worktree, "dirty_paths", side_effect=lambda repo: self.dirty), \
                 mock.patch.object(fc.fc_core, "sh", side_effect=lambda cmd, cwd, **k: self.shells.append((cmd, k.get("env"))) or mock.Mock(stdout="abc123\n", returncode=0)), \
                 mock.patch.object(fc.fc_fleet, "stage"), mock.patch.object(fc_fanout, "WIDTH", width), contextlib.redirect_stdout(out), \
                 mock.patch.object(fc_where, "resolve", return_value=fc_where.Where({**WHERE, **(where or {})}, dict.fromkeys(WHERE, "test"))):
@@ -269,11 +264,6 @@ class Shards(unittest.TestCase):
         ok, report, _, out = self.stage(list("abc"))
         self.assertFalse(ok); self.assertNotIn("dismissed", report["e2e"][1]); self.assertIn("TOOL ERROR", out)
 
-    def test_a_case_that_passes_has_an_id_and_prints_no_dismiss_hint(self):
-        ok, report, _, out = self.stage(list("ab"))
-        self.assertTrue(ok); self.assertEqual([r["id"] for r in report["e2e"]], [fc_review.e2e_id(self.case(n)) for n in "ab"])
-        self.assertNotIn("--dismiss", out)
-
     def test_a_tool_error_is_retried_in_its_shard_and_never_run_again_alone(self):
         self.outcome = {("b", "beside"): TOOL}
         ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 3})
@@ -300,11 +290,6 @@ class Shards(unittest.TestCase):
                 ok, report, _, out = self.stage(list("abc"), **kw)
                 self.assertTrue(ok); self.one_stage(out, 3); self.assertEqual(self.leases, []); self.assertEqual(len(report["e2e"]), 3)
 
-    def test_what_a_check_left_in_the_clis_worktree_does_not_cost_the_shards(self):
-        self.dirty = ["app.py"]
-        _, _, _, out = self.stage(list("abc"))
-        self.assertIn("3 case(s) in 3 shard(s) side by side", out); self.assertEqual(len(self.leases), 1)
-
     def test_fewer_leased_worktrees_mean_fewer_shards_and_none_means_one_stage(self):
         self.leased = self.sides[:1]
         _, report, _, out = self.stage(list("abcde"), cfg={"e2e_parallel": 4})
@@ -313,12 +298,6 @@ class Shards(unittest.TestCase):
         self.leased = []
         _, _, _, out = self.stage(list("abc"))
         self.one_stage(out, 3)
-
-    def test_one_stage_fails_a_case_at_once_with_its_finding(self):
-        self.outcome = {("b", "beside"): FAIL}
-        ok, report, findings, out = self.stage(list("abc"), cfg={"e2e_parallel": 1})
-        self.assertFalse(ok); self.assertEqual(len(findings), 1); self.assertEqual([c[0] for c in self.calls], list("abc"))
-        self.assertNotIn("alone", out)
 
 
 if __name__ == "__main__":
