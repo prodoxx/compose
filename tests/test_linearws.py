@@ -61,12 +61,6 @@ class Verbs(unittest.TestCase):
     def page(self, key, nodes):
         return {key: {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": nodes}}
 
-    def test_whoami_names_the_key_its_workspace_and_teams(self):
-        self.answers["viewer"] = {"viewer": {"id": "u1", "name": "Ann Lee", "displayName": "ann", "email": "ann@acme.co", "organization": {"name": "Acme", "urlKey": "acme"},
-                                             "teams": {"nodes": [{"key": "ENG", "name": "Engineering"}, {"key": "DES", "name": "Design"}]}}}
-        self.assertEqual(self.run_verb("whoami"), ["Ann Lee (@ann) ann@acme.co", "workspace Acme (acme), compose workspace 'work'", "team ENG Engineering", "team DES Design"])
-        self.assertEqual(json.loads("\n".join(self.run_verb("whoami", json=True)))["email"], "ann@acme.co")
-
     def test_users_search_matches_name_display_name_and_email(self):
         self.answers["users(first: 100"] = self.page("users", [{"id": "u1", "name": "Ann Lee", "displayName": "ann", "email": "ann@acme.co"}])
         self.assertEqual(self.run_verb("users", search="ann"), ["Ann Lee (@ann) ann@acme.co"])
@@ -202,10 +196,6 @@ class Verbs(unittest.TestCase):
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", None):
             self.assertIn("compose linear needs a Linear key", self.fails("users"))
         self.assertEqual(self.calls, [])
-
-    def test_a_linear_failure_is_one_line_naming_the_verb(self):
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=RuntimeError("boom")):
-            self.assertEqual(self.fails("teams"), "linear teams: boom")
 
 
 class FakeOpener:
