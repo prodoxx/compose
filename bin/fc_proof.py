@@ -142,7 +142,7 @@ def dismiss_line(rows, name):
 
 def blind_lines(unlabelled, uncovered):
     """One line for the stories with no labels and one for the labelled stories whose tasks have no `covers:`: the rule judges neither, and neither holds a push."""
-    return ([f"{unlabelled} stories unlabelled: compose route --recalculate labels them"] if unlabelled else []) + (
+    return ([f"{unlabelled} stories unlabelled: compose route labels them"] if unlabelled else []) + (
         [f"{uncovered} stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks"] if uncovered else [])
 
 

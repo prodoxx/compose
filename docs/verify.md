@@ -356,7 +356,7 @@ A review fix that an older compose left on `refs/compose/<project>/review/<task>
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 
 Every verify, at any depth, prints the answer after its stages: `proof  ok`, or `proof  N unproven` with a line per criterion that says why.
-`M stories unlabelled: compose route --recalculate labels them` counts the stories the rule cannot judge; they hold nothing.
+`M stories unlabelled: compose route labels them` counts the stories the rule cannot judge; they hold nothing.
 `M stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks` counts the labelled stories whose tasks name no criteria at all (planned before `covers:`).
 They hold nothing either, `compose handtest` and the submit print the same line, and the hand test walks every criterion of such a story.
 It also prints `verify WARN  the acceptance judge is off in verify.json` when `jev_acceptance` is `false`, and `verify WARN  verify.json has no checks` when `checks` is empty.
