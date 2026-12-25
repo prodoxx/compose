@@ -197,7 +197,7 @@ Description is the brief, then the block the CLI reads, last:
 One paragraph. What to build, where, exact export names.
 
 ## Acceptance criteria
-- One bullet per behavior. Each is checked by the test.
+- One bullet per behavior.
 
 ## Test plan
 - How to run: the `test:` command below.
@@ -213,14 +213,16 @@ One paragraph. What to build, where, exact export names.
 
 ```compose
 id: 001
-files: extension/deny_list.js
+files: extension/deny_list.js, tests/deny_list.test.js
 test: node --test tests/deny_list.test.js
-route: check-only
 ```
 ````
 
-- `route: check-only` is the default: no `protected:` line, and `test:` is the check that shows the work exists (the unit's existing test file, the build, a lint, a probe).
-  A task a verification policy's globs match, or one the product owner asked a test for, drops the `route:` line and names its test under `protected:` with `test:` running only that test (step 3).
+- `test:` is the cheapest existing check that shows the work exists (the unit's existing test file, the build, a lint, a probe).
+  `compose route` labels each criterion `test` (important logic, one test) or `check` (the existing checks are enough, no new test), and `compose tasks` prints the labels.
+  A task with a `test` criterion names the unit's test file in `files:` and runs it in `test:`; a task with none owns no test file (`spec-check` checks both).
+  A task a verification policy's globs match, or one the product owner asked a test for, names its test under `protected:` with `test:` running only that test (step 3), whatever its labels.
+  The planner writes no `route:` line; `compose quick` pins `route: check-only`.
 - `id` is the stack order a reviewer reads in, except a task always sits above its `after` tasks; ids are unique within the feature.
 - `covers` names the story's acceptance criteria the task builds, by their AC numbers: `covers: AC1, AC3`.
   A criterion's number is its `AC<n>` label, else its place under `## Acceptance criteria`.
@@ -233,7 +235,7 @@ route: check-only
   `run` prints each release proof or hold reason.
 - An issue under the feature without the block is not a task (a story): the CLI ignores it.
   One labelled `Task` is a hand task (a lowfi flow in Frame0): `run` never dispatches it, and spec-check counts it as one of its story's tasks.
-- `## Test plan` may end with a ```` ```scenarios ```` block per docs/tasks.md; `spec-check` checks it.
+- `## Test plan` may end with a ```` ```scenarios ```` block per docs/tasks.md, one scenario per criterion labelled `test`; `spec-check` checks it.
 - `## Interfaces` names, with exact signatures, what the task takes from other tasks (Consumes) and what other tasks take from it (Produces); a task nothing crosses omits the section.
 - A design task (0d) adds `kind: design` and replaces `files:` with `nodes:` (Figma page and top-level names it may touch); its `test:` is `compose figma judge --project <slug> --only NNN`.
   An optional `figma:` line (file key or url) names the task's own Figma file when not the stored one.
@@ -272,7 +274,7 @@ route: check-only
   What else waits is the never-set (0h): a push, money, scope they settled and the work would drop, a deletion.
   A wait holds only the action it gates: everything that does not need it keeps going, planning, shaping, tasks, and spec-check included.
 - A protected test is the contract where there is one (a verification policy matched the task's files, or the product owner asked), and the implementer never edits it.
-  Every other task is check-only: its `test:` is the check that shows the work exists, and verify's checks and e2e are the gate.
+  Every other task is proven by its labels: the implementer writes one small test per `test` criterion and none for a `check` criterion, and verify's checks and e2e are the gate.
 - A failure of compose itself is a `tool-bug` report, never a silent workaround and never an edit to the compose repo from a project (0h): the project works around it, the engineering manager's toolsmith only files it as an issue on prodoxx/compose, and never fixes it.
 - Commit messages describe the change itself, in plain words (`Save submissions in one transaction`).
   Teammates and the team lead never mention compose, waves, task ids, teammates, Linear, or the process in a commit message; the CLI's own commits follow the same rule; a message that slips through is fixed with `compose reword`, never `rebase -i`, `filter-branch`, or `--amend` and a force push.

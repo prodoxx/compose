@@ -13,12 +13,12 @@ A complete description looks like this:
 One paragraph. What to build, where, exact export names.
 
 ## Acceptance criteria
-- One bullet per behavior. Each is checked by the test.
+- One bullet per behavior.
 
 ## Test plan
 - How to run: the `test:` command below.
 - Covered: which behaviors the test exercises, in words.
-- Holdout: the test has cases not listed here.
+- Holdout: for a protected test, state that it has cases not listed here.
 
 ## Constraints
 - The plan's Global constraints that apply here. No new dependencies beyond what the goal names. Do not edit protected files.
@@ -30,15 +30,26 @@ One paragraph. What to build, where, exact export names.
 ```compose
 id: 002
 repo: acme/extension
-files: extension/snapshot.js
-protected: tests/snapshot.test.js
-test: node --test 'tests/**/*.test.js'
+files: extension/snapshot.js, tests/snapshot.test.js
+test: node --test tests/snapshot.test.js
 ```
 ````
 
+`compose route` labels each criterion, and `compose tasks` prints the labels:
+
+- `test`: important logic that can break without anyone seeing it (a branch, a loop, a parser, money, security).
+  The implementer writes one small test for it, so the task names the unit's test file in `files:` and runs it in `test:`.
+- `check`: everything else.
+  The repo's existing checks are the proof, so the task owns no test file, and `test:` is the cheapest existing check that shows the work exists.
+
+`sync` needs an `id:` and a `test:` in the block, so a new task starts with an existing check, and its test file is added once `route` has labelled a criterion `test`.
+An edited brief is labelled again, so run `route` once more before `spec-check`.
+`spec-check` fails a task with no `test` criterion that owns a test file or whose `test:` starts with `grep -q` on one, and a task with a `test` criterion whose `test:` runs no test file it owns.
+It leaves a task with a `protected:` test, and one with no labels, to the rules below.
+
 `## Interfaces` names, with exact signatures, what the task takes from other tasks (Consumes) and what other tasks take from it (Produces); a task nothing crosses omits it.
 
-The `## Test plan` may end with an optional `scenarios` fence, one scenario per acceptance criterion:
+The `## Test plan` may end with an optional `scenarios` fence, one scenario per criterion labelled `test` (every criterion, for a protected test or a task with no labels):
 
 ````markdown
 ```scenarios
@@ -53,12 +64,13 @@ oracle: the returned list
 ```
 ````
 
-- A line `id: <n>` starts a scenario, and the ids run from 1 to the number of criteria, in order.
+- A line `id: <n>` starts a scenario, and the ids are the numbers of those criteria, in order.
 - The keys are `id`, `scenario`, `given`, `when`, `then`, `test_type` and `oracle`, all required, and `negative_cases`, optional.
   A key is lowercase letters and `_`, and a line that is not `key: value` joins the previous value after one space.
-- The test writer writes a case per scenario and per negative case, then adds holdout cases none of them lists.
+- The implementer writes a case per scenario in the task's test file, and `run` does not pass the task until that file has changed.
+- A protected test's writer writes a case per scenario and per negative case, then adds holdout cases none of them lists.
   The regression writer's brief carries the block too.
-- `spec-check` fails a task whose scenario lacks a required key, whose ids do not match its criteria, or that has a line shaped like a key with a capital or a digit (`Given:`, `step2:`), which would join the value above it.
+- `spec-check` fails a task whose scenario lacks a required key, whose ids do not match those criteria, or that has a line shaped like a key with a capital or a digit (`Given:`, `step2:`), which would join the value above it.
   A task without the block is read exactly as before.
 
 More rules apply to the block and the issue around it:
@@ -92,10 +104,10 @@ More rules apply to the block and the issue around it:
   The implementer reads nothing else, so a fact that lives in another file or an older commit belongs here, not in the brief, which stays under 2500 characters.
   `spec-check` fails an entry that is absolute, has `..` or a glob; `run` says on its log line when an entry names no file or no revision.
 - A task that removes or replaces tests has no test to write, so it leaves `protected:` empty.
-  It lists the files it removes under `delete:` (and the replacement test under `files:`), and its `test:` is the command that proves the result.
+  It lists the files it removes under `delete:` (and the replacement test under `files:`, which needs a criterion labelled `test`), and its `test:` is the command that proves the result.
   `run` removes the `delete:` paths even when `test:` passes before the change, so the task never ends `already_green` with nothing removed.
-  A task routed `route: check-only`, the default the planner writes (`compose quick` pins it on older tasks), leaves `protected:` empty: its check is the proof.
-  A code task with neither `route: check-only` nor a `protected:` test fails `spec-check`.
+- `protected:` names a test a verification policy's globs or the product owner ask for; every other task leaves it out.
+  A code task with no `protected:` test fails `spec-check` while it has no labels or a policy forces it to `test-first`, unless `route: check-only` is pinned (`compose quick` pins it; the planner does not).
 - Only an issue with the block counts as a task.
   Stories, for example, have none.
 
@@ -170,7 +182,6 @@ id: 001
 kind: toolchain
 files: package.json, bun.lock, .storybook/main.ts
 test: bun run build-storybook
-route: check-only
 ```
 ````
 
