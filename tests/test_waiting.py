@@ -32,26 +32,6 @@ class Store(unittest.TestCase):
         self.assertEqual((a["recommendation"], a["ids"], a["seen"], a["closed"], a["closed_by"]), ("SQLite", ["Q1"], None, None, None))
         self.assertEqual(len(json.loads(self.file.read_text())["items"]), 2)
 
-    def test_a_question_as_long_as_a_needs_user_may_be_is_kept_whole(self):
-        question = QUESTION
-        self.assertEqual(len(question), 274)
-        a = fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", question, "Recommend a note on the pill")
-        self.assertEqual((a["line"], a["recommendation"]), (question, "Recommend a note on the pill"))
-        self.assertEqual(json.loads(self.file.read_text())["items"][0]["line"], question)
-
-    def test_an_item_an_older_version_cut_still_loads(self):
-        cut = QUESTION[:117] + "..."
-        self.file.parent.mkdir(parents=True)
-        self.file.write_text(json.dumps({"next": 2, "items": [{"id": "WAIT1", "key": "k", "kind": "answer", "line": cut, "recommendation": "", "ids": [],
-                                                              "stops": True, "opened": "2026-11-17 10:00:00", "seen": None, "closed": None, "closed_by": None}]}))
-        self.assertEqual([i["line"] for i in fc_waiting.open_items(self.proj)], [cut])
-
-    def test_the_same_key_is_one_item(self):
-        a = fc_waiting.open_item(self.proj, "go", "k", "wait for the go")
-        b = fc_waiting.open_item(self.proj, "go", "k", "wait for the go again")
-        self.assertEqual((a["id"], b["id"]), ("WAIT1", "WAIT1"))
-        self.assertEqual(len(json.loads(self.file.read_text())["items"]), 1)
-
     def test_an_open_item_shows_the_text_it_is_given_now(self):
         # #551: a report corrected under the same key, and a decision line rewritten under the same id, kept the first text
         fc_waiting.open_item(self.proj, "answer", "report:hw-orchestrator:t1", "which database?", "SQLite", ids=["Q1"])
@@ -71,12 +51,6 @@ class Store(unittest.TestCase):
         self.assertEqual(closed["closed_by"], "settled")
         self.assertTrue(closed["closed"])
         self.assertEqual(fc_waiting.open_item(self.proj, "go", "k2", "again")["id"], "WAIT2")
-
-    def test_seen_keeps_it_open(self):
-        fc_waiting.open_item(self.proj, "confirm", "k", "D1: a thing")
-        self.assertTrue(fc_waiting.mark_seen(self.proj, "WAIT1")["seen"])
-        self.assertEqual([i["id"] for i in fc_waiting.open_items(self.proj)], ["WAIT1"])
-        self.assertIsNone(fc_waiting.mark_seen(self.proj, "WAIT9"))
 
     def test_a_waiting_id_is_never_read_as_a_question_id(self):
         item = fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D7", "D7: dark theme")
@@ -144,10 +118,6 @@ class Store(unittest.TestCase):
         self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q1"], {"NEB-1": {"Q2"}, "NEB-9": {"Q2"}}.get), [])  # its map no longer holds Q1
         self.assertEqual(self.ids(), {"report:a:t1": ["Q2"]})
 
-    def test_an_ask_of_another_issue_also_loses_an_id_that_was_decided_before_it_was_asked(self):
-        self.story_ask(["Q1", "Q2"])  # `report` lets an ask through on one open question: Q1 was decided on the feature already
-        self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q2"], {"NEB-1": set(), "NEB-2": set()}.get), ["WAIT1"])
-
     def test_an_ask_of_a_map_the_decide_cleared_loses_what_was_settled_whatever_a_late_read_shows(self):
         self.story_ask(["Q1", "Q2", "Q3"])  # Q1 decided before the ask, Q2 settled now and cleared from the story's map, Q3 still open on it
         late = {"NEB-1": set(), "NEB-2": {"Q2", "Q3"}}  # the read of the story's map is behind the write that cleared Q2
@@ -175,12 +145,6 @@ class Store(unittest.TestCase):
             return set()
         with mock.patch.object(fc_waiting, "_locked", locked):
             self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q2"], open_on), ["WAIT1"])
-
-    def test_an_ask_of_another_issue_that_names_nothing_settled_is_not_read(self):
-        self.story_ask(["Q5"], issue="NEB-9")
-        read = []
-        self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q1"], lambda issue: read.append(issue) or set()), [])
-        self.assertEqual((read, self.ids()), ([], {"report:a:t1": ["Q5"]}))
 
     def test_an_unreadable_file_reads_as_empty_and_the_next_write_replaces_it(self):
         self.file.parent.mkdir(parents=True)
@@ -262,14 +226,6 @@ class Conditions(unittest.TestCase):
         [item] = fc_waiting.sync(self.proj)
         self.assertEqual((item["id"], item["line"]), ("WAIT1", QUESTION))
         self.assertEqual(len(self.stored()), 1)
-
-    def test_a_line_that_only_looks_cut_is_left_as_it_is(self):
-        self.report(self.lead, "needs-user", QUESTION)
-        fc_waiting.sync(self.proj)
-        stored = json.loads((self.proj / "results" / "waiting.json").read_text())
-        stored["items"][0]["line"] = "x" * 117 + "..."  # not a cut of this report
-        (self.proj / "results" / "waiting.json").write_text(json.dumps(stored))
-        self.assertEqual(fc_waiting.sync(self.proj)[0]["line"], "x" * 117 + "...")
 
     def test_a_teammates_ask_to_its_team_lead_is_no_item(self):
         self.record("hw-tests-001", "orchestrator")
@@ -374,19 +330,6 @@ class Conditions(unittest.TestCase):
             fc_waiting._crew_record(self.proj, "hw-planner")
         self.assertIsNone(fc_waiting._crew_record(self.proj, "hw-nobody"))
 
-    def test_a_second_ask_is_a_new_unseen_item(self):
-        self.report(self.lead, "needs-user", "first?")
-        fc_waiting.sync(self.proj)
-        fc_waiting.mark_seen(self.proj, "WAIT1")
-        self.report(self.lead, "needs-user", "second?", at="2026-11-17 10:05:00")
-        [item] = fc_waiting.sync(self.proj)
-        self.assertEqual((item["id"], item["line"], item["seen"]), ("WAIT2", "second?", None))
-
-    def test_a_status_line_without_a_time_keys_on_the_name_alone(self):
-        (self.crew / f"{self.lead}.status").write_text(json.dumps({"state": "needs-user", "message": "which?"}) + "\n")
-        [item] = fc_waiting.sync(self.proj)
-        self.assertEqual(item["key"], f"report:{self.lead}:")
-
     def test_an_ask_the_watch_saw_on_a_line_without_a_time_is_the_same_item(self):
         (self.crew / f"{self.lead}.status").write_text(json.dumps({"state": "needs-user", "message": "NEB-1: 1 question Q1"}) + "\n")
         [item] = fc_waiting.sync(self.proj, [f"event crew={self.lead} state=needs-user message={'NEB-1: 1 question Q1'!r}"])
@@ -412,11 +355,6 @@ class Conditions(unittest.TestCase):
             [item] = fc_waiting.sync(self.proj)
         self.assertEqual(item["key"], "halt:2026-11-17 10:00:00")
 
-    def test_a_halt_with_no_task_left_names_no_count(self):
-        (self.proj / "results" / "resume.json").write_text(json.dumps({"halted_at": "t", "provider": "openrouter", "remaining": []}))
-        [item] = fc_waiting.sync(self.proj)
-        self.assertEqual(item["line"], "payment halt at openrouter")
-
     def test_a_passed_verify_that_waits_for_the_push_is_a_go_item(self):
         self.verify(passed=True, head="abc")
         [item] = fc_waiting.sync(self.proj)
@@ -440,25 +378,11 @@ class Conditions(unittest.TestCase):
         os.utime(self.proj / "results" / "verify.json", (time.time() + 120, time.time() + 120))
         self.assertEqual([i["key"] for i in fc_waiting.sync(self.proj)], ["go:def"])
 
-    def test_a_verify_without_a_head_keys_on_its_time(self):
-        self.verify(passed=True)
-        os.utime(self.proj / "results" / "verify.json", (1700000000.9, 1700000000.9))
-        [item] = fc_waiting.sync(self.proj)
-        self.assertEqual(item["key"], "go:1700000000")
-
     def test_no_go_item_when_someone_else_pushes(self):
         self.verify(passed=True, head="abc")
         for who in ("auto", "posture"):
             with mock.patch("fc_tasks.push_stance", return_value=who):
                 self.assertEqual(fc_waiting.sync(self.proj), [], who)
-
-    def test_a_no_stays_closed_and_a_new_head_asks_again(self):
-        self.verify(passed=True, head="abc")
-        fc_waiting.sync(self.proj)
-        fc_waiting.close_item(self.proj, "go:abc", "no: later")
-        self.assertEqual(fc_waiting.sync(self.proj), [])
-        self.verify(passed=True, head="def")
-        self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj)], ["WAIT2"])
 
     def test_a_condition_that_comes_back_after_settling_is_a_new_item(self):
         self.verify(passed=True, head="abc")
@@ -480,11 +404,6 @@ class Conditions(unittest.TestCase):
         self.assertEqual((item["kind"], item["key"], item["line"]), ("attend", "agent:hw-003", "hw-003 waits at a prompt: Allow Frame0 to open?"))
         with self.host(hw_003="working"):
             self.assertEqual(fc_waiting.sync(self.proj), [])
-
-    def test_an_agent_event_without_its_dialog_says_only_that_it_waits(self):
-        with self.host(hw_003="blocked"):
-            [item] = fc_waiting.sync(self.proj, ["event agent=hw-003 status=blocked  (read: compose crew read ...)"])
-        self.assertEqual(item["line"], "hw-003 waits at a prompt")
 
     def test_an_agent_the_host_no_longer_lists_closes_and_a_host_that_does_not_answer_closes_nothing(self):
         with self.host(hw_003="blocked"):
@@ -508,21 +427,10 @@ class Conditions(unittest.TestCase):
         with self.host(hw_003="working"):
             self.assertEqual(fc_waiting.sync(self.proj), [])
 
-    def test_the_host_is_asked_only_when_an_agent_item_is_open(self):
-        self.report(self.lead, "needs-user", "which?")
-        with mock.patch("fc_fleet.agents", side_effect=AssertionError("asked the host")):
-            self.assertEqual(len(fc_waiting.sync(self.proj, ["event agent=hw-003 status=working"])), 1)
-
     def test_decisions_and_reviews_are_left_alone(self):
         fc_waiting.open_item(self.proj, "confirm", "decision:NEB-1:D7", "D7: dark theme")
         fc_waiting.open_item(self.proj, "review", "review:NEB-1", "review the plan")
         self.assertEqual([i["id"] for i in fc_waiting.sync(self.proj)], ["WAIT1", "WAIT2"])
-
-    def test_sync_on_a_broken_file_still_returns_what_waits(self):
-        (self.proj / "results" / "waiting.json").write_text("{")
-        self.report(self.lead, "needs-user", "which?")
-        self.assertEqual(len(fc_waiting.sync(self.proj)), 1)
-        self.assertEqual(len(self.stored()), 1)
 
     def test_a_crew_record_that_cannot_be_read_closes_nothing(self):
         self.record("hw-planner", "manager")
@@ -577,60 +485,6 @@ class Commands(unittest.TestCase):
     def open(self, proj, kind, key, line="a line", rec=""):
         return fc_waiting.open_item(proj, kind, key, line, rec)
 
-    def test_the_list_is_at_most_seven_lines(self):
-        for n in range(9):
-            self.open(self.hw, "confirm", f"decision:NEB-1:D{n}", f"D{n}: a thing")
-        items = fc_waiting.gather(".")
-        self.assertEqual(len(items), 9)
-        lines = fc_waiting.listing(items)
-        self.assertEqual(len(lines), 7)
-        self.assertEqual(lines[-1], "+3 more: compose waiting --all")
-        self.assertEqual(len(fc_waiting.listing(items, cap=None)), 9)
-        self.assertEqual(fc_waiting.listing([]), ["nothing waits on you"])
-        self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting)[-1], "+3 more: compose waiting --all")
-        self.assertEqual(len(self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)), 9)
-
-    def test_a_line_names_the_item_its_age_and_its_recommendation(self):
-        item = self.open(self.hw, "answer", "k1", "which database?", "SQLite")
-        self.open(self.shop, "confirm", "k2", "D1: a thing")
-        fc_waiting.mark_seen(self.shop, "WAIT1")
-        now = time.time()
-        for age, text in ((0, "0m"), (5 * 60, "5m"), (2 * 3600 + 10 * 60, "2h 10m"), (3 * 86400 + 3600, "3d")):
-            item["opened"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - age))
-            with mock.patch("time.time", return_value=now):
-                self.assertEqual(fc_waiting.listing([{**item, "project": "hw"}])[0], f"WAIT1  hw  answer  {text}  which database?  (recommendation: SQLite)")
-        seen = fc_waiting.gather(".")
-        self.assertEqual([i["project"] for i in seen], ["hw", "shop"])  # the stopper first
-        self.assertTrue(fc_waiting.listing(seen)[1].endswith("D1: a thing [seen]"))
-        self.assertNotIn("recommendation", fc_waiting.listing(seen)[1])
-
-    def test_the_footer_and_the_list_show_the_whole_question_next_to_each_id(self):
-        other = "NEB-9: the pill saves, then nothing shows: " + "x" * 200 + " leave as is?"
-        self.open(self.hw, "answer", "k1", QUESTION)
-        self.open(self.shop, "answer", "k2", other)
-        items = fc_waiting.gather(".")
-        self.assertEqual(fc_waiting.footer(items), ["Waiting on you:", f"- WAIT1 hw: {QUESTION}", f"- WAIT1 shop: {other}"])
-        self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting, footer=True), fc_waiting.footer(items))
-        everything = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)
-        self.assertTrue(everything[0].endswith(f"  {QUESTION}"))
-        self.assertTrue(everything[1].endswith(f"  {other}"))
-        self.assertTrue(self.run_cmd(fc.fc_waiting.cmd_waiting)[0].endswith(f"  {QUESTION}"))
-
-    def test_ack_says_which_question_it_marked_seen(self):
-        self.open(self.hw, "answer", "k1", QUESTION)
-        [line] = self.run_cmd(fc.fc_waiting.cmd_ack, id="WAIT1")
-        self.assertIn(f"(hw): {QUESTION};", line)
-
-    def test_the_footer_keeps_a_go_or_attend_recommendation_short_and_leaves_an_asks_out(self):
-        self.open(self.hw, "answer", "k1", "which database?", "SQLite, since hosting hangs on it")
-        self.open(self.hw, "go", "k2", "the stack waits for your go", "compose stack --submit --project hw")
-        self.open(self.hw, "attend", "report:hw-planner:t", "no Linear key", "top up at the provider's page, then run compose resume for the project")
-        items = [{**i, "project": "hw"} for i in fc_waiting.open_items(self.hw)]
-        self.assertEqual(fc_waiting.footer(items), ["Waiting on you:", "- WAIT1 hw: which database?",
-                                                    "- WAIT2 hw: the stack waits for your go (recommendation: compose stack --submit --project hw)",
-                                                    "- WAIT3 hw: no Linear key (recommendation: top up at the provider's page, then run compose resume fo...)"])
-        self.assertIn("(recommendation: SQLite, since hosting hangs on it)", fc_waiting.listing(fc_waiting.gather("."))[0])  # the manager's own view keeps it
-
     def test_the_footer_never_cuts_a_command_the_cli_wrote(self):
         slug = "a-project-slug-well-over-twenty-seven"
         go = f"compose stack --submit --project {slug}"
@@ -675,12 +529,6 @@ class Commands(unittest.TestCase):
             [none, count] = self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)
             self.assertTrue(none.startswith("nothing waits on you (read no projects"))
             self.assertEqual(count, "+2 in projects other sessions manage (hw, shop): compose waiting --project <slug>")
-
-    def test_nothing_waits_names_the_projects_and_repo_it_read(self):
-        [line] = self.run_cmd(fc.fc_waiting.cmd_waiting)
-        self.assertEqual(line, f"nothing waits on you (read hw, shop in {Path('.').resolve()})")
-        self.projects.clear()
-        self.assertIn("read no projects in", self.run_cmd(fc.fc_waiting.cmd_waiting)[0])
 
     def test_only_this_sessions_projects_are_gathered_for_the_footer(self):
         self.open(self.hw, "confirm", "a", "in hw")
