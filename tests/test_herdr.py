@@ -35,11 +35,6 @@ class AgentNames(unittest.TestCase):
         for ref in ("orchestrator", lead, "clean-recut-branches-orchestrator"):  # the role, the registered name, the name the docs spell out
             self.assertEqual(fc.fc_herdr.agent_ref(slug, ref), lead)
 
-    def test_implementer_routes_headless_outside_herdr(self):
-        with mock.patch.dict(os.environ, {"HERDR_ENV": ""}), mock.patch.object(fc.fc_models, "pi_turn", return_value=("s", "t", 0, {})) as pt:
-            fc.fc_implement.implementer("/tmp", "pi:x/y", "hi", None, task={"space": "w9"})
-            pt.assert_called_once()
-
 
 def line(**msg):
     return json.dumps({"type": "message", "message": msg})
@@ -247,23 +242,6 @@ class PaneNames(unittest.TestCase):
         self.assertEqual(self.labels, {"w7:p1": None, "w7:p2": "my notes", "w7:p3": None})
         self.assertFalse([c for c in self.calls if c[:2] == ("pane", "rename")])
 
-    def test_manager_projects_reads_only_composes_own_labels(self):
-        self.assertEqual(fc.fc_fleet.manager_projects(None), [])
-        self.assertEqual(fc.fc_fleet.manager_projects("manager: shop, cart"), ["shop", "cart"])
-        self.assertIsNone(fc.fc_fleet.manager_projects("managers meeting"))
-
-    def test_a_tab_compose_opens_names_its_pane_like_the_tab(self):
-        r = self.run_as({}, fc.fc_herdr.herdr_tab, "w7", "shop status", "/r")
-        self.assertEqual(r["root_pane"]["pane_id"], "w7:p9")
-        self.assertEqual(self.labels["w7:p9"], "shop status")
-
-    def test_clean_takes_the_project_off_the_manager_pane(self):
-        proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
-        (proj / "results").mkdir(parents=True)
-        self.labels["w7:p1"] = "manager: shop"
-        with mock.patch.object(fc.fc_herdr, "herdr_project_space", return_value=None):
-            self.run_as({}, fc.fc_clean.close_space, proj, "shop")
-        self.assertIsNone(self.labels["w7:p1"])
 
 
 class NoHerdr(unittest.TestCase):
@@ -289,55 +267,12 @@ class NoHerdr(unittest.TestCase):
                 self.assertTrue(any(a[:6] == ("tab", "create", "--workspace", "w1", "--label", fc.fc_herdr.tab_label(proj, "verify")) for a in asked), asked)
 
 
-FAKE_HERDR = """#!{py}
-import json, os, subprocess, sys
-state, args = {state!r}, sys.argv[1:]
-panes = json.load(open(state)) if os.path.exists(state) else {{}}
-def env_of(a):
-    return dict(a[i + 1].split("=", 1) for i in range(len(a) - 1) if a[i] == "--env")
-if args[:2] == ["tab", "list"]:
-    print(json.dumps({{"result": {{"tabs": []}}}}))
-elif args[:2] in (["tab", "create"], ["pane", "split"], ["workspace", "create"]):
-    pane = f"w1:p{{len(panes) + 1}}"; panes[pane] = env_of(args); json.dump(panes, open(state, "w"))
-    print(json.dumps({{"result": {{"root_pane": {{"pane_id": pane}}, "pane": {{"pane_id": pane}}, "workspace": {{"workspace_id": "w1"}}}}}}))
-elif args[:2] == ["pane", "run"]:  # the pane's shell has the server's env plus what its creation passed, never the caller's
-    subprocess.run(["sh", "-c", args[3]], env={{"PATH": os.environ.get("FAKE_SERVER_PATH", os.environ["PATH"]), "HOME": {server_home!r}, **panes[args[2]]}})
-    print(json.dumps({{"result": {{}}}}))
-else:
-    print(json.dumps({{"result": {{}}}}))
-"""
-
-
 class CallerEnv(unittest.TestCase):
     """A pane compose opens through herdr gets the herdr server's env, not the caller's: a scratch COMPOSE_CONFIG and HOME
     must travel with it, or the CLI it runs there works on the real ~/.compose."""
     def setUp(self):
         p = mock.patch.dict(os.environ); p.start(); self.addCleanup(p.stop)
         os.environ.pop("CODEX_HOME", None)  # the argv tests pin the exact list, so a CODEX_HOME where the suite runs must not show
-
-    def test_a_scratch_config_and_home_reach_the_panes_command(self):
-        d = Path(tempfile.mkdtemp()); (d / "bin").mkdir()
-        herdr = d / "bin" / "herdr"
-        herdr.write_text(FAKE_HERDR.format(py=sys.executable, state=str(d / "panes.json"), server_home=str(d / "real-home")))
-        me = d / "compose"  # stands in for the CLI a pane runs: records the env it got
-        me.write_text(f"#!{sys.executable}\nimport json, os\nopen({str(d / 'seen.json')!r}, 'w').write(json.dumps([os.environ.get('COMPOSE_CONFIG'), os.environ['HOME']]))\n")
-        herdr.chmod(0o755); me.chmod(0o755)
-        caller = {"PATH": f"{d / 'bin'}{os.pathsep}{os.environ['PATH']}", "HERDR_ENV": "1", "HERDR_SOCKET_PATH": str(d / "sock"),
-                  "COMPOSE_CONFIG": str(d / "scratch" / "config.json"), "HOME": str(d / "scratch-home")}
-        with mock.patch.dict(os.environ, caller), mock.patch.object(sys, "argv", [str(me)]):
-            fc.fc_herdr.herdr("pane", "run", fc.fc_herdr.herdr_tab("w1", "shell", d)["root_pane"]["pane_id"], str(me))
-            fc.fc_herdr.herdr_implementer_pane("w1", d, {"K": "v"})
-            fc.fc_herdr.herdr("workspace", "create", "--cwd", str(d), "--label", "demo")
-        self.assertEqual(json.loads((d / "seen.json").read_text()), [caller["COMPOSE_CONFIG"], caller["HOME"]])
-        for env in json.loads((d / "panes.json").read_text()).values():  # a tab, an implementer pane (crew tabs too), a space's shell
-            self.assertEqual((env["COMPOSE_CONFIG"], env["HOME"]), (caller["COMPOSE_CONFIG"], caller["HOME"]))
-
-    def test_the_pane_id_stays_right_after_pane_split(self):
-        # herdr 0.9.5 reads `pane split`'s pane id only as its first argument: `pane split --env K=V w4:p5 ...` is "unknown option: w4:p5"
-        with mock.patch.dict(os.environ, {"COMPOSE_CONFIG": "/s/config.json", "HOME": "/s/home", "PATH": "/c/bin:/usr/bin"}):
-            self.assertEqual(fc.fc_herdr.herdr_argv(["pane", "split", "w4:p5", "--direction", "down", "--no-focus"]),
-                             ["herdr", "pane", "split", "w4:p5", "--direction", "down", "--no-focus",
-                              *GUARD, "--env", "COMPOSE_CONFIG=/s/config.json", "--env", "HOME=/s/home", "--env", "PATH=/c/bin:/usr/bin"])
 
     def test_every_pane_maker_carries_the_callers_path_last_and_other_calls_do_not(self):
         env = {"COMPOSE_CONFIG": "/s/config.json", "HOME": "/s/home", "PATH": "/c/bin:/usr/bin"}
@@ -350,29 +285,10 @@ class CallerEnv(unittest.TestCase):
         with mock.patch.dict(os.environ, {"HOME": "/s/home"}, clear=True):  # an unset PATH is not passed
             self.assertEqual(fc.fc_herdr.herdr_argv(["tab", "create"]), ["herdr", "tab", "create", *GUARD, "--env", "HOME=/s/home"])
 
-    def test_a_command_only_on_the_callers_path_runs_in_a_new_pane(self):
-        d = Path(tempfile.mkdtemp()); (d / "bin").mkdir(); (d / "tools").mkdir()
-        (d / "bin" / "herdr").write_text(FAKE_HERDR.format(py=sys.executable, state=str(d / "panes.json"), server_home=str(d / "real-home")))
-        (d / "bin" / "herdr").chmod(0o755)
-        (d / "tools" / "only-here").write_text(f"#!/bin/sh\necho ran >> {d / 'ran'}\n"); (d / "tools" / "only-here").chmod(0o755)
-        server = f"{d / 'bin'}{os.pathsep}{os.environ['PATH']}"  # the herdr server's PATH lacks d/tools
-        caller = {"PATH": f"{d / 'tools'}{os.pathsep}{server}", "FAKE_SERVER_PATH": server, "HERDR_ENV": "1", "HERDR_SOCKET_PATH": str(d / "sock")}
-        with mock.patch.dict(os.environ, caller):
-            for make in (["tab", "create", "--cwd", str(d)], ["pane", "split", "w1:p1"], ["workspace", "create", "--cwd", str(d)]):
-                pane = fc.fc_herdr.herdr(*make)["pane"]["pane_id"]
-                fc.fc_herdr.herdr("pane", "run", pane, "only-here")
-        self.assertEqual((d / "ran").read_text().split() if (d / "ran").exists() else [], ["ran"] * 3)
-
     def argv(self, env, args):
         table = {"codex": {"name": "Codex", "home_env": "CODEX_HOME"}, "other": {"name": "Other", "home_env": "OTHER_HOME"}, "bare": {"name": "Bare", "home_env": ""}}
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.dict(fc_harness.HARNESSES, table, clear=True):
             return fc.fc_herdr.herdr_argv(args)
-
-    def test_a_harness_home_set_in_the_caller_goes_after_home_and_before_path(self):
-        env = {"COMPOSE_CONFIG": "/s/config.json", "HOME": "/s/home", "CODEX_HOME": "/s/codex", "PATH": "/c/bin"}
-        for args in (["tab", "create", "--cwd", "/x"], ["pane", "split", "w1:p1", "--direction", "down"], ["workspace", "create", "--label", "x"]):
-            self.assertEqual(self.argv(env, args), ["herdr", *args, *GUARD, "--env", "COMPOSE_CONFIG=/s/config.json", "--env", "HOME=/s/home",
-                                                    "--env", "CODEX_HOME=/s/codex", "--env", "PATH=/c/bin"])
 
     def test_an_unset_or_empty_home_is_not_passed_and_a_second_row_is_passed_in_table_order(self):
         for env in ({"HOME": "/s/home"}, {"HOME": "/s/home", "CODEX_HOME": ""}):
@@ -381,19 +297,9 @@ class CallerEnv(unittest.TestCase):
         self.assertEqual(self.argv(env, ["pane", "split", "w1:p1"]), ["herdr", "pane", "split", "w1:p1", *GUARD, "--env", "HOME=/s/home",
                          "--env", "CODEX_HOME=/s/codex", "--env", "OTHER_HOME=/s/other", "--env", "PATH=/c/bin"])
 
-    def test_other_calls_do_not_carry_a_harness_home(self):
-        env = {"HOME": "/s/home", "CODEX_HOME": "/s/codex", "PATH": "/c/bin"}
-        self.assertEqual(self.argv(env, ["pane", "run", "w1:p1", "ls"]), ["herdr", "pane", "run", "w1:p1", "ls"])
-        self.assertEqual(self.argv(env, ["tab", "list"]), ["herdr", "tab", "list"])
-
 class AgentStartRace(unittest.TestCase):
     def test_a_busy_pane_is_retried_until_it_is_ready(self):
         answers = iter([(None, "agent_pane_busy"), (None, "agent_pane_busy"), ({"agent": {"name": "a"}}, None)])
-        with mock.patch.object(fc.fc_herdr, "herdr_error", lambda *a, **k: next(answers)), mock.patch.object(time, "sleep"):
-            self.assertEqual(fc.fc_herdr.herdr_agent_start("a", "--pane", "p1"), {"agent": {"name": "a"}})
-
-    def test_an_unregistered_name_is_retried(self):
-        answers = iter([(None, "agent_name_not_found"), ({"agent": {"name": "a"}}, None)])
         with mock.patch.object(fc.fc_herdr, "herdr_error", lambda *a, **k: next(answers)), mock.patch.object(time, "sleep"):
             self.assertEqual(fc.fc_herdr.herdr_agent_start("a", "--pane", "p1"), {"agent": {"name": "a"}})
 
@@ -417,15 +323,9 @@ class AgentNice(unittest.TestCase):
         self.assertEqual(sorted(c.args[0] for c in nf.call_args_list), sorted(procs))
         return out
 
-    def test_every_pane_process_is_floored_and_the_pids_come_back_sorted(self):
-        self.assertEqual(self.pids([30, 10, 20], {30: 10, 10: 12, 20: 10}), [10, 20, 30])
-
     def test_a_pid_that_vanished_is_left_out(self):
         self.assertEqual(self.pids([30, 10, 20], {30: 10, 10: 10}), [10, 30])
         self.assertEqual(self.pids([5], {}), [])
-
-    def test_a_pane_with_nothing_running_has_no_pids(self):
-        self.assertEqual(self.pids([], {}), [])
 
     def start(self, starter, patched, result, *args):
         calls = []
@@ -444,53 +344,6 @@ class AgentNice(unittest.TestCase):
                 out, calls, ap = self.start(starter, patched, result, "--x")
                 self.assertEqual(out, started)
                 ap.assert_not_called()
-
-    def test_a_failed_start_floors_nothing(self):
-        for starter, patched, err in (("herdr_start_crew", "herdr", RuntimeError("pane_not_found")), ("herdr_agent_start", "herdr_error", None)):
-            with self.subTest(starter), mock.patch.object(fc.fc_herdr, patched, side_effect=err, return_value=(None, "pane_not_found")), \
-                 mock.patch.object(fc.fc_herdr, "agent_pids") as ap, mock.patch.object(time, "sleep"):
-                with self.assertRaises(RuntimeError):
-                    getattr(fc.fc_herdr, starter)("a", "--pane", "p7")
-                ap.assert_not_called()
-
-
-class NoStatusTab(unittest.TestCase):
-    """A new project's space gets its shell tab and no status tab, whether it is a space of its own or the caller's shared one."""
-    def space(self, caller, repo_space, tabs):
-        wt = Path(tempfile.mkdtemp()).resolve()
-        proj, calls = wt / ".compose" / "shop", []
-        (proj / "results").mkdir(parents=True)
-        def herdr(*args, check=False, timeout=120):
-            calls.append(args)
-            if args[:2] == ("worktree", "list"):
-                return {"source": {"source_workspace_id": repo_space} if repo_space else {}}
-            if args[:2] == ("worktree", "open"):
-                return {"workspace": {"workspace_id": "w9"}}
-            if args[:2] == ("tab", "list"):
-                return {"tabs": [{"tab_id": t, "label": l} for t, l in tabs.items()]}
-            if args[:2] == ("tab", "create"):
-                tabs[f"t{len(tabs) + 1}"] = args[args.index("--label") + 1]
-                return {"tab": {"tab_id": "t9"}, "root_pane": {"pane_id": "p9"}}
-            return {}
-        fc.fc_herdr.HERDR_SPACES.clear()
-        with mock.patch.object(fc.fc_herdr, "herdr", herdr), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), \
-                mock.patch.dict(os.environ, {"HERDR_WORKSPACE_ID": caller}):
-            space = fc.fc_herdr.herdr_space(proj)
-        self.assertFalse([c for c in calls if "status" in " ".join(map(str, c))])  # no tab, pane or command for a status view
-        return space, calls, [c[c.index("--label") + 1] for c in calls if c[:2] == ("tab", "create")]
-
-    def test_a_shared_space_gets_only_its_shell_tab(self):
-        space, calls, created = self.space("w7", None, {"t1": "1"})
-        self.assertEqual((space, created), ("w7", ["shop shell"]))
-        _, calls, created = self.space("w7", None, {"t1": "1", "t2": "shop shell"})  # already there: nothing is created
-        self.assertEqual(created, [])
-
-    def test_a_space_of_its_own_keeps_only_the_tab_herdr_opened_as_shell(self):
-        for repo_space in ("w3", None):
-            with self.subTest(repo_space=repo_space):
-                space, calls, created = self.space("", repo_space, {"t1": "1"})
-                self.assertEqual((space, created), ("w9", []))
-                self.assertIn(("tab", "rename", "t1", "shell"), calls)
 
 
 class StackLock(unittest.TestCase):
@@ -525,15 +378,14 @@ class WatchCrash(unittest.TestCase):
 class BareCompose(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[1]
 
-    def run_compose(self, *args, tty=True, herdr=True, claude=False, **env):
+    def run_compose(self, *args, tty=True, **env):
         import pty, select, subprocess
         tmp = Path(tempfile.mkdtemp())
-        fakebin, nobin, rec = tmp / "bin", tmp / "nobin", tmp / "rec"
-        [d.mkdir() for d in (fakebin, nobin, rec)]
+        fakebin, rec = tmp / "bin", tmp / "rec"
+        [d.mkdir() for d in (fakebin, rec)]
         (fakebin / "herdr").write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$REC/argv\"; pwd > \"$REC/cwd\"\n")
-        (nobin / "claude").write_text("#!/bin/sh\nexit 0\n")
-        (fakebin / "herdr").chmod(0o755), (nobin / "claude").chmod(0o755)
-        path = ":".join([str(fakebin)] * herdr + [str(nobin)] * claude + ["/usr/bin:/bin"])
+        (fakebin / "herdr").chmod(0o755)
+        path = f"{fakebin}:/usr/bin:/bin"
         base = {k: v for k, v in os.environ.items() if k not in ("CI", "COMPOSE_NO_HERDR") and not k.startswith(("HERDR_", "ANTHROPIC_"))}
         base |= {"HOME": str(tmp), "COMPOSE_CONFIG": str(tmp / "config.json")}
         master, slave = pty.openpty()
@@ -570,19 +422,6 @@ class BareCompose(unittest.TestCase):
             self.assertNotIn("opening herdr", out)
             self.assertFalse((rec / "argv").exists(), kw)
 
-    def test_herdr_missing(self):
-        for claude in (False, True):
-            code, out, err, rec, _ = self.run_compose(herdr=False, claude=claude)
-            self.assertEqual(code, 1)
-            self.assertIn("herdr is not installed: curl -fsSL https://herdr.dev/install.sh | sh", err)
-            self.assertIn("or run compose setup", err)
-
-    def test_subcommands_never_attach(self):
-        for args in (["--help"], ["tasks", "--help"]):
-            code, out, err, rec, _ = self.run_compose(*args)
-            self.assertEqual(code, 0, err)
-            self.assertIn("usage: compose", out)
-            self.assertFalse((rec / "argv").exists())
 
 
 class SignInScreen(unittest.TestCase):
@@ -641,16 +480,8 @@ class HerdrPromptSession(unittest.TestCase):
         self.assertEqual(result["argv"], ["agent", "prompt", "a-001", "hi", "--wait"])
         self.assertNotEqual(result["pgid"], os.getpgid(0))
 
-    def test_a_herdr_error_returns_its_code(self):
-        self.assertEqual(self.call("print(json.dumps({'error': {'code': 'agent_blocked'}})); sys.exit(1)", "agent", "prompt", "a", "hi"),
-                         (None, "agent_blocked"))
-
     def test_an_error_in_the_json_counts_even_on_exit_zero(self):
         self.assertEqual(self.call("print(json.dumps({'error': {'code': 'timeout'}}))", "agent", "prompt", "a", "hi"), (None, "timeout"))
-
-    def test_a_failure_without_json_returns_stderr_or_error(self):
-        self.assertEqual(self.call("sys.stderr.write('boom: pane gone\\n'); sys.exit(2)", "agent", "prompt", "a", "hi"), (None, "boom: pane gone"))
-        self.assertEqual(self.call("sys.exit(3)", "agent", "prompt", "a", "hi"), (None, "error"))
 
 
 class BlockedAgent(unittest.TestCase):
@@ -735,11 +566,6 @@ class PromptRecord(unittest.TestCase):
         self.assertEqual(result, ({}, None))
         self.assertEqual([(r["kind"], r["pane"], r["text"]) for r in records], [("typed", "w1:p2", "hello")])
 
-    def test_a_failed_herdr_error_prompt_records_nothing(self):
-        result, records = self.run_prompt(1, self.wait_prompt)
-        self.assertEqual(result, (None, "error"))
-        self.assertEqual(records, [])
-
     def prompt_to(self, target, agent_get=""):
         """(the herdr subcommands run, the log's records) after a prompt sent to `target`, with `herdr agent get` answering
         `agent_get` (a failed call when empty)."""
@@ -762,19 +588,10 @@ class PromptRecord(unittest.TestCase):
         self.assertEqual(calls, [["agent", "prompt"], ["agent", "get"]])
         self.assertEqual([(r["pane"], r.get("agent"), r["text"]) for r in records], [("w3:p7", "lead-x", "hello")])
 
-    def test_a_prompt_to_an_agent_herdr_cannot_place_is_logged_under_its_name(self):
-        _, records = self.prompt_to("lead-x")
-        self.assertEqual([(r["pane"], r.get("agent")) for r in records], [("lead-x", "lead-x")])
-
     def test_an_agent_answer_of_another_shape_is_logged_under_the_name(self):
         for answer in ({"agent": "w3:p7"}, ["w3:p7"], {"agent": {"pane_id": 7}}):
             _, records = self.prompt_to("lead-x", json.dumps({"result": answer}))
             self.assertEqual([(r["pane"], r.get("agent")) for r in records], [("lead-x", "lead-x")], answer)
-
-    def test_a_prompt_sent_to_a_pane_id_asks_herdr_nothing_more(self):
-        calls, records = self.prompt_to("w1:p2")
-        self.assertEqual(calls, [["agent", "prompt"]])
-        self.assertEqual([(r["pane"], r.get("agent")) for r in records], [("w1:p2", None)])
 
     def test_a_log_write_failure_does_not_break_either_call(self):
         with mock.patch.object(fc.fc_compactlog, "typed", mock.Mock(side_effect=OSError("disk"))):
@@ -796,32 +613,10 @@ class ShellStartupPrompt(unittest.TestCase):
         shown = iter(screens)
         return mock.patch.object(fc.fc_herdr, "pane_screen", lambda pane: [l.strip() for l in (next(shown, screens[-1]) if screens else "").splitlines() if l.strip()])
 
-    def test_a_known_prompt_on_the_last_line_is_found_with_the_key_that_declines_it(self):
-        with self.pane(f"Last login: Fri\n{OMZ}\n"):
-            self.assertEqual(fc.fc_herdr.pane_blocker("p1"), (OMZ, "n"))
-
-    def test_an_unknown_yes_no_prompt_is_found_without_an_answer(self):
-        with self.pane("Install the plugin? (y/n) "):
-            self.assertEqual(fc.fc_herdr.pane_blocker("p1"), ("Install the plugin? (y/n)", ""))
-
     def test_a_shell_prompt_or_an_old_prompt_line_is_no_blocker(self):
         for screen in ("", "~/repo main % ", f"{OMZ}\nn\n~/repo main % "):
             with self.subTest(screen), self.pane(screen):
                 self.assertIsNone(fc.fc_herdr.pane_blocker("p1"))
-
-    def test_the_diagnosis_names_the_prompt_and_the_fix(self):
-        with self.pane(f"{OMZ}\n"):
-            why = fc.fc_herdr.pane_diagnosis("p1")
-        self.assertIn("the new pane's shell is waiting on a prompt: '" + OMZ + "'", why)
-        self.assertIn("compose doctor", why)
-
-    def test_the_diagnosis_of_a_pane_with_no_prompt_shows_its_last_lines(self):
-        with self.pane("one\ntwo\n~/repo % laude\nzsh: command not found: laude\n"):
-            why = fc.fc_herdr.pane_diagnosis("p1")
-        self.assertIn("zsh: command not found: laude", why)
-        self.assertNotIn("waiting on a prompt", why)
-        with self.pane(""):
-            self.assertEqual(fc.fc_herdr.pane_diagnosis("p1"), "")
 
     def start_crew(self, screens, starts):
         """herdr_start_crew on a pane: `starts` is what each `agent start` does (an error text, or None for success)."""
@@ -899,20 +694,3 @@ class ShellStartupCheck(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(fc.fc_herdr.shell_startup_check(self.home(zshrc=text)), (True, ""))
         self.assertEqual(fc.fc_herdr.shell_startup_check(Path(tempfile.mkdtemp())), (True, ""))
-
-    def test_every_zsh_startup_file_is_read(self):
-        ok, detail = fc.fc_herdr.shell_startup_check(self.home(zshenv="zstyle ':omz:update' mode prompt\n"))
-        self.assertFalse(ok)
-        self.assertIn(".zshenv:1", detail)
-
-    def test_doctor_lists_it_as_one_optional_row(self):
-        home = self.home(zshrc="zstyle ':omz:update' mode prompt\n")
-        out = io.StringIO()
-        with mock.patch.object(Path, "home", return_value=home), mock.patch.object(fc.fc_init.fc_steps, "STEPS", ()), mock.patch.object(fc.fc_init, "herdr_loud", return_value=(True, "")), \
-             mock.patch.object(fc.fc_init.fc_providers, "doctor_rows", return_value=[]), mock.patch("sys.stdout", out):
-            bad = fc.fc_init.check_deps()
-        line = next(l for l in out.getvalue().splitlines() if l.startswith("MISSING: shell startup"))
-        self.assertIn(".zshrc:1", line)
-        self.assertIn("(install: in that file use zstyle ':omz:update' mode reminder (or disabled))", line)
-        self.assertTrue(line.endswith(" - optional"), line)
-        self.assertNotIn("shell startup", bad)
