@@ -101,6 +101,11 @@ class StepDetail(unittest.TestCase):
         self.assertEqual(self.step(self.has, level="designer", yes=True, name="figma"), ("skipped", "designer extra, skipped"))
         self.assertFalse(self.ran.exists())
 
+    def test_failed_write_row_is_its_writers_line_else_the_checks_detail(self):
+        for said, detail, want in (("linked bp", "stale", "linked bp"), ("", "points elsewhere", "points elsewhere"), ("", "", "")):
+            with mock.patch.dict(fc_steprun.WRITERS, {"bp link": lambda c, said=said: said}):
+                self.assertEqual(self.step(lambda c, d=detail: (False, d), "compose setup", mode="write", name="bp link"), ("failed", want))
+
 
 class StepLines(unittest.TestCase):
     def setUp(self):
