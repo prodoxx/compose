@@ -48,7 +48,7 @@ Verify reads `.compose/<project>/verify.json`.
 
 `commit_convention` (`{"types": [...], "example": "feat: ..."}`) makes every commit the CLI makes, and every teammate brief, start with a type prefix: tests are `test`, docs `docs`, dependencies and config `chore` or `build`, fixes `fix`, the rest `feat`.
 `checks` also gate `compose stack --submit`: each layer is checked on its own tree, and a failing layer refuses the submit.
-A layer below the top that already has an open PR is not checked again, so a fix round runs the checks once, on the top of the stack.
+A fix round, a submit of a stack whose layers all have their pull request open and hold the tasks they were submitted with, checks the top only; any other submit checks every layer.
 The layers with a command to run are checked side by side, each in a worktree of its own, up to `verify_parallel` at a time (`layers start N layer(s), M with a command to run, K at a time`).
 A layer's lines print together, bottom up, once it and the layers below it are done.
 Every layer is checked even after one fails, so the refusal names each layer that fails on its own tree, and one fix covers them all.
@@ -344,7 +344,7 @@ Every criterion needs each task that covers it passed.
 A `hand` one also needs a met hand test verdict (`compose handtest`) on the code as it stands.
 An `auto` one needs the full checks passing at that commit and no confirmed NOT_MET.
 A verify runs those checks.
-On a fix round, a submit of a stack whose layers all have a pull request and hold the tasks they were last submitted with, the layer gate's pass on the top layer counts as theirs.
+On a submit that is a fix round, the layer gate's pass on the top layer counts as theirs.
 A review fix that an older compose left on `refs/compose/<project>/review/<task>` is started again after the update.
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 

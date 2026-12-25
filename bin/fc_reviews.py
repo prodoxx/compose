@@ -131,10 +131,11 @@ def result(proj, rec):
     except (OSError, ValueError):
         return None, None
 
-def hold(repo, proj, s, rec, alive):
+def hold(repo, proj, s, rec, alive, opened):
     """Whether the proof holds the push of a passed fix. The team lead is told once per fix which criteria and what to run: the early push
-    ends such a submit without a word. A criterion that waits for a task of a live run, or for the verify that follows it, is not told."""
-    rows, listed = fc_ship.unproven(repo, proj, gated=not fc_ship.fix_round(proj))
+    ends such a submit without a word. A criterion that waits for a task of a live run, or for the verify that follows it, is not told.
+    `opened`: the layer branches whose PR is open, as this poll read them."""
+    rows, listed = fc_ship.unproven(repo, proj, gated=not fc_ship.fix_round(proj, opened.__contains__))
     if not rows:
         return False
     rec["held"] = time.time()
@@ -209,7 +210,7 @@ def poll(repo, proj):
             rec["outcome"] = "fixed"
             keep()
             say(rec, "fixed")
-        elif status == "passed" and hold(repo, proj, s, rec, alive):
+        elif status == "passed" and hold(repo, proj, s, rec, alive, {lay[n]["branch"] for n in open_}):
             continue
         elif status == "passed" and time.time() - max(mtime, rec.get("held", 0)) > STALL:  # live run or not: a passed fix is pushed by then
             off = "" if fc_tasks.project_flag(Path(proj), "early_push") else "; early_push is off: compose stack --submit --update pushes it"

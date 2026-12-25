@@ -42,17 +42,14 @@ def refusal(repo, proj, top, gated):
     rows, listed = unproven(repo, proj, top, gated)
     return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed]) if rows else ""
 
-def fix_round(proj):
+def fix_round(proj, is_open):
     """Whether a submit of the stack as last built (fc_drift.record_built) only pushes fixes to submitted work: it has the layers of the last submit
-    (layers.json, written once one went through), each with its pull request and the same tasks. A layer or task that joined or left needs a verify."""
+    (layers.json, written once one went through), each with the same tasks and its pull request open now: `is_open(branch)`, asked only
+    when the layers match, and False for a state that cannot be read. A layer or task that joined or left, or a closed pull request, needs a verify."""
     tasks = lambda keys: {k for k in keys if not k.startswith(("groundwork", "learnings"))}
     built = {b: tasks(r.get("tasks") or []) for b, r in fc_drift.recorded(proj).items()}
     sent = {b: tasks(keys) for b, keys in fc_ac.read(Path(proj) / "layers.json").items()}
-    return bool(built) and built == sent and set(built) <= pushed_layers(proj)
-
-def pushed_layers(proj):
-    """The layer branches with a pull request (results/prs.json)."""
-    return {b for _, b, _, _ in fc_ghevidence.placements(proj)}
+    return bool(built) and built == sent and all(map(is_open, built))
 
 def gate_top(repo, proj, layers):
     """The commit a fix round's proof is judged at: the stack top, which a verify stands on, or the top layer's when their trees differ (a held task's work is left out of the push)."""
@@ -64,13 +61,18 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
     On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass.
     On any other submit only a verify stands them, so no pull request opens before one."""
-    cfg, fixing = fc_core.project_config(proj), fix_round(proj)
+    infos = {}
+    def info_of(b):
+        """The layer's pull request, read from GitHub once; one that was not found is asked for again."""
+        infos[b] = infos.get(b) or pr_info(b, wt)
+        return infos[b]
+    cfg, fixing = fc_core.project_config(proj), fix_round(proj, lambda b: (info_of(b) or {}).get("state") == "OPEN")
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
     if why := refusal(repo, proj, top, gated=not fixing):
         return why
     fc_fanout.widen(cfg, getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:
-        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), pushed_layers(proj))
+        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), {l["branch"] for l in layers} if fixing else frozenset())
     finally:
         fc_sidetrees.release(repo, proj)
     if why:
@@ -83,7 +85,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     bottom = below
     for i, l in enumerate(layers, 1):  # every layer is judged before the first is pushed, so a stop leaves the PRs as they were
         b = l["branch"]
-        info = pr_info(b, wt)
+        info = info_of(b)
         tip = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
         prev, below = below, b
         if not layer_changed(info, tip):

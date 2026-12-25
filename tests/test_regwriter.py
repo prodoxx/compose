@@ -33,6 +33,8 @@ class Brief(unittest.TestCase):
         text = self.brief("## Acceptance criteria\n### sub\n* a\n\n## Z\nz")
         self.assertIn("## Expected behavior\n### sub\n* a\n\n## The fix", text)
         self.assertIn("## Expected behavior\nlast\n\n## The fix", self.brief("## Reproduction\n\nlast\n\n"))
+        with self.assertRaises(ValueError):  # neither heading: nothing says what to expect
+            self.brief("## Goal\nx")
 
 class ScenarioBrief(unittest.TestCase):
     """The regression writer's brief carries the task's scenarios block between the expected behavior and the fix."""

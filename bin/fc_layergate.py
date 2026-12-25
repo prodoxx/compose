@@ -139,8 +139,8 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
     runs this gate too (#456) and pushes nothing. A layer that
     passed once is not run again while its own diff (own_stamp) and its commands stay the same, however the layers below it moved, and one that leaned on the base also the base and top; the top layer always runs.
     A command already green on a layer's tree (fc_green: verify, the run or an earlier submit left it) is not run again either, and the
-    layer says so; one that goes red is forgotten. A layer below the top whose branch is in `pushed` (it has an open PR) is not checked: a fix
-    round checks the top. `fresh` runs everything."""
+    layer says so; one that goes red is forgotten. A layer below the top whose branch is in `pushed` (the layers of a fix round,
+    fc_ship.fix_round) is not checked: a fix round checks the top. `fresh` runs everything."""
     cfg = fc_core.project_config(proj)
     checks = cfg.get("checks") or []
     if not checks:

@@ -16,7 +16,7 @@ touches:
 
 ## Decided
 
-- A review fix is a plain fix since 2026-12-25: the task's own check proves it, and `run_task` moves the task branch only when it passed, so no failed fix is pushed. Before, it waited on a side ref for a regression test's proof, which cost an hour per comment round.
+- A review fix is a plain fix since 2026-12-25: the task's own check proves it, and `run_task` moves the task branch only when it passed, so no failed fix is pushed. Before, it waited on a side ref for a regression test's proof, which could take up to an hour per comment round, as the product owner reported.
 - The saved `<task>.passed.json` restore stays: a failed fix still overwrites `<task>.json`, and without it the task would drop out of the stack.
 
 ## Watch out

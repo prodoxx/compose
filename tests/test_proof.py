@@ -207,19 +207,21 @@ class Unproven(unittest.TestCase):
         (self.proj / "layers.json").write_text('{"low": ["groundwork", "groundwork after 000", "000"], "top": ["001"]}')  # as the last submit recorded them
         built = lambda *top: (self.proj / "layer-heads.json").write_text(json.dumps({"low": {"tasks": ["000"]}, "top": {"tasks": top}}))
         built("001")
-        prs = lambda *names: (self.proj / "results" / "prs.json").write_text(json.dumps({b: n for n, b in enumerate(names, 1)}))
+        prs = {}  # each layer's pull request state, as GitHub answers it
+        info = lambda b, wt: {"number": 1, "state": prs[b], "headRefOid": ""} if b in prs else None
         def gate(checks=""):
-            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append("checks") or checks), \
-                    mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", return_value=None):
+            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append(set(a[6])) or checks), \
+                    mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", side_effect=info):
                 return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, layers, "main", self.repo)
-        prs("low", "top")
+        prs.update(low="OPEN", top="OPEN")
         self.hand("pass", SEEN)
         self.changed = {"form.py"}  # the fix changed what the hand test saw
         self.assertIn("the code under it changed since its hand test verdict", gate())
         self.assertEqual(ran, [])  # refused before a check runs
         self.changed = set()
-        for prs_of, top in ((["low"], ["001"]), (["low", "top"], ["001", "002"])):  # a layer with no PR yet, a task that joined one since: only a verify stands the checks
-            prs(*prs_of); built(*top)
+        # a layer with no PR (or none that can be read), a closed one, a task that joined one since: only a verify stands the checks
+        for states, top in (({"low": "OPEN"}, ["001"]), ({"low": "CLOSED", "top": "OPEN"}, ["001"]), ({"low": "OPEN", "top": "OPEN"}, ["001", "002"])):
+            prs.clear(); prs.update(states); built(*top)
             self.assertIn("no verify has passed its checks at the stack top: compose verify", gate())
         self.assertEqual((ran, [r for r in fc_evidence.stored(self.proj) if r["phase"] == "checks"]), ([], []))
         built("001")
@@ -227,7 +229,9 @@ class Unproven(unittest.TestCase):
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
         self.assertEqual(gate(), "")
         self.check()
-        self.assertEqual(ran, ["checks"] * 2)
+        self.assertEqual(ran, [{"low", "top"}] * 2)  # the layers a fix round does not check below the top
+        built("001", "002")
+        self.assertEqual((gate(), ran[-1]), ("", set()))  # the checks stand, and new work has every layer checked
 
     def test_an_unproven_hand_criterion_dismissed_with_a_reason_no_longer_refuses_the_submit(self):
         self.checks()
