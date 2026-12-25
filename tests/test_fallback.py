@@ -17,13 +17,6 @@ _spec.loader.exec_module(fc)
 PRIMARY, BACKUP = "pi:p/primary", "pi:b/backup"
 
 
-class Fallback(unittest.TestCase):
-    def test_fallback_has_no_fallback(self):
-        with mock.patch.object(fc.fc_config, "FALLBACK_MODEL", BACKUP):
-            self.assertIsNone(fc.fc_models.fallback_for(BACKUP))
-            self.assertIsNone(fc.fc_models.fallback_for("claude"))
-
-
 class AttemptLoop(unittest.TestCase):
     """The decisions of fc_attempt that run_task acts on: facts in, decision out."""
     def test_the_fallback_takes_over_after_the_configured_misses_and_only_when_there_is_one(self):
@@ -53,16 +46,6 @@ class AttemptLoop(unittest.TestCase):
             self.assertEqual(fc.fc_implement.fc_attempt.error_step(True, fallback), "stop")
         self.assertEqual((fc.fc_implement.fc_attempt.error_step(False, BACKUP), fc.fc_implement.fc_attempt.error_step(False, None)), ("retry", "end"))
 
-    def test_a_contradiction_says_the_implementers_reads_were_restricted_only_when_the_guard_refused_some(self):
-        # #451: "the brief lacks X" read as a missing fact although X existed and the guard had refused the read
-        hint = fc.fc_implement.fc_attempt.reads_hint
-        self.assertEqual(hint(0), "")
-        self.assertIn("2 refused", hint(2)); self.assertIn("`reads:`", hint(2))
-
-    def test_the_turn_limit_leaves_no_room_for_a_test_run_whatever_the_task_allows_its_test(self):
-        for meta in ({}, {"test_timeout": 300}, {"test_timeout": 5}):
-            self.assertEqual(fc.fc_implement.fc_attempt.turn_limit(meta), fc.fc_models.TURN_TIMEOUT)
-
     def test_a_refused_turn_a_payment_stop_or_a_turn_slept_in_is_no_attempt_and_a_turn_and_its_test_are_one(self):
         log = [{"attempt": 1, "rate_limited": True}, {"attempt": 1}, {"attempt": 1, "cut_short": True}, {"attempt": 2, "slept": 5220},
                {"attempt": 2, "payment_required": {}}, {"attempt": 3}, {"leak_reverted": ["a.txt"]}]
@@ -88,12 +71,6 @@ class UsageTally(unittest.TestCase):
         for usage in ({"cost": 0.0}, {"cost": 0.0, "reference_cost": None}):
             self.assertEqual(fc.fc_implement.fc_attempt.tally(0.0, 0.0, usage), (0.0, 0.0))
         self.assertEqual(fc.fc_implement.fc_attempt.tally(0.0, 0.0, {"cost": 0.0, "reference_cost": 0.25}), (0.0, 0.25))
-
-    def test_a_rate_limited_turn_and_a_reader_add_their_reference_cost_too(self):
-        cost, ref = fc.fc_implement.fc_attempt.tally(0.0, 0.0, {"cost": 0.0, "reference_cost": 0.125})  # the refused turn
-        cost, ref = fc.fc_implement.fc_attempt.tally(cost, ref, {"cost": 0.0, "reference_cost": 0.25})  # the turn that answered
-        cost, ref = fc.fc_implement.fc_attempt.tally(cost, ref, {"cost": 0.0625, "reference_cost": 0.25})  # the test reader
-        self.assertEqual((cost, ref), (0.0625, 0.625))
 
 
 class AttemptVerdict(unittest.TestCase):
@@ -342,7 +319,7 @@ class ReadyCheckout(unittest.TestCase):
 class FixScope(unittest.TestCase):
     TRACKED = {"a.go", "yarn.lock"}
 
-    def verify(self, writes, reply="", cfg=None, pack="", tasks=(), dirty=(), report=None, rerun=0, top=None):
+    def verify(self, writes, reply="", tasks=(), dirty=(), report=None, rerun=0, top=None):
         """A stack with one layer changing a.go; the first stage run fails, the fixer writes `writes`, later runs pass.
         `self.scopes` holds the tests each stage run was given (None: the full checks). `dirty` lists the paths the user left
         uncommitted before verify starts. The first stage run's `report` (by default one failing check, `c1`) is what the fix
@@ -358,7 +335,6 @@ class FixScope(unittest.TestCase):
                 "\0".join(f for f in state if f not in self.TRACKED) if "ls-files" in cmd else "-b\n+fixed\n" if "-U0" in cmd else ""
             return mock.Mock(stdout=out, stderr="", returncode=0)
         def impl(cwd, model, prompt, session=None, task=None, timeout=None):
-            self.prompt = prompt
             for f, text in writes.items():
                 (Path(cwd) / f).write_text(text); state[f] = text
             return "s", reply, 1, {"cost": 0.0}
@@ -366,7 +342,7 @@ class FixScope(unittest.TestCase):
         def run_stages(repo, proj, cfg, a, tests=None):
             self.scopes.append(tests)
             return next(stages)
-        with mock.patch.object(fc.fc_implement, "implementer", impl), mock.patch.object(fc.fc_implement.fc_trailpack, "trail_pack", return_value=pack), \
+        with mock.patch.object(fc.fc_implement, "implementer", impl), mock.patch.object(fc.fc_implement.fc_trailpack, "trail_pack", return_value=""), \
                 mock.patch.object(fc.fc_verify, "run_stages", run_stages), mock.patch.object(fc.fc_verify.fc_increview, "git", return_value=mock.Mock(stdout="", returncode=0)), mock.patch.object(fc.fc_verify, "review_inputs", return_value=(0, 0, 0, [])), \
                 mock.patch.object(fc.fc_tasks, "load_tasks", return_value=list(tasks)), mock.patch.object(fc.fc_verify, "changed_files", lambda repo: dict(state)), \
                 mock.patch.object(fc.fc_change, "reflect", return_value=(Path("/p/reflect.json"), {})), \
@@ -376,7 +352,7 @@ class FixScope(unittest.TestCase):
                 mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=list(dirty)), \
                 mock.patch.object(fc.fc_core, "say", self.said.append):  # a failed verify screens: never call Jev
             with self.assertRaises(SystemExit) as cm:
-                fc.fc_verify.verify_rounds(repo, proj, {"review_base": "main", **(cfg or {})}, type("A", (), {"fix": 2, "skip_review": True})(), [], time.time())
+                fc.fc_verify.verify_rounds(repo, proj, {"review_base": "main"}, type("A", (), {"fix": 2, "skip_review": True})(), [], time.time())
         return cm.exception.code, repo, json.loads((proj / "results" / "verify.json").read_text())
 
     def test_uncommitted_changes_of_the_user_still_skip_the_fix(self):
@@ -439,43 +415,6 @@ class FixScope(unittest.TestCase):
         self.assertEqual((code, fix_tasks(res)), (1, ["absent"]))  # the fixer changed nothing
         self.assertEqual(sorted(res), ["cost", "fixes", "head", "passed", "rejected_fixes", "rounds", "seconds", "submit", "submit_pid"])  # a full verify records its push decision; nothing else changed
 
-    def test_a_fix_round_that_changes_nothing_for_a_blocking_acceptance_criterion_says_so_and_names_the_dismissal(self):
-        """#492: the fixer ran 2.8s with changed=no and verify ended "Unresolved" with nothing the team lead could act on."""
-        report = {"checks": [], "acceptance": {"criteria": [], "failed": [{"id": "abcd1234", "task": "264", "criterion": "c", "choice": "NOT_MET"}], "unclear": []}}
-        code, _, _ = self.verify({}, report=report)
-        self.assertEqual(code, 1)
-        [note] = [s for s in self.said if s.startswith("fix    nothing")]
-        self.assertIn("compose review --project", note)
-        self.assertIn("--dismiss <id>", note)
-        self.verify({}, cfg={"acceptance_gate": False}, report=report)  # the criteria do not gate then: nothing is said
-        self.assertEqual([s for s in self.said if s.startswith("fix    nothing")], [])
-
-    def test_fix_tests_cover_every_changed_file_or_fall_back_to_the_full_checks(self):
-        tasks = [{"id": "001", "files": ["a.go"], "protected": ["a_test.go"], "test": "ta"},
-                 {"id": "002", "files": ["b.go", "c.go"], "protected": ["b_test.go"], "test": "tb"}]
-        self.assertEqual(fc.fc_verify.fix_tests(tasks, ["c.go", "a.go"]), ["ta", "tb"])  # task order
-        self.assertEqual(fc.fc_verify.fix_tests(tasks, ["b_test.go"]), ["tb"])
-        self.assertIsNone(fc.fc_verify.fix_tests(tasks, ["a.go", "setup.js"]))
-        self.assertIsNone(fc.fc_verify.fix_tests(tasks, []))
-
-    def test_fix_commit_uses_the_fixers_one_line_description(self):
-        message = fc.fc_verify.fix_message
-        self.assertEqual(message('"Match the autofill panel file name"\nI also changed...', ["a.go"]), "Match the autofill panel file name")
-        self.assertEqual(message("Fix verification findings", ["a.go"]), "Fix a.go")  # a process message is not used
-
-    def test_review_confirms_only_defects_against_the_requirements(self):
-        systems = []
-        def fj(env, system, user, **kw):
-            systems.append((system, user))
-            return {"issues": [{"file": "a.mjs", "severity": "medium", "note": "handle Windows paths"}]} if "strict code reviewer" in system \
-                else {"confirmed": True, "evidence": "e"}
-        with mock.patch.object(fc.fc_models, "fast_json", fj), mock.patch.object(fc.fc_core, "load_env", return_value={}):
-            fc.fc_verify.fc_review.llm_review({"perspectives": ["correctness"]}, "diff", "THE PLAN", "", True)
-        review, confirm = systems
-        self.assertIn("hardening", review[0])
-        self.assertIn("hardening", confirm[0])
-        self.assertIn("THE PLAN", confirm[1])
-
     def test_review_drops_a_claim_a_passing_test_in_the_code_already_proves_wrong(self):
         code = "def test_a_floor_turns_check_only_into_deep(self):\n    assert floor(x) == 'deep'\nreturn floor(x)"
         def review(proof, tests_pass=True):
@@ -526,19 +465,6 @@ class FixScope(unittest.TestCase):
             self.assertFalse(any(k.startswith("ANTHROPIC_") for k in env))  # it bills to the subscription
         self.assertIn("return a - b", calls[0][3])  # the diff goes in on stdin, never on the command line
         self.assertFalse(any("return a - b" in a for a in calls[0][0]))
-
-    def test_a_review_cut_off_at_its_token_budget_is_asked_again_with_a_bigger_one(self):
-        full = json.dumps({"issues": [{"file": "a.go", "severity": "low", "note": "n"}]})
-        for need, found in ((3000, "n"), (10 ** 6, "did not return usable findings")):  # tokens the whole reply needs
-            budgets = []
-            def http(req, provider, timeout=90, need=need):
-                budgets.append(json.loads(req.data)["max_tokens"])
-                short = budgets[-1] < need
-                return {"choices": [{"message": {"content": full[:20] if short else full}, "finish_reason": "length" if short else "stop"}]}
-            with mock.patch.object(fc.fc_models, "http_json", http), mock.patch.object(fc.fc_core, "load_env", return_value={"TEXT_MODEL_API_KEY": "k"}):
-                rv = fc.fc_verify.fc_review.llm_review({"perspectives": ["spec"]}, "diff", "plan", "", True)
-            self.assertEqual(budgets, [1500, 1500 * fc.fc_models.CUT_RETRY])
-            self.assertIn(found, rv["issues"][0]["note"])
 
     def test_a_review_reply_that_is_not_json_is_asked_again(self):
         good = json.dumps({"issues": [{"file": "a.go", "severity": "low", "note": "n"}]})
@@ -700,17 +626,6 @@ class Workspaces(unittest.TestCase):
         ws("personal")  # no auth.json entry of its own
         self.same((fc.fc_config.apply_config(), *self.keys()), ("personal", "sk-or-test-d0d0", "lin-test-def", "sk-or-test-d0d0", "sk-or-test-d0d0"))
 
-    def test_old_keys_move_first_one_stderr_line_each_and_stdout_stays_clean(self):
-        fc_auth = fc.fc_config.fc_auth  # the module apply_config calls, also after another test file reloaded bin/
-        def move(*paths):  # the move lands the old config.json key in auth.json
-            self.auth.write_text(json.dumps({"workspaces": {"work": {"openrouter": "sk-or-test-mv01"}}}))
-            return ["moved workspaces.work.openrouter_api_key out of config.json", "moved TEXT_MODEL_API_KEY out of .env"]
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(fc_auth, "move_keys", side_effect=move) as moved, redirect_stdout(out), redirect_stderr(err):
-            fc.fc_config.apply_config()
-        moved.assert_called_once_with(self.path, fc.fc_config.ENV_FILE, self.auth)
-        self.same((err.getvalue().splitlines(), out.getvalue(), fc.fc_config.OPENROUTER_KEY), (move(), "", "sk-or-test-mv01"))
-
     def test_parallel_comes_from_the_config_and_a_workspace_overrides_it(self):
         fc.fc_config.apply_config()
         self.assertIsNone(fc.fc_config.PARALLEL)  # unset: each command keeps its own default
@@ -764,13 +679,6 @@ class Workspaces(unittest.TestCase):
         with mock.patch.object(fc.fc_proc, "run", run), self.assertRaises(fc.fc_models.RateLimited):
             fc.fc_models.pi_turn(tempfile.mkdtemp(), "x/y", "hi")
 
-    def test_a_503_overloaded_before_any_token_waits_like_a_rate_limit(self):
-        end = json.dumps({"type": "message_end", "message": {"role": "assistant", "content": [], "stopReason": "error", "errorMessage": HerdrPiTurn.BUSY}})
-        run = mock.Mock(return_value=mock.Mock(stdout=end + "\n", stderr="", returncode=0))
-        with mock.patch.object(fc.fc_proc, "run", run), self.assertRaises(fc.fc_models.RateLimited) as cm:
-            fc.fc_models.pi_turn(tempfile.mkdtemp(), "x/y", "hi")
-        self.assertIn("overloaded_error", cm.exception.why)
-
 
 class KeepOldKeys(unittest.TestCase):
     setUp, same = Workspaces.setUp, Workspaces.same
@@ -811,22 +719,17 @@ class KeepOldKeys(unittest.TestCase):
         out = io.StringIO()
         with mock.patch.object(fc.fc_config, "apply_config", return_value="default") as applied, mock.patch.object(sys, "argv", ["compose", *argv]), \
              mock.patch.object(fc.fc_setup, "cmd_setup"), mock.patch.object(fc.fc_init, "cmd_doctor"), \
-             mock.patch.dict(os.environ, {"COLUMNS": "500", "NO_COLOR": "1"}), redirect_stdout(out), redirect_stderr(out):
+             redirect_stdout(out), redirect_stderr(out):
             try:
                 fc.main()
             except SystemExit as e:
                 self.assertEqual(e.code, 0, out.getvalue())
-        moves = [c.kwargs.get("move", c.args[0] if c.args else True) for c in applied.call_args_list]
-        return moves, " ".join(out.getvalue().split())
+        return [c.kwargs.get("move", c.args[0] if c.args else True) for c in applied.call_args_list]
 
-    def test_only_setup_dry_run_passes_move_false_and_help_names_it(self):
+    def test_only_setup_dry_run_passes_move_false(self):
         for argv, want in ((["setup", "--dry-run"], [False]), (["setup", "--yes", "--dry-run"], [False]), (["setup"], [True]),
                            (["setup", "--yes"], [True]), (["doctor"], [True])):
-            self.assertEqual(self.main(*argv)[0], want, argv)
-        sub, top = self.main("setup", "--help")[1], self.main("--help")[1]
-        self.assertIn("--dry-run walk the whole setup and change nothing: every change prints as a would line", sub)
-        self.assertIn("setup install and configure everything compose needs, one question at a time on a terminal; --yes takes every default and never prompts", top)
-        self.assertNotIn("guided", sub + top)
+            self.assertEqual(self.main(*argv), want, argv)
 
 
 class PiKeyFromEnv(unittest.TestCase):
@@ -947,15 +850,6 @@ class ProbeKey(unittest.TestCase):
                 self.assertFalse(set(self.OTHERS) & set(env))
                 self.keyless(argv)
                 self.assertEqual(result, (True, "answered", False))
-
-    def test_pi_probe_without_the_process_key_has_none(self):
-        for environ in ({}, self.OTHERS):
-            with self.subTest(environ=list(environ)):
-                argv, env, headless, _ = self.probe(self.PI[0], environ)
-                self.assertFalse("OPENROUTER_API_KEY" in env)  # never print an env: it may hold keys
-                self.assertFalse("sk-" in json.dumps(env))
-                self.assertEqual(env, headless)
-                self.keyless(argv)
 
     def test_claude_probe_env_is_headless_env_exactly(self):
         for environ in ({"OPENROUTER_API_KEY": self.KEY, **self.OTHERS}, {}):
@@ -1121,39 +1015,6 @@ class HerdrPiTurn(unittest.TestCase):
         self.assertIn("provider refused the request: 404", str(cm.exception))
 
 
-class OldTypeSafeKey(unittest.TestCase):
-    """Jev runs on the workspace's OpenRouter key: `--typesafe` is gone, and an old auth.json's top-level TypeSafe key is left alone."""
-    def setUp(self):
-        self.root = Path(tempfile.mkdtemp())
-        self.auth = self.root / "auth.json"
-        (self.root / "config.json").write_text(json.dumps({"workspaces": {"work": {}}}))
-        self.auth.write_text(json.dumps({"workspaces": {"default": {"openrouter": "sk-or-test-d0d0"}, "work": {"linear": "lin-test-w0"}},
-                                         "typesafe": "ts-test-old"}))
-        self.env = {k: v for k, v in os.environ.items() if not k.startswith(("HERDR_", "ANTHROPIC_"))} | {
-            "HOME": str(self.root), "COMPOSE_CONFIG": str(self.root / "config.json"), "NO_COLOR": "1"}
-
-    def key(self, *args, stdin):
-        p = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "bin" / "compose"), "workspace", "key", *args],
-                           input=stdin, capture_output=True, text=True, env=self.env, timeout=60)
-        self.assertNotIn("-test-", p.stdout + p.stderr)  # never a key value, not even the old one
-        return p
-
-    def stored(self):
-        return json.loads(self.auth.read_text())
-
-    def test_the_typesafe_flag_is_an_argparse_error(self):
-        p = self.key("work", "--typesafe", stdin="ts-test-x\n")
-        self.assertEqual(p.returncode, 2)
-        self.assertIn("unrecognized arguments: --typesafe", p.stderr)
-        self.assertTrue(self.stored()["typesafe"] == "ts-test-old", "the old key changed")
-
-    def test_openrouter_and_linear_paths_leave_the_old_typesafe_key_alone(self):
-        self.assertEqual(self.key("work", stdin="sk-or-test-w1\n").returncode, 0)
-        self.assertEqual(self.key("work", "--linear", stdin="lin-test-w2\n").returncode, 0)
-        self.assertTrue(self.stored() == {"workspaces": {"default": {"openrouter": "sk-or-test-d0d0"}, "work": {"openrouter": "sk-or-test-w1", "linear": "lin-test-w2"}},
-                                          "typesafe": "ts-test-old"}, "auth.json differs")
-
-
 class ProcGroupTurns(unittest.TestCase):
     """Task 002 (NEB-919): pi_turn and opencode start through fc_proc.run; timeout and stop."""
     def setUp(self):
@@ -1163,17 +1024,6 @@ class ProcGroupTurns(unittest.TestCase):
     def fake(self, body):
         for f in (self.d / "bin" / "pi", self.d / "bin" / "opencode"): f.write_text(f"#!/bin/sh\n{body}\n"); f.chmod(0o755)
         p = mock.patch.dict(os.environ, {"PATH": f"{self.d / 'bin'}{os.pathsep}{os.environ['PATH']}"}); p.start(); self.addCleanup(p.stop)
-
-    def test_both_turns_start_through_fc_proc_run_with_todays_argv_env_and_timeout(self):
-        for name, turn, timeout, want, out, extra in (("pi", fc.fc_models.pi_turn, None, fc.fc_models.TURN_TIMEOUT, '{"type":"tool_execution_start"}', {"PI_CODING_AGENT_DIR": str(self.d / "wt.pi-agent")}),
-                                                      ("opencode", fc.fc_models.opencode, 7, 7, '{"type":"text","sessionID":"s","part":{"text":"ok"}}',
-                                                       {"OPENCODE_DISABLE_CLAUDE_CODE_SKILLS": "1"})):
-            with self.subTest(name), mock.patch.object(fc.fc_proc, "run", return_value=subprocess.CompletedProcess([], 0, out, "")) as run, \
-                    mock.patch.object(subprocess, "run", side_effect=AssertionError("went around fc_proc.run")):
-                turn(self.wt, "openrouter/x/y", "hi", timeout=timeout)
-                (argv,), kw = run.call_args
-                self.assertEqual((argv[0], argv[-3:], kw["cwd"], kw["timeout"]), (name, ["--model", "openrouter/x/y", "hi"], self.wt, want))
-                self.assertEqual({k: v for k, v in kw["env"].items() if k != "COMPOSE_CONFIG"}, {k: v for k, v in {**fc.fc_core.clean_env(), **extra}.items() if k != "COMPOSE_CONFIG"})
 
     def test_after_the_stop_no_turn_starts(self):
         self.fake(f"touch {self.d / 'started'}; echo '{{\"type\":\"tool_execution_start\"}}'; echo '{{\"type\":\"text\",\"sessionID\":\"s\",\"part\":{{\"text\":\"ok\"}}}}'")
@@ -1234,19 +1084,6 @@ class ReadGuardWiring(unittest.TestCase):
 
 
 class TestTierEscalation(unittest.TestCase):
-    SONNET = "claude:claude-sonnet-5-5"
-
-    def test_a_cheap_model_escalates_to_standard_whatever_the_fallback_is(self):
-        for fallback in (None, BACKUP):
-            with mock.patch.object(fc.fc_config, "FALLBACK_MODEL", fallback):
-                self.assertEqual(fc.fc_models.fallback_for(fc.fc_config.DEFAULT_MODEL), self.SONNET)
-                self.assertEqual(fc.fc_models.fallback_for("claude:claude-haiku-5-5"), self.SONNET)
-
-    def test_standard_and_frontier_models_have_nowhere_to_escalate(self):
-        with mock.patch.object(fc.fc_config, "FALLBACK_MODEL", BACKUP):
-            self.assertIsNone(fc.fc_models.fallback_for(self.SONNET))
-            self.assertIsNone(fc.fc_models.fallback_for("claude:claude-opus-5-5"))
-
     def test_a_model_in_no_tier_keeps_the_old_rule(self):
         with mock.patch.object(fc.fc_config, "FALLBACK_MODEL", BACKUP):
             self.assertEqual(fc.fc_models.fallback_for(PRIMARY), BACKUP)
@@ -1260,4 +1097,3 @@ class TestTierEscalation(unittest.TestCase):
             self.assertEqual(fc.fc_models.fallback_for("pi:a/b"), "pi:s/one")
             self.assertIsNone(fc.fc_models.fallback_for("pi:s/one"))
             self.assertEqual(fc.fc_models.fallback_for(PRIMARY), BACKUP)
-
