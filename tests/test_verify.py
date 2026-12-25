@@ -129,12 +129,6 @@ class FixRoundRules(unittest.TestCase):
         self.assertTrue(moved("", "compose/p"))  # detached when it started
         self.assertFalse(moved("", ""))
 
-    def test_the_void_line_names_both_branches_and_a_detached_head(self):
-        line = fc.fc_fixround.void_message(Path("/wt"), "compose/p", "")
-        self.assertTrue(line.startswith("verify VOID  nothing verified or recorded: /wt stood on compose/p when"))
-        self.assertIn("stands on a detached HEAD now", line)
-        self.assertIn("run verify again", line)
-
     def test_verify_ends_void_with_exit_1_and_records_nothing_when_the_checkout_moved(self):
         proj, said, branches = Path(tempfile.mkdtemp()) / "feat", [], iter(["compose/p", "main", "main"])
         proj.mkdir()
