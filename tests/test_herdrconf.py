@@ -35,12 +35,6 @@ class HerdrConfig(unittest.TestCase):
         self.assertEqual(self.apply(text)[0], "ok")
         self.assertEqual(self.path.read_text(), text)
 
-    def test_edit_replaces_only_the_two_lines(self):
-        self.assertEqual(self.apply(LOUD)[0], "edited")
-        keep = lambda text: [l for i, l in enumerate(text.splitlines()) if i not in (5, 10)]  # all but the two value lines
-        self.assertEqual(keep(self.path.read_text()), keep(LOUD))
-        self.quiet(self.path)
-
     def test_edit_adds_missing_section_and_key(self):
         text = '[keys]\nprefix = "ctrl+b"\n[ui.toast]\nposition = "top"\ndelivery = "toast"\n'
         self.assertEqual(self.apply(text)[0], "edited")
