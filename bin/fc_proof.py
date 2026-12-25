@@ -100,8 +100,9 @@ def judge(repo, proj, top):
                 why += [gap := hand_gap(repo, proj, sid, cid, files, top), checks if checks == NO_CHECKS else ""]
             elif label == "auto":
                 why += [checks, off]
-                if verdict.get("confirmed") and not verdict.get("proven_by"):
-                    why.append(f"not met at the verified tip {str(accepted.get('commit') or '')[:7]} ({str(verdict.get('evidence') or '')[:80].strip()})")
+                if verdict.get("criterion") == text and verdict.get("confirmed") and not verdict.get("proven_by"):  # by its words too: an edited criterion does not inherit the verdict on the old one
+                    why.append(f"not met at the verified tip {str(accepted.get('commit') or '')[:7]} ({str(verdict.get('evidence') or '')[:80].strip()}): "
+                               "compose verify at STANDARD depth or deeper judges it again, or dismiss it")
             else:
                 why.append("not labelled: compose route")
             here = [w for w in why if w]

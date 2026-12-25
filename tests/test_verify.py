@@ -25,6 +25,23 @@ class AcceptanceGate(unittest.TestCase):
                 got, _, findings = fc.fc_verify.run_stages(repo, proj, {"review": False, **cfg}, a)
             self.assertEqual((bool(got), bool(findings)), (ok, tells), (cfg, found))
 
+    def test_a_confirmed_story_not_met_fails_verify_on_an_auto_criterion_and_not_on_a_hand_one(self):
+        repo, proj = Path(tempfile.mkdtemp()), Path(tempfile.mkdtemp())
+        (proj / "results").mkdir()
+        story = "## Acceptance criteria\n* AC1: it shows\n* AC2: it stores\n"
+        issues = {"JOB-1": {"description": story + "\n## Proof\n* AC1: hand\n* AC2: auto\n"}, "JOB-2": {"description": story}}
+        (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [], "issues": issues}))
+        a = type("A", (), {"skip_e2e": True, "skip_review": False})()
+        for sid, text, cfg, ok in (("JOB-1", "AC2: it stores", {}, False), ("JOB-1", "AC1: it shows", {}, True), ("JOB-2", "AC1: it shows", {}, False),  # a story with no labels has no hand test to wait for
+                                   ("JOB-1", "AC2: it stores", {"acceptance_gate": False}, True)):
+            row = {"task": f"story-{sid}", "criterion": text, "choice": "NOT_MET", "p_met": 0.1, "p_not_met": 0.9, "confirmed": True, "evidence": "x", "id": "ab12cd34"}
+            with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value={"pass": True, "criteria": [], "failed": []}), \
+                    mock.patch.object(fc.fc_accept, "story_acceptance", return_value={"pass": False, "criteria": [row], "failed": [row], "unclear": []}), \
+                    mock.patch.object(fc.fc_worktree, "project_diff", return_value=""), mock.patch.object(fc.fc_verify.fc_designjudge, "stage", return_value=True), \
+                    mock.patch.object(fc.fc_core, "say"), contextlib.redirect_stdout(io.StringIO()):
+                got, _, findings = fc.fc_verify.run_stages(repo, proj, {"review": False, **cfg}, a)
+            self.assertEqual((bool(got), [f.kind for f in findings.parts]), (ok, [] if ok else ["acceptance"]), (sid, text, cfg))
+
 
 class LayerPassVerify(unittest.TestCase):
     """#456: verify checked only the stack top, so a layer that failed on its own tree was found by `compose stack --submit`, one layer per submit."""

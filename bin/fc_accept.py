@@ -1,6 +1,6 @@
 import hashlib, json, os, re, threading
 from concurrent.futures import ThreadPoolExecutor
-import fc_ac, fc_core, fc_config, fc_fanout, fc_tasks, fc_evidence, fc_ledger, fc_models, fc_worktree, fc_review
+import fc_ac, fc_core, fc_config, fc_fanout, fc_tasks, fc_evidence, fc_ledger, fc_models, fc_routerec, fc_worktree, fc_review
 
 
 # Jev reads a state past about 32KB of text in TypeSafe's long-context mode, slower and less accurate; through TypeSafe's own API it
@@ -261,8 +261,8 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     """#558: verify's judgement of each story's own criteria at the tip. One request per story (jev_acceptance's, with its confirm call for a NOT_MET, its
     re-ask, its kept verdicts and its dismissal ids), as one pseudo task per story whose criteria are those a built code task names in `covers:` and whose
     code is the stack's own diff of those tasks' files, never a sum of each task's change: a later task may have replaced what an earlier one added (#593). A criterion only a design or an unbuilt task names gets a `skipped` row. The rows are kept in
-    results/story_acceptance.json with the commit judged, replacing the last verify's: fc_ac.hold reads it at every roll-up. Whatever
-    `acceptance_gate` says it never fails verify: the roll-up holds the story."""
+    results/story_acceptance.json with the commit judged, replacing the last verify's: fc_ac.hold and fc_proof read it at every roll-up. Which of
+    its confirmed NOT_METs fail verify is `story_gate`'s to say."""
     built = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.built_tasks(proj))}
     metas, numbers, stored = [], {}, {}
     for sid, story, kids in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {}):
@@ -290,6 +290,16 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     if acc["criteria"]:
         fc_core.say(f"jev    story acceptance {met}/{len(acc['criteria'])} story criteria met, {len(acc.get('failed', []))} not met" + (" (a story with one stays In Progress)" if acc.get("failed") else ""))
     return acc
+
+def story_gate(proj, acc):
+    """The confirmed NOT_METs of the story acceptance `acc` that fail verify and go to its fix round: each on a criterion labelled `auto`, or of a story
+    with no labels. One on a `hand` criterion fails nothing: its hand test verdict decides it, and the judge's reading of the diff is never its proof."""
+    issues = fc_tasks.linear_cache(proj).get("issues") or {}
+    def hand(r):
+        desc = (issues.get(r["task"].removeprefix("story-")) or {}).get("description") or ""
+        labels = fc_routerec.story_proofs(desc) or {}
+        return any(text == r["criterion"] and labels.get(n) == "hand" for n, text in fc_ac.numbered(desc))
+    return [r for r in acc.get("failed") or [] if not hand(r)]
 
 def proven_by_test(repo, proj, rows):
     """Set `proven_by` on each row whose task's test passed at the verified tip: the newest counted ledger event of the task's run

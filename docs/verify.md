@@ -181,7 +181,10 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    An UNCLEAR holds nothing.
    A story that has no row in the file (built before this, or verify not run yet) is not held, so no story is stranded.
    The story's rows print like the tasks', with ids that `compose review --dismiss` takes; a dismissal frees the story at the next roll-up without a new verify.
-   It never changes verify's pass or fail, whatever `acceptance_gate` says: a story criterion has no single task to fix, so the hold is on the story.
+   With `acceptance_gate` on, a confirmed NOT_MET on a story criterion labelled `auto`, or on a criterion of a story with no labels, fails verify and goes to the fix round like a task's.
+   A later `FAST` verify skips the judge, so a verdict that failed nothing could never be cleared by the small fix that answers it.
+   One on a criterion labelled `hand` fails nothing: its hand test verdict decides it.
+   A confirmed NOT_MET of an older tip keeps holding its `auto` criterion while the criterion's words are the same, until `compose verify` at STANDARD depth or deeper judges it again or it is dismissed; the line says so.
 4. **design** compares the code of every task that has `figma_nodes:` with the node it names.
    The acceptance stage hunts for a line that breaks a criterion, so a build with none of the node's styling passes every criterion about words; this stage asks for a match with the design.
    It reads the Framelink JSON `run` kept for the task in `results/figma/nodes/<file key>-<node>.json` (fetched again only when it is missing), so the build is held to the design the implementer was given.

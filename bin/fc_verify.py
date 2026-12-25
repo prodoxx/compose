@@ -234,6 +234,9 @@ def run_stages(repo, proj, cfg, a, tests=None):
             report["story_acceptance"] = story = fc_accept.story_acceptance(cfg, proj, diff, repo=repo, fresh=getattr(a, "fresh", False))
             for line in fc_accept.report_lines(story, proj.name):
                 print(line)
+            for r in fc_accept.story_gate(proj, story) if gate else []:  # as a task's: else a later FAST verify, which skips the judge, could never clear it
+                ok = False
+                findings.append(fc_fixround.Finding(f"[high] story acceptance criterion not met ({r['task'].removeprefix('story-')}, p={r['p_not_met']}): {r['criterion']}", "acceptance"))
         except Exception as e:  # noqa: BLE001
             (proj / "results" / fc_ac.STORE).unlink(missing_ok=True)  # a verdict of an older tip is none for this one
             fc_core.say(f"jev    story acceptance not judged ({str(e)[:200]}); no story is held for it")
