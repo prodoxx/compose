@@ -1,6 +1,6 @@
 import ast, json, re, sys
 from pathlib import Path
-import fc_ac, fc_clauses, fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink
+import fc_ac, fc_clauses, fc_config, fc_core, fc_reads, fc_readguard, fc_routerec, fc_stale, fc_tasks, fc_linear, fc_worktree, fc_change, fc_status, fc_repos, fc_repolist, fc_designmatch, fc_framelink, fc_specproof
 
 
 def ordered(tasks, a, b):
@@ -220,7 +220,7 @@ def cmd_tasks(a):
         print("\n  WARNING two design tasks own the same page (one page per task):")
         for p, ids in page_clashes.items():
             print(f"    {p}: {', '.join(ids)}")
-    big = [(m["id"], why) for m in open_tasks if (why := too_big(m, fc_routerec.task_proofs((issues.get(m.get("linear")) or {}).get("description") or "")))]
+    big = [(m["id"], why) for m in open_tasks if (why := fc_specproof.too_big(m, fc_routerec.task_proofs((issues.get(m.get("linear")) or {}).get("description") or "")))]
     if big:
         print("\n  WARNING TASK TOO BIG: split it before `run`; a task is one tiny change a fast model finishes in one short turn:")
         for tid, why in big:
@@ -310,7 +310,7 @@ def task_repo(meta, repos, made=None):
         return p in mine or (key == "delete" and any(f.startswith(p + "/") for f in mine)) or kind_at(at, p) in kinds
     return listed, [f"`{key}:` {path} is not in {listed}" for key, path, kinds in wanted if not there(key, path, kinds)]
 
-def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=None, unnamed=True, proj=None):
+def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=None, unnamed=True, proj=None, exists=None):
     """(ok, issue id, level, gaps) for the feature, then every non-canceled issue: a story or a task. `checks` are
     verify.json's: a task whose `test:` is one of them runs the whole suite after every implementer turn. `defined` says what
     the base already has (base_definitions), so a task naming only that code needs no `after:`. `scripts` (base_scripts) says
@@ -321,7 +321,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
     for the other repos; verify.json's checks, and so `scripts`, are this repo's, so only this repo's tasks are held to them. With
     `unnamed` False a task with no `repo:` is a gap only when a task of the set names a repo: the list was not read, so nothing else says
     the project has more than one. `proj` is the project's directory, whose stored Figma file a task with `figma_nodes:` and no `figma:`
-    line reads (fc_framelink.node_file); `--stdin` names no project, so nothing says whether that file exists and the check is skipped."""
+    line reads (fc_framelink.node_file); `--stdin` names no project, so nothing says whether that file exists and the check is skipped.
+    `exists(path)` says whether a file of this repo is at the base: a test file that is there may be owned by a task with no `test` label (fc_specproof.label_gaps)."""
     suite = {" ".join(c.split()) for c in checks}
     issues = [i for i in data["issues"] if (i.get("status") or "").lower() not in fc_tasks.CANCELED]
     tasks = [t for t in (fc_tasks.task_from_issue(i) for i in issues) if t]
@@ -394,7 +395,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             built = (meta.get("linear_state") or "").lower() in ("in review", "done")  # a built task is judged on its code, not on a brief nobody builds from again
             if more := fc_tasks.extra_blocks(desc):  # a write that held a block once added another (#454); a reroute does not (#485)
                 gaps.append(more + "; keep the one you mean and write the whole body with `compose linear update <id> --description`")
-            if why := too_big(meta, fc_routerec.task_proofs(desc)):
+            if why := fc_specproof.too_big(meta, fc_routerec.task_proofs(desc)):
                 gaps.append(f"too big: {why}")
             if len(bullets) > 5:
                 gaps.append(f"{len(bullets)} bullets under `## Acceptance criteria` (max 5)")
@@ -410,7 +411,8 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                 if unwritten:
                     gaps.append("empty `protected:`")
                 if not unwritten and not built:
-                    gaps += label_gaps(meta, proofs)
+                    at = next((p for n, p in other_repos(repos).items() if fc_repos.same(n, home(meta["id"]))), None) if home(meta["id"]) else None  # another repo's task: that repo's checkout
+                    gaps += fc_specproof.label_gaps(meta, proofs, (lambda f: kind_at(at, f) == "blob") if at else exists)
                 if meta["figma_nodes"] and not built and not any(fc_designmatch.MEASURED.search(b) for b in bullets):  # criteria of words alone let a build with none of the node's styling pass (#496)
                     gaps.append(f"`figma_nodes:` and no acceptance criterion states a value measured on node {', '.join(meta['figma_nodes'])}: add one with the wrapper's fill "
                                 "as a hex and its border, radius or padding in px (and the variant of each component it places), so the look is in the brief")
@@ -492,23 +494,11 @@ def cmd_spec_check(a):
     defined = base_definitions(repo, base)
     bases = {n: base_definitions(p, "HEAD") for n, p in other_repos(repos).items()} if repos else {}
     bad = False
-    for ok, ident, level, gaps in spec_check(d, checks, defined, base_scripts(repo, base), repos, bases, unnamed, None if a.stdin else proj):
+    for ok, ident, level, gaps in spec_check(d, checks, defined, base_scripts(repo, base), repos, bases, unnamed, None if a.stdin else proj, lambda f: bool(base) and kind_at(repo, f, base) == "blob"):
         print(f"{'PASS' if ok else 'FAIL'} {ident} {level}" + (f": {'; '.join(gaps)}" if gaps else ""))
         bad = bad or not ok
     if bad:
         sys.exit(1)
-
-def label_gaps(meta, proofs):
-    """Where a task's `files:` and `test:` disagree with its criteria's labels `proofs`; [] for an unlabelled task, one with a protected test and one that only deletes."""
-    if proofs is None or meta["protected"] or not meta["files"]:
-        return []
-    if tested := [str(n) for n, p in enumerate(proofs, 1) if p == "test"]:
-        return [] if fc_reads.tests_run(meta["files"], meta["test"]) else [
-            f"criteri{'on' if len(tested) == 1 else 'a'} {', '.join(tested)} {'is' if len(tested) == 1 else 'are'} labelled `test`: name the unit's test file in `files:` and run it in `test:`"]
-    own = [f for f in meta["files"] if fc_reads.test_file(f)]
-    new_case = re.match(r"grep\s+-q", meta["test"]) and any(fc_reads.test_file(w.strip("'\"")) for w in meta["test"].split())
-    drop = f"drop {', '.join(own)} from `files:` and " if own else ""
-    return [f"no criterion of this task is labelled `test`: {drop}make `test:` an existing check"] if own or new_case else []
 
 def scenario_gaps(desc, proofs=None):
     """The gaps a task's ```scenarios block has against its acceptance criteria: each scenario's required keys and the ids, which are the
@@ -533,22 +523,6 @@ def scenario_gaps(desc, proofs=None):
     elif ids != want:
         gaps.append(f"scenario ids {', '.join(ids) or 'none'} do not match the {k} criteria (expected 1 to {k})")
     return gaps
-
-MAX_TASK_FILES, MAX_TASK_BRIEF = 2, 2500  # the size the fast implementers pass first try; bigger ones are where they miss
-
-def too_big(meta, proofs=None):
-    """Why a task is too big for one fast turn, or None. Cheap signals only: files it owns and the length of its brief.
-    A lockfile it names is regenerated, not written, so it counts toward neither the cap nor the branch's lines. The test file a `test` label in `proofs` asks for is outside the cap too.
-    A hand task is never dispatched, so no implementer reads its brief or misses on its size."""
-    if meta.get("kind") == "hand":
-        return None
-    why = []
-    owned = [f for f in meta["files"] if not fc_worktree.GENERATED_RE.search(f) and f not in (fc_reads.tests_run(meta["files"], meta["test"])[:1] if "test" in (proofs or ()) else ())]
-    if len(owned) > MAX_TASK_FILES:
-        why.append(f"owns {len(owned)} files (max {MAX_TASK_FILES})")
-    if len(meta.get("body") or "") > MAX_TASK_BRIEF:
-        why.append(f"brief is {len(meta['body'])} chars (max {MAX_TASK_BRIEF})")
-    return "; ".join(why) or None
 
 
 BINARY_RE = re.compile(r"(?i)\.(png|jpe?g|gif|webp|ico|icns|bmp|pdf|woff2?|ttf|otf|eot|zip|gz|tgz|mp3|mp4|mov|wav|wasm|jar|so|dylib|exe|bin|sqlite|db)$")

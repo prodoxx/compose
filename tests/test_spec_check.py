@@ -32,8 +32,8 @@ def data(issues, desc=SETTLED):
     return {"feature": {"id": "ENG-1", "title": "F", "description": desc}, "issues": [STORY, *issues]}
 
 
-def check(issues, desc=SETTLED):
-    return {i: (ok, level, gaps) for ok, i, level, gaps in fc.fc_spec.spec_check(data(issues, desc))}
+def check(issues, desc=SETTLED, **kw):
+    return {i: (ok, level, gaps) for ok, i, level, gaps in fc.fc_spec.spec_check(data(issues, desc), **kw)}
 
 
 def show_at(rev, files):
@@ -589,15 +589,18 @@ class ProofLabels(unittest.TestCase):
     """What a task's `files:`, `test:` and scenarios hold agrees with the `test` and `check` labels of its Route section."""
     NO_TEST = "no criterion of this task is labelled `test`: "
 
-    def gaps(self, proof, workflow="implement-then-test", crit="- a\n- b", scenarios=(), status="Todo", **kv):
+    def gaps(self, proof, workflow="implement-then-test", crit="- a\n- b", scenarios=(), status="Todo", exists=None, **kv):
         issue = task("ENG-3", "001", crit=crit, **{"protected": "", **kv})
         if scenarios:
             issue = with_block(issue, *scenarios)
-        return check([{**(routed(issue, f"* workflow: {workflow}", *([f"* proof: {proof}"] if proof else [])) if workflow else issue), "status": status}])["ENG-3"][2]
+        return check([{**(routed(issue, f"* workflow: {workflow}", *([f"* proof: {proof}"] if proof else [])) if workflow else issue), "status": status}], exists=exists)["ENG-3"][2]
 
     def test_a_task_that_owns_a_test_file_with_no_test_criterion_is_a_gap(self):
         gaps = self.gaps("1 check, 2 check", "check-only", files="src/card.js, tests/card.test.js", test="bun test tests/card.test.js")
         self.assertEqual(gaps, [self.NO_TEST + "drop tests/card.test.js from `files:` and make `test:` an existing check"])
+        owned = {"files": "src/card.js, tests/card.test.js", "test": "bun test tests/card.test.js"}
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", exists={"tests/card.test.js"}.__contains__, **owned), [])  # at the base: a rename or reworded copy has to update it
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", exists=set().__contains__, **owned), gaps)  # a new test file is still a test nobody asked for
         grep = self.gaps("1 check, 2 check", "check-only", files="src/card.js", test="grep -q 'shows a badge' tests/card.test.js && bun test tests/card.test.js")
         self.assertEqual(grep, [self.NO_TEST + "make `test:` an existing check"])
         self.assertEqual(self.gaps("1 check, 2 check", "check-only", files="src/card.js", test="bun test tests/card.test.js"), [])  # an existing test file is an existing check

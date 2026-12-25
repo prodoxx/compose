@@ -93,10 +93,10 @@ class Sync(unittest.TestCase):
             issue("ENG-3", "Small", block(id="001", files="a.go, a2.go", test="t")),
             issue("ENG-4", "Wide", block(id="002", files="a.go, b.go, c.go", test="t")),
             issue("ENG-5", "Long", "x" * 3000 + "\n\n" + block(id="003", files="d.go", test="t"))])
-        self.assertIsNone(fc.fc_spec.too_big(small))
-        self.assertIn("owns 3 files", fc.fc_spec.too_big(wide))
-        self.assertIn("brief is", fc.fc_spec.too_big(long))
-        self.assertIsNone(fc.fc_spec.too_big({**wide, "kind": "hand", "body": "x" * 3000}))  # a hand task is never dispatched
+        self.assertIsNone(fc.fc_spec.fc_specproof.too_big(small))
+        self.assertIn("owns 3 files", fc.fc_spec.fc_specproof.too_big(wide))
+        self.assertIn("brief is", fc.fc_spec.fc_specproof.too_big(long))
+        self.assertIsNone(fc.fc_spec.fc_specproof.too_big({**wide, "kind": "hand", "body": "x" * 3000}))  # a hand task is never dispatched
 
     def clash_warning(self, *specs):
         """What `tasks` prints about a shared file for (id, after) tasks that all own x.go."""

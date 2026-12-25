@@ -220,7 +220,7 @@ test: node --test tests/deny_list.test.js
 
 - `test:` is the cheapest existing check that shows the work exists (the unit's existing test file, the build, a lint, a probe).
   `compose route` labels each criterion `test` (important logic, one test) or `check` (the existing checks are enough, no new test), and `compose tasks` prints the labels.
-  A task with a `test` criterion names the unit's test file in `files:` and runs it in `test:`; a task with none owns no test file (`spec-check` checks both).
+  A task with a `test` criterion names the unit's test file in `files:` and runs it in `test:`; a task with none owns no new test file, only an existing one it has to update (`spec-check` checks both).
   A task a verification policy's globs match, or one the product owner asked a test for, names its test under `protected:` with `test:` running only that test (step 3), whatever its labels.
   The planner writes no `route:` line; `compose quick` pins `route: check-only`.
 - `id` is the stack order a reviewer reads in, except a task always sits above its `after` tasks; ids are unique within the feature.

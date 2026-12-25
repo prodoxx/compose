@@ -185,6 +185,7 @@ fc_recover
 fc_fleetview
 fc_autoland
 fc_openstacks
+fc_specproof
 fc_spec
 fc_sleep
 fc_stall

@@ -41,11 +41,12 @@ test: node --test tests/snapshot.test.js
   The implementer writes one small test for it, so the task names the unit's test file in `files:` and runs it in `test:`.
   `run` does not pass the task until that file has changed, with or without a `scenarios` block.
 - `check`: everything else.
-  The repo's existing checks are the proof, so the task owns no test file, and `test:` is the cheapest existing check that shows the work exists.
+  The repo's existing checks are the proof, so the task owns no new test file, and `test:` is the cheapest existing check that shows the work exists.
+  A test file that is already at the base may be in its `files:`: a rename, a delete or reworded copy has to update the test that pins it.
 
 `sync` needs an `id:` and a `test:` in the block, so a new task starts with an existing check, and its test file is added once `route` has labelled a criterion `test`.
 An edited brief is labelled again, so run `route` once more before `spec-check`.
-`spec-check` fails a task with no `test` criterion that owns a test file or whose `test:` starts with `grep -q` on one, and a task with a `test` criterion whose `test:` names no file it lists.
+`spec-check` fails a task with no `test` criterion that owns a test file the base does not have yet or whose `test:` starts with `grep -q` on one, and a task with a `test` criterion whose `test:` names no file it lists.
 It leaves a task with a `protected:` test, and one with no labels, to the rules below.
 
 `## Interfaces` names, with exact signatures, what the task takes from other tasks (Consumes) and what other tasks take from it (Produces); a task nothing crosses omits it.
