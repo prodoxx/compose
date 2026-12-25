@@ -119,6 +119,13 @@ class Browser(unittest.TestCase):
                     self.assertIn(t, out)
                 self.assertNotIn("\u2014", out)  # no em dash
 
+    def test_install_is_passed_on_only_when_asked(self):
+        with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)) as hs, mock.patch.object(fc_browser, "prove", return_value=(True, "")):
+            self.run_cmd("air")
+            self.assertFalse(hs.call_args.kwargs.get("install"))
+            self.run_cmd("air", install=True)
+            self.assertIs(hs.call_args.kwargs.get("install"), True)
+
     def test_a_name_ssh_would_read_as_an_option_is_refused(self):
         for bad in ("-oProxyCommand=x", "-oX", "a b", "", "a\nb"):
             with self.subTest(bad), mock.patch.object(fc_browser, "host_state") as hs, mock.patch.object(fc_browser, "prove") as pr:
