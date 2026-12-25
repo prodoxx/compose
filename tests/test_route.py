@@ -139,6 +139,15 @@ class Record(unittest.TestCase):
             (self.READ, {"id": ident}), (self.UPDATE, {"id": ident, "in": {"description": self.SECTION + "\n" + desc}}), (None, {"id": "U-" + ident, "b": self.SECTION}))])
         self.assertEqual((json.loads(self.cache.read_text()), held), (want, {}))
 
+    def test_the_same_hash_reuses_the_recorded_route_without_a_call_or_a_write(self):
+        self.route()
+        saved = self.cache.read_bytes()
+        self.decide.reset_mock()
+        (routes, _), out = self.route()
+        self.assertEqual((self.decide.called, self.calls, self.cache.read_bytes()), (False, [], saved))
+        self.assertEqual(out.splitlines(), ["001 STANDARD test-first  reused why", "002 STANDARD test-first  reused why"])
+        self.assertEqual(routes["002"], {"workflow": "test-first", "depth": "STANDARD", "reason": "why", "hash": "h1", "proofs": ["test"]})
+
     def test_a_route_recorded_before_labels_is_decided_again(self):
         self.route()
         self.decide.reset_mock()
