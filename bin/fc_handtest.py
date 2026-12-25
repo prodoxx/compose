@@ -38,10 +38,10 @@ RECORD = """Record the verdict of each listed criterion as soon as it is judged,
 
 
 def tested_commit(proj, frame):
-    """The commit the hand test that `frame` is from started on (its run folder's `top`); for a frame from elsewhere the newest run's, "" with none."""
-    runs = (proj / "results" / "handtest").resolve()
-    tops, frame = sorted(runs.glob("*/top")), frame.resolve()
-    mine = [t for t in tops if frame.is_relative_to(t.parent)] or tops[-1:]
+    """The commit the hand test that `frame` is from started on (its run folder's `top`); "" for a frame from anywhere else: what a person
+    saw is today's build, not the one an older hand test stood on."""
+    runs, frame = (proj / "results" / "handtest").resolve(), frame.resolve()
+    mine = [t for t in runs.glob("*/top") if frame.is_relative_to(t.parent)]
     return mine[0].read_text().strip() if mine else ""
 
 
@@ -131,7 +131,13 @@ def cmd_handtest(a):
     if bad := fc_where.hand_test_problem(proj): sys.exit(bad)  # bp would refuse every launch: stop before two teammates start on it
     run.mkdir(parents=True, exist_ok=True)
     (run / "top").write_text(top)  # before the start: a teammate that waits at a dialog ends this command, and the hand test still goes on
-    for role, brief in briefs.items():
-        fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,
-                                            force=getattr(a, "force", False), model=None))
+    try:
+        for role, brief in briefs.items():
+            fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,
+                                                force=getattr(a, "force", False), model=None))
+    except SystemExit:  # a refused start leaves no record of its teammate (fc_crew.crew_unstart), one that waits at a dialog does
+        if not all(fc_crew.crew_record(proj, f[k]) for k in ("qa", "driver")) and [p.name for p in run.iterdir()] == ["top"]:
+            (run / "top").unlink()  # nobody tested this top: no run folder is left to say one did
+            run.rmdir()
+        raise
     print(f"hand test started: {f['driver']} drives, {f['qa']} watches; findings land in {f['findings']}")

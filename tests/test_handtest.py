@@ -51,15 +51,16 @@ class Verdict(unittest.TestCase):
             self.assertIn("each story's acceptance criteria", brief)
             self.assertNotIn("The criteria this hand test has to see", brief)
 
-    def test_a_verdict_names_the_commit_of_the_hand_test_its_frame_is_from(self):
-        runs = self.proj / "results" / "handtest"
-        for run, sha in (("20261224-090000", SEEN), ("20261225-090000", TOP)):
-            (runs / run / "frames").mkdir(parents=True)
-            (runs / run / "top").write_text(sha)
-        frame = runs / "20261224-090000" / "frames" / "0007.png"
+    def test_a_verdict_names_the_commit_of_the_hand_test_its_frame_is_from_and_the_stack_top_for_a_frame_from_elsewhere(self):
+        run = self.proj / "results" / "handtest" / "20261224-090000"
+        (run / "frames").mkdir(parents=True)
+        (run / "top").write_text(SEEN)
+        frame = run / "frames" / "0007.png"
         frame.write_text("")
         self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", frame, "qa")["commit_sha"], SEEN)
         self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["commit"], TOP)
+        by_hand = fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", self.frame, "ana")  # a person's screenshot of today's build
+        self.assertEqual(by_hand["commit_sha"], TOP)  # not the commit of the older hand test
 
     def test_the_verdict_that_clears_a_storys_last_unproven_criterion_starts_the_roll_up(self):
         (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, "head": TOP}))
@@ -148,7 +149,10 @@ class HandTest(unittest.TestCase):
         self.assertEqual(len(list((self.proj / "results" / "handtest").iterdir())), 1)
         self.assertIn("findings land in", out)
         shutil.rmtree(self.proj / "results" / "handtest")
-        with self.assertRaises(SystemExit):  # the driver came up but waits at a dialog: the test goes on once the lead answers it
+        with self.assertRaises(SystemExit):  # a start that was refused leaves no teammate, and no run folder with a `top` nobody tested
+            self.handtest(False, crew=[None, SystemExit("did not start")])
+        self.assertEqual(list((self.proj / "results" / "handtest").iterdir()), [])
+        with self.assertRaises(SystemExit), mock.patch.object(fc.fc_crew, "crew_record", return_value={"name": "up"}):  # the driver came up but waits at a dialog: the test goes on once the lead answers it
             self.handtest(False, crew=[None, SystemExit("blocked")])
         self.assertEqual([p.read_text() for p in (self.proj / "results" / "handtest").glob("*/top")], [TOP])
 
