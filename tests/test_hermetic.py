@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, os, shutil, subprocess, sys, tempfile, types, unittest
+import io, os, shutil, socket, subprocess, sys, tempfile, types, unittest
 from pathlib import Path
 from unittest import mock
 from cleanup_kit import fc
@@ -51,6 +51,17 @@ class HermeticMachine(unittest.TestCase):
             self.assertIn("no test ends a process", str(e.exception))
         os.kill(mine.pid, 0)
         self.assertIsNone(mine.poll())
+
+    def test_a_connection_that_leaves_this_machine_is_refused_and_one_to_a_local_socket_is_not(self):
+        """The refusal comes before the call: 192.0.2.1 is an address of no machine (RFC 5737), should it ever fail."""
+        for connect in (socket.socket.connect, socket.socket.connect_ex):
+            with socket.socket() as s, self.assertRaisesRegex(AssertionError, r"reach the network \(192\.0\.2\.1\)"):
+                s.settimeout(0.1)
+                connect(s, ("192.0.2.1", 80))
+        with self.assertRaisesRegex(AssertionError, r"\(api\.example\.invalid\)"):  # by name, the error says the name
+            socket.create_connection(("api.example.invalid", 443), 0.1)
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            socket.create_connection(("localhost", server.getsockname()[1]), 5).close()
 
     def test_lsof_and_herdr_on_the_path_are_the_fakes(self):
         self.assertEqual(Path(shutil.which("lsof")).parent, hermetic.guard_dir())

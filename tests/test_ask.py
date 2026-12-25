@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, sys, tempfile, threading, unittest
+import contextlib, http.server, importlib.machinery, importlib.util, io, json, os, socket, sys, tempfile, threading, unittest
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -119,9 +119,14 @@ class Ask(unittest.TestCase):
         self.assertEqual(self.sent(), [])
 
     def test_a_link_whose_host_name_does_not_resolve_here_passes_when_the_local_server_answers(self):
-        port = self.server.server_port
-        self.assertEqual(fc.fc_ask.url_problem(f"http://tailnet-host.invalid:{port}/session/4433ea54b6a63d29"), "")
-        self.assertNotEqual(fc.fc_ask.url_problem(f"http://tailnet-host.invalid:{port}/session/0123456789abcdef"), "")  # the page itself is still checked
+        port, real = self.server.server_port, socket.getaddrinfo
+        def lookup(host, *a, **kw):
+            if host == "tailnet-host.invalid":
+                raise socket.gaierror(socket.EAI_NONAME, "no such host")
+            return real(host, *a, **kw)
+        with mock.patch.object(socket, "getaddrinfo", lookup):
+            self.assertEqual(fc.fc_ask.url_problem(f"http://tailnet-host.invalid:{port}/session/4433ea54b6a63d29"), "")
+            self.assertNotEqual(fc.fc_ask.url_problem(f"http://tailnet-host.invalid:{port}/session/0123456789abcdef"), "")  # the page itself is still checked
 
     def test_one_page_in_two_host_forms_is_refused(self):
         other = self.good.replace("127.0.0.1", "localhost")

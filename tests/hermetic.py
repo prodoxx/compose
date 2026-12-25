@@ -8,7 +8,8 @@ Nor does a test reach the real machine: `lsof`, `herdr` and `git` on PATH are fa
 a port the call names, from the machine's socket table (netstat), so it never walks the machine's processes; the fake herdr answers its version and integration status and fails
 the test that ran any other call, naming it. Compose has no end-to-end tests: the fake git answers only its version and fails the test
 that ran any other call, so a test mocks the function that asks git instead of building a repository.
-And no test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (see _no_signal)."""
+And no test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (see _no_signal).
+Nor does a test process reach the network: a connection that leaves this machine is refused (see _no_network)."""
 import atexit, hashlib, json, os, pwd, shutil, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
@@ -33,6 +34,23 @@ def _no_signal(name):
 
 
 os.kill, os.killpg = _no_signal("kill"), _no_signal("killpg")
+
+
+def _no_network(event, args):
+    """Refuse a connection that leaves this machine, and the name lookup before it, which is where the host still has its name.
+    An audit hook sees every socket of the process, whichever library opened it; one started by a subprocess is not seen."""
+    if event == "socket.getaddrinfo":
+        host = args[0]
+    elif event == "socket.connect" and isinstance(args[1], tuple):  # a Unix socket's address is a path
+        host = args[1][0]
+    else:
+        return
+    host = host.decode() if isinstance(host, bytes) else host
+    if host and host != "localhost" and host != "::1" and not host.startswith("127."):
+        raise AssertionError(f"this test tried to reach the network ({host}): stand in for the call that does (tests/hermetic.py)")
+
+
+sys.addaudithook(_no_network)
 
 REAL = Path(pwd.getpwuid(os.getuid()).pw_dir) / ".compose"  # the account's home, whatever HOME says
 GUARDED = ("config.json", "auth.json", ".env", "openrouter.key")
