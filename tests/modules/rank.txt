@@ -44,6 +44,7 @@ fc_repolist
 fc_policy
 fc_routectx
 fc_routerec
+fc_proof
 fc_readguard
 fc_routecost
 fc_tierpin

@@ -6,6 +6,7 @@ import fc_core, fc_tasks
 
 ROLLED = ("In Review", "Done")
 STORE = "story_acceptance.json"  # results/: verify's verdict on each story's own criteria at the tip it judged (fc_accept.story_acceptance)
+PROOF = "proof.json"  # results/: the criteria without a proof at the stack top (fc_proof.refresh, which ranks above this module)
 
 def numbered(desc):
     """[(n, criterion)] of a story's `## Acceptance criteria`: n is the number of its own `AC<n>` label, else its place in the list."""
@@ -37,25 +38,41 @@ def gaps(desc, children):
     return ([f"AC{n} has no task ({text[:70]}): name it in the `covers:` of the task that builds it, or cut a task for it" for n, text in acs if n not in named]
             + [f"task {tid} `covers:` AC{n}, which the story does not have" for tid, v in tasks.items() for n in sorted((v or set()) - have)])
 
+def read(path):
+    """The JSON object in `path`, {} when it is missing or damaged."""
+    try:
+        found = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
+
+def acceptance(proj):
+    """What verify's story acceptance last wrote, {} when it never judged this project."""
+    return read(proj / "results" / STORE)
+
+def dismissed(proj):
+    """The ids the team lead dismissed (fc_review.dismissed_file, which ranks above this module), also after the last verify."""
+    try:
+        return {d["id"] for d in json.loads((proj / "dismissed.json").read_text()) if d.get("reason")}
+    except (OSError, ValueError, TypeError, KeyError):
+        return set()
+
 def unproven(proj, sid, named):
-    """[(AC label, why)] for story `sid`: each criterion some task names that verify's story acceptance did not prove at the tip it judged. It holds on
+    """[(AC label, why)] for story `sid`: its rows in results/proof.json once fc_proof wrote that file, trusted as it is (its writer refreshes it before
+    a roll-up). In a project without one: each criterion some task names that verify's story acceptance did not prove at the tip it judged. It holds on
     a NOT_MET the confirm call confirmed, on a criterion the judge did not answer, and on UNCLEAR only when the gate is on (`acceptance_gate`, as for a
     task's criteria); a row that is MET, proven by a test or dismissed (also after that verify) does not. A criterion with no row at all was not judged
     (the story or its tasks changed since). [] when verify never judged the story: a story built before this is not stranded."""
-    try:
-        data = json.loads((proj / "results" / STORE).read_text())
-    except (OSError, ValueError):
-        return []
+    if proof := read(proj / "results" / PROOF):
+        return [(ac, why) for ac, why in proof["stories"].get(sid, [])]
+    data = acceptance(proj)
     rows = ((data.get("stories") or {}).get(sid) or {}).get("rows")
     if rows is None:
         return []
-    try:  # the ids the team lead dismissed (fc_review.dismissed_file, which ranks above this module), also after that verify
-        dismissed = {d["id"] for d in json.loads((proj / "dismissed.json").read_text()) if d.get("reason")}
-    except (OSError, ValueError, TypeError, KeyError):
-        dismissed = set()
+    waived = dismissed(proj)
     out, tip = [], str(data.get("commit") or "")[:7] + (f" of {data['branch']}" if data.get("branch") else "")  # the stack top verify stood on, not the layer branch that is submitted
     for r in rows:
-        if r.get("choice") == "MET" or r.get("skipped") or r.get("proven_by") or r.get("dismissed") or r.get("id") in dismissed:
+        if r.get("choice") == "MET" or r.get("skipped") or r.get("proven_by") or r.get("dismissed") or r.get("id") in waived:
             continue
         if r.get("confirmed"):
             out.append((r["ac"], f"not met at the verified tip {tip} ({str(r.get('evidence') or '')[:80].strip()})"))
