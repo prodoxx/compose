@@ -234,6 +234,10 @@ class Sessions(unittest.TestCase):
             self.assertEqual(fc_rex.space("cart", "/w/cart"), "session:NEW")
         self.assertEqual(self.rex.argv("new")[0][1], "cart")
 
+    def test_the_shell_tab_opens_at_a_prompt_not_at_the_update_question(self):
+        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
+            self.assertEqual(fc_rex.shell_tab(), ["env", "DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true", "/bin/zsh", "-l"])
+
     def test_a_new_session_sits_under_the_session_this_one_runs_in_after_its_other_projects(self):
         self.rex.answers[("ls",)] = json.dumps({"sessions": [{"session_id": "session:A", "label": "dtt"}, {"session_id": "session:B", "label": "dtt › recommender"},
                                                              {"session_id": "session:C", "label": "other"}]})
