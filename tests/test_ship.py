@@ -45,6 +45,12 @@ class FakedLayerChecks(Faked):
                             ('Usage Error: Couldn\'t find a script named "lint".', "lint"), ("FAIL src/a.test.ts > renders", None), ("", None)):
             self.assertEqual(fc.fc_layergate.missing_script(out), script, out)
 
+    def test_a_project_without_checks_says_so_and_checks_nothing(self):
+        said = []
+        with mock.patch.object(fc.fc_core, "say", said.append):
+            self.assertEqual(fc.fc_layergate.layer_checks(self.root, self.proj, [], "compose/p", self.root), "")
+        self.assertEqual(said, ["layers no checks in verify.json: the layers are not checked before submit"])
+
 
 class FakedLayerMessage(Faked):
     commits = {"c1": ("task 001: wire compose verify\n\nDone by the implementer.\nIndex the title.", ["001.src"]), "c2": ("Add the reader", ["002.src"])}
