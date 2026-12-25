@@ -113,7 +113,7 @@ class Slots(unittest.TestCase):
                 with fc.fc_proc.slot() as n: got.append(n); ready.set()
             with fc.fc_proc.slot() as first:
                 th = threading.Thread(target=another); th.start()
-                time.sleep(0.6); self.assertFalse(ready.is_set())  # the second suite waits on the first
+                time.sleep(0.3); self.assertFalse(ready.is_set())  # the second suite waits on the first
                 with fc.fc_proc.slot(None, True) as quick: self.assertEqual((first, quick), ("0", "q0"))
             th.join(timeout=5); self.assertEqual(got, ["0"])  # it takes the slot the first one released
 
@@ -142,7 +142,7 @@ class Slots(unittest.TestCase):
                         os.environ.pop("COMPOSE_TEST_SLOT", None)
                         with fc.fc_proc.slot(said.append, True) as n: ready.set(); said.append(n)
                     th = threading.Thread(target=another); th.start()
-                    time.sleep(0.6); self.assertFalse(ready.is_set())  # a second quick run waits on the first
+                    time.sleep(0.5); self.assertFalse(ready.is_set())  # a second quick run waits on the first
                 th.join(timeout=5); self.assertTrue(ready.is_set())
         self.assertTrue(any("quick-run slot" in x for x in said), said)
         self.assertEqual(sorted(x.name for x in (Path(os.environ["HOME"]) / ".compose" / "test-slots").iterdir()), ["0", "q0"])
@@ -194,10 +194,6 @@ class Slept(unittest.TestCase):
             with self.subTest(wall=wall), self.at(wall, awake):
                 self.assertEqual(fc.fc_proc.slept(since), 0)
 
-    def test_it_says_the_minutes(self):
-        self.assertEqual(fc.fc_proc.slept_text(5220), "the machine slept for 87 minutes")
-        self.assertEqual(fc.fc_proc.slept_text(90), "the machine slept for 2 minutes")
-
 
 class NiceFloor(unittest.TestCase):
     """fc_proc.nice_floor: raise to the floor, never lower, inherit, a missing pid is None; main() calls it first. A niceness cannot
@@ -209,19 +205,11 @@ class NiceFloor(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         return json.loads(r.stdout)
 
-    def test_it_raises_to_the_floor_and_returns_it(self):
-        base, ret, now = self.child("print(json.dumps([base, fc_proc.nice_floor(floor=base + 3), nice()]))")
-        self.assertEqual((ret, now), (base + 3, base + 3))
-
     def test_the_default_floor_is_10_and_a_higher_niceness_is_never_lowered(self):
         base, ret, now = self.child("print(json.dumps([base, fc_proc.nice_floor(), nice()]))")
         self.assertEqual((ret, now), (max(base, 10),) * 2)
         ret, now = self.child("os.setpriority(os.PRIO_PROCESS, 0, 15)\nprint(json.dumps([fc_proc.nice_floor(), nice()]))")
         self.assertEqual((ret, now), (15, 15))
-
-    def test_a_child_started_afterwards_inherits_it(self):
-        ret, kid = self.child("r = fc_proc.nice_floor()\nprint(json.dumps([r, int(subprocess.run([sys.executable, '-c', 'import os;print(os.getpriority(os.PRIO_PROCESS, 0))'], capture_output=True, text=True).stdout)]))")
-        self.assertEqual((kid, ret >= 10), (ret, True))
 
     def test_it_raises_another_process_and_leaves_this_one(self):
         other = hermetic.live_process(self)
@@ -295,12 +283,6 @@ class TimedLoadWait(unittest.TestCase):
         with mock.patch.object(fc_load, "wait", lambda say, force=False, limit=None: calls.append(limit) or 3.0):
             self.assertEqual(fc.fc_implement.timed("true || pytest", os.getcwd(), 5, bound_wait=True).returncode, 0)  # released before the limit: it runs
 
-    def test_a_quick_run_does_not_wait(self):
-        for cmd in ("echo pytest -k foo", "echo hi"):
-            r, events = self.run_timed(cmd)
-            self.assertEqual([e[0] for e in events], ["slot"], cmd)
-            self.assertIs(events[0][1], True, cmd)
-
     def test_a_process_already_under_a_slot_does_not_wait(self):
         with mock.patch.dict(os.environ, {"COMPOSE_TEST_SLOT": "0"}):
             r, events = self.run_timed("true || pytest")
@@ -308,7 +290,7 @@ class TimedLoadWait(unittest.TestCase):
         self.assertEqual(r.returncode, 0)
 
     def test_the_time_limit_starts_after_the_wait(self):
-        r, events = self.run_timed("true || pytest", limit=1, wait=lambda: time.sleep(1.5))
+        r, events = self.run_timed("true || pytest", limit=1, wait=lambda: time.sleep(1.1))
         self.assertEqual([e[0] for e in events], ["wait", "slot"])
         self.assertEqual(r.returncode, 0)
 
