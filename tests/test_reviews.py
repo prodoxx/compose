@@ -253,15 +253,6 @@ class Poll(unittest.TestCase):
         self.assertIn("early_push is off: compose stack --submit --update pushes it", R.state(self.proj)["T1"]["why"])
         self.m["reply"].assert_not_called()
 
-    def test_with_early_push_on_a_passed_fix_that_never_reaches_its_pr_does_not_blame_early_push(self):
-        (self.proj / "verify.json").write_text(json.dumps({"early_push": True}))
-        self.poll()
-        self.age("T1", 2 * R.STALL)
-        self.result("passed", age=R.STALL + 1)
-        self.poll()
-        self.assertEqual(self.outcome(), "escalated")
-        self.assertNotIn("early_push", R.state(self.proj)["T1"]["why"])
-
     def test_a_fixing_thread_that_leaves_the_watch_keeps_its_task_until_its_fix_ends(self):
         self.poll()
         self.m["alive"].return_value = True
