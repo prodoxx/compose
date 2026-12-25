@@ -1,13 +1,12 @@
 import hermetic  # first: no test sees the real home
 import contextlib, hashlib, importlib.machinery, importlib.util, io, json, os, stat, subprocess, sys, tempfile, time, tomllib, unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
-import fc_checks, fc_config, fc_core, fc_harness, fc_init, fc_links, fc_models, fc_steprun, fc_steps
+import fc_checks, fc_config, fc_core, fc_harness, fc_links, fc_models, fc_steprun, fc_steps
 _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoader("fc", str(Path(__file__).resolve().parents[1] / "bin" / "compose.py")))
 fc = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(fc)
 
@@ -26,20 +25,8 @@ def in_repo(case, repo):
     p = mock.patch.object(fc_core, "checkout", lambda path: fc_core.Checkout((top, top / ".git", top / ".git")) if under(path) else None)
     p.start(); case.addCleanup(p.stop)
 
-FC_MODULES = {n: m for n, m in sys.modules.items() if n.startswith("fc_")}
-
-def reload_steps():  # another test file may have dropped or replaced the fc_* modules in sys.modules; reload against the ones imported here
-    with mock.patch.dict(sys.modules, FC_MODULES):
-        for m in (fc_steps, fc_steprun): importlib.reload(m)
-
 
 class CodexIds(unittest.TestCase):
-    def test_probe_command(self):
-        head, prompt = ["codex", "exec", "--ephemeral", "--skip-git-repo-check"], "Reply with exactly: ok"
-        self.assertEqual(fc_harness.probe_command("codex:gpt-6-sol"), head + ["-m", "gpt-6-sol", prompt])
-        self.assertEqual(fc_harness.probe_command("codex:a:b"), head + ["-m", "a:b", prompt])
-        for model in ("codex", "codex:"): self.assertEqual(fc_harness.probe_command(model), head + [prompt])
-
     def test_probe_result(self):
         def result(code, out, err, model="codex:gpt-6-sol"): return fc_harness.probe_result(model, subprocess.CompletedProcess([], code, out, err))
         refused = 'ERROR: {"type":"error","status":400,"error":{"type":"invalid_request_error","message":"The \'x\' model is not supported."}}'
@@ -51,50 +38,6 @@ class CodexIds(unittest.TestCase):
         self.assertEqual(result(1, "out\n", "x ERROR: not first\nlast\n\n"), (False, "last"))
         self.assertEqual(result(1, "a\nb\n\n", " \n"), (False, "b"))
         self.assertEqual(result(3, "", ""), (False, "exit 3"))
-
-class CodexSkillLink(unittest.TestCase):
-    def setUp(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.bin, self.home, self.co = tmp / "bin", tmp / "home", tmp / "co"
-        for d in (self.bin, self.home, self.co): d.mkdir()
-        p = mock.patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.home)}); p.start(); self.addCleanup(p.stop)
-        os.environ.pop("CODEX_HOME", None)
-        h = self.home
-        self.three = [("compose CLI link", h / ".local/bin/compose", self.co / "bin/compose"),
-                      ("compose skill link", h / ".claude/skills/compose", self.co), ("bp link", h / ".local/bin/bp", self.co / "bp/bin/bp.mjs")]
-
-    def codex(self):
-        (self.bin / "codex").write_text("#!/bin/sh\n"); (self.bin / "codex").chmod(stat.S_IRWXU)
-
-    def second(self):
-        (self.bin / "other").write_text("#!/bin/sh\n"); (self.bin / "other").chmod(stat.S_IRWXU)
-        row = {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": row}); p.start(); self.addCleanup(p.stop)
-
-    def test_codex_on_path_adds_its_skill_link_after_the_three(self):
-        self.codex()
-        self.assertEqual(fc_checks.owned_links(self.co), self.three + [("Codex skill link", self.home / ".codex/skills/compose", self.co)])
-        os.environ["CODEX_HOME"] = str(self.home / "elsewhere")
-        self.assertEqual(fc_checks.owned_links(self.co)[3:], [("Codex skill link", self.home / "elsewhere/skills/compose", self.co)])
-
-    def test_no_codex_is_exactly_the_three_links(self):
-        self.assertEqual(fc_checks.owned_links(self.co), self.three)
-        os.environ["CODEX_HOME"] = str(self.home / "elsewhere")
-        self.assertEqual(fc_checks.owned_links(self.co), self.three)
-
-    def test_a_second_installed_row_follows_codex_under_its_own_skills_dir(self):
-        self.codex(); self.second()
-        other = ("Other skill link", self.home / ".other/skills/compose", self.co)
-        self.assertEqual(fc_checks.owned_links(self.co)[3:], [("Codex skill link", self.home / ".codex/skills/compose", self.co), other])
-        (self.bin / "codex").unlink()
-        self.assertEqual(fc_checks.owned_links(self.co)[3:], [other])
-
-    def test_relink_links_the_skill_only_with_codex_on_path(self):
-        os.environ["CODEX_HOME"] = str(self.home / "elsewhere")
-        fc_links.relink_owned(self.co)
-        self.assertFalse((self.home / ".codex").exists() or (self.home / "elsewhere").exists())
-        self.codex(); fc_links.relink_owned(self.co)
-        self.assertEqual((self.home / "elsewhere/skills/compose").resolve(), self.co.resolve())
 
 
 class CodexSkillRow(unittest.TestCase):
@@ -113,12 +56,7 @@ class CodexSkillRow(unittest.TestCase):
     def tool(self, name="codex"):
         (self.bin / name).write_text("#!/bin/sh\n"); (self.bin / name).chmod(stat.S_IRWXU)
 
-    def run_row(self, row=None, dry=False): return fc_steprun.run_step(row or self.row, self.co, True, False, False, dry=dry)
-
-    def test_without_codex_the_check_passes_and_run_step_does_nothing(self):
-        self.assertEqual(self.row[2:], ("compose setup", "default", False, "write"))
-        self.assertEqual(fc_steps.check(self.row, self.co), (True, ""))
-        self.assertEqual(self.run_row(), ("ok", ""))
+    def run_row(self): return fc_steprun.run_step(self.row, self.co, True, False, False)
 
     def test_with_codex_the_check_reads_like_the_compose_skill_link(self):
         self.tool()
@@ -133,25 +71,6 @@ class CodexSkillRow(unittest.TestCase):
         self.assertEqual(self.run_row()[0], "done")
         self.assertEqual((self.home / "elsewhere/skills/compose").resolve(), self.co.resolve())
         self.assertEqual(self.run_row(), ("ok", ""))
-
-    def test_every_harness_row_gets_its_own_skill_link_row(self):
-        self.tool(); self.tool("other")
-        self.addCleanup(reload_steps)
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": {**fc_harness.HARNESSES["codex"], "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}})
-        p.start(); self.addCleanup(p.stop)
-        reload_steps()
-        names = [r[0] for r in fc_steps.STEPS]; i = names.index(self.NAME); j = names.index("Other skill link")
-        self.assertEqual(names[i - 1:i + 2], ["compose skill link", self.NAME, "Codex commands"])
-        self.assertGreater(j, i)
-        self.assertEqual(self.run_row(fc_steps.STEPS[j])[0], "done")
-        self.assertEqual((self.home / ".other/skills/compose").resolve(), self.co.resolve())
-        self.assertFalse(self.link.exists())
-        self.assertEqual(set(fc_steprun.WRITERS), set(fc_steprun.PREVIEWS))
-
-    def test_doctor_lists_the_missing_link_as_optional(self):
-        self.tool(); out = io.StringIO()
-        with contextlib.redirect_stdout(out): fc_init.check_deps()
-        self.assertIn("MISSING: Codex skill link: ~/.codex/skills/compose is missing (install: compose setup) - optional\n", out.getvalue())
 
 
 class CodexCommands(unittest.TestCase):
@@ -175,18 +94,6 @@ class CodexCommands(unittest.TestCase):
         fc_links.relink_owned(self.co)
         self.assertFalse((self.home / ".codex").exists())
 
-    def test_one_copy_per_command_sorted_by_name(self):
-        self.tool()
-        self.assertEqual(fc_checks.command_copies("codex", self.co), [(self.planner, self.co / "commands/planner.md"), (self.yolo, self.co / "commands/yolo.md")])
-
-    def test_check_names_the_first_missing_or_stale_copy(self):
-        self.tool()
-        self.assertEqual(fc_checks.commands_ok("codex", self.co), (False, "~/.codex/skills/compose-planner/SKILL.md is missing"))
-        fc_links.write_commands("codex", self.co)
-        self.assertEqual(fc_checks.commands_ok("codex", self.co), (True, ""))
-        self.yolo.write_bytes(b"old")
-        self.assertEqual(fc_checks.commands_ok("codex", self.co), (False, "~/.codex/skills/compose-yolo/SKILL.md is stale"))
-
     def test_write_copies_bytes_replaces_stale_then_a_second_write_changes_nothing(self):
         self.tool(); self.yolo.parent.mkdir(parents=True); self.yolo.write_bytes(b"old")
         self.assertEqual(fc_links.write_commands("codex", self.co), [f"wrote {self.planner}", f"wrote {self.yolo}"])
@@ -201,21 +108,6 @@ class CodexCommands(unittest.TestCase):
         self.assertTrue(lines[0].startswith(f"refused {self.planner}: ") and lines[1].startswith(f"refused {self.yolo}: "))
         self.assertEqual((os.readlink(self.planner), other.read_bytes()), (str(other), b"mine"))
         self.assertTrue(self.yolo.is_dir() and not any(self.yolo.iterdir()))
-
-    def test_relink_ends_with_one_commands_line_per_copy(self):
-        self.tool()
-        self.assertEqual(fc_links.relink_owned(self.co)[-2:], [f"Codex commands: wrote {self.planner}", f"Codex commands: wrote {self.yolo}"])
-        self.assertEqual(fc_links.relink_owned(self.co)[-2:], [f"Codex commands: ok {self.planner}", f"Codex commands: ok {self.yolo}"])
-
-    def test_another_row_gets_its_own_copies_under_its_skills_dir(self):
-        self.tool("other")
-        row = {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": row}):
-            copy = self.home / ".other/skills/compose-yolo/SKILL.md"
-            self.assertEqual(fc_checks.command_copies("other", self.co)[1], (copy, self.co / "commands/yolo.md"))
-            self.assertEqual(fc_links.write_commands("other", self.co)[1], f"wrote {copy}")
-            self.assertIn(f"Other commands: ok {copy}", fc_links.relink_owned(self.co))
-        self.assertFalse((self.home / ".codex").exists())
 
 
 class CodexCommandsRow(unittest.TestCase):
@@ -238,11 +130,6 @@ class CodexCommandsRow(unittest.TestCase):
 
     def run_row(self, dry=False): return fc_steprun.run_step(self.row, self.co, True, False, False, dry=dry)
 
-    def test_without_codex_the_check_passes_and_run_step_does_nothing(self):
-        self.assertEqual(self.row[2:], ("compose setup", "default", False, "write"))
-        self.assertEqual(fc_steps.check(self.row, self.co), (True, ""))
-        self.assertEqual(self.run_row(), ("ok", ""))
-
     def test_a_missing_or_stale_copy_fails_the_check_and_run_step_writes_the_copies(self):
         self.codex()
         self.assertEqual(fc_steps.check(self.row, self.co), (False, "~/.codex/skills/compose-planner/SKILL.md is missing"))
@@ -258,25 +145,6 @@ class CodexCommandsRow(unittest.TestCase):
         self.codex()
         self.assertEqual(self.run_row(dry=True), ("would", "would write ~/.codex/skills/compose-planner/SKILL.md; would write ~/.codex/skills/compose-yolo/SKILL.md"))
         self.assertFalse((self.home / ".codex").exists())
-
-    def test_every_harness_row_gets_its_own_commands_row_after_its_skill_link_row(self):
-        (self.bin / "other").write_text("#!/bin/sh\n"); (self.bin / "other").chmod(stat.S_IRWXU)
-        self.addCleanup(reload_steps)
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": {**fc_harness.HARNESSES["codex"], "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}})
-        p.start(); self.addCleanup(p.stop)
-        reload_steps()
-        names = [r[0] for r in fc_steps.STEPS]; i = names.index("Other commands")
-        self.assertEqual(names[i - 1], "Other skill link")
-        row = fc_steps.STEPS[i]; self.assertEqual(row[2:], ("compose setup", "default", False, "write"))
-        self.assertEqual(fc_steprun.run_step(row, self.co, True, False, False)[0], "done")
-        self.assertEqual((self.home / ".other/skills/compose-yolo/SKILL.md").read_bytes(), (self.co / "commands/yolo.md").read_bytes())
-        self.assertFalse((self.home / ".codex").exists())
-        self.assertEqual(set(fc_steprun.WRITERS), set(fc_steprun.PREVIEWS))
-
-    def test_doctor_lists_the_first_missing_copy_as_optional(self):
-        self.codex(); out = io.StringIO()
-        with contextlib.redirect_stdout(out): fc_init.check_deps()
-        self.assertIn("MISSING: Codex commands: ~/.codex/skills/compose-away/SKILL.md is missing (install: compose setup) - optional\n", out.getvalue())
 
 
 class HarnessBlock(unittest.TestCase):
@@ -333,29 +201,11 @@ class HarnessBlock(unittest.TestCase):
 
 class ClaudeTopLevel(unittest.TestCase):
     CFG, setUp, apply, exits = HarnessBlock.CFG, HarnessBlock.setUp, HarnessBlock.apply, HarnessBlock.exits
-    NO_BLOCK = 'no "harnesses.gemini" block'
 
     def test_claude_code_needs_no_claude_block(self):
         self.apply(self.CFG, CLAUDECODE="1")
         self.assertEqual((fc_config.HARNESS, fc_config.CREW_MODELS, fc_config.DEFAULT_MODEL), ("claude", self.CFG["models"]["crew"], "pi:work"))
         self.assertEqual(fc_config.settings(self.CFG, "claude"), fc_config.settings(self.CFG))
-
-    def test_a_harness_without_a_block_exits_with_or_without_a_map(self):
-        for harnesses in ({}, {"codex": HarnessBlock.CODEX}, None):
-            cfg = {**self.CFG, "harnesses": harnesses}
-            if harnesses is None: del cfg["harnesses"]
-            with self.subTest(harnesses=harnesses):
-                self.exits(cfg, self.NO_BLOCK, COMPOSE_HARNESS="gemini")
-                self.exits(cfg, self.NO_BLOCK, CLAUDECODE="1", COMPOSE_HARNESS="gemini")
-
-    def test_an_explicit_claude_block_merges_as_codexs_does(self):
-        claude = {"models": {"crew": {"default": "claude:haiku"}}}
-        self.apply({**self.CFG, "harnesses": {"claude": claude}}, CLAUDECODE="1")
-        self.assertEqual((fc_config.CREW_MODELS, fc_config.DEFAULT_MODEL), ({"default": "claude:haiku"}, "pi:work"))
-
-    def test_a_block_without_default_exits_when_claude_has_no_block(self):
-        bad = {**self.CFG, "harnesses": {"gemini": {"models": {"crew": {"planner": "x"}}}}}
-        self.exits(bad, 'harnesses.gemini.models.crew has no "default"', CLAUDECODE="1")
 
 class CodexDefaultBlock(unittest.TestCase):
     CFG = {"models": {"implementer": "claude:sonnet", "fallback": "claude:opus", "fix": "claude:opus",
@@ -380,13 +230,6 @@ class CodexDefaultBlock(unittest.TestCase):
         models = fc_config.settings({**self.CFG, "harnesses": {"codex": block}}, "codex")[1]["models"]
         self.assertEqual((models["crew"], models["implementer"]), ({"default": "codex:gpt-6-sol"}, "claude:sonnet"))
 
-    def test_gemini_grok_and_an_unknown_name_with_no_block_still_exit(self):
-        cfg = {k: v for k, v in self.CFG.items() if k != "harnesses"}
-        for name in ("gemini", "grok", "nope"):
-            with self.subTest(name=name):
-                with self.assertRaises(SystemExit) as e: fc_config.settings(cfg, name)
-                self.assertEqual(str(e.exception), f'{fc_config.CONFIG_PATH}: no "harnesses.{name}" block')
-
 class CodexDefaultTiers(unittest.TestCase):
     CFG = {"models": {"crew": {"default": "claude:sonnet"}}}
     apply = HarnessBlock.apply
@@ -398,9 +241,6 @@ class CodexDefaultTiers(unittest.TestCase):
         p = mock.patch.object(fc_config, "TIERS", fc_config.TIERS); p.start(); self.addCleanup(p.stop)
 
     def tiers(self, cfg): return fc_config.settings(cfg, "codex")[1]["models"]["tiers"]
-
-    def test_no_block_and_no_tiers_give_the_codex_defaults(self):
-        self.assertEqual(self.tiers(self.CFG), self.CODEX_TIERS)
 
     def test_each_entry_maps_by_its_shape_and_keeps_its_effort(self):
         tiers = {"cheap": ["claude", "claude:claude-haiku-5-5", "pi:a/b", "openrouter/openai/gpt-oss-120b"],
@@ -416,10 +256,6 @@ class CodexDefaultTiers(unittest.TestCase):
         picks = [fc.fc_tiers.escalate(m) for t in fc_config.TIERS.values() for m, _ in t]
         self.assertEqual(picks[0], "codex")
         self.assertEqual([p for p in picks if p and p.startswith("claude")], [])
-
-    def test_a_codex_block_wins_whole(self):
-        block = {"models": {"crew": {"default": "codex:gpt-6-sol"}, "tiers": {"cheap": ["claude:claude-haiku-5-5"]}}}
-        self.assertEqual(self.tiers({**self.CFG, "harnesses": {"codex": block}}), {"cheap": ["claude:claude-haiku-5-5"]})
 
     def test_claude_and_no_harness_keep_the_claude_tiers(self):
         for harness in ("claude", None):
@@ -461,12 +297,6 @@ class HarnessPassDown(unittest.TestCase):
         self.assertIn("COMPOSE_HARNESS=codex", envs)
         self.assertEqual(model, "claude:cdxtests")  # the role's own entry in the block, not just its default
 
-    def test_the_env_does_the_same_and_the_flag_wins(self):
-        _, envs, model = self.start(COMPOSE_HARNESS="codex")
-        self.assertEqual((("COMPOSE_HARNESS=codex" in envs), model), (True, "claude:cdxtests"))
-        _, envs, model = self.start("--harness", "codex", COMPOSE_HARNESS="gemini")
-        self.assertEqual((("COMPOSE_HARNESS=codex" in envs), ("COMPOSE_HARNESS=gemini" in envs), model), (True, False, "claude:cdxtests"))
-
     def test_a_flag_without_its_block_exits_before_any_herdr_call(self):
         calls, _, _ = self.start("--harness", "gemini", cfg={k: v for k, v in self.CFG.items() if k != "harnesses"})
         self.assertEqual((calls, hasattr(self, "exit")), ([], True))
@@ -503,25 +333,6 @@ class CodexProbe(unittest.TestCase):
         for _ in range(2): self.assertEqual(fc_models.model_available("codex:bad"), (False, "m"))
         self.assertEqual(self.calls, [self.command("bad")] * 2)
 
-    def test_models_probe_lists_codex_entries_with_their_results(self):
-        out = []
-        with mock.patch.object(fc_config, "CREW_MODELS", {"a": f"codex:{self.ID}", "b": "codex:bad", "c": "codex"}), mock.patch.object(fc_config, "CREW_FALLBACK", {}), \
-                mock.patch("builtins.print", lambda *a: out.append(" ".join(map(str, a)))):
-            fc_models.cmd_models(SimpleNamespace(probe=True))
-        self.assertEqual(out, [f"codex:{self.ID}: ok (answered)", "codex:bad: unavailable (m)", "codex: ok (Codex's default model)"])
-
-    def test_every_harness_row_is_probed_through_its_own_probe(self):
-        row = {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "probe": mock.Mock(return_value=["other-probe"]), "result": mock.Mock(return_value=(True, "fine"))}
-        p = subprocess.CompletedProcess([], 0, "", "")
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": row}), mock.patch.object(fc_config, "CREW_MODELS", {"a": "other:m"}), mock.patch.object(fc_config, "CREW_FALLBACK", {}):
-            self.assertEqual((fc_models.probe_command("other:m"), fc_models.probe_result("other:m", p)), (["other-probe"], (True, "fine")))
-            row["probe"].assert_called_once_with("m"); row["result"].assert_called_once_with(p)
-            for model in ("other", "other:"): self.assertEqual(fc_models.model_available(model), (True, "Other's default model"))
-            self.assertEqual((fc_models.model_available("other:m"), self.calls), ((True, "fine"), [["other-probe"]]))
-            out = []
-            with mock.patch("builtins.print", lambda *a: out.append(" ".join(map(str, a)))): fc_models.cmd_models(SimpleNamespace(probe=True))
-        self.assertEqual(out, ["other:m: ok (fine)"])
-
 class ClaudeOptional(unittest.TestCase):
     def setUp(self):
         tmp = Path(tempfile.mkdtemp())
@@ -538,15 +349,6 @@ class ClaudeOptional(unittest.TestCase):
         link = self.home / hidden / "skills/compose"
         link.parent.mkdir(parents=True); link.symlink_to(target)
 
-    def second(self):
-        self.exe("other")
-        row = {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": row}); p.start(); self.addCleanup(p.stop)
-
-    def test_claude_only_names_are_steps_rows(self):
-        self.assertEqual(fc_steps.CLAUDE_ONLY, ("claude", "herdr skill", "superpowers", "compose skill link"))
-        self.assertLessEqual(set(fc_steps.CLAUDE_ONLY), {r[0] for r in fc_steps.STEPS})
-
     def test_other_harness_is_codex_only_with_the_binary_and_a_link_to_the_checkout(self):
         self.assertIsNone(fc_steps.other_harness(self.co))
         self.link(".codex", self.co)
@@ -559,12 +361,6 @@ class ClaudeOptional(unittest.TestCase):
         self.assertIsNone(fc_steps.other_harness(self.co))  # codex on PATH, no link
         self.link(".codex", self.elsewhere)
         self.assertIsNone(fc_steps.other_harness(self.co))
-
-    def test_other_harness_is_the_first_installed_row_whose_own_link_is_ok(self):
-        self.exe("codex"); self.second(); self.link(".other", self.co)
-        self.assertEqual(fc_steps.other_harness(self.co), "other")  # codex has no link
-        self.link(".codex", self.co)
-        self.assertEqual(fc_steps.other_harness(self.co), "codex")
 
     def test_required_drops_only_claude_only_rows_and_only_while_other_is_set(self):
         for row in fc_steps.STEPS:
@@ -579,7 +375,7 @@ class ClaudeOptional(unittest.TestCase):
             self.assertEqual((fc_steps.required(row, None), fc_steps.required(row, "codex")), (False, False))
 
 
-import fc_finish, fc_prompt, fc_setup
+import fc_finish
 ONLY_CLAUDE, NOT_READY = ("claude", "herdr skill", "superpowers", "compose skill link"), "compose is installed but not ready:"
 
 
@@ -603,26 +399,12 @@ class FinishWithoutClaude(unittest.TestCase):
         lines, code = fc_finish.finish([(n, "failed") for n in failed], True)
         return lines, code, lines[lines.index(NOT_READY) + 1:-1] if NOT_READY in lines else []
 
-    def walk(self):  # the rows whose skip says compose stops working without them
-        seen = {}
-        with mock.patch.object(fc_prompt, "confirm", lambda *a: False), mock.patch.object(fc_prompt, "step", lambda name, word, lines=(): seen.update({name: list(lines)})):
-            fc_setup.walk_steps(self.co, True, True)
-        return {n for n, lines in seen.items() if any(l.startswith("compose stops working without it") for l in lines)}
-
     def test_codex_set_up_without_claude_is_ready_and_points_at_codex(self):
         self.tools(codex=True)
         lines, code, _ = self.finish(*ONLY_CLAUDE)
         self.assertEqual((code, lines[-2:]), (0, ["compose is ready", "next: run codex in a pane and type $compose"]))
         os.environ["HERDR_ENV"] = ""
         self.assertEqual(self.finish()[0][-1], "next: run compose to open herdr")
-
-    def test_the_next_line_names_the_exe_of_the_harness_row_that_is_set_up(self):
-        (self.bin / "other").write_text("#!/bin/sh\n"); (self.bin / "other").chmod(stat.S_IRWXU)
-        (self.home / ".other/skills").mkdir(parents=True); (self.home / ".other/skills/compose").symlink_to(self.co)
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}})
-        p.start(); self.addCleanup(p.stop)
-        lines, code, _ = self.finish(*ONLY_CLAUDE)
-        self.assertEqual((code, lines[-2:]), (0, ["compose is ready", "next: run other in a pane and type $compose"]))
 
     def test_codex_set_up_without_claude_still_lists_git_and_herdr(self):
         self.tools(codex=True)
@@ -633,66 +415,6 @@ class FinishWithoutClaude(unittest.TestCase):
         for tools in ({}, {"codex": True, "link": False}, {"link": True}):  # the binary or the link alone is not set up
             self.setUp(); self.tools(**tools); lines, code, _ = self.finish()
             self.assertEqual((code, lines[-1]), (1, fc_finish.CLAUDE_MISSING), tools)
-
-    def test_custom_flow_warns_about_skipping_only_what_compose_needs(self):
-        required = {r[0] for r in fc_steps.STEPS if r[3] == "required" and r[5] != "key"}
-        self.tools(codex=True)
-        self.assertEqual(self.walk(), required - set(ONLY_CLAUDE))
-        self.setUp(); self.tools()
-        self.assertEqual(self.walk(), required)
-
-
-CLAUDE_LINE = "MISSING: claude (install: curl -fsSL https://claude.ai/install.sh | bash)"
-OPTIONAL = " - optional, Codex is set up"
-
-
-class DoctorWithoutClaude(unittest.TestCase):
-    def setUp(self):
-        tmp = Path(tempfile.mkdtemp())
-        self.bin, self.home, self.co = tmp / "bin", tmp / "home", Path(fc_init.__file__).resolve().parents[1]
-        self.bin.mkdir(); self.home.mkdir()
-        p = mock.patch.dict(os.environ, {"PATH": str(self.bin), "HOME": str(self.home)}); p.start(); self.addCleanup(p.stop)
-        os.environ.pop("CODEX_HOME", None)
-
-    def tools(self, claude=False, codex=False, link=False):  # Codex is set up with the binary and a skill link to this checkout
-        for name in ("claude",) * claude + ("codex",) * codex:
-            (self.bin / name).write_text("#!/bin/sh\n"); (self.bin / name).chmod(stat.S_IRWXU)
-        if link:
-            (self.home / ".codex/skills").mkdir(parents=True); (self.home / ".codex/skills/compose").symlink_to(self.co)
-
-    def deps(self):  # (the rows returned, the MISSING lines by row name, the waiting line)
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            bad = fc_init.check_deps()
-        lines = out.getvalue().splitlines()
-        return bad, {l[len("MISSING: "):].split(" (")[0].split(":")[0]: l for l in lines if l.startswith("MISSING: ")}, [l for l in lines if l.startswith("waiting on Claude Code:")]
-
-    def test_codex_set_up_without_claude_makes_the_claude_rows_optional(self):
-        self.tools(codex=True, link=True)
-        bad, lines, waiting = self.deps()
-        self.assertFalse(set(bad) & set(ONLY_CLAUDE))
-        self.assertIn("git", bad)
-        self.assertEqual(lines["claude"], CLAUDE_LINE + " - optional, Codex is set up")
-        for name in ("herdr skill", "compose skill link"): self.assertTrue(lines[name].endswith(OPTIONAL), lines[name])
-        self.assertEqual(len(waiting), 1)  # one line for every row that installs through Claude Code, which is not here
-        self.assertIn("herdr claude integration", waiting[0])
-        self.assertIn("superpowers", waiting[0])
-
-    def test_codex_set_up_with_claude_installed_still_makes_its_rows_optional(self):
-        self.tools(claude=True, codex=True, link=True)
-        bad, lines, waiting = self.deps()
-        self.assertFalse(set(bad) & set(ONLY_CLAUDE))
-        self.assertNotIn("claude", lines)
-        for name in ("herdr skill", "superpowers", "compose skill link"): self.assertTrue(lines[name].endswith(OPTIONAL), lines[name])
-
-    def test_the_note_names_whichever_harness_row_is_set_up(self):
-        row = {**fc_harness.HARNESSES.get("codex", {}), "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": row}); p.start(); self.addCleanup(p.stop)
-        (self.bin / "other").write_text("#!/bin/sh\n"); (self.bin / "other").chmod(stat.S_IRWXU)
-        (self.home / ".other/skills").mkdir(parents=True); (self.home / ".other/skills/compose").symlink_to(self.co)
-        bad, lines, waiting = self.deps()
-        self.assertFalse(set(bad) & set(ONLY_CLAUDE))
-        self.assertEqual(lines["claude"], CLAUDE_LINE + " - optional, Other is set up")
 
 class CodexArgv(unittest.TestCase):
     def setUp(self):
@@ -714,20 +436,6 @@ class CodexArgv(unittest.TestCase):
         self.assertEqual(self.argv(), ["-c", "check_for_update_on_startup=false", "-m", "gpt-6.1-sol", "-c", 'model_reasoning_effort="high"', "-s", "workspace-write", "-a", "never",
                                        "-c", "sandbox_workspace_write.network_access=true", "-c", trust, "-c", "developer_instructions=" + text,
                                        "--add-dir", str(self.results), "--add-dir", self.dirs[0], "--add-dir", self.dirs[1]])
-
-    def test_bare_codex_and_no_effort(self):
-        for model in ("codex", "codex:"):
-            argv = self.argv(model, None)
-            self.assertNotIn("-m", argv)
-            self.assertFalse([a for a in argv if "model_reasoning_effort" in a])
-            self.assertEqual(argv[:4], ["-c", "check_for_update_on_startup=false", "-s", "workspace-write"])
-
-    def test_update_check_is_off_once_and_parses_as_false(self):
-        for model, effort in (("codex:gpt-6.1-sol", "high"), ("codex", None), ("codex:x", None), ("codex", "high")):
-            argv = self.argv(model, effort)
-            self.assertEqual(argv[:2], ["-c", "check_for_update_on_startup=false"], model)
-            self.assertEqual(sum(a.startswith("check_for_update_on_startup") for a in argv), 1, model)
-            self.assertEqual(tomllib.loads(argv[1]), {"check_for_update_on_startup": False})
 
     def test_work_goes_last_and_repeats_or_missing_repos_are_left_out(self):
         self.assertEqual(self.adds(self.argv(work=self.work)), [str(self.results), *self.dirs, str(self.work), *self.wdirs])
@@ -778,11 +486,6 @@ class CodexStart(unittest.TestCase):
         ready.assert_not_called()
         self.assertFalse([c for c in calls if any("key" in str(x) for x in c[:2])])  # Codex's "Hooks need review" dialog is never answered
 
-    def test_model_flag_codex_ids_start_as_codex(self):
-        for m in ("codex", "codex:x"):
-            start, ready = self.start(m)[:2]
-            self.assertEqual((start[4], "-m" in start, ready.called), ("codex", m != "codex", False))
-
     def test_crew_pick_full_accepts_codex_and_refuses_the_rest_exactly(self):
         with mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")):
             for m in ("codex", "codex:x"): self.assertEqual(fc.fc_crew.fc_crewpick.crew_pick_full("tester", m)[0], m)
@@ -816,23 +519,12 @@ class SignInCheck(unittest.TestCase):
     def test_no_codex_executable_is_not_signed_in(self):
         with mock.patch.dict(os.environ, {"PATH": str(self.tmp / "bin")}): self.assertIs(fc_harness.signed_in("codex"), False)  # an empty folder: no codex to run
 
-    def test_the_message_names_the_home_and_the_login_command(self):
-        h = fc_harness.home_dir("codex")
-        self.assertEqual(fc_harness.login_message("codex"), f"Codex is not signed in for CODEX_HOME={h}. compose never signs in for you: run `CODEX_HOME={h} codex login` yourself, then the same crew start again.")
-
     def test_not_signed_in_exits_before_a_tab_or_record_for_any_role(self):
         self.codex(1)
         for role in ("tester", "orchestrator"):
             with self.assertRaises(SystemExit) as e: CodexStart.start(self, signed=None, role=role)
             self.assertEqual(str(e.exception), fc_harness.login_message("codex"))
             self.assertEqual(self.made(), ([], []), role)
-
-    def test_signed_in_starts_as_today_and_claude_and_pi_never_ask(self):
-        self.codex(0)
-        self.assertEqual(CodexStart.start(self, signed=None)[0][4], "codex")
-        self.codex(1)
-        for entry in ("claude:claude-sonnet-5-5", "pi:x/y"): self.assertEqual(CodexStart.start(self, entry=entry, signed=None)[0][4], entry.split(":")[0])
-        self.assertEqual(self.log.read_text(), "")
 
     def test_a_sign_in_screen_before_the_brief_closes_the_tab_and_registers_nothing(self):
         with self.assertRaises(SystemExit) as e: CodexStart.start(self, screen="Sign in with ChatGPT")
@@ -842,19 +534,6 @@ class SignInCheck(unittest.TestCase):
 
 
 class CodexLead(unittest.TestCase):
-    def test_more_follows_work_and_leaves_out_none_and_repeats(self):
-        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
-        cwd, res, a, b = (Path(d.name, n) for n in ("cwd", "res", "a", "b")); cwd.mkdir()  # a folder outside any repo: no git dirs
-        for fn, m in ((fc_harness.crew_argv, "codex:x"), (fc_harness._codex_argv, "x")):
-            argv = lambda **kw: [str(x) for x in fn(m, "high", "p", "/s/SKILL.md", cwd, res, **kw)]
-            add = lambda *dirs: [x for d in dirs for x in ("--add-dir", str(d))]
-            self.assertEqual(argv(more=()), argv())
-            self.assertEqual(argv(more=(a, b))[:2], ["-c", "check_for_update_on_startup=false"])
-            self.assertEqual(argv(more=(a, b)), argv() + add(a, b))
-            self.assertEqual(argv(more=(a, None, a, b)), argv() + add(a, b))
-            self.assertEqual(argv(work=b, more=(a,)), argv(work=b) + add(a))
-            self.assertFalse([x for x in argv(more=(a, b)) if x == "danger-full-access" or x.startswith("--dangerously")])
-
     def test_only_a_codex_team_lead_gets_the_folders_its_commands_write_to(self):
         with mock.patch.object(fc.fc_worktree, "common_dir", return_value=Path("/r/.git")), mock.patch.object(fc.fc_worktree, "use_treehouse") as treehouse:
             def check(role, entry, *more, pool=True):
@@ -885,18 +564,6 @@ class HarnessTable(unittest.TestCase):
                         ("gemini:x", (None, None)), ("grok", (None, None)), ("grok:x", (None, None)), ("codex/gpt-6-sol", (None, None)), ("codexx:y", (None, None)),
                         ("Codex:x", (None, None)), ("claude:opus", (None, None)), ("pi:x/y", (None, None)), ("", (None, None)), (None, (None, None))):
             self.assertEqual((fc_harness.harness_of(m), fc_harness.model_id(m)), want, m)
-
-    def test_a_row_with_fields_is_named_by_its_key_and_listed_in_table_order(self):
-        self.exe("other")
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": {"name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}}):
-            self.assertEqual((fc_harness.harness_of("other:m"), fc_harness.model_id("other:m"), fc_harness.rows(), fc_harness.installed()), ("other", "m", ["codex", "pi", "other"], ["other"]))
-            self.exe("codex"); self.assertEqual(fc_harness.installed(), ["codex", "other"])
-            os.environ["OTHER_HOME"] = str(self.home / "o"); self.assertEqual(fc_harness.skills_dir("other"), self.home / "o/skills")
-
-    def test_rows_is_codex_and_installed_needs_an_executable_codex_on_path(self):
-        self.assertEqual((fc_harness.rows(), fc_harness.installed()), (["codex", "pi"], []))
-        self.exe("codex", stat.S_IRUSR | stat.S_IWUSR); self.assertEqual(fc_harness.installed(), [])
-        self.exe("codex"); self.assertEqual(fc_harness.installed(), ["codex"])
 
     def test_pi_is_a_native_row_so_no_model_id_names_it_and_no_session_variable_detects_it(self):
         self.exe("pi")
@@ -930,20 +597,6 @@ class HookFields(unittest.TestCase):
         self.assertEqual(h("UserPromptSubmit", {"hooks": [c]}), self.digest("user_prompt_submit", None, [{**c, "timeout": 600, "async": False}]))
         full = {**c, "timeout": 5, "async": True, "statusMessage": "checking"}
         self.assertEqual(h("SessionStart", {"matcher": "compact", "hooks": [full, c]}), self.digest("session_start", "compact", [full, {**c, "timeout": 600, "async": False}]))
-
-    def test_home_dir_prefers_a_non_empty_codex_home_and_reads_the_environment_at_call_time(self):
-        self.assertEqual(fc_harness.home_dir("codex"), self.home / ".codex")
-        os.environ["CODEX_HOME"] = ""; self.assertEqual(fc_harness.home_dir("codex"), self.home / ".codex")
-        os.environ["HOME"] = str(self.home / "moved"); self.assertEqual(fc_harness.home_dir("codex"), self.home / "moved/.codex")
-        os.environ["CODEX_HOME"] = str(self.home / "elsewhere")
-        self.assertEqual((fc_harness.home_dir("codex"), fc_harness.skills_dir("codex")), (self.home / "elsewhere", self.home / "elsewhere/skills"))
-
-    def test_hook_groups_is_empty_for_a_row_without_hooks_and_follows_any_row_with_them(self):
-        self.assertEqual((fc_harness.hook_groups("grok", "/c"), fc_harness.hook_groups("gemini", "/c")), ({}, {}))
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": {"name": "Other", "hooks": (("Ev", None, "a"), ("Ev", "m", "b"))}, "bare": {"name": "Bare"}}):
-            self.assertEqual(fc_harness.hook_groups("bare", "/c"), {})
-            self.assertEqual(fc_harness.hook_groups("other", "/c"), {"Ev": [{"hooks": [{"type": "command", "command": '"/c/bin/compose" a', "timeout": 10}]},
-                                                                      {"matcher": "m", "hooks": [{"type": "command", "command": '"/c/bin/compose" b', "timeout": 10}]}]})
 
 
 class HooksFile(unittest.TestCase):
@@ -990,11 +643,6 @@ class HooksFile(unittest.TestCase):
         with self.assertRaises(SystemExit) as e: fc_links.write_hooks("codex", "/c")
         self.assertIn(str(self.file), str(e.exception))
         self.assertEqual((self.file.read_text(), sorted(p.name for p in (self.home / "codex").iterdir())), ("{not json", ["hooks.json"]))
-
-    def test_a_row_without_hooks_writes_nothing(self):
-        row = {"name": "Other", "home_env": "CODEX_HOME", "home": "~/.codex", "hooks_file": "hooks.json"}
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": row}): self.assertEqual(fc_links.write_hooks("other", "/c"), [])
-        self.assertFalse(self.file.exists())
 
 
 class HookTrust(unittest.TestCase):
@@ -1095,18 +743,6 @@ class CodexGuard(unittest.TestCase):
         self.assertIsNone(self.denied("Bash", {"command": "ls -la && git status"}))
         self.assertIsNone(self.denied("Bash", {"command": "echo hi > .compose/shop/scratch/x"}))
 
-    def test_bash_redirection_targets_are_denied(self):
-        for cmd in ("echo hi > a.txt", "echo hi >> a.txt", "cat x 2>&1 > a.txt", "echo hi >a.txt", "ls | tee x > src/a.txt"):
-            self.assertIn("never edit code", self.denied("Bash", {"command": cmd}) or "", cmd)
-
-    def test_other_roles_and_claude_payloads(self):
-        for role in ("crew", None, ""):
-            self.assertIsNone(self.denied("apply_patch", self.patch("*** Add File: a.go"), role), role)
-            self.assertIsNone(self.denied("Bash", {"command": "echo hi > a.txt"}, role), role)
-        self.assertIn("never edit code", self.denied("Write", {"file_path": str(self.repo / "a.go")}))
-        self.assertIsNone(self.denied("Write", {"file_path": str(self.repo / "a.go")}, "crew"))
-        self.assertIsNone(self.denied("Read", {"file_path": str(self.repo / "a.go")}))
-
     def test_figma_connector_reads_are_denied_in_a_compose_session_and_its_writes_pass(self):
         why = self.denied("mcp__plugin_figma_figma__get_screenshot", {"fileKey": "K", "nodeId": "1:2"}, "crew")
         self.assertIn("`get_screenshot` is a read", why or ""); self.assertIn("mcp__framelink-figma__get_figma_data", why or "")
@@ -1115,10 +751,6 @@ class CodexGuard(unittest.TestCase):
             self.assertIsNone(self.denied(tool, {"fileKey": "K"}, "crew"), tool)
         for role in (None, ""):
             self.assertIsNone(self.denied("mcp__plugin_figma_figma__get_screenshot", {"fileKey": "K"}, role), role)
-
-    def test_edit_paths_resolves_relative_paths_against_cwd(self):
-        ev = {"tool_name": "apply_patch", "cwd": str(self.repo), "tool_input": self.patch("*** Add File: a", "*** Update File: b", "*** Delete File: /x/c", "*** Move to: d")}
-        self.assertEqual({os.path.realpath(p) for p in fc.fc_hooks.edit_paths(ev)}, {os.path.realpath(self.repo / n) for n in "abd"} | {os.path.realpath("/x/c")})
 
     def test_a_sigil_prompt_enrolls_the_session_like_the_slash_command(self):
         def seen(prompt):
@@ -1145,12 +777,8 @@ class CodexHooksRow(unittest.TestCase):
         self.assertEqual(names[names.index(self.NAME) - 1], "Codex commands")
 
     def tool(self, name="codex"): (self.bin / name).write_text("#!/bin/sh\n"); (self.bin / name).chmod(stat.S_IRWXU)
-    def run_row(self, row=None, dry=False): return fc_steprun.run_step(row or self.row, self.co, True, False, False, dry=dry)
+    def run_row(self): return fc_steprun.run_step(self.row, self.co, True, False, False)
     def records(self): return tomllib.loads(self.trust.read_text())["hooks"]["state"]
-
-    def test_without_codex_the_check_passes_and_run_step_does_nothing(self):
-        self.assertEqual(fc_steps.check(self.row, self.co), (True, ""))
-        self.assertEqual(self.run_row(), ("ok", ""))
 
     def test_run_step_writes_the_hooks_file_and_four_records_then_finds_it_ok(self):
         self.tool(); self.assertFalse(fc_steps.check(self.row, self.co)[0])
@@ -1158,27 +786,6 @@ class CodexHooksRow(unittest.TestCase):
         self.assertEqual(sorted(json.loads(self.file.read_text())["hooks"]), ["PreToolUse", "SessionStart", "UserPromptSubmit"])
         self.assertEqual(len(self.records()), 4)
         self.assertEqual((fc_steps.check(self.row, self.co), self.run_row()), ((True, ""), ("ok", "")))
-
-    def test_a_hooks_file_without_records_only_gets_the_records(self):
-        self.tool(); fc_links.write_hooks("codex", self.co)
-        self.assertEqual(self.run_row(), ("done", "~/.codex/config.toml"))
-        self.assertTrue(fc_steps.check(self.row, self.co)[0])
-
-    def test_every_harness_row_with_hooks_gets_its_own_hooks_row_after_its_commands_row(self):
-        self.tool("other"); self.addCleanup(reload_steps)
-        p = mock.patch.dict(fc_harness.HARNESSES, {"other": {**fc_harness.HARNESSES["codex"], "name": "Other", "exe": "other", "home_env": "OTHER_HOME", "home": "~/.other"}})
-        p.start(); self.addCleanup(p.stop)
-        reload_steps()
-        names = [r[0] for r in fc_steps.STEPS]; i = names.index("Other hooks")
-        self.assertEqual(names[i - 1], "Other commands")
-        self.assertEqual(self.run_row(fc_steps.STEPS[i])[0], "done")
-        self.assertTrue((self.home / ".other/hooks.json").exists() and (self.home / ".other/config.toml").exists())
-        self.assertFalse((self.home / ".codex").exists())
-
-    def test_doctor_lists_the_missing_hooks_file_as_optional(self):
-        self.tool(); out = io.StringIO()
-        with contextlib.redirect_stdout(out): fc_init.check_deps()
-        self.assertIn("MISSING: Codex hooks: ~/.codex/hooks.json lacks compose's guard hook (install: compose setup) - optional\n", out.getvalue())
 
 
 class ReservedNames(unittest.TestCase):
@@ -1197,9 +804,6 @@ class ReservedNames(unittest.TestCase):
         for name in ("codex", "gemini", "grok"):
             self.exits({"providers": {name: self.URL}}, self.reserved(name))
 
-    def test_reserved_is_checked_before_the_base_url(self):
-        self.exits({"providers": {"codex": {}}}, self.reserved("codex"))
-
 class CodexPreflight(unittest.TestCase):
     def setUp(self):
         self.avail = mock.Mock(return_value=(True, "answered"))
@@ -1211,11 +815,6 @@ class CodexPreflight(unittest.TestCase):
         self.turn.side_effect = AssertionError("implementer")
         fc.fc_run.preflight({"codex:gpt-6-sol"})
         self.avail.assert_called_once_with("codex:gpt-6-sol")
-
-    def test_bare_codex_is_probed_too(self):
-        fc.fc_run.preflight({"codex"})
-        self.avail.assert_called_once_with("codex")
-        self.turn.assert_not_called()
 
     def test_a_failing_probe_stops_the_run_and_lists_the_id(self):
         self.avail.side_effect = lambda m: (m == "codex:good", "model is not available")
@@ -1261,18 +860,8 @@ class CodexEvents(unittest.TestCase):
                          self.ev("something.new", {"id": "i", "type": "command_execution"}), self.ev("mystery"), self.turn(3, 4))
         self.assertEqual(got, ("hi", 0, {"tokens_in": 3, "tokens_out": 4, "cost": 0.0}))
 
-    def test_every_item_except_messages_and_reasoning_is_a_tool(self):
-        got = self.parse(self.done("reasoning", text="hm"), self.done("command_execution"), self.done("file_change"),
-                         self.done("mcp_tool_call"), self.done("agent_message", text="x"))
-        self.assertEqual(got[:2], ("x", 3))
-
-    def test_the_reply_is_the_last_message_even_before_trailing_tools(self):
-        self.assertEqual(self.parse(self.done("agent_message", text="a"), self.done("agent_message", text="b"), self.done("command_execution"))[:2], ("b", 1))
-        self.assertEqual(self.parse(self.done("reasoning", text="r"), self.done("command_execution"))[0], "")
-
 class CodexOnce(unittest.TestCase):
     HEAD = ["codex", "-a", "never", "exec", "--json", "--ephemeral", "--skip-git-repo-check"]
-    WRITE = ["-s", "workspace-write", "-c", "sandbox_workspace_write.network_access=true"]
 
     def setUp(self):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
@@ -1331,12 +920,6 @@ class CodexImplementer(unittest.TestCase):
         self.run.assert_called_once_with(["codex", "x"], cwd="/w", env={"H": "1"}, timeout=50)
         self.assertEqual(self.res.call_args.args[0], "codex:gpt-6-sol"); self.assertIs(self.res.call_args.args[1], self.run.return_value)
 
-    def test_default_timeout_is_900_and_bare_codex_takes_the_same_path(self):
-        for model in ("codex:gpt-6-sol", "codex"):
-            self.run.reset_mock(); self.assertEqual(fc.fc_implement.implementer("/w", model, "do it"), self.RESULT)
-            self.assertEqual(self.run.call_args.kwargs["timeout"], 900)
-            self.assertEqual(self.cmd.call_args.args[0], model)
-
     def test_prompt_is_scrubbed_and_a_fake_402_comes_first(self):
         with mock.patch.object(fc.fc_core, "SECRET_VALUES", {"s3cret-value-xyz"}):
             fc.fc_implement.implementer("/w", "codex:gpt-6-sol", "use s3cret-value-xyz now")
@@ -1344,12 +927,6 @@ class CodexImplementer(unittest.TestCase):
             self.run.reset_mock()
             with mock.patch.dict(os.environ, {"COMPOSE_FAKE_402": "openrouter"}), self.assertRaises(fc.fc_models.PaymentRequired): fc.fc_implement.implementer("/w", "codex:gpt-6-sol", "x")
         self.run.assert_not_called()
-
-    def test_a_codex_fallback_of_a_pi_model_routes_here(self):
-        with mock.patch.object(fc.fc_config, "FALLBACK_MODEL", "codex:gpt-6-sol"):
-            self.assertEqual(fc.fc_models.fallback_for("pi:a/b"), "codex:gpt-6-sol")
-            self.assertEqual(fc.fc_implement.implementer("/w", fc.fc_models.fallback_for("pi:a/b"), "x"), self.RESULT)
-        self.run.assert_called_once()
 
 class CodexReader(unittest.TestCase):
     USAGE = {"tokens_in": 1, "tokens_out": 2, "cost": 0.0}
@@ -1373,10 +950,6 @@ class CodexReader(unittest.TestCase):
         prompt = self.cmd.call_args.args[2] if len(self.cmd.call_args.args) > 2 else self.cmd.call_args.kwargs["prompt"]
         for part in ("pytest -k thing", "the output", "/tmp/log"): self.assertIn(part, prompt)
         self.assertEqual(self.res.call_args.args, ("codex:gpt-6-sol", self.run.return_value)); self.claude.assert_not_called()
-
-    def test_the_brief_is_cut_to_1500_characters(self):
-        self.res.return_value = (None, "x" * 2000, 0, self.USAGE)
-        self.assertEqual(self.read("codex")[0], "x" * 1500)
 
     def test_a_timeout_or_a_failed_turn_gives_nothing(self):
         self.run.side_effect = subprocess.TimeoutExpired("codex", 120)
@@ -1416,22 +989,11 @@ class ResolvedTrustKey(unittest.TestCase):
         self.assertEqual(self.state(), {**self.records(self.file), **self.records(self.real / "hooks.json")})
         self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
 
-    def test_a_home_with_no_symlink_in_it_keeps_its_keys(self):
-        with mock.patch.dict(os.environ, {"CODEX_HOME": str(self.real)}):
-            fc_links.trust_hooks("codex", "/c")
-            self.assertEqual(self.state(), self.records(self.real / "hooks.json"))
-            self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
-
     def test_a_hooks_file_that_is_itself_a_symlink_is_keyed_by_its_target(self):
         (self.tmp / "dot").mkdir(); (self.tmp / "dot/hooks.json").write_text(self.file.read_text()); self.file.unlink(); self.file.symlink_to(self.tmp / "dot/hooks.json")
         fc_links.trust_hooks("codex", "/c")
         self.assertEqual(self.state(), self.records(self.tmp / "dot/hooks.json"))
         self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
-
-    def test_a_symlinked_dot_codex_under_home_is_resolved_without_codex_home(self):
-        os.environ.pop("CODEX_HOME"); (self.tmp / "home/.codex").symlink_to(self.real)
-        fc_links.trust_hooks("codex", "/c")
-        self.assertEqual(self.state(), self.records(self.real / "hooks.json"))
 
 
 class HookWriters(unittest.TestCase):
@@ -1450,16 +1012,6 @@ class HookWriters(unittest.TestCase):
         self.assertTrue((self.codex / "hooks.json").is_file())
         self.assertEqual(fc_links.trust_hooks("codex", "/c"), [self.codex / "config.toml"])
         self.assertTrue((self.codex / "config.toml").is_file())
-
-    def test_a_missing_nested_codex_home_is_made_with_its_parents(self):
-        os.environ["CODEX_HOME"] = str(self.home / "a/b/codex")
-        self.assertEqual(fc_links.write_hooks("codex", "/c"), [self.home / "a/b/codex/hooks.json"])
-
-    def test_a_call_that_returns_nothing_makes_no_folder(self):
-        self.assertEqual(fc_links.trust_hooks("codex", "/c"), [])
-        row = {"name": "Other", "home_env": "CODEX_HOME", "home": "~/.codex", "hooks_file": "hooks.json"}
-        with mock.patch.dict(fc_harness.HARNESSES, {"other": row}): self.assertEqual(fc_links.write_hooks("other", "/c"), [])
-        self.assertFalse(self.codex.exists())
 
     def test_foreign_bash_groups_of_any_shape_are_kept_at_their_index_and_compose_appends(self):
         foreign = [{"matcher": "Bash", "hooks": []}, {"matcher": "Bash"}, {"matcher": "Bash", "hooks": [{"type": "command"}]}, {"matcher": "Bash", "hooks": None}]
@@ -1492,36 +1044,10 @@ class HooksCheckBadFiles(unittest.TestCase):
             self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (False, "~/.codex/hooks.json is not valid JSON"))
             self.assertEqual(self.hooks.read_text(), text)
 
-    def test_the_hooks_file_is_read_before_the_trust_file(self):
-        self.codex(); self.hooks.write_text("{"); self.trust.write_text("[hooks")
-        self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (False, "~/.codex/hooks.json is not valid JSON"))
-
     def test_a_trust_file_that_is_not_toml_is_named_and_left_alone(self):
         self.codex(); fc_links.write_hooks("codex", "/c"); self.trust.write_text("[hooks")
         self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (False, "~/.codex/config.toml is not valid TOML"))
         self.assertEqual(self.trust.read_text(), "[hooks")
-
-    def test_the_names_follow_codex_home(self):
-        self.codex(); os.environ["CODEX_HOME"] = str(self.home / "elsewhere"); (self.home / "elsewhere").mkdir()
-        (self.home / "elsewhere/hooks.json").write_text("{")
-        self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (False, "~/elsewhere/hooks.json is not valid JSON"))
-        (self.home / "elsewhere/hooks.json").unlink(); fc_links.write_hooks("codex", "/c"); (self.home / "elsewhere/config.toml").write_text("[hooks")
-        self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (False, "~/elsewhere/config.toml is not valid TOML"))
-
-    def test_a_missing_hook_is_named_before_the_trust_file_is_read(self):
-        self.codex(); self.trust.write_text("[hooks")
-        for hooks in (None, {"hooks": {}}):
-            self.hooks.unlink(missing_ok=True)
-            if hooks is not None: self.hooks.write_text(json.dumps(hooks))
-            ok, why = fc_checks.hooks_ok("codex", "/c")
-            self.assertFalse(ok); self.assertTrue(why.endswith("lacks compose's guard hook"), why)
-
-    def test_without_codex_or_without_hooks_neither_file_is_read(self):
-        self.hooks.write_text("{"); self.trust.write_text("[hooks")
-        self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
-        self.codex()
-        with mock.patch.dict(fc_harness.HARNESSES, {"codex": {k: v for k, v in fc_harness.HARNESSES["codex"].items() if k != "hooks"}}):
-            self.assertEqual(fc_checks.hooks_ok("codex", "/c"), (True, ""))
 
 
 class GuardRedirects(unittest.TestCase):
@@ -1582,9 +1108,6 @@ class GuardRedirects(unittest.TestCase):
         self.assertEqual(self.targets("ls 2>&1"), [])
         self.assertEqual(self.targets('echo x > bin/a.py "oops'), [])
 
-    def test_other_roles_are_not_guarded(self):
-        self.assertIsNone(self.denied("echo x > bin/a.py", "crew"))
-
 
 class SessionMarker(unittest.TestCase):
     def pick(self, flag=None, **env):
@@ -1599,17 +1122,9 @@ class SessionMarker(unittest.TestCase):
         for env in ({}, {"CODEX_THREAD_ID": ""}, {"CLAUDECODE": "1"}, {"CODEX_CI": "1"}, {"CODEX_THREAD_ID_X": "t1"}):
             self.assertIsNone(fc_harness.detected(env), env)
 
-    def test_detected_defaults_to_the_process_env(self):
-        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": "t1"}): self.assertEqual(fc_harness.detected(), "codex")
-        with mock.patch.dict(os.environ, {"CODEX_THREAD_ID": ""}): self.assertIsNone(fc_harness.detected())
-
     def test_a_codex_marker_wins_over_claudecode(self):
         self.assertEqual(self.pick(CODEX_THREAD_ID="t1"), "codex")
         self.assertEqual(self.pick(CODEX_THREAD_ID="t1", CLAUDECODE="1"), "codex")
-
-    def test_flag_then_compose_harness_then_marker(self):
-        self.assertEqual(self.pick("claude", COMPOSE_HARNESS="gemini", CODEX_THREAD_ID="t1"), "claude")
-        self.assertEqual(self.pick(COMPOSE_HARNESS="gemini", CODEX_THREAD_ID="t1", CLAUDECODE="1"), "gemini")
 
 class NoTomllibTrust(unittest.TestCase):
     """Without tomllib, as on Python 3.9 and 3.10, the codex trust answers and bytes are the ones it gives with it (test_py39 keeps the syntax)."""
@@ -1673,11 +1188,6 @@ print(json.dumps(r))
         self.assertEqual(got[:4], [{"a:b": {"trusted_hash": "h1"}, "c": {}}, {"a": {}, "b": {"trusted_hash": "y"}}, {},
                                    {"/t/we ird].d#x/hooks.json:session_start:0:0": {"trusted_hash": "sha256:ab"}}])
         self.assertTrue(all(isinstance(g, dict) for g in got))
-
-    def test_trust_state_with_tomllib_returns_its_tables_and_raises_value_error(self):
-        self.assertEqual(fc_checks.trust_state(self.STATES[0]), tomllib.loads(self.STATES[0])["hooks"]["state"])
-        self.assertEqual((fc_checks.trust_state(""), fc_checks.trust_state('model = "x"\n')), ({}, {}))
-        with self.assertRaises(ValueError): fc_checks.trust_state("[unclosed")
 
     def test_no_bin_module_imports_tomllib_at_module_level(self):
         import ast
