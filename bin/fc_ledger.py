@@ -139,7 +139,7 @@ def record_task(repo, proj, meta, events):
     return ok
 
 def checks_stand(proj, sha, cmds):
-    """Record that a submit's layer gate passed every check of `cmds` on the tree of `sha`, a row per check as verify writes them, so fc_proof
+    """Record that a fix round's layer gate passed every check of `cmds` on the tree of `sha`, a row per check as verify writes them, so fc_proof
     reads the checks as standing there. No exit code: the gate also accepts a test that fails on the stack's base and that the stack does not touch."""
     path = proj / "linear.json"
     feature = json.loads(path.read_text()).get("feature") if path.exists() else None

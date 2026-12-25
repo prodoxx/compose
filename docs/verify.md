@@ -96,7 +96,7 @@ The watch's `verify passed` line and `compose status` read that record, never th
 A `verify.json` written by older compose code has no `submit`, so the line says that verify recorded no push decision, and `compose status` says that the last passed verify did not submit the stack while the setting is on now, and to run `compose stack --submit`.
 `early_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push each layer of the stack as a ready PR while `compose run` still builds the rest, and to force push it with `--force-with-lease` when a fix below it rewrote it.
 Each time a task passes, the layers of the tasks that have passed are submitted as ready PRs, after the layer checks and bottom up, so the stack on GitHub never has a gap; a layer that changes later is pushed again with a lease.
-It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, a criterion without its proof ([Proof](#proof): a project whose stories are labelled pushes nothing before they are proven), or `land`.
+It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, a criterion without its proof ([Proof](#proof): a project whose stories are labelled pushes nothing before the verify that proves them), or `land`.
 The first submit that goes through, by `early_push`, by a verify or by `compose stack --submit`, starts `compose reviews`, which handles the AI reviewers' comments on the project's PRs until every PR is merged or closed.
 Without it `run` says once, when a task passes, that early push is off, and the layers go up at `compose stack --submit`; a `--no-stack` run pushes nothing and says nothing.
 `ai_reviewers` (a list of bot logins, such as `["copilot-pull-request-reviewer", "greptile-apps"]`) names the AI reviewers of this project, in place of the ones compose detects on the repo's recent PRs; a name that is not a known AI reviewer is dropped with a line, so a person's login never gets a reply or a fix.
@@ -343,7 +343,9 @@ Each story criterion is labelled `hand` or `auto`, and one rule says which are u
 Every criterion needs each task that covers it passed.
 A `hand` one also needs a met hand test verdict (`compose handtest`) on the code as it stands.
 An `auto` one needs the full checks passing at that commit and no confirmed NOT_MET.
-A verify runs those checks, and so does a submit: the layer gate's pass on the top layer counts as theirs.
+A verify runs those checks.
+On a fix round, a submit of a stack whose layers all have a pull request, the layer gate's pass on the top layer counts as theirs.
+A review fix that an older compose left on `refs/compose/<project>/review/<task>` is started again after the update.
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 
 Every verify, at any depth, prints the answer after its stages: `proof  ok`, or `proof  N unproven` with a line per criterion that says why.
@@ -354,10 +356,10 @@ While a criterion is unproven:
 
 - Its story stays In Progress.
   The rule is judged again before every roll-up: when a task passes or is done by hand, at the end of a run and of a verify, at `clean`, which judges at the stack top it was last judged at, and when a hand test verdict clears the story's last criterion.
-  A task added on top moves the stack top, so an `auto` story goes back to In Progress until the next roll-up after a verify or a submit that passed the checks there.
+  A task added on top moves the stack top, so an `auto` story goes back to In Progress until the next verify, or the next roll-up after a fix round that passed the checks there.
   A design task that finishes counts one roll-up late.
 - `compose stack --submit` pushes nothing: `submit refused: 2 criteria unproven`, each criterion, and the hand test's command when it can prove one.
-  It refuses at once for what the checks cannot prove (a hand test, a task not built, a confirmed NOT_MET, a missing label), then checks the layers, then judges every criterion again.
+  On a fix round it refuses at once for what the checks cannot prove (a hand test, a task not built, a confirmed NOT_MET, a missing label), then runs them on the top, then judges every criterion again.
 - A verify that would submit pushes nothing: `verify passed: 2 criteria wait for their proof, nothing pushed`.
 
 A criterion that waits only for a task of another repo holds its story but not the push: that task is Done once it is merged, so the stacks of two repos would wait for each other.

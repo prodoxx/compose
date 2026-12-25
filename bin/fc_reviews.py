@@ -3,7 +3,7 @@ answers the invalid ones, hands the valid ones to the task that wrote the line, 
 A human's thread is never touched."""
 import fcntl, hashlib, json, os, time
 from pathlib import Path
-import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_attempt, fc_verify, fc_ship
+import fc_core, fc_config, fc_models, fc_tasks, fc_ac, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_attempt, fc_verify, fc_ship
 
 FIX_CAP = 3
 UNJUDGED_CAP = 3  # polls that could not judge a thread before it goes to the team lead
@@ -133,13 +133,13 @@ def result(proj, rec):
 
 def hold(repo, proj, s, rec, alive):
     """Whether the proof holds the push of a passed fix. The team lead is told once per fix which criteria and what to run: the early push
-    ends such a submit without a word. A criterion that waits for a task of a live run is not told, that run may still finish it."""
-    rows, listed = fc_ship.unproven(repo, proj, gated=False)
+    ends such a submit without a word. A criterion that waits for a task of a live run, or for the verify that follows it, is not told."""
+    rows, listed = fc_ship.unproven(repo, proj, gated=not fc_ship.fix_round(proj, fc_ac.read(Path(proj) / "layers.json")))
     if not rows:
         return False
     rec["held"] = time.time()
     fix = [r for r in s.values() if r["outcome"] == "fixing" and r.get("handed") and r["task"] == rec["task"]]
-    tell = not any(r.get("told") for r in fix) and not (alive and all("has not passed its check" in r["why"] for r in rows))
+    tell = not any(r.get("told") for r in fix) and not (alive and all(r["not_run"] or "has not passed its check" in r["why"] for r in rows))
     if tell:
         rec["told"] = True
     save(proj, s)  # before the report: a kill after it never tells twice

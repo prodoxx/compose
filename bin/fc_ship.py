@@ -31,8 +31,8 @@ REFUSED = "submit refused: "  # how the stop of a stack with unproven criteria s
 
 def unproven(repo, proj, top=None, gated=True):
     """(the criteria whose missing proof holds a push at `top`, by default the stack top, judged now; the lines that list them, with the hand test's
-    command when it can prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push. Before the
-    layer gate ran (`gated` False) one that waits only for the checks is left out: the gate runs them."""
+    command when it can prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push. On a fix
+    round whose layer gate has not run (`gated` False) one that waits only for the checks is left out: that gate runs them."""
     rows = [r for r in fc_proof.refresh(repo, proj, top or fc_layers.stack_top(repo, proj)) if not r["elsewhere"] and (gated or not r["not_run"])]
     hand = [f"  the hand test proves the hand criteria: compose handtest --project {proj.name}"] if any(r["label"] == "hand" for r in rows) else []
     return rows, fc_proof.lines(rows) + hand + fc_proof.dismiss_line(rows, proj.name)
@@ -42,29 +42,39 @@ def refusal(repo, proj, top, gated):
     rows, listed = unproven(repo, proj, top, gated)
     return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed]) if rows else ""
 
+def fix_round(proj, branches):
+    """Whether a submit of the layers `branches` only pushes fixes to submitted work: each has its pull request, so the stack went up behind its full proof before."""
+    return set(branches) <= pushed_layers(proj)
+
+def pushed_layers(proj):
+    """The layer branches with a pull request (results/prs.json)."""
+    return {b for _, b, _, _ in fc_ghevidence.placements(proj)}
+
 def gate_top(repo, proj, layers):
-    """The commit a submit's proof is judged at: the stack top, which a verify stands on, or the top layer's when their trees differ (a held task's work is left out of the push)."""
+    """The commit a fix round's proof is judged at: the stack top, which a verify stands on, or the top layer's when their trees differ (a held task's work is left out of the push)."""
     top, tip = fc_layers.stack_top(repo, proj), layers[-1]["branch"]
     return top if fc_green.tree_of(repo, top) == fc_green.tree_of(repo, tip) else fc_proof.commit_of(repo, proj, tip)
 
 def layer_gate(a, repo, proj, layers, trunk, wt):
-    """The gate of a submit, run once the layers stand and before anything is pushed: no criterion lacks a proof the checks cannot give (`unproven`), fc_layergate.layer_checks, whose pass
-    is the checks standing at the top, every criterion has its proof, then every layer whose open PR
-    holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on."""
-    top, cfg = gate_top(repo, proj, layers), fc_core.project_config(proj)
-    if why := refusal(repo, proj, top, gated=False):
+    """The gate of a submit, run once the layers stand and before anything is pushed: every criterion has its proof (`unproven`), fc_layergate.layer_checks, then every layer whose open PR
+    holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
+    On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass.
+    On any other submit only a verify stands them, so no pull request opens before one."""
+    cfg, fixing = fc_core.project_config(proj), fix_round(proj, [l["branch"] for l in layers])
+    top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
+    if why := refusal(repo, proj, top, gated=not fixing):
         return why
-    pushed = {b for _, b, _, _ in fc_ghevidence.placements(proj)}
     fc_fanout.widen(cfg, getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:
-        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), pushed)
+        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), pushed_layers(proj))
     finally:
         fc_sidetrees.release(repo, proj)
     if why:
         return why
-    fc_ledger.checks_stand(proj, top, cfg.get("checks") or [])
-    if why := refusal(repo, proj, top, gated=True):
-        return why
+    if fixing:
+        fc_ledger.checks_stand(proj, top, cfg.get("checks") or [])
+        if why := refusal(repo, proj, top, gated=True):
+            return why
     below, pushes = fc_stack.layers_on(repo, proj, trunk), []
     bottom = below
     for i, l in enumerate(layers, 1):  # every layer is judged before the first is pushed, so a stop leaves the PRs as they were

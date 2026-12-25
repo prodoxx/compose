@@ -7,7 +7,7 @@ import json
 import fc_ac, fc_core, fc_evidence, fc_ledger, fc_routerec, fc_tasks
 
 BUILT = ("passed", "already_green", "hand_done")  # the results a submit takes (fc_reviewfix.KEPT and fc_stack.HELD_STATUSES, which rank above)
-NOT_RUN = "no verify has passed its checks at the stack top"  # the one gap a submit's own layer gate closes (fc_ship.layer_gate)
+NOT_RUN = "no verify has passed its checks at the stack top: compose verify"  # the one gap a fix round's own layer gate closes too (fc_ship.layer_gate)
 
 
 def commit_of(repo, proj, top=None):
@@ -20,7 +20,7 @@ def commit_of(repo, proj, top=None):
 
 def checks_gap(repo, proj, feature, top):
     """Why the full checks do not stand at `top`, "" when they do: each command now in `checks` needs its newest row there to be a pass (verify
-    writes a row per check, and so does the layer gate that passed them on the top: fc_ledger.checks_stand). At a stack top verify runs, and records, a command with its absolute paths moved to the stack worktree, so a
+    writes a row per check, and so does the layer gate of a fix round: fc_ledger.checks_stand). At a stack top verify runs, and records, a command with its absolute paths moved to the stack worktree, so a
     row is known by either form."""
     cmds = fc_core.project_config(proj).get("checks")
     if not cmds:

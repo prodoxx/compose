@@ -201,17 +201,26 @@ class Unproven(unittest.TestCase):
         self.sync(other="AC1, AC2")  # the same task, of this repo and not built
         self.assertIn("submit refused: 2 criteria unproven", self.refusal())
 
-    def test_the_layer_gates_pass_on_the_top_opens_the_proof_gate_without_a_verify_and_a_stale_hand_verdict_still_refuses(self):
+    def test_a_fix_rounds_layer_gate_opens_the_proof_gate_without_a_verify_and_a_new_layer_or_a_stale_hand_verdict_still_refuses(self):
         ship, ran = fc.fc_ship, []
+        layers = [{"branch": "low"}, {"branch": "top"}]
+        (self.proj / "layers.json").write_text('{"low": ["001"], "top": ["001"]}')
+        prs = lambda *names: (self.proj / "results" / "prs.json").write_text(json.dumps({b: n for n, b in enumerate(names, 1)}))
         def gate(checks=""):
             with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append("checks") or checks), \
                     mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", return_value=None):
-                return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, [{"branch": "top"}], "main", self.repo)
+                return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, layers, "main", self.repo)
+        prs("low", "top")
         self.hand("pass", SEEN)
         self.changed = {"form.py"}  # the fix changed what the hand test saw
         self.assertIn("the code under it changed since its hand test verdict", gate())
         self.assertEqual(ran, [])  # refused before a check runs
         self.changed = set()
+        prs("low")  # a layer with no PR yet: only a verify can stand the checks, also after a layer gate
+        for _ in range(2):
+            self.assertIn("no verify has passed its checks at the stack top: compose verify", gate())
+        self.assertEqual((ran, [r for r in fc_evidence.stored(self.proj) if r["phase"] == "checks"]), ([], []))
+        prs("low", "top")
         self.assertEqual(gate("the top fails lint"), "the top fails lint")
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
         self.assertEqual(gate(), "")
