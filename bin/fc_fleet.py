@@ -551,7 +551,7 @@ def manager_claim(proj, takeover=False):
     """One engineering manager session drives a project. The first `crew start`, `crew stop`, or continuous `watch` of a session with no
     crew role claims it; the same from another session while the owner's pane still holds a live agent refuses, naming it, unless
     `takeover`, which moves the claim and the owner's teammates (`started_by`) here. An owner whose pane is gone is replaced silently.
-    Outside a host sessions cannot be told apart, so nothing is claimed. Returns None when nothing was written (not a manager session,
+    Outside a host sessions cannot be told apart, so nothing is claimed. Returns None when nothing was claimed (not a manager session,
     or already the owner), else {"from": the live pane the claim was taken from, else None}; manager.json keeps that as `from`, so
     the session that lost the project can be told (fc_manager)."""
     mine, proj = fc_core.session_id(), Path(proj)
@@ -560,6 +560,7 @@ def manager_claim(proj, takeover=False):
     rec = manager_record(proj)
     owner = rec.get("session")
     if owner == mine:
+        fc_herdr.herdr_manager_write(proj, rec)  # a record made before it named the herdr session gets the name
         return None
     taken = None
     if owner and manager_live(owner):
@@ -575,9 +576,8 @@ def manager_claim(proj, takeover=False):
                 continue
             if isinstance(c, dict) and c.get("started_by") == owner:
                 fc_core.atomic_write(f, json.dumps({**c, "started_by": mine}, indent=2))
-    (proj / "results").mkdir(parents=True, exist_ok=True)
     now = time.strftime("%Y-%m-%d %H:%M:%S")
-    fc_core.atomic_write(proj / "results" / "manager.json", json.dumps({"session": mine, "since": now, **({"from": {"session": taken, "since": rec.get("since")}} if taken else {})}))
+    fc_herdr.herdr_manager_write(proj, {"session": mine, "since": now, **({"from": {"session": taken, "since": rec.get("since")}} if taken else {})})
     return {"from": taken}
 
 # ---------- bare `compose` ----------

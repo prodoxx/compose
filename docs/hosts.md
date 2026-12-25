@@ -111,6 +111,8 @@ The panels show one scope at a time, so work and personal projects stay apart: a
 They open on the active workspace.
 What waits on the product owner is answered in the chat of the project's engineering manager, so each item, and each PR, goes to that pane.
 The state names the session (`manager`), which may sit in another host: for one in Rex the panel runs `compose fleet --show-manager --project <slug>`, which focuses its block and brings Rex forward.
+Its `herdr` is the name of the herdr session the manager's pane is in, `null` for a record made before compose kept it or outside herdr.
+Each herdr session numbers its panes from `w1:p1`, so a program showing one herdr session should list a project under a pane only when this name is that session's.
 Rex.app takes that switch from the CLI only with Remote Control on (its Settings, under General), so without it compose asks the app through its own AppleScript `show`, which needs no setting, only macOS's one-time permission for the calling app to control Rex.
 The first time, macOS asks whether the calling app (Herdr, a terminal) may control Rex; until that is answered the request waits 20 seconds, then Rex comes forward on the session it showed last and the command says what to allow.
 A project whose manager's session has ended gets a new one: Claude in the repository, in a tab named `manager: <slug>`.

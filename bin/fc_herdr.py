@@ -261,6 +261,15 @@ def herdr_manager_record(proj):
     except (OSError, json.JSONDecodeError):
         return {}
 
+def herdr_manager_write(proj, rec):
+    """Write `rec` to results/manager.json, and nothing when the file already says it. In herdr it also names the herdr session this pane
+    is in (`herdr`): every herdr session numbers its panes from w1:p1, so the pane id alone can name another session's agent."""
+    if herdr_env() and (name := os.environ.get("HERDR_SESSION")):
+        rec = {**rec, "herdr": name}
+    if rec != herdr_manager_record(proj):
+        (Path(proj) / "results").mkdir(parents=True, exist_ok=True)
+        fc_core.atomic_write(Path(proj) / "results" / "manager.json", json.dumps(rec))
+
 def herdr_manager_live(pane):
     """Whether a live agent still sits in herdr pane `pane`. herdr unable to say counts as gone: it must not lock a project."""
     listed = herdr("agent", "list")

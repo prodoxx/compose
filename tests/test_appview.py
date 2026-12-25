@@ -370,6 +370,14 @@ class InFleet(unittest.TestCase):
             self.assertIsNone(self.view()["product"])
 
 
+class ManagersHerdrSession(unittest.TestCase):
+    def test_the_manager_names_the_herdr_session_its_pane_is_in_or_none(self):
+        for more, want in (({"herdr": "personal"}, "personal"), ({}, None), ({"herdr": ""}, None), ({"herdr": 7}, None), ({"herdr": ["personal"]}, None)):
+            with self.subTest(more), mock.patch.object(fc_fleetview.fc_fleet, "manager_record", return_value={"session": "w1:p1", "since": "10:00", **more}), \
+                    mock.patch.object(fc_fleetview, "seat_live", return_value=True):
+                self.assertEqual(fc_fleetview.manager(Path("/repo/.compose/shop")), {"session": "w1:p1", "host": "herdr", "live": True, "since": "10:00", "herdr": want})
+
+
 class ManagerFilter(unittest.TestCase):
     """`compose fleet --manager <session>` prints that session's projects and reads nothing more of the others."""
     def fleet(self, project=None, manager=None):

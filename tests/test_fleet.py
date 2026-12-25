@@ -163,6 +163,56 @@ class InHc(unittest.TestCase):
         self.assertIsNone(fc_fleet.manager_claim(self.proj))  # already the owner
 
 
+class TheManagersHerdrSession(unittest.TestCase):
+    """Every herdr session numbers its panes from w1:p1, so the record also says which herdr session the manager's pane is in."""
+    HERDR = {"HERDR_ENV": "1", "HERDR_SOCKET_PATH": "/s/herdr.sock", "HERDR_PANE_ID": "w1:p1", "HERDR_SESSION": "personal"}
+
+    def setUp(self):
+        d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
+        self.proj = Path(d.name) / "shop"
+        (self.proj / "results").mkdir(parents=True)
+        self.file = self.proj / "results" / "manager.json"
+
+    def claim(self, env, takeover=False, live=False):
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc_fleet, "manager_live", return_value=live):
+            return fc_fleet.manager_claim(self.proj, takeover)
+
+    def record(self):
+        return json.loads(self.file.read_text())
+
+    def test_a_first_claim_in_herdr_records_the_herdr_session(self):
+        self.assertEqual(self.claim(self.HERDR), {"from": None})
+        self.assertEqual((self.record()["session"], self.record()["herdr"]), ("w1:p1", "personal"))
+
+    def test_a_first_claim_elsewhere_or_with_no_session_name_leaves_the_key_out(self):
+        rex = {"COMPOSE_HOST": "rex", "REX_BLOCK": "block:9", "HERDR_SESSION": "personal"}  # Rex started from a herdr pane inherits the variable
+        for env, session in ((rex, "block:9"), ({**self.HERDR, "HERDR_SESSION": ""}, "w1:p1"), ({k: v for k, v in self.HERDR.items() if k != "HERDR_SESSION"}, "w1:p1")):
+            with self.subTest(env):
+                self.file.unlink(missing_ok=True)
+                self.claim(env)
+                self.assertEqual((self.record()["session"], set(self.record())), (session, {"session", "since"}))
+
+    def test_the_owner_claiming_again_fills_in_a_missing_or_different_name_and_keeps_the_rest(self):
+        old = {"session": "w1:p1", "since": "10:00", "from": {"session": "w1:p2", "since": "09:00"}}
+        for had in ({}, {"herdr": "work"}):
+            with self.subTest(had):
+                self.file.write_text(json.dumps({**old, **had}))
+                self.assertIsNone(self.claim(self.HERDR))
+                self.assertEqual(self.record(), {**old, "herdr": "personal"})
+
+    def test_the_owner_claiming_again_writes_nothing_when_nothing_would_change(self):
+        for rec, env in (({"herdr": "personal"}, self.HERDR), ({"herdr": "personal"}, {**self.HERDR, "HERDR_SESSION": ""}), ({}, {**self.HERDR, "HERDR_SESSION": ""})):
+            with self.subTest(rec=rec, env=env), mock.patch.object(fc_core, "atomic_write") as write:
+                self.file.write_text(json.dumps({"session": "w1:p1", "since": "10:00", **rec}))
+                self.assertIsNone(self.claim(env))
+                write.assert_not_called()
+
+    def test_a_takeover_in_herdr_keeps_from_and_records_the_herdr_session(self):
+        self.file.write_text(json.dumps({"session": "w1:p2", "since": "10:00", "herdr": "work"}))
+        self.assertEqual(self.claim(self.HERDR, takeover=True, live=True), {"from": "w1:p2"})
+        self.assertEqual((self.record()["from"], self.record()["herdr"]), ({"session": "w1:p2", "since": "10:00"}, "personal"))
+
+
 class InHerdr(unittest.TestCase):
     """The herdr path is fc_herdr's own CLI calls, so a test that stands in for `herdr` sees what it always saw."""
     def test_a_prompt_with_check_names_herdrs_code_and_without_it_a_refusal(self):

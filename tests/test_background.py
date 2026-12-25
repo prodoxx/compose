@@ -218,11 +218,11 @@ class FleetView(unittest.TestCase):
         fc_fleetview.seat_live.cache_clear()
         with mock.patch.object(fc_fleetview.fc_rex, "live", return_value=True) as live:
             a, b = fc_fleetview.project_view(self.wt, self.proj, full=True), fc_fleetview.project_view(self.wt, self.proj, full=True)
-        self.assertEqual(a["manager"], {"session": "block:01a2-99", "host": "rex", "live": True, "since": "2026-12-04 19:54:11"})
+        self.assertEqual(a["manager"], {"session": "block:01a2-99", "host": "rex", "live": True, "since": "2026-12-04 19:54:11", "herdr": None})
         self.assertEqual((b["manager"], live.call_count), (a["manager"], 1))  # one session drives many projects: its host is asked once
         (self.proj / "results" / "manager.json").write_text(json.dumps({"session": "t7", "since": "x"}))
         with mock.patch.object(fc_fleetview.fc_hc, "live", return_value=False):
-            self.assertEqual(fc_fleetview.project_view(self.wt, self.proj, full=True)["manager"], {"session": "t7", "host": "hc", "live": False, "since": "x"})
+            self.assertEqual(fc_fleetview.project_view(self.wt, self.proj, full=True)["manager"], {"session": "t7", "host": "hc", "live": False, "since": "x", "herdr": None})
 
     def test_show_manager_takes_the_person_to_it_in_its_own_host_and_says_why_when_it_cannot(self):
         self.assertEqual(fc_fleetview.show_manager(self.proj), {"project": "shop", "session": None, "host": None, "shown": False, "why": "no engineering manager session has driven it yet"})
