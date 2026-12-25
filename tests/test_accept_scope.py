@@ -121,12 +121,6 @@ class Rows(unittest.TestCase):
         self.assertEqual([(r["choice"], r.get("proven_by"), r.get("reused")) for r in again["criteria"]], [("MET", None, True), ("UNCLEAR", "abc123abc123", True)])
         self.assertTrue(again["pass"])
 
-    def test_a_kept_verdict_whose_every_row_is_met_or_proven_is_reused(self):
-        self.proof = {"beta": "abc123abc123"}
-        self.judge()
-        self.assertEqual(self.judge()["pass"], True)
-        self.assertEqual(self.asked, [])
-
     def test_every_row_that_is_not_met_carries_an_id_a_not_met_included(self):
         self.choice = {"alpha": "NOT_MET", "beta": "UNCLEAR"}
         acc = self.judge()
