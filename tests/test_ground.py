@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
-import fc_core, fc_herdr, fc_linear, fc_message, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
+import fc_core, fc_linear, fc_message, fc_repos, fc_repolist, fc_trailpack, fc_worktree, fc_groundsrc as gs, fc_ground as g  # noqa: E402
 
 DESC = "## Intent\nShip the widget export.\n\n## Notes\n### Codebase brief\nThe export lives in `src/a.ts`.\n"
 
