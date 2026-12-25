@@ -67,16 +67,16 @@ class LocalLedger(unittest.TestCase):
         for name in ("linear_gql", "linear_comment"):
             p = mock.patch.object(fc.fc_linear, name, side_effect=AssertionError("Linear was called")); p.start(); self.addCleanup(p.stop)
 
-    def test_rows_are_kept_once_per_issue_and_read_back_oldest_first(self):
+    def test_rows_are_appended_per_issue_and_read_back_once_each_by_their_latest_recording(self):
         a, b = row(1), row(2)
         self.assertTrue(fc_ledger.add_row(self.proj, "ENG-1", [a, b]))
         self.assertTrue(fc_ledger.add_row(self.proj, "ENG-1", [a]))
         self.assertTrue(fc_ledger.add_row(self.proj, "ENG-4", [a]))
         self.assertTrue(fc_ledger.add_row(self.proj, None, [a]))  # no issue, nothing recorded, as on Linear
         lines = (self.proj / "results" / "evidence.jsonl").read_text().splitlines()
-        self.assertEqual([(json.loads(l)["issue"], json.loads(l)["event_id"]) for l in lines], [("ENG-1", a["event_id"]), ("ENG-1", b["event_id"]), ("ENG-4", a["event_id"])])
+        self.assertEqual([(json.loads(l)["issue"], json.loads(l)["event_id"]) for l in lines], [("ENG-1", a["event_id"]), ("ENG-1", b["event_id"]), ("ENG-1", a["event_id"]), ("ENG-4", a["event_id"])])
         got = fc_evidence.rows(self.proj, "ENG-1")
-        self.assertEqual([r["event_id"] for r in got], [a["event_id"], b["event_id"]])
+        self.assertEqual([r["event_id"] for r in got], [b["event_id"], a["event_id"]])
         self.assertNotIn("issue", got[0])
         self.assertRegex(got[0]["at"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d")
         self.assertEqual(fc_ledger.unsaved(), [])

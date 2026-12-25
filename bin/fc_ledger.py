@@ -45,12 +45,12 @@ def add_row(proj, issue, rows):
     No issue, nothing kept."""
     if not issue:
         return True
-    seen, batch = set(), []
+    batch = {}
     with _LOCK:
         for r in [t[1] for t in UNSAVED if t[0] == issue] + list(rows):
-            if r["event_id"] not in seen:
-                seen.add(r["event_id"])
-                batch.append(r)
+            batch.pop(r["event_id"], None)  # an event recorded again stands where it was recorded last
+            batch[r["event_id"]] = r
+    batch = list(batch.values())
     try:
         if batch:
             fc_evidence.store(proj, issue, batch)

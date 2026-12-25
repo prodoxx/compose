@@ -1,6 +1,6 @@
 """Which story criteria are unproven, and why: one rule over the evidence ledger, by each criterion's label (fc_routerec.story_proofs).
-Each needs every task that covers it built. Then `hand` needs a met hand test verdict on the code as it stands, and `auto` the full checks
-passing at the stack top and no confirmed NOT_MET. A criterion with no covering task built yet is not judged, nor is a Done story; a story
+Each needs every task that covers it passed. Then `hand` needs a met hand test verdict on the code as it stands, and `auto` the full checks
+passing at the stack top and no confirmed NOT_MET. A criterion with no covering task passed yet is not judged, nor is a Done story; a story
 with no labels is only counted. fc_ac, which ranks below, reads the answer from results/proof.json."""
 import json
 
@@ -19,8 +19,8 @@ def commit_of(repo, proj, top=None):
 
 def checks_gap(repo, proj, feature, top):
     """Why the full checks do not stand at `top`, "" when they do: each command now in `checks` needs its newest row there to be a pass (verify
-    writes a row per check, and one that repeats at a commit is kept once). At a stack top verify runs, and records, a command with its absolute
-    paths moved to the stack worktree, so a row is known by either form."""
+    writes a row per check). At a stack top verify runs, and records, a command with its absolute paths moved to the stack worktree, so a
+    row is known by either form."""
     cmds = fc_core.project_config(proj).get("checks")
     if not cmds:
         return "verify.json has no checks"
@@ -35,11 +35,19 @@ def checks_gap(repo, proj, feature, top):
     return ""
 
 
-def task_passed(proj, meta, issues):
-    """Whether the task is built: a result a submit takes, or for a task that is not code (a design) its issue In Review or Done."""
-    if fc_tasks.code_tasks([meta]):
-        return fc_tasks.result_status(proj, meta["id"]) in BUILT
-    return (issues.get(meta.get("linear")) or {}).get("status") in fc_ac.ROLLED
+def passed_tasks(proj, issues):
+    """The ids of the tasks that passed, of every task among the stored `issues`, another repo's too: the issue is Done, or this repo's
+    result is one a submit takes, or for a task that is not code (a design) the issue is In Review."""
+    metas, out = {m["id"]: m for m in fc_tasks.load_tasks(proj)}, set()
+    for i in issues.values():
+        state, blocks = i.get("status") or "", fc_tasks.task_blocks(i.get("description"))
+        if not blocks or state.lower() in fc_tasks.CANCELED:
+            continue
+        tid = fc_tasks.block_meta(blocks[0]).get("id")
+        code = tid in metas and fc_tasks.code_tasks([metas[tid]])
+        if state == "Done" or (fc_tasks.result_status(proj, tid) in BUILT if code else tid in metas and state == "In Review"):
+            out.add(tid)
+    return out
 
 
 def hand_gap(repo, proj, sid, cid, files, top):
@@ -49,16 +57,17 @@ def hand_gap(repo, proj, sid, cid, files, top):
         return "no hand test verdict: compose handtest"
     if rows[-1]["result"] != "pass":
         return "hand test verdict was unmet"
-    same = fc_core.sh(["git", "diff", "--quiet", rows[-1]["commit_sha"], top, "--", *files], repo, check=False).returncode == 0
+    same = fc_core.sh(["git", "--literal-pathspecs", "diff", "--quiet", rows[-1]["commit_sha"], top, "--", *files], repo, check=False).returncode == 0
     return "" if same else "the code under it changed since its hand test verdict"
 
 
 def judge(repo, proj, top):
-    """({story: its unproven criteria, each with its `text`} of every story judged, how many stories have no labels) at the commit `top`."""
+    """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)} of every
+    story judged, how many stories have no labels) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
-    built = {t for t, m in metas.items() if task_passed(proj, m, issues)}
+    built = passed_tasks(proj, issues)
     accepted, dismissed = fc_ac.acceptance(proj), fc_ac.dismissed(proj)
     checks, out, unlabelled = checks_gap(repo, proj, feature, top), {}, 0
     for sid, story, kids in fc_ac.stories(issues):
@@ -74,7 +83,7 @@ def judge(repo, proj, top):
             cover = sorted(t for t, v in tasks.items() if n in (v or ()))
             if not built & set(cover):
                 continue
-            found = out.setdefault(sid, [])
+            found, gap = out.setdefault(sid, []), ""
             cid, verdict, label = fc_ledger.story_criterion_id(sid, n, text), verdicts.get(n, {}), labels.get(n, "?")
             waived = verdict.get("criterion") == text and (verdict.get("dismissed") or verdict.get("id") in dismissed)
             if waived or cid in dismissed:
@@ -82,7 +91,7 @@ def judge(repo, proj, top):
             why = [f"task {t} has not passed its check" for t in cover if t not in built]
             if label == "hand":
                 files = sorted({f for t in cover if t in metas for f in metas[t]["files"] + metas[t].get("delete", [])})
-                why.append(hand_gap(repo, proj, sid, cid, files, top))
+                why.append(gap := hand_gap(repo, proj, sid, cid, files, top))
             elif label == "auto":
                 why.append(checks)
                 if verdict.get("confirmed") and not verdict.get("proven_by"):
@@ -90,7 +99,7 @@ def judge(repo, proj, top):
             else:
                 why.append("not labelled: compose route")
             if why := "; ".join(filter(None, why)):
-                found.append({"story": sid, "ac": f"AC{n}", "label": label, "why": why, "text": text})
+                found.append({"story": sid, "ac": f"AC{n}", "label": label, "why": why, "text": text, "unseen": bool(gap)})
     return out, unlabelled
 
 
@@ -105,9 +114,9 @@ def unproven(repo, proj, top=None):
 
 
 def hand_todo(repo, proj, top=None):
-    """[{"story", "ac", "text"}]: the unproven `hand` criteria, which the next hand test has to see."""
+    """[{"story", "ac", "text"}]: the `hand` criteria with no met verdict on the code as it stands, which the next hand test has to see."""
     stories = judge(repo, proj, commit_of(repo, proj, top))[0]
-    return listed({sid: [r for r in rows if r["label"] == "hand"] for sid, rows in stories.items()}, "story", "ac", "text")
+    return listed({sid: [r for r in rows if r["unseen"]] for sid, rows in stories.items()}, "story", "ac", "text")
 
 
 def refresh(repo, proj, top=None):

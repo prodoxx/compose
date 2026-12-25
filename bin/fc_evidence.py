@@ -58,13 +58,13 @@ def stored(proj):
     return out
 
 def store(proj, issue, rows):
-    """Append the rows not yet kept for `issue` to the project's evidence.jsonl. Each line is one write to a file opened for
-    append, so two processes recording at once never interleave a line; a row both of them add is read once (see rows). A row
+    """Append the rows to the project's evidence.jsonl under `issue`. Each line is one write to a file opened for append, so two
+    processes recording at once never interleave a line. An event recorded again is appended again: `rows` reads it once, at its
+    latest time, so a check that failed, passed and failed at one commit reads as failed. A row
     that carries its own `at` (one adopted from a Linear comment) keeps it."""
     with _STORE_LOCK:
-        have = {r["event_id"] for r in stored(proj) if r.get("issue") == issue}
         at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
-        lines = [json.dumps({**r, "issue": issue, "at": r.get("at") or at}) + "\n" for r in rows if r["event_id"] not in have]
+        lines = [json.dumps({**r, "issue": issue, "at": r.get("at") or at}) + "\n" for r in rows]
         if not lines:
             return
         store_path(proj).parent.mkdir(parents=True, exist_ok=True)
@@ -146,20 +146,17 @@ def adopt(proj, issue):
         fc_core.atomic_write(f, json.dumps(sorted(done | {issue}), indent=2))
 
 def rows(proj, issue, task_id=None, run_id=None, criterion_id=None):
-    """Every evidence row of the issue in the project's ledger, once each, oldest first, filtered by task, run, or criterion."""
+    """Every evidence row of the issue in the project's ledger, once each at the latest time it was recorded, oldest first, filtered by task, run, or criterion."""
     if not issue or not proj:
         return []
     adopt(proj, issue)
-    out, seen = [], set()
-    for r in stored(proj):
-        if r.get("issue") == issue and r["event_id"] not in seen:
-            seen.add(r["event_id"])
-            out.append({k: v for k, v in r.items() if k != "issue"})
-    out = [r for r in out if (not task_id or not r.get("task_ids") or task_id in r["task_ids"])
+    latest = {}
+    for r in sorted((r for r in stored(proj) if r.get("issue") == issue), key=lambda r: r["at"]):
+        latest.pop(r["event_id"], None)
+        latest[r["event_id"]] = {k: v for k, v in r.items() if k != "issue"}
+    return [r for r in latest.values() if (not task_id or not r.get("task_ids") or task_id in r["task_ids"])
            and (not run_id or r.get("run_id") == run_id)
            and (not criterion_id or not r.get("criterion_id") or criterion_id in r["criterion_id"])]
-    out.sort(key=lambda r: r["at"])
-    return out
 
 def task_rows(proj, issue, feature, task_id):
     """The task issue's rows and the feature issue's rows naming the task or no task, once each, oldest first."""

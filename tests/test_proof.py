@@ -28,19 +28,21 @@ class Unproven(unittest.TestCase):
 
     def git(self, argv, cwd, check=True):
         """What git answers: one branch, the project's, at TOP; a diff of two commits by `self.changed`."""
-        if argv[:3] == ["git", "diff", "--quiet"]:
-            a, b, _, *paths = argv[3:]
+        if "diff" in argv:
+            a, b, _, *paths = argv[argv.index("--quiet") + 1:]
             hit = a != b and (self.changed & set(paths) if paths else self.changed)
             return subprocess.CompletedProcess(argv, int(bool(hit)) if {a, b} <= {SEEN, TOP} else 128, "", "")
         sha = {"HEAD": TOP, "compose/feat": TOP, TOP: TOP, SEEN: SEEN}.get(argv[-1].removesuffix("^{commit}"), "")
         return subprocess.CompletedProcess(argv, 0 if sha else 1, sha + "\n", "")
 
-    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n", other="none"):
+    def sync(self, save=SAVE, proof="\n\n## Proof\n* AC1: hand\n* AC2: auto\n", other="none", state="In Review", here=True):
+        """The synced story and tasks; task 002 covers `other`, stands in `state`, and is another repo's unless `here`."""
         task = lambda issue, tid, files, covers: {"id": issue, "title": tid, "parentId": "JOB-1", "status": "In Review", "description":
             f"## Acceptance criteria\n* works\n\n```compose\nid: {tid}\nfiles: {files}\ncovers: {covers}\ntest: true\n```\n"}
         tasks = [task("JOB-2", "001", "form.py", "AC1, AC2"), task("JOB-3", "002", "other.py", other)]
+        tasks[1]["status"] = state
         story = {"title": "s", "status": "In Progress", "description": f"## Acceptance criteria\n* {save}\n* {API}{proof}"}
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks],
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks[:1 + here]],
                                                                       "issues": {"JOB-1": story, **{t["id"]: t for t in tasks}}}))
 
     def result(self, tid, status):
@@ -75,6 +77,9 @@ class Unproven(unittest.TestCase):
         self.check(("AC1", "hand", "hand test verdict was unmet"))
         self.hand("pass")
         self.check()
+        self.sync(other="AC1")  # seen and met: what it waits on is a task, not another hand test
+        self.check(("AC1", "hand", "task 002 has not passed its check"))
+        self.assertEqual(fc_proof.hand_todo(self.repo, self.proj), [])
 
     def test_a_verdict_stops_counting_when_a_covering_tasks_file_changes(self):
         self.checks()
@@ -96,6 +101,26 @@ class Unproven(unittest.TestCase):
         self.checks([("lint", "fail"), ("unit", "pass")])  # one row per check: the last one passing is not the verify passing
         self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
         self.checks([("lint", "pass")])  # the next verify at this commit: the ledger keeps only the row that is new
+        self.check()
+
+    def test_a_check_that_flips_at_one_commit_stands_by_its_last_run(self):
+        self.hand("pass")
+        for result in ("fail", "pass", "fail", "pass"):  # fail, pass, fail then pass, fail, pass: a repeat is the same event recorded again
+            self.checks([("lint", result), ("unit", "pass")])
+            self.check(*[("AC2", "auto", "no verify has passed its checks at the stack top")] * (result == "fail"))
+
+    def test_a_hand_verdict_that_flips_at_one_commit_stands_by_the_last_one(self):
+        self.checks()
+        for result in ("fail", "pass", "fail", "pass"):
+            self.hand(result)
+            self.check(*[("AC1", "hand", "hand test verdict was unmet")] * (result == "fail"))
+
+    def test_a_task_of_another_repo_holds_the_criterion_until_it_is_done(self):
+        self.hand("pass")
+        self.checks()
+        self.sync(other="AC2", state="In Progress", here=False)
+        self.check(("AC2", "auto", "task 002 has not passed its check"))
+        self.sync(other="AC2", state="Done", here=False)
         self.check()
 
     def test_only_the_commands_now_in_checks_are_judged_also_where_verify_moved_their_paths(self):

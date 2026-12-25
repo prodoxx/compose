@@ -86,11 +86,11 @@ class AddRow(unittest.TestCase):
     def kept(self, issue="NEB-1"):
         return [r["event_id"] for r in fc_evidence.rows(self.proj, issue)]
 
-    def test_rows_are_kept_once_each_in_the_file_and_nothing_is_posted(self):
+    def test_rows_are_read_once_each_at_their_latest_recording_and_nothing_is_posted(self):
         a, b = row(1, "red"), row(2)
         self.assertTrue(fc_ledger.add_row(self.proj, "NEB-1", [a, a, b]))
         self.assertTrue(fc_ledger.add_row(self.proj, "NEB-1", [a]))
-        self.assertEqual(self.kept(), [a["event_id"], b["event_id"]])
+        self.assertEqual(self.kept(), [b["event_id"], a["event_id"]])  # recorded again, `a` is the newest
         self.assertEqual(self.kept("NEB-2"), [])
 
     def test_a_file_that_cannot_be_written_keeps_the_rows_for_the_next_call(self):
