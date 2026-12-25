@@ -43,8 +43,15 @@ def stack_top(repo, proj):
     return fc_proof.commit_of(repo, proj, chain[-1] if chain else None)
 
 
+def tested_commit(proj):
+    """The commit the newest started hand test runs on (its run folder's `top`), "" when none was started."""
+    tops = sorted((proj / "results" / "handtest").glob("*/top"))
+    return tops[-1].read_text().strip() if tops else ""
+
+
 def verdict(repo, proj, sid, n, met, seen, frame, by):
-    """Record on story `sid` that the hand test saw its criterion `AC<n>` met or not at the stack top, and refresh results/proof.json. The ledger event."""
+    """Record on story `sid` that the hand test saw its criterion `AC<n>` met or not, at the commit that test runs on (else the stack top), and
+    refresh results/proof.json for today's top. The ledger event."""
     if not frame.is_file():
         sys.exit(f"handtest: no frame file {frame}; pass --frame the screenshot that shows it")
     story = (fc_tasks.linear_cache(proj).get("issues") or {}).get(sid)
@@ -60,7 +67,10 @@ def verdict(repo, proj, sid, n, met, seen, frame, by):
         sys.exit(f"handtest: {sid} AC{n} is labelled auto: the checks prove it; write what you saw in findings.md" if n in labels else
                  f"handtest: {sid} AC{n} is not labelled; run compose route first")
     top = stack_top(repo, proj)
-    ev = fc_ledger.event("", top, [], [fc_ledger.story_criterion_id(sid, n, text)], "hand", "handtest", "pass" if met else "fail", None, f"{by}: {seen}; frame {frame.name}")
+    room = max(0, fc_ledger.DETAIL - len(f"{by}: ; frame {frame.name}"))  # the ledger cuts the end, where the frame's name is
+    seen = " ".join(fc_core.scrub(seen).split())[:room]  # scrubbed before the cut, as the ledger does: half a secret is not recognized
+    ev = fc_ledger.event("", tested_commit(proj) or top, [], [fc_ledger.story_criterion_id(sid, n, text)], "hand", "handtest", "pass" if met else "fail", None,
+                         f"{by}: {seen}; frame {frame.name}")
     if not fc_ledger.record(proj, sid, [ev]):
         sys.exit(f"handtest: the verdict on {sid} AC{n} was not saved; free the disk and run it again")
     fc_proof.refresh(repo, proj, top)
@@ -98,9 +108,12 @@ def cmd_handtest(a):
     if a.verdict is not None:
         return record_verdict(a, proj)
     wt, repo = fc_herdr.project_worktree(proj), Path(a.repo)
-    words = EVERY
-    if any(fc_routerec.story_proofs(s["description"]) is not None for _, s, _ in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {})):
-        top = stack_top(repo, proj)
+    words, top = EVERY, stack_top(repo, proj)
+    stories = [s for _, s, _ in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {})]
+    bare = [s for s in stories if fc_routerec.story_proofs(s["description"]) is None]
+    if len(bare) < len(stories):
+        if m := sum(s.get("status") != "Done" for s in bare):
+            print(f"{m} stories unlabelled: compose route --recalculate labels them")
         todo = fc_proof.hand_todo(repo, proj, top)
         if not todo:
             return print(f"no hand criterion is unproven at {top[:7]}")
@@ -120,4 +133,5 @@ def cmd_handtest(a):
     for role, brief in briefs.items():
         fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,
                                             force=getattr(a, "force", False), model=None))
+    (run / "top").write_text(top)  # once both started: a start refused because a hand test is live must not move that one's verdicts to this commit
     print(f"hand test started: {f['driver']} drives, {f['qa']} watches; findings land in {f['findings']}")

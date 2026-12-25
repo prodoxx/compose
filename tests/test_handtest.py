@@ -5,7 +5,7 @@ from types import SimpleNamespace
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 import test_proof  # its fixture: story JOB-1, whose AC1 is `hand` and AC2 `auto`, both built, on a stubbed git
-from test_proof import SAVE, TOP, fc
+from test_proof import SAVE, SEEN, TOP, fc
 import fc_evidence, fc_handtest, fc_layers, fc_ledger  # noqa: E402
 
 
@@ -28,6 +28,14 @@ class Verdict(unittest.TestCase):
         self.assertEqual(proof(), ["AC2"])
         self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, False, "nothing shows", self.frame, "qa")["result"], "fail")
         self.assertEqual(proof(), ["AC1", "AC2"])
+
+    def test_a_verdict_names_the_commit_the_newest_hand_test_started_on(self):
+        for run, sha in (("20261224-090000", TOP), ("20261225-090000", SEEN)):
+            (self.proj / "results" / "handtest" / run).mkdir(parents=True)
+            (self.proj / "results" / "handtest" / run / "top").write_text(sha)
+        (self.proj / "results" / "handtest" / "20261225-100000").mkdir()  # its teammates never started
+        self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", self.frame, "qa")["commit_sha"], SEEN)
+        self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["commit"], TOP)
 
     def test_a_verdict_without_its_frame_or_for_a_criterion_not_labelled_hand_is_refused(self):
         def refused(why, sid="JOB-1", n=1, frame=self.frame):
@@ -69,6 +77,7 @@ class HandTest(unittest.TestCase):
         (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
         out, started = io.StringIO(), []
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), mock.patch.object(fc.fc_core, "free_port", return_value=9411), \
+                mock.patch.object(fc.fc_handtest, "stack_top", return_value=TOP), \
                 mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=started.append):
             fc.fc_handtest.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="p", extra=extra, print_=print_, verdict=None))
         return out.getvalue(), started

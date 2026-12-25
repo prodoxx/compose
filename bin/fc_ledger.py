@@ -8,12 +8,13 @@ import hashlib, json, secrets, threading
 import fc_core, fc_evidence, fc_tasks
 
 KEYS = ("event_id", "run_id", "commit_sha", "task_ids", "criterion_id", "phase", "source", "result", "fails_on_base", "detail")
+DETAIL = 160  # characters of an event's detail that are kept
 
 def event(run_id, commit_sha, task_ids, criterion_id, phase, source, result, fails_on_base, detail):
     """One evidence event: a dict with the keys of KEYS in order and an event_id hashed from the rest."""
     d = {"run_id": run_id, "commit_sha": commit_sha, "task_ids": list(task_ids), "criterion_id": list(criterion_id), "phase": phase,
          "source": source, "result": result, "fails_on_base": fails_on_base,
-         "detail": " ".join(fc_core.scrub(detail).split())[:160]}
+         "detail": " ".join(fc_core.scrub(detail).split())[:DETAIL]}
     return {"event_id": hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12], **d}
 
 def criterion_ids(meta):
