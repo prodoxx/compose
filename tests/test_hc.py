@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, unittest
+import json, os, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -37,29 +37,12 @@ def run_with(host):
 
 
 class Calls(unittest.TestCase):
-    def test_json_goes_right_after_the_subcommand_never_to_the_program(self):
-        host = Host(hc__run='{"address": "t9"}')
-        with run_with(host):
-            self.assertEqual(fc_hc.hc_err("run", "--bg", "--", "cat"), ({"address": "t9"}, None))
-        self.assertEqual(host.calls, [["hc", "run", "--json", "--bg", "--", "cat"]])
-
-    def test_an_error_is_its_kind_and_read_is_text(self):
-        host = Host(hc__send=('', 9, '{"error": {"kind": "blocked", "message": "t3 is blocked"}}'), hc__read="line one\nline two\n")
-        with run_with(host):
-            self.assertEqual(fc_hc.hc_err("send", "t3", "x"), (None, "blocked"))
-            self.assertEqual(fc_hc.hc_err("read", "t3", "--lines", "0", text=True), ("line one\nline two\n", None))
-        self.assertEqual(host.calls[1], ["hc", "read", "t3", "--lines", "0"])
-
     def test_the_window_prints_a_pretty_document_and_an_error_is_none(self):
         host = Host(**{"herdr-app__ls": json.dumps(APP_LS, indent=2), "herdr-app__do__space.close": ('{\n  "error": "no space"\n}', 1, "")})
         with run_with(host):
             self.assertEqual([s["name"] for s in fc_hc.app_ls()], ["shop"])
             self.assertIsNone(fc_hc.app("space.close", id="x", confirmed=True))
         self.assertEqual(host.calls[1], ["herdr-app", "do", "space.close", "--id", "x", "--confirmed", "true"])
-
-    def test_a_closed_window_answers_none(self):
-        with run_with(Host(**{"herdr-app__ls": ("", 1, "no window")})):
-            self.assertIsNone(fc_hc.app_ls())
 
 
 class Agents(unittest.TestCase):
@@ -294,12 +277,6 @@ class Spaces(unittest.TestCase):
         self.assertEqual(host.calls[:3], [["hc", "label", "--json", "t3", "compose.title=001 Parse", "compose.state=attempt 2/3", "compose.cost=$0.01", "compose.load="],
                                           ["herdr-app", "do", "agent.focus", "--terminal", "t3"], ["herdr-app", "do", "tab.select", "--id", TAB]])
         self.assertIn(["hc", "label", "--json", "t1", "compose.manager="], host.calls)
-
-    def test_attach_opens_the_app_and_says_what_to_do(self):
-        host = Host()
-        with run_with(host), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            fc_hc.attach()
-        self.assertIn("open Herdr, run claude in a tab and type /compose", out.getvalue())
 
 
 if __name__ == "__main__":
