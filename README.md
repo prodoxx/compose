@@ -225,6 +225,8 @@ Every command is documented in [docs/cli.md](docs/cli.md).
 
 Run the CLI tests with `python3 -m tests.run test_x.py ...` for the files you changed, or `python3 -m tests.run --all` for every file (a verify or run check needs no flag), which runs the test files in parallel (`-j N`, else `COMPOSE_TEST_JOBS`, else a quarter of the cores) and prints unittest's summary; `python3 -m unittest discover -s tests` runs the same tests serially.
 Test behavior, not wording: no test pins a sentence of a doc, a brief, or a message the code does not act on, and a doc change needs no test.
+The rule on which changes get a test is in [AGENTS.md](AGENTS.md).
+The suite has a line budget, which `tests/test_modules.py` checks.
 Compose has no end-to-end tests: no test runs git or builds a repository, and the git the suite puts on PATH fails any test that calls it.
 A test mocks the function that asks git, and mocks it there rather than matching git's argument lists.
 No test ends a process: a signal sent from a test process, by the test or by the code it calls, is refused and fails the test (`tests/hermetic.py`).
