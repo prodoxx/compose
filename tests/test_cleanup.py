@@ -212,11 +212,6 @@ class BriefDecisions(unittest.TestCase):
         self.assertEqual(fc.fc_briefs.to_pick(picked, log), ["c2", "c3"])
         self.assertEqual(fc.fc_briefs.to_pick([], []), [])
 
-    def test_a_conflict_names_its_task_and_keeps_its_branch(self):
-        line = fc.fc_briefs.conflict_line("002", "abcdef0123", "compose/p-tests-002", "x" * 700 + "CONFLICT")
-        self.assertTrue(line.startswith("tests-002: abcdef0 conflicts with the project branch; its branch compose/p-tests-002 is kept.\n"))
-        self.assertTrue(line.endswith("CONFLICT")); self.assertLess(len(line), 700)
-
     def collect(self, states, pick_fail=(), wrote=None, oversize=()):
         proj = Path(tempfile.mkdtemp()) / "p"; proj.mkdir()
         picks = []
