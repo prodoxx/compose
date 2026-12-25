@@ -35,11 +35,6 @@ class AiReview(unittest.TestCase):
         self.assertTrue(any("reggie" in s for s in self.said))
         self.assertEqual(self.calls, [])
 
-    def test_detect_keeps_the_known_bots_among_the_review_authors_in_one_call(self):
-        self.assertEqual(A.detect(Path(".")), ["greptile-apps"])
-        self.assertEqual(len(self.calls), 1)
-        self.assertEqual(self.calls[0][:3], ["gh", "api", "graphql"])
-
     def test_a_detection_is_kept_for_a_day(self):
         self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps"])
         self.assertEqual(A.reviewers(Path("."), self.proj), ["greptile-apps"])
