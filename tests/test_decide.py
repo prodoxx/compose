@@ -512,6 +512,11 @@ class Decide(unittest.TestCase):
         self.assertNotIn("~~", body)
         self.assertIn(f"- D5: D4 stands: fees are fine at our volume (closes C1-2) (C1; product owner, {TODAY}", body)
 
+    def test_a_questions_replaces_pointer_is_never_acted_on_silently(self):
+        self.change_map()
+        self.decide(new=["Paddle"], closes=["C1-2"], change="C1", quote="paddle")
+        self.assertNotIn("~~", self.linear.body)
+
     OLD_CHANGE_CARD = "C1-2. Fees too high?\nSupersedes: Q0: Stripe\nA. keep it - affects: none\nB. Paddle - affects: checkout\nRecommendation: B\n\n## Out of scope"
 
     def test_the_old_change_card_answer_strikes_its_supersedes_line_as_main_did(self):
