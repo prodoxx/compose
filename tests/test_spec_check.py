@@ -115,6 +115,25 @@ class SpecCheck(unittest.TestCase):
         self.assertTrue(has(gaps, "2 `compose` blocks (ids 001, 001b): a task has one, and only the first (id 001) is read by `compose tasks`, `run` and `spec-check`"), gaps)
         self.assertEqual(check([t])["ENG-3"][2], [])
 
+    def test_compose_tasks_reads_the_block_spec_check_names_and_says_when_there_are_more(self):
+        # #485: three tasks ended with 2 or 3 blocks; the list showed the first and said nothing, spec-check said "the first" without naming it
+        t = task("ENG-3", "001", test="first test")
+        twice = {**t, "description": t["description"] + "\n" + t["description"].replace("001", "001b").replace("first test", "second test")}
+        gaps = check([twice])["ENG-3"][2]
+        repo = Path(tempfile.mkdtemp())
+        proj = repo / ".compose" / "p"
+        (proj / "results").mkdir(parents=True)
+        (proj / "linear.json").write_text('{"feature": "ENG-1"}')
+        fc.fc_tasks.sync_tasks(proj, data([twice]))
+        out = io.StringIO()
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch("sys.stdout", out), branches():
+            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(repo), project="p"))
+        printed = out.getvalue()
+        self.assertEqual((fc.fc_tasks.load_tasks(proj)[0]["id"], "first test" in printed, "second test" in printed), ("001", True, False))
+        self.assertIn("WARNING an issue holds more than one compose block", printed)
+        self.assertIn("    ENG-3: " + fc.fc_tasks.extra_blocks(twice["description"]) + "\n", printed)
+        self.assertTrue(any(g.startswith(fc.fc_tasks.extra_blocks(twice["description"])) for g in gaps), gaps)
+
     DESIGN = ("## Intent\n\nA shop.\n\n## Goals\n\n- sell\n\n## Non-goals\n\n- rent\n\n## Anti-goals\n\n- ads\n\n## Constraints\n\n- one box\n\n"
               "## Decided by the product owner\n\n- D1\n\n## My calls\n\n- SQLite\n\n## Left to the builder\n\n- names\n\n## Open questions\n\n"
               "## Decisions so far\n\n- D1: one store (product owner, 2026-10-25; said: \"one\")\n"
