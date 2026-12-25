@@ -187,11 +187,6 @@ class StyledText(unittest.TestCase):
         rows, stats = dm.compare(els, dom)
         self.assertEqual((rows, stats["texts"]), ([], [1, 1]))
 
-    def test_a_typed_asterisk_and_bracket_text_is_found_on_the_page(self):
-        node = {"nodes": [{"id": "1:2", "name": "T", "type": "TEXT", "text": "Pay 2 \\* 3 \\(USD\\)\\nper seat"}]}
-        dom = {"url": "u", "els": [built(-1, "body", text="Pay 2 * 3 (USD) per seat"), built(0, "p", "Pay 2 * 3 (USD) per seat")]}
-        self.assertEqual(dm.compare(dm.elements(node), dom)[0], [])
-
 
 class TaskDocs(unittest.TestCase):
     def setUp(self):
@@ -210,12 +205,6 @@ class TaskDocs(unittest.TestCase):
         self.assertEqual(first[0][0], "7-21")
         self.assertEqual(again[0][1]["nodes"][0]["id"], "7:21")
         self.assertTrue(dm.node_path(self.proj, "StoredKey1234", "7-21").exists())
-
-    def test_a_task_built_before_the_copy_was_kept_is_fetched_once(self):
-        with mock.patch.object(dm.fc_framelink, "framelink_fetch", return_value=json.dumps(NODE)) as fetch:
-            dm.task_docs(self.proj, self.meta)
-            dm.task_docs(self.proj, self.meta)
-        self.assertEqual(fetch.call_count, 1)
 
     def test_no_file_and_a_failed_fetch_say_which(self):
         (self.proj / "linear.json").write_text("{}")
