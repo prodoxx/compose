@@ -943,11 +943,11 @@ class StoryAcceptanceHoldsTheRollUp(unittest.TestCase):
                                  (fc.fc_linear, "refresh_ready", mock.Mock())):
             p = mock.patch.object(mod, name, value); p.start(); self.addCleanup(p.stop)
 
-    def store(self, rows, gate=False, stories=None):
+    def store(self, rows, stories=None):
         text = [t.strip("- ") for t in self.STORY.splitlines()[1:]]
         full = [{"task": "story-ENG-2", "ac": n, "criterion": text[n - 1], "p_met": 0.1, "p_not_met": 0.8, **r} for n, r in enumerate(rows, 1)]
         full = [{**r, "id": fc.fc_verify.fc_review.acceptance_id(r)} if r.get("choice") != "MET" else r for r in full]  # verify's rows name themselves, as `review --dismiss` takes
-        (self.proj / "results" / "story_acceptance.json").write_text(json.dumps({"commit": "abc1234def", "gate": gate, "stories": {"ENG-2": {"rows": full}} if stories is None else stories}))
+        (self.proj / "results" / "story_acceptance.json").write_text(json.dumps({"commit": "abc1234def", "stories": {"ENG-2": {"rows": full}} if stories is None else stories}))
 
     def test_a_story_whose_second_criterion_is_not_met_at_the_tip_stays_in_progress_and_names_it(self):
         self.store([{"choice": "MET"}, {"choice": "NOT_MET", "confirmed": True, "evidence": "save() never reruns the score"}])
@@ -969,16 +969,14 @@ class StoryAcceptanceHoldsTheRollUp(unittest.TestCase):
         fc.fc_linear.linear_reconcile(self.proj, verified=True)
         return self.linear.states("ENG-2")[0], [l for l in self.said if "stays" in l]
 
-    def test_unclear_holds_only_with_the_gate_and_an_unanswered_row_or_a_missing_criterion_always_holds(self):
+    def test_unclear_never_holds_and_an_unanswered_row_or_a_missing_criterion_does(self):
         met, unclear = {"choice": "MET"}, {"choice": "UNCLEAR", "confirmed": False}
         self.store([met, unclear])
         self.assertEqual(self.held()[0], "In Review")
         self.linear.issues["ENG-2"]["state"] = "In Progress"
-        self.store([met, unclear], gate=True)
-        self.assertEqual(self.held(), ("In Progress", ["linear ENG-2: stays In Progress, AC2 unproven at the verified tip abc1234 (UNCLEAR): prove it with a test or dismiss it"]))
         self.store([met, {"choice": None, "judge_error": True}])
         self.assertIn("AC2 not judged at the verified tip abc1234: verify again", self.held()[1][0])
-        self.store([met, {"choice": "NOT_MET", "confirmed": False, "unjudged": True}])  # its confirm reply was unusable (#572): held without the gate too
+        self.store([met, {"choice": "NOT_MET", "confirmed": False, "unjudged": True}])  # its confirm reply was unusable (#572): held
         self.assertIn("AC2 not judged at the verified tip abc1234: verify again", self.held()[1][0])
         self.store([met])  # the story gained a criterion's task after that verify
         self.assertIn("AC2 has no verdict at the verified tip abc1234: verify again", self.held()[1][0])

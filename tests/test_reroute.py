@@ -621,22 +621,20 @@ class LedgerVerdicts(unittest.TestCase):
         return got
 
     def test_a_counted_row_names_its_trigger_and_every_other_row_names_none(self):
-        failed, invalid, unmet = ["failed tests"], ["invalid evidence"], ["unmet requirements"]
+        failed, unmet = ["failed tests"], ["unmet requirements"]
         for row, want in [(("verify", "checks", "fail"), failed), (("verify", "scoped", "fail"), failed), (("verify", "e2e", "fail"), failed), (("verify", "checks", "pass"), []), (("run", "checks", "fail"), []),
                           (("run", "red", "fail"), []), (("run", "attempt", "fail"), []), (("run", "final", "fail"), []), (("verify", "review", "fail"), []),
-                          (("verify", "acceptance", "fail"), unmet), (("verify", "acceptance", "unclear"), unmet), (("verify", "sufficiency", "unproven"), unmet),
-                          (("verify", "acceptance", "pass"), []), (("verify", "acceptance", "error"), []), (("verify", "sufficiency", "pass"), []),
-                          (("verify", "checks", "contradicted"), invalid), (("verify", "acceptance", "contradicted"), invalid)]:
+                          (("verify", "acceptance", "fail"), unmet), (("verify", "acceptance", "unclear"), unmet),
+                          (("verify", "acceptance", "pass"), []), (("verify", "acceptance", "error"), []), (("verify", "sufficiency", "unproven"), []), (("verify", "sufficiency", "contradicted"), [])]:
             with self.subTest(row=row):
                 self.assertEqual(self.triggers(row), want)
 
     def test_each_trigger_appears_once_in_ledger_order_however_many_rows_fire_it(self):
-        rows = [("verify", "acceptance", "fail"), ("verify", "sufficiency", "unproven"), ("verify", "e2e", "contradicted"), ("verify", "scoped", "fail"), ("verify", "checks", "fail"), ("verify", "acceptance", "unclear")]
-        self.assertEqual(self.triggers(*rows), ["failed tests", "invalid evidence", "unmet requirements"])
-        self.assertEqual(self.triggers(*rows[:2]), ["unmet requirements"])
+        rows = [("verify", "acceptance", "fail"), ("verify", "scoped", "fail"), ("verify", "checks", "fail"), ("verify", "acceptance", "unclear")]
+        self.assertEqual(self.triggers(*rows), ["failed tests", "unmet requirements"])
 
     def test_a_row_counted_drops_fires_nothing_and_only_the_kept_rows_fire(self):
-        rows = [("verify", "checks", "fail"), ("verify", "acceptance", "fail"), ("verify", "e2e", "contradicted")]
+        rows = [("verify", "checks", "fail"), ("verify", "acceptance", "fail")]
         self.assertEqual(self.triggers(*rows, kept=[]), [])
         kept = [{"source": "verify", "phase": "acceptance", "result": "unclear"}]
         self.assertEqual(self.triggers(*rows, kept=kept), ["unmet requirements"])

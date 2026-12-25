@@ -244,8 +244,8 @@ def ledger_triggers(repo, proj, meta, rows):
         for r in rows)
     fired = (
         any(r["source"] == "verify" and r["phase"] in ("checks", "scoped", "e2e") and r["result"] == "fail" for r in c),
-        any(r["result"] == "contradicted" for r in c) or voided or any(not r["task_ids"] or meta["id"] in r["task_ids"] for r in fc_ledger.unsaved()),
-        any(r["phase"] == "acceptance" and r["result"] in ("fail", "unclear") or r["phase"] == "sufficiency" and r["result"] == "unproven" for r in c),
+        voided or any(not r["task_ids"] or meta["id"] in r["task_ids"] for r in fc_ledger.unsaved()),
+        any(r["phase"] == "acceptance" and r["result"] in ("fail", "unclear") for r in c),
     )
     return [t for t, on in zip(LEDGER, fired) if on]
 

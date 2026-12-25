@@ -129,12 +129,12 @@ def report_lines(acc, name):
                             else f"  (confirm reply unusable, row held, not judged: {r['evidence']})" if r.get("unjudged") else f"  (note: {r['note']})" if r.get("note") else ""))
     if blocking(acc):
         lines += [f"           clear a row by its id: `compose review --project {name} --dismiss <id> --reason \"<why the criterion is met>\"` (kept in dismissed.json and on the ledger),",
-                  "           or change the code it names, or have a passing test of the task cover the criterion; a row neither MET, proven by a test nor dismissed is judged again at every verify"]
+                  "           or change the code it names; a row neither MET, proven by a test nor dismissed is judged again at every verify"]
     return lines
 
 def blocking(acc):
-    """The rows of the acceptance report that keep it from passing."""
-    return [r for r in [*(acc or {}).get("failed", []), *(acc or {}).get("unclear", [])] if r.get("id") and not r.get("unjudged")]
+    """The rows of the acceptance report that fail verify: each confirmed NOT_MET."""
+    return [r for r in (acc or {}).get("failed", []) if r.get("id")]
 
 def no_change_note(acc, name):
     """What verify says when its fix round changed nothing for judged criteria: a model's doubt about a criterion is not a line a fixer can edit."""
@@ -242,7 +242,7 @@ def jev_acceptance(cfg, proj, diff, repo=None, fresh=False, metas=None, own=None
         list(ex.map(confirm, [r for r in suspects if not r.get("reused")]))
     failed = [r for r in suspects if r.get("confirmed")]
     fc_fanout.each(lambda r: fc_models.reask_criterion(env, cfg, states[r["task"]], choices, rules, r, "Jev acceptance"), [r for r in judged if not r.get("dismissed")])
-    # MET passes, and so does a criterion its task's passing test proves or the team lead dismissed; UNCLEAR and a NOT_MET the confirm call did not confirm block as unproven.
+    # MET passes, and so does a criterion its task's passing test proves or the team lead dismissed; UNCLEAR and a NOT_MET the confirm call did not confirm are unproven: a warning, never a failure.
     unclear = [r for r in rows if r["choice"] != "MET" and not r.get("confirmed") and not r.get("dismissed")]
     proven_by_test(repo, proj, [r for r in unclear if not r.get("judge_error") and not r.get("reused")])
     unclear = [r for r in unclear if not r.get("proven_by")]
@@ -261,7 +261,7 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     """#558: verify's judgement of each story's own criteria at the tip. One request per story (jev_acceptance's, with its confirm call for a NOT_MET, its
     re-ask, its kept verdicts and its dismissal ids), as one pseudo task per story whose criteria are those a built code task names in `covers:` and whose
     code is the stack's own diff of those tasks' files, never a sum of each task's change: a later task may have replaced what an earlier one added (#593). A criterion only a design or an unbuilt task names gets a `skipped` row. The rows are kept in
-    results/story_acceptance.json with the commit judged and the gate, replacing the last verify's: fc_ac.hold reads it at every roll-up. Whatever
+    results/story_acceptance.json with the commit judged, replacing the last verify's: fc_ac.hold reads it at every roll-up. Whatever
     `acceptance_gate` says it never fails verify: the roll-up holds the story."""
     built = {m["id"]: m for m in fc_tasks.code_tasks(fc_tasks.built_tasks(proj))}
     metas, numbers, stored = [], {}, {}
@@ -285,7 +285,7 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip() if repo else ""
     branch = fc_core.sh(["git", "branch", "--show-current"], repo, check=False).stdout.strip() if repo else ""
     f.parent.mkdir(parents=True, exist_ok=True)
-    fc_core.atomic_write(f, json.dumps({"commit": sha, "branch": branch, "gate": bool(cfg.get("acceptance_gate", True)), "stories": stored}, indent=2))
+    fc_core.atomic_write(f, json.dumps({"commit": sha, "branch": branch, "stories": stored}, indent=2))
     met = sum(r["choice"] == "MET" for r in acc["criteria"])
     if acc["criteria"]:
         fc_core.say(f"jev    story acceptance {met}/{len(acc['criteria'])} story criteria met, {len(acc.get('failed', []))} not met" + (" (a story with one stays In Progress)" if acc.get("failed") else ""))

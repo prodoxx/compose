@@ -17,11 +17,13 @@ class AcceptanceGate(unittest.TestCase):
         row = {"task": "031", "criterion": "alpha", "choice": "NOT_MET", "p_met": 0.1, "p_not_met": 0.9, "confirmed": True, "evidence": "x"}
         acc = {"pass": False, "criteria": [row], "failed": [row], "unclear": [], "suspects": [row]}
         a = type("A", (), {"skip_e2e": True, "skip_review": False})()
-        for cfg, ok in (({}, False), ({"acceptance_gate": False}, True)):
-            with mock.patch.object(fc.fc_accept, "jev_acceptance", return_value=acc), mock.patch.object(fc.fc_accept, "story_acceptance", return_value={"pass": True, "criteria": []}), \
+        doubt = {"pass": False, "criteria": [{**row, "choice": "UNCLEAR", "confirmed": False}], "failed": [], "unclear": [{**row, "choice": "UNCLEAR", "confirmed": False}]}
+        for cfg, found, ok, tells in (({}, acc, False, True), ({"acceptance_gate": False}, acc, True, False), ({}, doubt, True, False), ({}, RuntimeError("down"), True, False)):
+            with mock.patch.object(fc.fc_accept, "jev_acceptance", side_effect=[found]), mock.patch.object(fc.fc_accept, "story_acceptance", return_value={"pass": True, "criteria": []}), \
                     mock.patch.object(fc.fc_worktree, "project_diff", return_value=""), mock.patch.object(fc.fc_verify.fc_designjudge, "stage", return_value=True), \
                     mock.patch.object(fc.fc_core, "say"), contextlib.redirect_stdout(io.StringIO()):
-                self.assertIs(bool(fc.fc_verify.run_stages(repo, proj, {"review": False, **cfg}, a)[0]), ok, cfg)
+                got, _, findings = fc.fc_verify.run_stages(repo, proj, {"review": False, **cfg}, a)
+            self.assertEqual((bool(got), bool(findings)), (ok, tells), (cfg, found))
 
 
 class LayerPassVerify(unittest.TestCase):

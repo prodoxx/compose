@@ -216,12 +216,12 @@ def run_stages(repo, proj, cfg, a, tests=None):
         acc["seconds"] = round(time.time() - t1, 1)
         report["acceptance"] = acc
         gate = bool(cfg.get("acceptance_gate", True))
-        if gate:
-            ok &= acc["pass"]
+        fails = gate and bool(acc.get("failed"))  # only a confirmed NOT_MET: a doubt or a judge that errored is a warning
+        ok &= not fails
         n = len(acc.get("criteria", []))
         met = sum(r["choice"] == "MET" for r in acc.get("criteria", []))
-        fc_fleet.stage(panes, "jev", "idle" if acc["pass"] or not gate else "blocked", f"{met}/{n} met")
-        fc_core.say(f"jev    {'ok  ' if acc['pass'] else ('FAIL' if gate else 'warn')} {fc_core.fmt(acc['seconds']):>8}  {met}/{n} criteria met, "
+        fc_fleet.stage(panes, "jev", "blocked" if fails else "idle", f"{met}/{n} met")
+        fc_core.say(f"jev    {'ok  ' if acc['pass'] else ('FAIL' if fails else 'warn')} {fc_core.fmt(acc['seconds']):>8}  {met}/{n} criteria met, "
             f"{len(acc.get('unclear', []))} unproven"
             + (f", {n_test} proven by their task's test" if (n_test := sum(bool(r.get("proven_by")) for r in acc.get("criteria", []))) else "")
             + (f"  error={acc['error'][:120]}" if acc.get("error") else ""))
@@ -230,9 +230,6 @@ def run_stages(repo, proj, cfg, a, tests=None):
         for r in acc.get("failed", []):
             if gate:
                 findings.append(fc_fixround.Finding(f"[high] acceptance criterion not met (task {r['task']}, p={r['p_not_met']}): {r['criterion']}", "acceptance", task=r["task"]))
-        for r in acc.get("unclear", []):
-            if gate and not r.get("unjudged"):
-                findings.append(fc_fixround.Finding(f"[high] acceptance criterion not proven, judged {r['choice']} and not confirmed as a violation (task {r['task']}): {r['criterion']}", "acceptance", task=r["task"]))
         try:  # each story's own criteria, one request per story; the story stays In Progress at the roll-up while one is not met (#558)
             report["story_acceptance"] = story = fc_accept.story_acceptance(cfg, proj, diff, repo=repo, fresh=getattr(a, "fresh", False))
             for line in fc_accept.report_lines(story, proj.name):
@@ -559,6 +556,12 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
     (proj / "results").mkdir(exist_ok=True)
     review_only = getattr(a, "review_only", False)  # its own record: neither the last verify's nor a smoke run's
     results = proj / "results" / ("review.json" if review_only else "smoke.json" if left_out else "verify.json")
+    try:  # before the result is kept: the watch reads both the moment that lands, and the roll-up below reads this
+        proof = fc_proof.verify_lines(cfg.get("main_repo") or repo, proj, sha)
+    except Exception as e:  # noqa: BLE001  the finished verify is kept whatever its proof does
+        proof = [f"proof  not judged ({str(e)[:200]}); the roll-up reads the last answer"]
+    for line in proof:
+        fc_core.say(line)
     fc_core.atomic_write(results, json.dumps(final, indent=2))
     if results.name == "verify.json":
         path = proj / "linear.json"
@@ -578,8 +581,6 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
                  f"smoke {'PASS' if ok else 'FAIL'} ({', '.join('no ' + x for x in left_out)})" if left_out else f"verify {'PASS' if ok else 'FAIL'}")
                 + f"  wall {fc_core.fmt(final['seconds'])}  rounds={len(rounds)}")
     fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], reference_cost=final["cost"].get("reference"), outcome="pass" if ok else "fail")
-    for line in fc_proof.verify_lines(cfg.get("main_repo") or repo, proj, sha):  # before the roll-up, which reads what this judged
-        fc_core.say(line)
     if ok and not left_out:
         fc_linear.linear_reconcile(proj, verified=True)
     fc_core.say(fc_core.LEDGER.line())

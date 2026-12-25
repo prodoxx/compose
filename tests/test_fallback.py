@@ -441,7 +441,7 @@ class FixScope(unittest.TestCase):
 
     def test_a_fix_round_that_changes_nothing_for_a_blocking_acceptance_criterion_says_so_and_names_the_dismissal(self):
         """#492: the fixer ran 2.8s with changed=no and verify ended "Unresolved" with nothing the team lead could act on."""
-        report = {"checks": [], "acceptance": {"criteria": [], "failed": [], "unclear": [{"id": "abcd1234", "task": "264", "criterion": "c", "choice": "UNCLEAR"}]}}
+        report = {"checks": [], "acceptance": {"criteria": [], "failed": [{"id": "abcd1234", "task": "264", "criterion": "c", "choice": "NOT_MET"}], "unclear": []}}
         code, _, _ = self.verify({}, report=report)
         self.assertEqual(code, 1)
         [note] = [s for s in self.said if s.startswith("fix    nothing")]

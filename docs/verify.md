@@ -156,7 +156,8 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A busy provider (HTTP 429, 502, 503 or 504) is asked again after 2, 5, 10 and 20 seconds, or after its `Retry-After` up to 60, before the call counts as an error.
    A NOT_MET above the threshold is checked by a second call that reads the same code and answers `{"evidence": str, "violated": bool}`: the lines that break the criterion, then whether they do.
    A criterion the code satisfies, an absent thing that should be absent included, is `violated: false`, and a `violated: true` whose evidence quotes no line of that code is not a violation: the criterion stays `unproven`.
-   Failures above the threshold that the second call confirms become findings and fail the stage, as does a criterion that stays unproven; `"acceptance_gate": false` makes the stage advisory.
+   Failures above the threshold that the second call confirms become findings and fail the stage; `"acceptance_gate": false` makes the stage advisory.
+   A criterion that stays unproven (an UNCLEAR), or a judge call that errors, prints as `warn` at any setting: it never fails verify and never goes to the fix round.
    A second call whose reply is still not that object after one stricter retry (a `violation` key for `violated`, say) is the model's slip and not a defect of the code: only that row is held.
    It is printed as `unjudged` with its task, its criterion, and the model's reply (the first 300 characters), is neither a finding nor a reason to fail the stage or to start a fix round, and is asked again at the next verify, since a verdict is kept only when every call answered.
    A story that has such a row stays In Progress until a verify judges it, with or without `acceptance_gate`.
@@ -166,17 +167,17 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    Only a settled verdict is reused: every row is MET, proven by a passing test of the task, or dismissed.
    A kept row that is none of these is first matched to its task's ledger again (a test may cover it since), and when it still is not settled the task is asked again, with `jev    acceptance N task(s) unchanged but rejudged` naming it; a kept UNCLEAR is never repeated for ever.
    A row no passing test event covers says so in its `note` when the task has a passing event that names other criteria: a criterion reworded after the test ran voids the old events, so the task's test has to run again (`compose run`) for the new words to be covered.
-   Every criterion that blocks, a NOT_MET included, is printed with an `id` (a hash of its task and its words); one a passing test of the task proves is printed as `proven` with the test's ledger event and no `id`, and one already dismissed prints none, since neither needs a dismissal.
+   Every criterion that is not settled, a NOT_MET included, is printed with an `id` (a hash of its task and its words); one a passing test of the task proves is printed as `proven` with the test's ledger event and no `id`, and one already dismissed prints none, since neither needs a dismissal.
    The id printed and the ids `review --dismiss` takes come from one rule (`fc_review.dismissable`), so verify never prints an id the command refuses.
    `compose review --project <name> --dismiss <id>[,<id>] --reason "<why the criterion is met>"` dismisses it like a review finding: the reason is kept in `dismissed.json` and written on the feature issue's ledger as an `acceptance` row with source `dismiss`, and every later verify shows the row as `dismissed`, with the reason, and passes it.
    A criterion reworded on Linear is a new row with a new id.
-   When a fix round changes nothing for criteria that block (`acceptance_gate`), verify says so and names the dismissal, before it ends with "Unresolved after the fix budget".
+   When a fix round changes nothing for a confirmed NOT_MET (with `acceptance_gate` on), verify says so and names the dismissal, before it ends with "Unresolved after the fix budget".
    A verdict that judged nothing (a judge error, an unusable reply) is never kept, and `--fresh` rejudges every task.
    **Story criteria (#558).** One more request per story, after the tasks, judges the story's own criteria: those a built code task names in its `covers:` line, each against the stack's own diff of the files of the tasks that name it, so a line a later task replaced is never judged (the line that holds a story names the commit and the branch that was judged: the stack top, not the layer branch that is submitted), with the same confirmation call and re-ask for a NOT_MET, the same kept verdicts and the same dismissal ids (the task is `story-<issue id>`).
    A criterion only a design or an unbuilt task names is `skipped`.
-   The rows replace the last verify's in `results/story_acceptance.json`, with the commit judged and whether `acceptance_gate` was on; a verify that judges no story (or whose story judge failed) removes the file.
+   The rows replace the last verify's in `results/story_acceptance.json`, with the commit judged; a verify that judges no story (or whose story judge failed) removes the file.
    The roll-up (`run`, `resume`, the end of verify, `clean`) reads it: a story stays In Progress, and says which criterion and why, while one of its criteria is a NOT_MET the confirm call confirmed, was not judged, or has no row because the story changed since, and not dismissed, proven or MET.
-   An UNCLEAR holds too, unless `acceptance_gate` is `false`.
+   An UNCLEAR holds nothing.
    A story that has no row in the file (built before this, or verify not run yet) is not held, so no story is stranded.
    The story's rows print like the tasks', with ids that `compose review --dismiss` takes; a dismissal frees the story at the next roll-up without a new verify.
    It never changes verify's pass or fail, whatever `acceptance_gate` says: a story criterion has no single task to fix, so the hold is on the story.
@@ -260,7 +261,7 @@ It fails only when a screen cannot be reached; whether it matches is for the rea
 ## Evidence
 
 Every task issue on Linear has an `## Evidence` section that only the CLI writes (with evidence on GitHub the same tables are a comment on each PR instead, see [Evidence on GitHub](#evidence-on-github)).
-It is the table of the evidence that counts for the task: a `Verdict:` line with each criterion's latest answer in the older `sufficiency` rows (or `not judged`), then the 60 newest rows.
+It is the table of the evidence that counts for the task, the 60 newest rows.
 The CLI rebuilds it after each write, so a hand edit is lost.
 `compose sync` leaves it out of the task's brief.
 On a task with no issue nothing is recorded.
@@ -350,11 +351,14 @@ It also prints `verify WARN  the acceptance judge is off in verify.json` when `j
 While a criterion is unproven:
 
 - Its story stays In Progress.
-  The rule is judged again before every roll-up: when a task passes or is done by hand, at the end of a run and of a verify, and at `clean`, which judges at the stack top it was last judged at.
+  The rule is judged again before every roll-up: when a task passes or is done by hand, at the end of a run and of a verify, at `clean`, which judges at the stack top it was last judged at, and when a hand test verdict clears the story's last criterion.
+  A task added on top moves the stack top, so an `auto` story goes back to In Progress until the next verify.
+  A design task that finishes counts one roll-up late.
 - `compose stack --submit` pushes nothing: `submit refused: 2 criteria unproven`, each criterion, and the hand test's command when it can prove one.
 - A verify that would submit pushes nothing: `verify passed: 2 criteria wait for their proof, nothing pushed`.
 
 No flag overrides it.
+The watch says how many criteria wait for their proof in place of In Review.
 A hand test verdict, a passing verify, or a dismissal clears a criterion.
 `compose status` shows `proof N unproven` with the first three, from `results/proof.json`.
 

@@ -3,7 +3,7 @@
 import argparse, json, re, sys, time
 from pathlib import Path
 
-import fc_ac, fc_core, fc_crew, fc_herdr, fc_layers, fc_ledger, fc_proof, fc_routerec, fc_tasks, fc_where
+import fc_ac, fc_core, fc_crew, fc_herdr, fc_layers, fc_ledger, fc_linear, fc_proof, fc_routerec, fc_tasks, fc_where
 
 HANDTEST_DRIVER_BRIEF = """You are hand-test driver for project {slug}: you use the built feature the way a real user would, in a browser, while QA teammate {qa} watches your screen and this pane, judges what it sees, and sends you edge cases to try.
 Feature issue: {feature} on Linear. Read it and {stories} first: `compose linear get {feature} --body`, `compose linear list --parent {feature}`, `compose linear get <story> --body`.
@@ -47,7 +47,7 @@ def tested_commit(proj, frame):
 
 def verdict(repo, proj, sid, n, met, seen, frame, by):
     """Record on story `sid` that the hand test saw its criterion `AC<n>` met or not, at the commit that test started on (else the stack top), and
-    refresh results/proof.json for today's top. The ledger event."""
+    refresh results/proof.json for today's top. The verdict that clears the story's last unproven criterion rolls it up. The ledger event."""
     if not frame.is_file():
         sys.exit(f"handtest: no frame file {frame}; pass --frame the screenshot that shows it")
     story = (fc_tasks.linear_cache(proj).get("issues") or {}).get(sid)
@@ -69,7 +69,9 @@ def verdict(repo, proj, sid, n, met, seen, frame, by):
                          f"{by}: {seen}; frame {frame.name}")
     if not fc_ledger.record(proj, sid, [ev]):
         sys.exit(f"handtest: the verdict on {sid} AC{n} was not saved; free the disk and run it again")
-    fc_proof.refresh(repo, proj, top)
+    if not any(r["story"] == sid for r in fc_proof.refresh(repo, proj, top)):
+        last = fc_ac.read(proj / "results" / "verify.json")
+        fc_linear.linear_reconcile(proj, verified=last.get("passed") is True and last.get("head") == top)  # the feature too, when a full verify passed at this top
     return ev
 
 

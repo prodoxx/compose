@@ -30,6 +30,7 @@ You review the plan, the task list, and the stack.
 
 When you ask, `compose stack --project my-feature --submit` pushes and opens one PR per layer, ready for review.
 With `early_push` in `verify.json` the layers of the tasks that have passed go up while the run goes on, and `compose reviews` answers the AI reviewers' comments ([verify.md](verify.md#config)).
+On a project whose stories are labelled `early_push` pushes nothing until the criteria have their proof: the layers go up after the verify and the hand test, and it then still carries the force push go and the `compose reviews` watcher.
 After the PRs merge, `compose clean --project my-feature` removes what merged, moves those tasks to Done in Linear with their story and the feature, and keeps what did not merge.
 A kept branch is named with its first unmatched commit.
 

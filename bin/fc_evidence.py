@@ -173,14 +173,8 @@ def task_rows(proj, issue, feature, task_id):
     return out
 
 def table(rows, heading="## Evidence"):
-    """The `## Evidence` section text (or one under `heading`): the verdict line and the 60 newest rows."""
-    latest = {}
-    for r in rows:
-        if r["phase"] == "sufficiency":  # older compose code wrote them: a ledger that holds them still reads
-            for c in r["criterion_id"]:
-                latest[c] = r
-    verdict = ", ".join(f'{c.split(":")[0]} {latest[c]["result"]}' for c in latest) or "not judged"
-    lines = [heading, "", "Verdict: " + verdict, "",
+    """The `## Evidence` section text (or one under `heading`): the 60 newest rows."""
+    lines = [heading, "",
              "| id | at (UTC) | source | phase | result | fails on base | criteria | detail |", "|---|---|---|---|---|---|---|---|"]
     for r in rows[::-1][:60]:
         fob = {True: "yes", False: "no", None: "-"}[r["fails_on_base"]]

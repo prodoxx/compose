@@ -10,7 +10,7 @@ import fc_evidence, fc_handtest, fc_layers, fc_ledger  # noqa: E402
 
 
 class Verdict(unittest.TestCase):
-    git, sync, result = test_proof.Unproven.git, test_proof.Unproven.sync, test_proof.Unproven.result
+    git, sync, result, row = test_proof.Unproven.git, test_proof.Unproven.sync, test_proof.Unproven.result, test_proof.Unproven.row
 
     def setUp(self):
         test_proof.Unproven.setUp(self)
@@ -38,6 +38,15 @@ class Verdict(unittest.TestCase):
         frame.write_text("")
         self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", frame, "qa")["commit_sha"], SEEN)
         self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["commit"], TOP)
+
+    def test_the_verdict_that_clears_a_storys_last_unproven_criterion_starts_the_roll_up(self):
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, "head": TOP}))
+        with mock.patch.object(fc_handtest.fc_linear, "linear_reconcile") as roll:
+            fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", self.frame, "qa")
+            roll.assert_not_called()  # AC2 still waits for its checks
+            test_proof.Unproven.checks(self)
+            fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", self.frame, "qa")
+        roll.assert_called_once_with(self.proj, verified=True)  # a full verify passed at this top, so the feature may go In Review too
 
     def test_a_verdict_without_its_frame_or_for_a_criterion_not_labelled_hand_is_refused(self):
         def refused(why, sid="JOB-1", n=1, frame=self.frame):

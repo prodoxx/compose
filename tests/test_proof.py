@@ -189,6 +189,23 @@ class Unproven(unittest.TestCase):
         self.accept(confirmed=True, evidence="never stored")
         self.check(("AC2", "auto", "not met at the verified tip"))
 
+    def test_a_landed_story_is_judged_at_the_stack_top_it_was_verified_at_and_reaches_done(self):
+        from cleanup_kit import FakeLinear
+        """After a merge the trunk stands on a commit no verify and no hand test ever saw."""
+        landed = lambda argv, cwd, check=True: subprocess.CompletedProcess(argv, 0, "3" * 40 + "\n", "") if argv[-1].removesuffix("^{commit}") in ("HEAD", "compose/feat") else self.git(argv, cwd, check)
+        self.hand("pass")
+        self.checks()
+        (self.proj / "results" / "evidence-adopted.json").write_text('["JOB-0", "JOB-1"]')  # no old evidence comments to read from Linear
+        (self.proj / "results" / "proof.json").write_text(json.dumps({"commit": TOP, "stories": {"JOB-1": [["AC1", "no hand test verdict"]]}}))
+        linear, issues = FakeLinear(JOB_0=("In Review", None), JOB_1=("In Review", "JOB-0"), JOB_2=("In Review", "JOB-1")), fc_tasks.linear_cache(self.proj)["issues"]
+        linear.desc = {i: issues[i]["description"] for i in ("JOB-1", "JOB-2")}
+        clean = fc.fc_clean
+        with mock.patch.object(fc.fc_core, "sh", landed), mock.patch.object(fc.fc_config, "LINEAR_KEY", "k"), mock.patch.object(clean.fc_linear, "linear_gql", linear), mock.patch.object(clean.fc_linear, "refresh_ready"), \
+                mock.patch.object(clean, "live_crew", return_value=[]), mock.patch.object(clean, "merge_evidence", return_value="PR merged"), mock.patch.object(clean.fc_worktree, "slots", return_value={}), \
+                mock.patch.object(clean.fc_worktree, "own_branches", return_value=["compose/feat-001"]), mock.patch.object(clean.fc_worktree, "task_prefix", return_value="compose/feat-"), mock.patch("builtins.print"):
+            clean.clean_project(self.repo, "feat", self.repo, self.proj, explicit=True)
+        self.assertEqual(linear.states("JOB-2", "JOB-1"), ["Done", "Done"])
+
 
 if __name__ == "__main__":
     unittest.main()

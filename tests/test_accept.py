@@ -276,8 +276,8 @@ class StoryAcceptance(unittest.TestCase):
     def test_a_story_criterion_not_met_at_the_tip_is_kept_with_its_commit_and_holds_the_story_in_progress(self):
         acc = self.judge()
         kept = json.loads((self.proj / "results" / "story_acceptance.json").read_text())
-        self.assertEqual((kept["commit"], kept["gate"], [(r["ac"], r["choice"], r["task"]) for r in kept["stories"]["ENG-2"]["rows"]]),
-                         ("a" * 40, True, [(1, "MET", "story-ENG-2"), (2, "NOT_MET", "story-ENG-2")]))
+        self.assertEqual((kept["commit"], [(r["ac"], r["choice"], r["task"]) for r in kept["stories"]["ENG-2"]["rows"]]),
+                         ("a" * 40, [(1, "MET", "story-ENG-2"), (2, "NOT_MET", "story-ENG-2")]))
         self.assertEqual([r["criterion"] for r in acc["failed"]], ["AC2: saving a changed description reruns the score"])
         self.assertEqual((self.hold(self.proj), self.hold()), ("In Progress", "In Review"))  # without a project: as before
         review = fc.fc_verify.fc_review
@@ -287,14 +287,13 @@ class StoryAcceptance(unittest.TestCase):
         """#593: task 031 added a line to form.ts that task 032 replaced, and the story was NOT MET on the line the stack no longer has."""
         gone = "diff --git a/form.ts b/form.ts\n+  session.set(description);\n"
         with mock.patch.object(fc_accept, "own_changes", return_value={"031": self.DIFF1 + gone, "032": self.DIFF2}):
-            self.judge(evidence="  session.set(description);", acceptance_gate=False)  # with the gate on the unconfirmed claim holds too, as unproven
+            self.judge(evidence="  session.set(description);")
         self.assertNotIn("session.set", self.asked[0][0]["code"])
         self.assertEqual(self.hold(self.proj), "In Review")
 
-    def test_a_not_met_the_confirm_call_cannot_quote_holds_the_story_only_with_the_gate_on(self):
-        for gate, state in ((False, "In Review"), (True, "In Progress")):  # quotes no line of the code: a claim, not a finding, which holds only as unproven
-            self.judge(evidence="the code never reruns it", acceptance_gate=gate)
-            self.assertEqual(self.hold(self.proj), state)
+    def test_a_not_met_the_confirm_call_cannot_quote_does_not_hold_the_story(self):
+        self.judge(evidence="the code never reruns it")  # quotes no line of the code: a claim, not a finding
+        self.assertEqual(self.hold(self.proj), "In Review")
 
     def test_a_criterion_only_an_unbuilt_task_names_is_skipped_and_does_not_hold(self):
         (self.proj / "results" / "032.json").write_text(json.dumps({"status": "held"}))

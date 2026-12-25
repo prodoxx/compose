@@ -109,14 +109,14 @@ class Refresh(unittest.TestCase):
     def refresh(self, rows, issue="ENG-4"):
         with mock.patch.object(fc_evidence, "rows", return_value=rows): return fc_evidence.refresh(None, issue)
 
-    def test_table_is_newest_first_with_the_verdict_of_each_criterions_newest_sufficiency_row(self):
+    def test_table_is_newest_first_and_a_row_of_the_removed_sufficiency_judge_still_reads(self):
         rs = [row("a", at="2026-10-21T09:05:59.000Z", fails_on_base=True, criterion_id=["001.1:aa", "001.2:bb"], detail="x | y"),
               row("b", at="2026-10-21T10:00:00.000Z", fails_on_base=False, phase="sufficiency", source="verify", result="proven", criterion_id=["001.1:aa", "001.2:bb"]),
               row("c", at="2026-10-21T11:00:00.000Z", phase="sufficiency", source="verify", result="unproven", criterion_id=["001.1:aa"])]
-        head = "## Evidence\n\nVerdict: %s\n\n| id | at (UTC) | source | phase | result | fails on base | criteria | detail |\n|---|---|---|---|---|---|---|---|\n"
-        self.assertEqual(fc_evidence.table([]), head % "not judged")
-        self.assertEqual(fc_evidence.table(rs[:1]), head % "not judged" + "| a | 2026-10-21 09:05 | run | red | fail | yes | 001.1, 001.2 | x \\| y |\n")
-        self.assertEqual(fc_evidence.table(rs), head % "001.1 unproven, 001.2 proven" + "| c | 2026-10-21 11:00 | verify | sufficiency | unproven | - | 001.1 | d |\n"
+        head = "## Evidence\n\n| id | at (UTC) | source | phase | result | fails on base | criteria | detail |\n|---|---|---|---|---|---|---|---|\n"
+        self.assertEqual(fc_evidence.table([]), head)
+        self.assertEqual(fc_evidence.table(rs[:1]), head + "| a | 2026-10-21 09:05 | run | red | fail | yes | 001.1, 001.2 | x \\| y |\n")
+        self.assertEqual(fc_evidence.table(rs), head + "| c | 2026-10-21 11:00 | verify | sufficiency | unproven | - | 001.1 | d |\n"
                          "| b | 2026-10-21 10:00 | verify | sufficiency | proven | no | 001.1, 001.2 | d |\n| a | 2026-10-21 09:05 | run | red | fail | yes | 001.1, 001.2 | x \\| y |\n")
         self.assertIn("| all |", fc_evidence.table([row("d", at="2026-10-21T09:00:00.000Z")]))
 

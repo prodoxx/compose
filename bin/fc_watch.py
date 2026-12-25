@@ -1,6 +1,6 @@
 import argparse, fcntl, json, os, re, sys, time
 from pathlib import Path
-import fc_core, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake
+import fc_core, fc_ac, fc_proc, fc_standing, fc_tasks, fc_herdr, fc_fleet, fc_change, fc_reports, fc_crew, fc_hooks, fc_load, fc_status, fc_briefs, fc_sleep, fc_stall, fc_shed, fc_checks, fc_manager, fc_waiting, fc_update, fc_wake
 
 YOLO_HINT = "  {m}=on (answer with the recommendation; log it: compose {m} decided ...)"
 NIGHT_HINT = "  night=on (the night answerer takes it: do not answer; wait for factory=answered|waiting|answer-failed)"
@@ -71,6 +71,7 @@ def watch_snapshot(repo, proj, agents=None):
             snap["submit"] = fc_tasks.submit_record(vd)  # what the verify itself decided and did about the push
         except (json.JSONDecodeError, OSError):
             pass
+    snap["unproven"] = sum(map(len, (fc_ac.read(proj / "results" / fc_ac.PROOF).get("stories") or {}).values()))
     # The newest sign of life anywhere in the project, and when the last run ended: the stall rules read these.
     marks = [(fc_core.report_time(r[-1]["at"]), f"teammate {n} reported {r[-1]['state']}") for n, r in snap["crew"].items() if r]
     marks += [(f.stat().st_mtime, f"result {f.name}") for f in (proj / "results").glob("*.json") if not f.name.startswith("watch") and f.name not in ("manager.json", "waiting.json")]  # compose's own rewrite of the list is no sign of life
@@ -339,7 +340,8 @@ def owner_lines(slug, before, after, push=None):
     submit = after.get("submit") or ""
     if v and v != was:
         why = after.get("verify_why")
-        out.append("verify passed - the feature is In Review" + fc_status.verified_push(submit, push) if v[1] else f"verify failed{': ' + why if why else ''}")
+        waits = f"verify passed - {n} criteria wait for their proof, nothing is pushed until they have it" if (n := after.get("unproven")) else ""
+        out.append(waits or "verify passed - the feature is In Review" + fc_status.verified_push(submit, push) if v[1] else f"verify failed{': ' + why if why else ''}")
     elif v and v[1] and before.get("submit") == "running" and submit != "running":  # the push the last tell promised ended
         out.append(fc_status.push_ended(submit))
     if before.get("run") and not after.get("run"):

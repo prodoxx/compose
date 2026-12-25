@@ -60,8 +60,7 @@ def dismissed(proj):
 def unproven(proj, sid, named):
     """[(AC label, why)] for story `sid`: its rows in results/proof.json when fc_proof judged it, trusted as they are (the file is refreshed before
     a roll-up). For any other story (no labels, nothing built, no such file): each criterion some task names that verify's story acceptance did not prove at the tip it judged. It holds on
-    a NOT_MET the confirm call confirmed, on a criterion the judge did not answer, and on UNCLEAR only when the gate is on (`acceptance_gate`, as for a
-    task's criteria); a row that is MET, proven by a test or dismissed (also after that verify) does not. A criterion with no row at all was not judged
+    a NOT_MET the confirm call confirmed and on a criterion the judge did not answer; an UNCLEAR, a row that is MET, proven by a test or dismissed (also after that verify) does not. A criterion with no row at all was not judged
     (the story or its tasks changed since). [] when verify never judged the story: a story built before this is not stranded."""
     judged = read(proj / "results" / PROOF).get("stories") or {}
     if sid in judged:
@@ -79,8 +78,6 @@ def unproven(proj, sid, named):
             out.append((r["ac"], f"not met at the verified tip {tip} ({str(r.get('evidence') or '')[:80].strip()})"))
         elif r.get("judge_error") or r.get("unjudged") or r.get("choice") is None:
             out.append((r["ac"], f"not judged at the verified tip {tip}: verify again"))
-        elif data.get("gate"):
-            out.append((r["ac"], f"unproven at the verified tip {tip} (UNCLEAR): prove it with a test or dismiss it"))
     out += [(n, f"has no verdict at the verified tip {tip}: verify again") for n in sorted(named - {r["ac"] for r in rows})]
     return [(f"AC{n}", why) for n, why in sorted(out)]
 
