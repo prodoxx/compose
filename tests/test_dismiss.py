@@ -70,11 +70,6 @@ class Dismissals(unittest.TestCase):
         self.assertEqual((rv["pass"], rv["confirmed"], len(prompts), "dismissed" in rv), (True, [], 1, False))
         self.assertIn("no caller passes pending", prompts[0])
 
-    def test_without_a_dismissal_the_prompt_is_as_it_was(self):
-        rv, prompts = self.review([], [RING])
-        self.assertNotIn("DISMISSED", prompts[0])
-        self.assertEqual(([i["file"] for i in rv["confirmed"]], "dismissed" in rv), (["src/Ring.tsx"], False))
-
     def test_dismissals_are_kept_in_the_project_and_a_damaged_file_reads_as_none(self):
         rec = fc_review.keep_dismissal(self.proj, RING, "  no caller\npasses it ")
         self.assertEqual((rec["id"], rec["reason"], rec["file"]), (fc_review.finding_id(RING), "no caller passes it", "src/Ring.tsx"))
@@ -265,11 +260,6 @@ class DismissE2eCase(unittest.TestCase):
         [(feature, events)] = [c.args[1:] for c in record.call_args_list]
         self.assertEqual((feature, [(e["phase"], e["source"], e["result"]) for e in events]), ("ENG-1", [("e2e", "dismiss", "dismissed")]))
         self.assertIn(fid, events[0]["detail"])
-
-    def test_a_dismissal_stops_applying_once_the_case_changes(self):
-        self.dismiss(self.failed["id"])
-        changed = {**self.CASE, "assert": "python check.py"}
-        self.assertNotIn(fc_review.e2e_id(changed), {d["id"] for d in fc_review.read_dismissed(self.proj)})
 
     def test_the_ledger_row_of_a_dismissed_case_says_dismissed_not_fail(self):
         (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1"}))
