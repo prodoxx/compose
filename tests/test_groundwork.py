@@ -55,6 +55,24 @@ class Groundwork(unittest.TestCase):
     def patched(self):
         return (mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=self.repo))
 
+    def planner(self, issue=None, extra="Spec: README.md", stdin=""):
+        (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
+        out = io.StringIO()
+        with self.patched()[0], self.patched()[1], mock.patch.object(fc.fc_briefs.fc_planstate, "linear_planning"), mock.patch("sys.stdout", out), mock.patch("sys.stdin", io.StringIO(stdin)):
+            fc.fc_briefs.cmd_planner(SimpleNamespace(repo=str(self.repo), project="p", issue=issue, extra=extra))
+        return out.getvalue()
+
+    def test_planner_brief_includes_the_prd_when_it_exists(self):
+        prd = {"id": "d", "title": "PRD", "url": "u/prd", "content": "## Problem\n\nRunners lack shoes.\n"}
+        with mock.patch.object(fc.fc_briefs.fc_prd, "read_prd", return_value=prd) as read, mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", "k"):
+            brief = self.planner()
+        self.assertIn("The PRD (u/prd)", brief); self.assertIn("Runners lack shoes.", brief)
+        self.assertEqual(read.call_args.args[0], self.repo)
+        for found in (None, RuntimeError("linear down"), SystemExit("no .compose/linear.json")):
+            kw = {"side_effect": found} if isinstance(found, BaseException) else {"return_value": found}
+            with mock.patch.object(fc.fc_briefs.fc_prd, "read_prd", **kw), mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", "k"):
+                self.assertNotIn("The PRD (", self.planner())
+
     def test_a_failed_read_of_the_list_stops_the_planner_with_one_line_and_no_brief(self):
         gone = SystemExit("compose cannot name this repo: it has no origin remote. Ask the user for its <owner>/<name>")
         for patched, why in (({"ensure": RuntimeError("linear down")}, "linear down"), ({"ensure": OSError("disk gone")}, "disk gone"), ({"ensure": gone}, str(gone))):
