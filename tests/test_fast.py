@@ -87,6 +87,7 @@ class FastBase(unittest.TestCase):
         self.assertEqual((at.owed_tests(meta, plan, None), at.owed_tests(meta, bare, None)), (owed, []))  # unlabelled: the block decides
         self.assertEqual(at.owed_tests({**meta, "protected": ["tests/card.test.mjs"]}, plan, ["test"]), [])  # a writer wrote it
         self.assertEqual(at.owed_tests({**meta, "test": "bun run build"}, plan, ["test"]), [])  # the check is no test file of the task's
+        self.assertEqual(at.owed_tests(meta, plan, ["check", "test"], fast=True), [])  # fix-then-regression-test: its regression test, proven on the old and the new code, is the test
 
     def test_a_fast_attempt_that_passes_ends_unproven_and_one_that_fails_stays_failed(self):
         end = fc.fc_implement.fc_attempt.final_status

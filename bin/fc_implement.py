@@ -249,7 +249,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
     if section:
         context += section + "\n\n"
     proofs = fc_routerec.task_proofs(((fc_tasks.linear_cache(proj).get("issues") or {}).get(meta.get("linear")) or {}).get("description") or "")
-    owed = [] if review or tag else fc_attempt.owed_tests(meta, body, proofs)
+    owed = [] if review or tag else fc_attempt.owed_tests(meta, body, proofs, fast)
     root = str(wt.resolve())
     abs_files = ", ".join(str(wt.resolve() / f) for f in meta["files"]) or "files under the root as needed"
     abs_protected = ", ".join(str(wt.resolve() / f) for f in meta["protected"]) or "none"

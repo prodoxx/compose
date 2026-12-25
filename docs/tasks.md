@@ -40,6 +40,7 @@ test: node --test tests/snapshot.test.js
 - `test`: important logic that can break without anyone seeing it (a branch, a loop, a parser, money, security).
   The implementer writes one small test for it, so the task names the unit's test file in `files:` and runs it in `test:`.
   `run` does not pass the task until that file has changed, with or without a `scenarios` block.
+  A `fix-then-regression-test` task (a Bug label) is the exception: its regression test, written after the fix and proven against the old and the new code, is the test, so the implementer owes no other.
 - `check`: everything else.
   The repo's existing checks are the proof, so the task owns no new test file, and `test:` is the cheapest existing check that shows the work exists.
   A test file that is already at the base may be in its `files:`: a rename, a delete or reworded copy has to update the test that pins it.

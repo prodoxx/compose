@@ -83,11 +83,12 @@ def verdict_of(code, over, new_docs, stray, broke, cannot, untested=()):
     a test file the brief owes cases to (`untested`)."""
     return "pass" if code == 0 and not over and not new_docs and not stray and not broke and not cannot and not untested else "fail"
 
-def owed_tests(meta, body, proofs):
+def owed_tests(meta, body, proofs, fast=False):
     """The test files a task owes new cases: the ones it owns that its `test:` runs, when a criterion is labelled `test` in `proofs`. In an unlabelled
-    task (None) a scenarios block owes them instead. A task with a protected test has a writer, so it owes none. The old cases pass without the new
-    behavior, so only a change to the file shows the new ones exist (#604)."""
-    if meta["protected"]:
+    task (None) a scenarios block owes them instead. A task with a protected test has a writer, so it owes none, and neither does one on the `fast`
+    route (fix-then-regression-test): its regression test, proven against the old and the new code after the fix, is the test. The old cases pass
+    without the new behavior, so only a change to the file shows the new ones exist (#604)."""
+    if meta["protected"] or fast:
         return []
     if proofs is None:
         return [f for f in meta["files"] if f in meta["test"]] if fc_tasks.scenarios_block(body) else []
