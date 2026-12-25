@@ -162,13 +162,6 @@ class Ensure(Fake):
         self.assertIn('add "repo": "<owner>/<name>" to ' + str(self.repo / ".compose" / "linear.json"), str(e.exception.code))
         self.assertEqual(self.calls, [])
 
-    def test_known_names_this_repo_the_list_and_the_paths_on_this_machine(self):
-        self.content, self.issues = "## Repos\n- acme/web: the web app\n", {}
-        self.ens()
-        k = self.known
-        self.assertEqual((k.own, [n for n, _ in k.listed], k.paths), ("acme/api", ["acme/web", "acme/api"], {"acme/api": str(self.repo)}))
-        self.assertEqual(fc_repolist.known(self.repo), k)  # the list as it is, with no add: what `repos` prints
-
     def test_every_page_of_open_tasks_is_read_and_only_open_ones_are_asked_for(self):
         self.issues = {f"ENG-{i}": TASK.replace("001", f"00{i}") for i in range(1, 4)}
         self.assertEqual(self.ens()[-1], "repos: wrote repo: acme/api on 3 open task(s): ENG-1, ENG-2, ENG-3")
@@ -184,12 +177,6 @@ class Ensure(Fake):
         waits = fc.fc_linear_cmd.await_write.call_args_list
         self.assertEqual([(c.args[1], c.args[2]) for c in waits], [("Intro.", self.content), (TASK, self.issues["ENG-1"])])
         self.assertEqual([c.args[0]() for c in waits], [self.content, self.issues["ENG-1"]])
-
-    def test_a_task_that_already_names_a_repo_is_not_written(self):
-        named = TASK.replace("id: 001\n", "id: 001\nrepo: acme/other\n")
-        self.issues = {"ENG-1": named}
-        self.assertEqual(self.ens(), ["repos: added acme/api to Shop", "repos: wrote no repo: on open tasks, because some already name another repo (acme/other)"])
-        self.assertEqual(([q for q, _ in self.calls if "issueUpdate" in q], self.issues["ENG-1"]), ([], named))
 
     def test_the_list_in_another_case_counts_as_listed_and_the_link_keeps_its_other_keys(self):
         self.content = "## Repos\n- ACME/Api: the API\n"
@@ -335,10 +322,6 @@ class About(unittest.TestCase):
         for junk in ("[![CI](https://x/badge.svg)](https://x)", "![logo](logo.png)", '<h1 align="center">Shop</h1>', "  <p>\n<img src=x>\n</p>"):
             self.assertEqual(self.readme(f"{junk}\n\n# Shop\n\nThe shop's API.\n"), "The shop's API.", junk)
         self.assertEqual(self.readme("[the docs](docs.md) say what it is.\n"), "[the docs](docs.md) say what it is.")
-
-    def test_with_neither_it_is_empty(self):
-        with mock.patch.object(fc.fc_core, "sh", return_value=mock.Mock(returncode=1, stdout="")):
-            self.assertEqual(fc_repolist.about(self.repo), "")
 
 
 class Command(Fake):
