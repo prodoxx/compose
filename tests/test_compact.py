@@ -49,6 +49,11 @@ class Policy(unittest.TestCase):
         self.assertEqual(kind(fc.fc_compact.JudgeError("input")), "input")
         self.assertEqual(kind(ValueError("odd")), "response")
 
+    def test_backoff_doubles_and_caps(self):
+        self.assertEqual(fc.fc_compact.backoff(0, 1000.0), (1, 1010.0))
+        self.assertEqual(fc.fc_compact.backoff(5, 1000.0), (6, 1300.0))
+        self.assertEqual(fc.fc_compact.backoff(6, 1000.0), (6, 1300.0))
+
     def test_cooldown_reasons(self):
         self.assertEqual(fc.fc_compact.cooldown_reason({"retry_after": 2000.0}, 90000, 5, 1000.0), "Jev backoff")
         self.assertEqual(fc.fc_compact.cooldown_reason({"baseline": 50000}, 60000, 5, 1000.0), "Settling after a compaction")
@@ -117,6 +122,15 @@ class Transcript(unittest.TestCase):
         rec("system", subtype="compact_boundary", compactMetadata={"trigger": "manual", "preTokens": 1, "postTokens": 1, "durationMs": 1})
         rec("user", message={"role": "user", "content": "q"}, origin={"kind": "human"}); rec("assistant", message={"id": "b", "content": [], "usage": {"input_tokens": 1}})
         rec("user", message={"role": "user", "content": "unanswered"}, origin={"kind": "human"})
+        self.assertEqual(fc.fc_transcript.exchanges_since_compaction(fc.fc_transcript.records(self.write())), 1)
+
+    def test_exchanges_ignore_tool_results_and_meta_records(self):
+        rec("user", message={"role": "user", "content": "q"}, origin={"kind": "human"})
+        rec("assistant", message={"id": "a", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]})
+        rec("user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]})
+        rec("assistant", message={"id": "b", "content": []})
+        rec("user", message={"role": "user", "content": "hook"}, isMeta=True)
+        rec("assistant", isSidechain=True, message={"id": "c", "content": []})
         self.assertEqual(fc.fc_transcript.exchanges_since_compaction(fc.fc_transcript.records(self.write())), 1)
 
     def test_messages_merge_blocks_and_attach_tool_results(self):
@@ -259,6 +273,19 @@ class SnapshotPort(unittest.TestCase):
             {"tool": "Edit", "input": {"file_path": "/a/one.py"}, "text": "ok", "isError": False},
             {"tool": "Read", "input": {"file_path": "/a/read.py"}, "text": "ok", "isError": False}]}]
         self.assertEqual(fc.fc_snapshot.snapshot(m)["state"]["savedArtifacts"], ["/a/two.py", "/a/one.py"])
+
+    def test_only_the_recent_tail_is_kept_but_every_owner_ask_is(self):
+        m = []
+        for i in range(40):
+            m += [{"role": "user", "text": f"ask {i}", "toolUses": []}, {"role": "assistant", "text": f"reply {i}", "toolUses": []}]
+        s = fc.fc_snapshot.snapshot(m)["state"]
+        self.assertEqual(len(s["userConstraints"]), 40)
+        self.assertEqual(len(s["recent"]), 32)
+        self.assertEqual(s["recent"][0]["text"], "reply 8")
+        self.assertEqual(s["coverage"]["olderMessagesOmitted"], 16)
+        self.assertNotIn("tools", s["recent"][0])
+        self.assertFalse(s["coverage"]["transcriptLimitReached"])
+        self.assertFalse(s["coverage"]["hasImages"])
 
     def test_deeply_nested_text_that_mentions_the_key_does_not_raise(self):
         text = "[" * 5000 + '"typesafeApiKey"' + "]" * 5000
@@ -457,6 +484,13 @@ class Consider(unittest.TestCase):
             v, j = self.consider(100000)
         self.assertEqual((v["decision"], v["reason"], j.call_count), ("error", "configuration", 0))
         self.assertEqual(fc.fc_compactlog.pane_state("w1:p2")["failures"], 1)
+
+    def test_the_config_is_applied_before_any_gate(self):
+        applied = mock.Mock()
+        with mock.patch.object(fc.fc_config, "apply_config", applied):
+            v, _ = self.consider(1000)
+        self.assertEqual(v["decision"], "below-minimum")
+        applied.assert_called_once_with(move=False)
 
     def test_known_secrets_never_reach_the_judge(self):
         secret = "sk-test-secret-value-1234"
