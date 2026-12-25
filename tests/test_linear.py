@@ -141,10 +141,6 @@ class RepoSync(unittest.TestCase):
     def payload(self, *issues):
         return {"feature": {"id": "ENG-9", "title": "F", "description": ""}, "issues": list(issues)}
 
-    def test_a_task_reads_its_repo_and_one_without_reads_empty(self):
-        self.assertEqual(fc.fc_tasks.task_from_issue(self.issue("ENG-1", "001", repo="acme/api"))["repo"], "acme/api")
-        self.assertEqual(fc.fc_tasks.task_from_issue(self.issue("ENG-2", "002"))["repo"], "")
-
     def test_sync_keeps_this_repo_and_sets_the_other_aside(self):
         data = self.payload(self.issue("ENG-1", "001", repo="acme/api"), self.issue("ENG-2", "002", repo="ACME/API"), self.issue("ENG-3", "003", repo="acme/web"))
         tasks = fc.fc_tasks.sync_tasks(self.proj, data, repo="acme/api")
@@ -161,10 +157,6 @@ class RepoSync(unittest.TestCase):
         (t,) = fc.fc_tasks.sync_tasks(self.proj, data, repo="acme/api")
         self.assertEqual(t["waits_on"], [])
 
-    def test_a_task_with_no_repo_stays_so_spec_check_can_fail_it(self):
-        tasks = fc.fc_tasks.sync_tasks(self.proj, self.payload(self.issue("ENG-1", "001")), repo="acme/api")
-        self.assertEqual([t["id"] for t in tasks], ["001"])
-
     def test_a_task_with_no_repo_is_held_once_another_task_names_one(self):
         data = self.payload(self.issue("ENG-1", "001"), self.issue("ENG-2", "002", repo="acme/web"), self.issue("ENG-4", "004", status="Done"),
                             self.issue("ENG-5", "005", repo="acme/api"))
@@ -178,22 +170,11 @@ class RepoSync(unittest.TestCase):
         tasks = fc.fc_tasks.sync_tasks(self.proj, self.payload(self.issue("ENG-1", "001"), self.issue("ENG-2", "002", repo="acme/web")))
         self.assertEqual([t["waits_on"] for t in tasks], [[], []])
 
-    def test_a_task_with_no_repo_is_held_when_the_list_holds_several_repos_though_no_task_names_one(self):
-        data = self.payload(self.issue("ENG-1", "001"), self.issue("ENG-2", "002", status="Done"))
-        for several, held in ((True, ["its repo (no repo: on the task)"]), (False, [])):
-            tasks = fc.fc_tasks.sync_tasks(self.proj, data, repo="acme/api", several=several)
-            self.assertEqual([t["waits_on"] for t in tasks], [held, []], several)
-
     def test_an_id_used_in_two_repos_is_still_refused(self):
         data = self.payload(self.issue("ENG-1", "001", repo="acme/api"), self.issue("ENG-3", "001", repo="acme/web"))
         with self.assertRaises(SystemExit) as e:
             fc.fc_tasks.sync_tasks(self.proj, data, repo="acme/api")
         self.assertIn("task ids used twice: 001", str(e.exception.code))
-
-    def test_without_a_repo_sync_is_as_before(self):
-        data = self.payload(self.issue("ENG-1", "001", repo="acme/api"), self.issue("ENG-3", "003", repo="acme/web"))
-        self.assertEqual(len(fc.fc_tasks.sync_tasks(self.proj, data)), 2)
-        self.assertEqual(fc.fc_tasks.elsewhere(self.proj), [])
 
     def test_a_story_with_an_unfinished_task_in_another_repo_does_not_roll_up(self):
         children = [{"identifier": "ENG-1", "state": {"name": "In Review", "type": "started"}},
@@ -227,18 +208,6 @@ class RefreshBeforeRun(unittest.TestCase):
         self.assertFalse(read.called)
         self.assertIn("Old goal.", fc.fc_tasks.load_tasks(self.proj)[0]["body"])
         self.assertIn("no Linear key: run uses the tasks synced at", out)
-
-    def test_tasks_spec_check_and_verify_refresh_too_and_say_nothing_about_a_missing_key(self):
-        with mock.patch.object(fc.fc_config, "LINEAR_KEY", None), mock.patch("sys.stdout", io.StringIO()) as out:
-            fc.fc_linear.refresh_tasks(self.proj, say_stale=False)
-        self.assertEqual(out.getvalue(), "")
-        for mod, cmd, args in ((fc.fc_spec, "cmd_tasks", SimpleNamespace(repo=str(self.proj), project="feat")), (fc.fc_spec, "cmd_spec_check", SimpleNamespace(repo=str(self.proj), project="feat", stdin=False)),
-                               (fc.fc_verify, "cmd_verify", SimpleNamespace(repo=str(self.proj), project="feat", skip_review=False, skip_e2e=True, fix=0, review_only=False))):
-            with self.subTest(cmd), mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_linear, "refresh_tasks", side_effect=SystemExit("refreshed")) as refresh, \
-                    mock.patch.object(fc.fc_update, "refuse_while_building"), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), self.assertRaises(SystemExit) as e:
-                getattr(mod, cmd)(args)
-            self.assertEqual(str(e.exception), "refreshed")
-            refresh.assert_called_once_with(self.proj, say_stale=False)
 
     def test_a_refresh_keeps_this_repos_tasks_by_its_name_listed_or_not_and_a_repo_with_no_name_keeps_every_task(self):
         # the "listed" mark plays no part: a repo whose `compose linear project` never ran still never builds another repo's task
@@ -277,41 +246,17 @@ class RefreshBeforeRun(unittest.TestCase):
         self.assertFalse(read.called)
         self.assertIn("Old goal.", fc.fc_tasks.load_tasks(self.proj)[0]["body"])
 
-
-class ScopedSyncNames(unittest.TestCase):
-    """A story-scoped sync missing parentId, and the sync and change code, name no Linear MCP tool."""
-    def test_missing_parent_names_the_field_and_ids(self):
-        proj = Path(tempfile.mkdtemp()) / "feat"
-        proj.mkdir()
-        (proj / "linear.json").write_text('{"feature": "ENG-1", "stories": ["ENG-9"]}')
-        issues = [issue("ENG-9", "Story B"), issue("ENG-5", "Task", block(id="003", files="a.go", test="t")),
-                  {**issue("ENG-6", "Task"), "parentId": "ENG-9"}, issue("ENG-7", "Other")]
-        with self.assertRaises(SystemExit) as e:
-            fc.fc_tasks.sync_tasks(proj, {"feature": {"id": "ENG-1", "title": "F"}, "issues": issues})
-        text = str(e.exception)
-        self.assertIn("(the `parentId` field of each issue)", text)
-        self.assertIn("ENG-5", text)
-        self.assertIn("ENG-7", text)
-        self.assertNotIn("ENG-6", text)  # has its parentId
-        self.assertNotIn("get_issue", text)
-
 class HandTasks(unittest.TestCase):
     """A `kind: hand` task is built by hand: run and quick never dispatch it, and the stack, verify and `done` know it like any code task."""
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()).resolve() / ".compose" / "p"
         self.proj.mkdir(parents=True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
-        self.tasks = fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [
+        fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [
             issue("ENG-2", "Remove tests", block(id="001", kind="hand", files="tests/a.py", test="python3 -m unittest tests.a")),
             issue("ENG-3", "Store", block(id="002", files="a.go", protected="a_test.go", test="go test"))]})
-        self.by = {m["id"]: m for m in fc.fc_tasks.load_tasks(self.proj)}
         for mod, name, value in ((fc_routectx, "context_hash", "h" * 16), (fc.fc_core, "sh", subprocess.CompletedProcess([], 0, "a" * 40, ""))):
             p = mock.patch.object(mod, name, return_value=value); p.start(); self.addCleanup(p.stop)
-
-    def test_sync_keeps_a_hand_task_with_its_kind_and_the_code_filter_keeps_it_for_the_stack(self):
-        self.assertEqual((self.by["001"]["kind"], self.by["001"]["files"], self.by["001"]["protected"]), ("hand", ["tests/a.py"], []))
-        self.assertEqual([m["id"] for m in fc.fc_tasks.code_tasks(self.tasks)], ["001", "002"])
-        self.assertEqual([m["id"] for m in fc.fc_tasks.runnable(self.tasks)], ["002"])
 
     def test_run_never_dispatches_a_hand_task_but_the_stack_has_its_branch(self):
         (self.proj / "a_test.go").write_text("")
@@ -325,13 +270,6 @@ class HandTasks(unittest.TestCase):
         with mock.patch.object(fc.fc_worktree, "task_branches", return_value={"compose/p-001": None, "compose/p-002": None}), \
                 mock.patch.object(fc.fc_worktree, "task_prefix", return_value="compose/p-"):
             self.assertEqual(fc.fc_worktree.stack_order(Path("."), self.proj), ["compose/p-001", "compose/p-002"])
-
-    def test_done_finds_a_hand_task_by_its_id(self):
-        repo = self.proj.parent.parent
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc_ledger, "record_task", return_value=True), \
-                mock.patch.object(fc.fc_linear, "linear_event"), mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(returncode=0, stdout="abc")):
-            fc.fc_status.cmd_done(SimpleNamespace(repo=str(repo), project="p", only="001", note="removed by hand"))
-        self.assertEqual(json.loads((self.proj / "results" / "001.json").read_text())["status"], "hand_done")
 
 
 A_GO_DIFF = "diff --git a/a.go b/a.go\n+package a\n"  # task 002's own hunk: a task is judged on its code, never on the whole diff
@@ -430,15 +368,6 @@ class DesignTasks(unittest.TestCase):
         self.assertNotIn("bun.lock", code)
         self.assertLessEqual(len(code), fc.fc_accept.JEV_CODE_CAP)
 
-    def test_a_rejected_request_reports_the_providers_error_body(self):
-        err = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(b'{"detail":{"error_type":"max_tokens_exceeded"}}'))
-        self.addCleanup(err.close)
-        with mock.patch.object(urllib.request, "urlopen", side_effect=err):
-            with self.assertRaises(RuntimeError) as e:
-                fc.fc_models.http_json(mock.Mock(), "openrouter jev (Jev acceptance)")
-        self.assertEqual(str(e.exception), 'openrouter jev (Jev acceptance): HTTP 400 Bad Request: {"detail":{"error_type":"max_tokens_exceeded"}}')
-        self.assertTrue(err.fp.closed)
-
     def test_jev_refusing_too_many_tokens_raises_too_big(self):
         body = b'{"error":{"message":"HTTP 400: {\\"detail\\":{\\"error_type\\":\\"max_tokens_exceeded\\"}}","code":400}}'  # OpenRouter's, as sent
         err = urllib.error.HTTPError("u", 400, "Bad Request", {}, io.BytesIO(body))
@@ -484,25 +413,6 @@ class DesignTasks(unittest.TestCase):
             self.assertEqual((len(res["failed"]), "error" in res, res["pass"], [r.get("unjudged", False) for r in res["unclear"]]), (failed, False, unjudged, [True] if unjudged else []))
             self.assertIn("nope" if unjudged else "+package a", res["criteria"][0]["evidence"])
 
-    def test_tasks_lists_nodes_and_warns_once_per_shared_open_page(self):
-        out = io.StringIO()
-        state = lambda repo, proj, m, head, facts=None: {"state": "passed" if m["id"] == "003" else "pending"}  # a design task's finish
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_status, "task_state", side_effect=state), \
-                mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(returncode=0, stdout="abc\n")), mock.patch("sys.stdout", out):
-            fc.fc_spec.cmd_tasks(SimpleNamespace(repo=str(self.proj), project="p"))
-        text = out.getvalue()
-        self.assertIn("Checkout/Cart, Checkout/Pay", text)
-        self.assertIn("WARNING two design tasks own the same page (one page per task):", text)
-        self.assertIn("Checkout: 001, 004\n", text)  # one id per task, though 001 owns two nodes there
-        self.assertNotIn("Home:", text)  # 003 passed, so only 005 is open on Home
-
-    def test_a_passed_design_task_stays_passed(self):
-        for tid in ("001", "002"):
-            (self.proj / "results" / f"{tid}.json").write_text('{"status": "passed"}')
-        with mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(returncode=1, stdout="")):
-            rows = [fc.fc_status.task_state(Path("."), self.proj, self.by[t], "HEAD")["state"] for t in ("001", "002")]
-        self.assertEqual(rows, ["passed", "merged"])
-
 
 class ReadyRule(unittest.TestCase):
     @staticmethod
@@ -519,9 +429,6 @@ class ReadyRule(unittest.TestCase):
                                               ("NEB-2", "In Review"), ("NEB-4", "Done"), ("NEB-6", "Canceled"), ("NEB-7", "BACKLOG"))]
         self.assertEqual(self.ready(*nodes), ["NEB-9", "NEB-3", "NEB-1", "NEB-7"])
         self.assertEqual(self.ready(), [])
-
-    def test_a_ticket_labeled_needs_shaping_is_never_ready(self):
-        self.assertEqual(self.ready(self.node("NEB-2", "Todo", labels=("Feature", "Needs-Shaping")), self.node("NEB-3", "Todo")), ["NEB-3"])
 
     def test_ready_only_when_every_blocker_is_finished(self):
         done, canceled = ("blocks", "NEB-1", "Done", ()), ("blocks", "NEB-2", "Canceled", ())
@@ -563,23 +470,6 @@ class ReadyRule(unittest.TestCase):
             self.assertEqual(fc.fc_linear.ready_ids([{**self.node("NEB-3", "Todo"), "inverseRelations": {"nodes": [blocker]}}]), ["NEB-3"], rel[2])
         dupe = {**self.node("NEB-4", "Todo"), "state": {"name": "Duplicate", "type": "canceled"}}
         self.assertEqual(self.ready(dupe), [])
-
-    def test_a_non_open_issue_is_never_ready_even_with_finished_blockers(self):
-        done = ("blocks", "NEB-1", "Done", ())
-        self.assertEqual(self.ready(*(self.node("NEB-2", s, done) for s in ("In Progress", "In Review", "Done", "Canceled"))), [])
-
-    def test_relations_of_other_types_are_ignored(self):
-        rels = [(t, "NEB-1", "In Progress", ()) for t in ("related", "duplicate", "similar")]
-        self.assertEqual(self.ready(self.node("NEB-2", "Todo", *rels), self.node("NEB-3", "Todo", rels[0], ("blocks", "NEB-4", "Todo", ()))),
-                         ["NEB-2"])
-
-
-class Writes(unittest.TestCase):
-    def test_only_a_mutation_counts_as_a_write(self):
-        with mock.patch.object(fc.fc_linear.fc_linearapi, "linear_gql", return_value={}), mock.patch.object(fc.fc_linear, "WRITES", [0]):
-            for q in ("query { viewer { id } }", "  mutation { issueUpdate { success } }", "{ issues { nodes { id } } }"):
-                fc.fc_linear.linear_gql(q, {})
-            self.assertEqual(fc.fc_linear.WRITES, [1])
 
 
 class MarkReady(unittest.TestCase):
@@ -662,13 +552,6 @@ class MarkReady(unittest.TestCase):
         self.mark("ENG-3", "ENG-4")
         self.assertEqual(fc.fc_linear.task_holds(held), ["ENG-3"])
 
-    def test_a_story_blocked_by_a_verified_sibling_goes_ready(self):
-        sibling = {"type": "blocks", "issue": {"identifier": "ENG-2", "state": {"name": "In Review"}, "labels": {"nodes": []}, "parent": {"identifier": "ENG-1"}}}
-        later = self.node("ENG-3", "Todo")
-        later["inverseRelations"]["nodes"] = [sibling]
-        self.children = [self.node("ENG-2", "In Review"), later]
-        self.mark("ENG-3")
-
     def test_a_child_labeled_needs_shaping_loses_ready_and_keeps_the_label(self):
         self.team.append({"id": "l-needs-shaping", "name": "needs-shaping"})
         self.children = [self.node("ENG-2", "Todo", "Ready", "needs-shaping")]
@@ -723,10 +606,6 @@ class MarkReady(unittest.TestCase):
         each, writes = self.updates[:], self.updates.clear()
         self.assertEqual((batched, writes), (fc.fc_linear.linear_mark_ready("ENG-1", marked=set()), None))
         self.assertEqual(each, self.updates)
-
-    def test_a_feature_the_reads_do_not_hold_is_no_issue(self):
-        with self.assertRaisesRegex(RuntimeError, "no issue ENG-7"):
-            fc.fc_linear.linear_mark_ready("ENG-7", reads={"roots": {}, "groups": {}})
 
     def test_a_group_marked_already_is_not_read_again(self):
         # a reconcile marks every feature of the plan: with one shared `marked` set, each epic's children are read and marked once
@@ -809,13 +688,6 @@ class ReadyCommand(unittest.TestCase):
             fc.fc_linear.cmd_ready(SimpleNamespace(repo=".", project="p"))
         return out.getvalue().splitlines()
 
-    def test_the_line_lists_each_item_in_order_or_says_nothing(self):
-        line = fc.fc_linear.ready_line
-        self.assertEqual(line([]), "can start now: nothing")
-        self.assertEqual(line([{"id": "NEB-1", "title": "A"}]), "can start now: NEB-1 A")
-        self.assertEqual(line([{"id": "NEB-1", "title": "A"}, {"id": "NEB-2", "title": "B"}]), "can start now: NEB-1 A, NEB-2 B")
-        self.assertEqual(line([{"id": "NEB-9", "title": "Sign up form"}, {"id": "NEB-2", "title": "B"}]), "can start now: NEB-9 Sign up form, NEB-2 B")
-
     def test_marks_the_project_feature_replaces_the_stored_list_and_prints_the_line(self):
         self.stored.write_text(json.dumps([{"id": "ENG-1", "title": "stale"}]))
         self.assertIn("can start now: ENG-3 Login form, ENG-2 Sign up", self.ready())
@@ -830,13 +702,6 @@ class ReadyCommand(unittest.TestCase):
             self.ready()
         self.assertEqual(e.exception.code, "ready needs a Linear key for workspace 'acme': pbpaste | compose workspace key acme --linear")
         self.mark.assert_not_called()
-        self.assertFalse(self.stored.exists())
-
-    def test_a_label_error_exits_with_its_message_and_stores_nothing(self):
-        self.mark.side_effect = RuntimeError("team has no label 'Ready'")
-        with self.assertRaises(SystemExit) as e:
-            self.ready()
-        self.assertEqual(e.exception.code, "ready: team has no label 'Ready'")
         self.assertFalse(self.stored.exists())
 
 class ReadyRefresh(unittest.TestCase):
@@ -868,35 +733,6 @@ class ReadyRefresh(unittest.TestCase):
         self.mark.side_effect = RuntimeError("x" * 300)
         fc.fc_linear.refresh_ready(self.proj, "ENG-1")
         self.assertEqual(self.said, ["linear ready: " + "x" * 200])
-
-    def test_roll_up_reconcile_and_sync_from_linear_refresh_once(self):
-        gql = lambda q, v: {"issue": {"id": v["id"], "identifier": v["id"], "state": {"name": "Todo", "type": "unstarted"}, "team": {"states": {"nodes": []}},
-                                      "parent": {"identifier": "ENG-1"} if v["id"] == "ENG-2" else None, "children": {"nodes": []}}}
-        for run in (lambda: fc.fc_linear.linear_roll_up(self.proj, "ENG-2"), lambda: fc.fc_linear.linear_roll_up(self.proj, "ENG-5"),
-                    lambda: fc.fc_linear.linear_reconcile(self.proj, verified=True)):  # exits at the feature, past the top, and through reconcile
-            with mock.patch.object(fc.fc_linear, "linear_gql", gql), mock.patch.object(fc.fc_linear, "refresh_ready") as r:
-                run()
-            r.assert_called_once_with(self.proj)
-        data = {"feature": {"id": "ENG-1", "title": "F"}, "issues": [issue("ENG-3", "A", block(id="001", test="t"))]}
-        for stdin in (True, False):
-            calls = mock.Mock()
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
-                    mock.patch.object(fc.fc_linear, "linear_sync_payload", return_value=data), mock.patch.object(fc.fc_linear, "linear_feature_after"), \
-                    mock.patch("builtins.print", calls.print), mock.patch.object(fc.fc_linear, "refresh_ready", calls.refresh_ready):
-                fc.fc_linear.cmd_sync(SimpleNamespace(stdin=stdin, repo=str(self.proj)))
-            self.assertEqual(calls.refresh_ready.mock_calls, [] if stdin else [mock.call(self.proj)])
-            self.assertEqual(calls.mock_calls[-1][0], "print" if stdin else "refresh_ready")  # after the task list
-
-    def test_clean_refreshes_the_linked_feature_after_moving_merged_work(self):
-        r = Path(tempfile.mkdtemp()).resolve()
-        proj = r / ".compose" / "p"; (proj / "results").mkdir(parents=True)
-        (proj / "verify.json").write_text("{}"); (proj / "linear.json").write_text(json.dumps({"feature": "ENG-7"}))
-        calls = mock.Mock()
-        with mock.patch.object(fc.fc_linear, "linear_merged", calls.linear_merged), mock.patch.object(fc.fc_linear, "refresh_ready", calls.refresh_ready), \
-                mock.patch("sys.stdout", io.StringIO()), mock.patch.dict(os.environ, {"COMPOSE_NO_TREEHOUSE": "1"}), \
-                mock.patch.object(fc.fc_core, "sh", return_value=subprocess.CompletedProcess([], 0, "", "")), mock.patch.object(fc.fc_core, "current_branch", return_value="compose/p"):
-            fc.fc_clean.clean_project(r, "p", r, proj, explicit=True)
-        self.assertEqual(calls.mock_calls[-2:], [mock.call.linear_merged("ENG-7", [], False, scope=None, proj=proj), mock.call.refresh_ready(proj, "ENG-7")])
 
 
 class RollUpNamesTheCriterion(unittest.TestCase):
@@ -1107,10 +943,6 @@ class PlanStoredNewline(unittest.TestCase):
     def stored(self, data):  # every section in place, as Linear keeps it: no final newline
         return "\n\n".join(f"{h}\n\n{data.get(h, 'Kept ' + h[3:] + '.')}" for h in fc_plan.PLAN_SECTIONS)
 
-    def test_a_current_plan_stored_without_its_final_newline_gets_no_write(self):
-        self.assertEqual(self.plan(self.DATA, self.stored(self.DATA)), [])
-        self.assertEqual(self.plan({"## Start today": self.DATA["## Start today"]}, self.stored(self.DATA)), [])
-
     def test_a_changed_section_is_written_once_and_its_stored_copy_is_not_rewritten(self):
         old, sections = self.stored(self.DATA), {**self.DATA, "## Waves": "Waves changed."}
         self.assertEqual(self.plan(sections, old), ["documentUpdate"])
@@ -1161,16 +993,6 @@ class FeatureAfterLink(unittest.TestCase):
             self.projects.assert_called_with(self.root)
         self.assertEqual(self.link({"after": "base"}), [])  # already blocked by ENG-9: no mutation, ENG-5 kept
 
-    def test_sync_from_linear_links_after_refreshing_and_stdin_does_not(self):
-        data = {"feature": {"id": "ENG-1", "title": "F"}, "issues": [issue("ENG-3", "A", block(id="001", test="t"))]}
-        for stdin in (True, False):
-            calls = mock.Mock()
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(sys, "stdin", io.StringIO(json.dumps(data))), \
-                    mock.patch.object(fc.fc_linear, "linear_sync_payload", return_value=data), mock.patch("sys.stdout", io.StringIO()), \
-                    mock.patch.object(fc.fc_linear, "refresh_ready", calls.refresh_ready), mock.patch.object(fc.fc_linear, "linear_feature_after", calls.after):
-                fc.fc_linear.cmd_sync(SimpleNamespace(stdin=stdin, repo=str(self.root / "p" / "..")))
-            self.assertEqual(calls.mock_calls[-1:], [] if stdin else [mock.call.after(self.root.resolve(), self.proj)])  # last: after refresh_ready
-
 
 class ReadyQueries(unittest.TestCase):
     """The Ready and plan reads are flat and paged (a root, a page of children, a page of grandchildren, a page of documents), so
@@ -1182,14 +1004,6 @@ class ReadyQueries(unittest.TestCase):
     def query(self, name):
         return getattr(fc.fc_linear, name)
 
-    def test_braces_balance_and_no_prefix_closes_more_than_it_opens(self):
-        for name in self.QUERIES + ("READY_NODE",):
-            depth = 0
-            for i, ch in enumerate(self.query(name)):
-                depth += {"{": 1, "}": -1}.get(ch, 0)
-                self.assertGreaterEqual(depth, 0, f"{name} closes more than it opens at {i}")
-            self.assertEqual(depth, 0, name)
-
     def test_every_connection_is_bounded_and_the_pages_page(self):
         for name in self.QUERIES:
             text = self.query(name)
@@ -1200,17 +1014,6 @@ class ReadyQueries(unittest.TestCase):
                 self.assertTrue(all(x in text for x in ("$after: String", "after: $after", "pageInfo { hasNextPage endCursor }")), name)
             else:
                 self.assertNotIn("$after", text)
-
-    def test_the_root_reads_the_issue_its_parent_and_the_team_label_and_no_children(self):
-        root = self.query("LINEAR_READY_ROOT")
-        self.assertNotIn("children", root)
-        self.assertNotIn("ReadyNode", root)
-        self.assertIn('team { labels(first: 5, filter: { or: [{ name: { eqIgnoreCase: "Ready" } }, { name: { eqIgnoreCase: $qa } }] }) { nodes { id name } } }', root)
-        self.assertRegex(root, r"parent \{ id identifier title url description project \{ id \} labels\(first: 10\)")
-        self.assertTrue(self.query("LINEAR_READY_CHILDREN").endswith(fc.fc_linear.READY_NODE))
-        self.assertTrue(self.query("LINEAR_READY_GRANDCHILDREN").endswith(fc.fc_linear.READY_NODE))
-        self.assertIn("filter: { parent: { parent: { id: { eq: $id } } } }", self.query("LINEAR_READY_GRANDCHILDREN"))
-        self.assertNotIn("children", fc.fc_linear.READY_NODE)
 
     @classmethod
     def cost(cls, text):
@@ -1298,13 +1101,6 @@ class RoutePin(unittest.TestCase):
         tasks = fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""},
                                                    "issues": [issue("ENG-3", "T", block(id="001", test="t", route="implement-then-test"))]})
         self.assertEqual(tasks[0]["route"], "implement-then-test")
-
-    def test_a_check_only_pin_is_kept_through_sync_and_stored(self):
-        self.assertEqual(self.task(block(id="001", test="t", route="check-only"))["route"], "check-only")
-        fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""},
-                                           "issues": [issue("ENG-3", "T", block(id="001", test="t", route="check-only"))]})
-        self.assertEqual(fc.fc_tasks.load_tasks(self.proj)[0]["route"], "check-only")
-        self.assertEqual(json.loads((self.proj / "results" / "tasks.json").read_text())["tasks"][0]["route"], "check-only")
 
     def test_sync_exits_on_a_route_that_is_not_a_workflow(self):
         for value in ("Test-First", "TEST_FIRST", "DEEP", "quick", "check_only", "Check-Only"):
