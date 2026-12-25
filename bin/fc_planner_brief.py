@@ -72,7 +72,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    - `test:` is the cheapest existing check that shows the work exists (the unit's existing test file, the build, a lint, a probe), and the task writes no test unless the judge labels one of its criteria `test` (step 5)
    - a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` and gets a writer, whatever its labels
    - no `route:` line: the labels decide the workflow (`compose quick` pins `check-only` when it is asked for)
-   - test command runs only its own test: its file, or a name filter (-t, -k, -run, --grep) whenever another open task writes to the same test file, so its gate never fails on cases that land later
+   - test command runs only its own check: its test file when it has one, or a name filter (-t, -k, -run, --grep) whenever another open task writes to the same test file, so its gate never fails on cases that land later
    - a task with `figma_nodes:` states the node's look in one criterion, with values measured on the node: the wrapper's fill as a hex, its border, radius or padding in px, the variant of each component it places; verify compares its code with the node, and criteria of words alone build a bare element
    - description under 2500 characters
    - branch at most 350 lines, added plus deleted
@@ -92,7 +92,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    One observable result per bullet, in plain words; long exact values go in the Goal or Test plan.
    ## Test plan
    Run the `test:` command and what it covers; for a protected test, that it has unlisted holdout cases.
-   A task with a criterion labelled `test` ends it with a `scenarios` block (docs/tasks.md) of its `test` criteria only: the implementer writes one case per scenario. No `test` label: no block, unless the test is protected.
+   A task with a criterion labelled `test` may end it with a `scenarios` block (docs/tasks.md) of its `test` criteria only: the implementer writes one case per scenario. No `test` label: no block, unless the test is protected.
    For a test the implementer writes, the CLI gives the implementer the repo's package files and, for a new test or story, an existing one of its kind to write it like: never name a test library or environment the package files lack.
    ## Constraints
    The plan's Global constraints that apply. No new dependencies beyond what the goal names. Do not edit protected files.
@@ -109,7 +109,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
 5. After cutting, read the plan and the task issues once as the implementer will: every criterion has a step and a task (one a task's `covers:` names),
    every named file is in the file map, one meaning per signature, a criterion names each Review focus input. Then, as sections/2.md says:
    1. `compose sync --project {slug}` (it reads the feature and every issue under it from Linear), then `compose route --project {slug}`: the judge labels each task criterion `test` (important logic, one test) or `check` (the existing checks are enough), and each story criterion `hand` or `auto`.
-   2. Read the labels with `compose tasks --project {slug}`. For a task with a `test` label, add the unit's test file to `files:` (the one it has, else a new one), run it in `test:`, and write the `scenarios` block. A task with none keeps its existing check and owns no new test file; an existing test its change breaks (a rename, a reworded copy) goes in its `files:`. Never edit a `## Route` or `## Proof` section: they are the CLI's.
+   2. Read the labels with `compose tasks --project {slug}`. For a task with a `test` label, add the unit's test file to `files:` (the one it has, else a new one), run it in `test:`; a `scenarios` block of its `test` criteria is optional. A task with none keeps its existing check and owns no new test file; an existing test its change breaks (a rename, a reworded copy) goes in its `files:`. Never edit a `## Route` or `## Proof` section: they are the CLI's.
    3. `compose route` again, since an edited brief is labelled again, then `compose spec-check --project {slug}`, which holds each block to its labels, then `compose tasks`; fix every FAIL and WARNING.
    Cut and re-cut are one diff: read live task issues, compare to story and design, cancel, edit, add;
    ids stay monotonic; a canceled task loses its `compose` block.

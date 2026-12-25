@@ -1,6 +1,6 @@
 ---
 name: compose
-description: Full fast loop for a feature, from first question to verified stacked branches. Shape the feature with the product owner in one conversation (one question at a time, a written design a builder check reads first, recorded on the feature in the repo's Linear project), plan, split into tiny numbered tasks with tests, fan tasks out to parallel implementers (pi running GLM 5.3 Flash through an OpenRouter preset; OpenCode and Claude per task), verify locally with jev browser runs and a fast-model review, register each chain as a gh stack, keep every task's Linear issue in step, and inside herdr run implementers as named agents in the project's herdr worktree space, steered by the team lead. Use when the user says "compose", "fast loop", "fan out", or asks to build a feature or prototype fast. Works in any repo.
+description: Full fast loop for a feature, from first question to verified stacked branches. Shape the feature with the product owner in one conversation (one question at a time, a written design a builder check reads first, recorded on the feature in the repo's Linear project), plan, split into tiny numbered tasks, fan tasks out to parallel implementers (pi running GLM 5.3 Flash through an OpenRouter preset; OpenCode and Claude per task), verify locally with jev browser runs and a fast-model review, register each chain as a gh stack, keep every task's Linear issue in step, and inside herdr run implementers as named agents in the project's herdr worktree space, steered by the team lead. Use when the user says "compose", "fast loop", "fan out", or asks to build a feature or prototype fast. Works in any repo.
 ---
 
 # compose
@@ -96,7 +96,7 @@ A parent's state rolls up from its children; set it in the same step as the chil
 | Level | In Progress | In Review | Done |
 |---|---|---|---|
 | task | dispatched (`run` starts it) | its layer passed | its layer merged |
-| story | its first task is dispatched | every task is In Review or Done | every task is Done |
+| story | its first task is dispatched | every task is In Review or Done and every criterion has its proof | every task is Done |
 | feature | the session starts work on it: shaping, a recorded decision, the project, or the plan | every story is In Review or Done and `verify` passed | every story is Done and the project branch merged |
 | epic | its first feature is In Progress | every feature is In Review or Done | every feature is Done |
 A Backlog or Todo parent with an In Progress child is a bug: fix it at once.
@@ -315,7 +315,7 @@ test: node --test tests/deny_list.test.js
 - A task branch changes at most 350 lines and never adds a document.
   The CLI enforces both; plan tasks that fit.
 - Never push or submit a stack without the user's explicit permission for that push; `compose away --push` or `compose yolo --push` is that permission for the project's stack, given in advance; neither posture without --push ever pushes.
-  A project whose `verify.json` has `"submit_after_verify": true` carries that go for good: a passed verify submits the stack with a plain push, never `--update` or `land`, and nobody asks.
+  A project whose `verify.json` has `"submit_after_verify": true` carries that go for good: a passed verify submits the stack with a plain push, never `--update` or `land`, and nobody asks; it waits until every story criterion has its proof (sections/6.md), so a `hand` criterion is hand tested first.
   The same go can be set for a workspace or for all of them in `~/.compose/config.json` (`push_stack`, `force_push_stack`, `pr_ready`, `submit_after_verify`, `land`, `max_open_stacks`; docs/config.md): the most specific level wins, `compose status` lists what is in force, and a setting is read from config on every action, so it holds after a compaction.
   `"force_push": true` (also `force_push_stack`) in `verify.json` carries the force push too (an explicit `"submit_after_verify": false` beside it still keeps a passed verify from pushing): a passed verify submits with `--update` (`--force-with-lease` on each changed layer's PR head), and the team lead may run `compose stack --submit --update` on that project without asking; it never covers `--overwrite`, `land`, or the base.
   Evidence on GitHub (`"evidence": "github"` in the config or `verify.json`) carries it too: every full verify pushes the stack as ready PRs with its evidence tables; a moved layer whose PR is already ready still needs the product owner's go for `--update`.

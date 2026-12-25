@@ -246,7 +246,7 @@ def test_brief(meta, contract, budget=None, conv=None, rebuilt=False):
             "expected and actual in every failure; never mock what the task owns, and never assert an implementation detail "
             "(a private helper, call order, a log line) the brief does not state.\n"
             "If nothing the brief asks for is left after that, report `blocked` naming why; never write a test to fill the budget.\n" +
-            ("The TASK BRIEF's `scenarios` block gives one scenario per criterion: write a case per scenario and per negative_case, then holdouts none lists, within the budget.\n" if fc_tasks.scenarios_block(meta.get("body")) else "") +
+            ("The TASK BRIEF's `scenarios` block gives one scenario per criterion labelled `test`: write one case per such criterion, then holdouts none lists, within the budget.\n" if fc_tasks.scenarios_block(meta.get("body")) else "") +
             f"Budget: at most {budget} lines, holdouts included.\n"
             "You work in your own worktree and branch; the CLI collects every teammate's commits onto the project branch. "
             "Run that command, never the whole suite, confirm it fails for the right reason, format the file, commit only your file: "

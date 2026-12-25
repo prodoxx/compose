@@ -250,6 +250,7 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         context += section + "\n\n"
     proofs = fc_routerec.task_proofs(((fc_tasks.linear_cache(proj).get("issues") or {}).get(meta.get("linear")) or {}).get("description") or "")
     owed = [] if review or tag else fc_attempt.owed_tests(meta, body, proofs, fast)
+    tested = bool(meta["protected"] or fc_reads.tests_run(meta["files"], meta["test"]))  # else its check is a build, a lint or a probe: there is no test file to read
     root = str(wt.resolve())
     abs_files = ", ".join(str(wt.resolve() / f) for f in meta["files"]) or "files under the root as needed"
     abs_protected = ", ".join(str(wt.resolve() / f) for f in meta["protected"]) or "none"
@@ -264,14 +265,15 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
                "verify compares your code with it, element by element: fill, border, radius, padding, gap, font size, weight, line height and colour, and the variant of each component it places.\n" if nodes else "") + ground_note +
               f"Done means this command exits 0: {meta['test']}\n"
               "Do not run it, or any other test or build: compose runs the test after your turn ends and sends you what failed. "
-              "Read the test file, edit, and end your turn.\n" +
+              f"{'Read the test file, edit' if tested else 'Edit'}, and end your turn.\n" +
               (f"{', '.join(owed)} is this task's test, and its old cases pass without the new behavior: {fc_attempt.owed_cases(body, proofs)}, "
                f"in the same turn as the code (compose fails the task while that file has no new case). {fc_testrule.TEST_RULE}\n" if owed else "") +
               (f"The files above include a package file, so you may run {fc_readguard.allowed(managers)} to add the dependencies "
                "the task names and update the lockfile: one command alone, from the root or a directory under it. That is the only shell command besides reading files.\n" if managers else "") +
-              "The test contains cases beyond the examples listed here, so implement the described behavior, not the examples. "
-              "Read only the test file and the files named above; do not explore other docs or directories. "
-              "When the test pins a line width, measure with `wc -L <file>` (longest line) or `awk '{print length}' <file>` instead of counting. "
+              ("The test contains cases beyond the examples listed here, so implement the described behavior, not the examples. "
+               "Read only the test file and the files named above; do not explore other docs or directories. "
+               "When the test pins a line width, measure with `wc -L <file>` (longest line) or `awk '{print length}' <file>` instead of counting. "
+               if tested else "Read only the files named above; do not explore other docs or directories. ") +
               "Make the smallest, simplest change that passes: no defensive checks, flags, "
               "hardening, helpers, or comments the task does not ask for. Do not explain, just edit.\n"
               f"Hard limits: the whole change must stay under {fc_config.MAX_DIFF_LINES} changed lines (added plus deleted), you must not "
