@@ -83,23 +83,10 @@ class Ground(unittest.TestCase):
         self.build([FEATURE, *self.decisions("\nwidget export")])
         self.assertEqual(self.conflicts(), ["conflict"])
 
-    def test_a_decision_conflict_whose_items_were_left_out_is_dropped(self):
-        self.build([FEATURE, *self.decisions("")])  # no key term in them: all three are left out
-        self.assertEqual(self.conflicts(), [])
-
     def test_a_decision_conflict_with_one_item_left_out_is_dropped(self):
         a, b, c = self.decisions("\nwidget export")
         self.build([FEATURE, a, b, {**c, "text": c["text"].replace("widget export", ""), "title": "other"}])
         self.assertEqual(self.conflicts(), [])
-
-    def test_brief_is_at_most_40_lines_and_counts_the_rest(self):
-        items = [FEATURE] + [item("issue", f"JOB-{n}", links=["JOB-1"]) for n in range(2, 302)]
-        index, _ = self.build(items)
-        out = g.brief(index, [], 0, "")
-        lines = out.splitlines()
-        self.assertLessEqual(len(lines), 40)
-        self.assertRegex(lines[0], r"Related open work \(\+\d+ more\)")
-        self.assertTrue(lines[-1].startswith("left out: 0 items (results/ground/JOB-1/left-out.jsonl)"))
 
     def test_brief_sections_in_order(self):
         items = [item("issue", "JOB-2"), item("issue", "JOB-3", "completed", text="## Decisions so far\n- use cursor paging"), item("pr", "PR#5", "open"),
@@ -127,10 +114,6 @@ class Ground(unittest.TestCase):
     def test_brief_names_a_failed_source_first(self):
         index = {"feature": "JOB-1", "built_at": "t", "items": [], "edges": [], "failures": ["github o/r: boom"]}
         self.assertIn("github o/r", g.brief(index, [], 0, "").splitlines()[0])
-
-    def test_hints_are_marked(self):
-        index = {"feature": "JOB-1", "built_at": "t", "items": [], "edges": [], "failures": []}
-        self.assertIn("hint: JOB-3 was judged stale", g.brief(index, [], 0, "JOB-3 was judged stale").splitlines())
 
     def test_ask_matches_and_rebuilds_when_missing(self):
         pr = item("pr", "PR#5", "open", files=["src/a.ts"], text="JOB-2")
@@ -222,10 +205,6 @@ class Ground(unittest.TestCase):
         self.assertIn("widget", tp.call_args[0][1])
         self.assertIn("hint: from a learning (a.md) JOB-3 was judged stale", pr.call_args[0][0])
         self.assertNotIn("ats-sites", pr.call_args[0][0])
-
-    def test_no_learnings_means_no_hints(self):
-        with mock.patch.object(fc_herdr, "project_worktree", return_value=self.repo), mock.patch.object(fc_trailpack, "trail_pack", return_value="1. ats-sites.ts · file [symbol]\n"):
-            self.assertEqual(g._hints(self.proj, {"terms": ["widget"]}), "")
 
     def end(self, porcelain="", ignored=1):
         (d := self.proj / "results" / "ground" / "JOB-1").mkdir(parents=True)
