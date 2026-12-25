@@ -6,8 +6,9 @@ with the text compose wrote for each (pr_text.json), and the Linear pages built 
 So it answers in milliseconds and can be polled by the Herdr app's compose panel (docs/hosts.md). `--live` adds each PR's state on
 GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
-progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces` instead prints every workspace with the repositories recorded under it and
-which one is active, so a panel can show one workspace's projects alone; it holds no key and needs no repository.
+progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces`
+instead prints every workspace with the repositories recorded under it and which one is active, so a panel can show one
+workspace's projects alone; it holds no key and needs no repository.
 `--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
 sits: the one place where the terminal host is asked."""
 import functools, json, re, subprocess, sys
@@ -156,6 +157,13 @@ def map_questions(cache):
     except (AttributeError, TypeError, ValueError):
         return {}
 
+def asked(proj, item, questions):
+    """Who raised a waiting item and what can be picked for it; neither for a damaged item, which still shows."""
+    try:
+        return {"by": fc_appview.asked_by(proj, item), "options": fc_appview.options(item, questions)}
+    except (OSError, ValueError, KeyError, TypeError):
+        return {"by": "", "options": []}
+
 def state(repo, proj, cache, feature, base):
     """Where the project stands: the board's count, the run, the last verify with why it failed, the runs in flight, the open items
     of the waiting list as they are stored (read only: nothing is synced), its engineering manager (its host is asked whether the
@@ -169,8 +177,8 @@ def state(repo, proj, cache, feature, base):
     in_flight = [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)]
     questions = map_questions(cache)
     try:
-        waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")},
-                    "by": fc_appview.asked_by(proj, i), "options": fc_appview.options(i, questions)} for i in fc_waiting.open_items(proj)]
+        waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **asked(proj, i, questions)}
+                   for i in fc_waiting.open_items(proj)]
     except (OSError, ValueError, KeyError, TypeError):
         waiting = []
     try:

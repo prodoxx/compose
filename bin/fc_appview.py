@@ -64,6 +64,8 @@ def team(proj, rows, in_flight=()):
             last = fc_waiting._last_line(path.with_suffix(".status"))
         except (OSError, ValueError):
             last = None
+        if last and not isinstance(last.get("state"), str):
+            last = None
         role = _role(record)
         status = {"needs-user": "needs_you", "blocked": "needs_you", "done": "done"}.get(last.get("state"), "working") if last else "idle"
         last = last or {}
@@ -77,14 +79,23 @@ def team(proj, rows, in_flight=()):
             for r in rows if _word(r) in fc_status.FAILED_STATES]
     return sorted(out, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"])))
 
+
 def _member(role, name, status, doing, count=1, since=None, session=None):
     """One entry of `team`, with every key the app decodes."""
     return {"role": role, "name": name, "count": count, "status": status, "doing": doing, "since": since, "session": session}
 
 def _role(record):
-    """The app's role for a crew record."""
+    """The app's role for a crew record, whose own is often a family and what it is on: `planner-895`, `design-003`, `tests-1721`."""
     role = str(record.get("role") or "")
-    return "lead" if role == "orchestrator" else role if role in ("planner", "designer", "verify") else "tests" if "test" in role else "other"
+    if role == "orchestrator":
+        return "lead"
+    if role.startswith("planner"):
+        return "planner"
+    if role.startswith("design"):
+        return "designer"
+    if role == "verify" or re.match(r"handtest|ht\d", role):  # `handtest-qa`; a team lead names a round's hand testers `ht5-setup`
+        return "verify"
+    return "tests" if "test" in role else "other"
 
 def asked_by(proj, item):
     """The role of the teammate whose report raised a waiting item; "" for any other item, or when its crew record is gone or unreadable."""
@@ -112,13 +123,17 @@ def options(item, questions):
     return [recommendation] if recommendation else []
 
 def product(repo):
-    """The repo's product from its Linear link: the project's name read off its URL's slug, and the URL; None when it links none."""
+    """The repo's product from its Linear link: the project's name read off its URL's slug, and the URL; None when it links none
+    or the link is damaged."""
     url = fc_core.read_link(repo).get("project")
     if not url or not isinstance(url, str):
         return None
-    _, found, rest = urllib.parse.urlsplit(url).path.partition("/project/")
-    if not found:
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
         return None
-    slug = rest.strip("/").split("/")[0]
-    name = re.sub(r"-[0-9a-f]{6,}$", "", slug).replace("-", " ")
+    slug = path.partition("/project/")[2].split("/")[0]
+    if not slug:
+        return None
+    name = re.sub(r"-[0-9a-f]{12}$", "", slug).replace("-", " ")  # Linear ends a slug with its 12 digit id
     return {"name": name[:1].upper() + name[1:], "url": url}

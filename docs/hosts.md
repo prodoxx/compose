@@ -100,6 +100,7 @@ A feature is in `build` from the moment its first task runs, and in `verify` whi
 `team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
 The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
 A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
+A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.

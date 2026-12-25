@@ -175,6 +175,26 @@ class Team(unittest.TestCase):
         (self.proj / "results" / "crew" / "ok.status").write_text("half a li")
         self.assertEqual([(t["name"], t["status"]) for t in self.team()], [("ok", "idle")])
 
+    def test_a_status_line_whose_state_is_no_word_reads_as_idle_and_drops_nobody(self):
+        self.crew("ok", "planner", "working")
+        for state in ([], ["working"], {"a": 1}, 7):
+            with self.subTest(state):
+                self.crew("bad", "designer", "working")
+                (self.proj / "results" / "crew" / "bad.status").write_text(json.dumps({"state": state, "message": "x"}) + "\n")
+                self.assertEqual([(t["name"], t["status"]) for t in self.team()], [("ok", "working"), ("bad", "idle")])
+
+    def test_each_real_role_name_has_its_family(self):
+        families = {"lead": ["orchestrator"], "planner": ["planner", "planner-r2", "planner-895", "planner-w42"],
+                    "designer": ["designer", "designer-plan", "design-003", "design-review"],
+                    "verify": ["verify", "handtest", "handtest-qa", "ht5-setup", "ht6-explore-b"],
+                    "tests": ["tests-1721", "tests-001"],
+                    "other": ["", None, "explore", "toolsmith", "review", "fix-ci", "research-verify", "prd-writer", "figma"]}
+        for want, names in families.items():
+            for name in names:
+                with self.subTest(name):
+                    self.crew("x", name)
+                    self.assertEqual(self.team()[0]["role"], want)
+
     def test_status_orders_first_then_role(self):
         self.crew("o", "other-thing")
         self.crew("v", "verify", "done")
@@ -237,7 +257,7 @@ class Asks(unittest.TestCase):
             return fc_appview.product("/repo")
 
     def test_the_product_is_named_from_its_project_url(self):
-        for slug, name in (("autofill-1a2b3c", "Autofill"), ("resume-builder-1a2b3c4d5e6f/", "Resume builder"),
+        for slug, name in (("autofill-1a2b3c4d5e6f", "Autofill"), ("facade-decade", "Facade decade"), ("autofill-1a2b3c", "Autofill 1a2b3c"), ("resume-builder-1a2b3c4d5e6f/", "Resume builder"),
                            ("resume-builder-1a2b3c4d5e6f/overview", "Resume builder")):
             url = f"https://linear.app/acme/project/{slug}"
             with self.subTest(slug):
@@ -250,7 +270,12 @@ class Asks(unittest.TestCase):
                 self.assertEqual(self.product({"project": url}), {"name": "Autofill", "url": url})
 
     def test_a_link_that_names_no_project_is_no_product(self):
-        self.assertIsNone(self.product({"project": "https://linear.app/acme/team/ENG"}))
+        for url in ("https://linear.app/acme/team/ENG", "https://linear.app/acme/project/", "https://linear.app/acme/project//overview"):
+            with self.subTest(url):
+                self.assertIsNone(self.product({"project": url}))
+
+    def test_a_malformed_link_is_no_product(self):
+        self.assertIsNone(self.product({"project": "https://[bad/project/x"}))
 
     def test_no_linear_project_is_no_product(self):
         self.assertIsNone(self.product({}))
@@ -316,10 +341,23 @@ class InFleet(unittest.TestCase):
                 self.cache(description)
                 self.assertEqual(self.view()["waiting"][0]["options"], ["The one changed last"])
 
-    def test_a_team_or_an_item_that_cannot_be_read_never_fails_the_state(self):
-        with mock.patch.object(fc_appview, "team", side_effect=OSError), mock.patch.object(fc_appview, "options", side_effect=ValueError):
+    def test_a_team_that_cannot_be_read_never_fails_the_state(self):
+        with mock.patch.object(fc_appview, "team", side_effect=OSError):
             v = self.view()
-        self.assertEqual((v["team"], v["waiting"], v["stage"]["step"]), ([], [], "build"))
+        self.assertEqual((v["team"], len(v["waiting"]), v["stage"]["step"]), ([], 1, "build"))
+
+    def test_a_bad_waiting_item_still_shows_and_drops_no_other(self):
+        store = self.proj / "results" / "waiting.json"
+        good = json.loads(store.read_text())["items"][0]
+        for ids in (7, [["Q3"]]):
+            with self.subTest(ids):
+                store.write_text(json.dumps({"next": 3, "items": [good, {**good, "id": "WAIT2", "ids": ids}]}))
+                got = [(i["id"], i["line"], i["by"], i["options"]) for i in self.view()["waiting"]]
+                self.assertEqual(got, [("WAIT1", "Which resume?", "lead", ["The one changed last", "The first one"]), ("WAIT2", "Which resume?", "", [])])
+
+    def test_a_malformed_linear_link_never_stops_the_fleet(self):
+        with mock.patch.object(fc_core, "read_link", return_value={"project": "https://[bad/project/x"}):
+            self.assertIsNone(self.view()["product"])
 
 
 if __name__ == "__main__":
