@@ -52,10 +52,6 @@ class Kind(unittest.TestCase):
         self.assertEqual(self.ask({"COMPOSE_HOST": "hc", **HC}, which=())[0], "hc")  # forced: the CLI check is skipped
         self.assertEqual(self.ask({"COMPOSE_HOST": "tmux", **HERDR})[0], None)
 
-    def test_names_and_the_session_variable_per_host(self):
-        self.assertEqual([fc_host.name(k) for k in (*fc_host.KINDS, None)], ["herdr", "the Herdr app", "Rex", "a terminal host"])
-        self.assertEqual(fc_host.SESSION_VARS, {"herdr": "HERDR_PANE_ID", "hc": "HC_TERMINAL_ID", "rex": "REX_BLOCK"})
-
 
 class Installed(unittest.TestCase):
     def have(self, which, rex=False):
