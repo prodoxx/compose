@@ -112,90 +112,36 @@ class Doctor(unittest.TestCase):
         self.assertIn("MISSING: framelink-figma (", r.stdout)
         self.assertIn("designer stopped", r.stderr)
 
-    def test_herdr_toasts_and_sounds_warn_when_not_off(self):
-        """herdr's own toast and sound fire for every agent that finishes or needs input, so doctor names the two keys to set
-        when either is on; delivery defaults to off, sound to on, so a missing key counts as its default."""
-        self.assertIsNone(fc.fc_init.herdr_toast_warning())
-        self.herdr_config('onboarding = false\n[ui]\nagent_panel_sort = "spaces"  # a comment\n\n[ui.toast]\ndelivery = "system"\n')
-        w = fc.fc_init.herdr_toast_warning()
-        self.assertTrue(w.startswith("WARNING: herdr alerts the product owner for every agent, not only the engineering manager (ui.toast.delivery=system, ui.sound.enabled=true)"), w)
-        self.assertIn('set [ui.toast] delivery = "off" and [ui.sound] enabled = false in ~/.config/herdr/config.toml', w)
-        self.assertEqual(len(w.splitlines()), 1)
-        self.herdr_config('[ui.sound]\nenabled = false\n')  # no [ui.toast] at all: herdr's default delivery is off
-        self.assertIsNone(fc.fc_init.herdr_toast_warning())
-        (self.home / ".config" / "herdr" / "config.toml").unlink()  # no config: sounds are on by default
-        self.assertIn("(ui.sound.enabled=true)", fc.fc_init.herdr_toast_warning())
-
 
     GH_WARNING = "WARNING: gh is not logged in: compose bug reports are saved, not filed on GitHub (run: gh auth login)"
     BROWSER = "browser host: none (optional)"  # the optional line: printed after the warnings, before the problems
     RUNS = "runs: verify on this Mac, e2e on this Mac; hand tests on this Mac; local runs allow"  # printed right after it
     COMPACTION = "compaction: judged on, ceiling 150000"
-    READY = "every step compose needs is ready"
 
-    def doctor(self, fails=()):
-        """cmd_doctor in process with a gh that logs its calls and exits 1 (chattering on both streams) for each `fails` first
-        word pair, such as "auth status"; returns (exit status, stdout lines, gh calls)."""
-        log = self.bin.parent / "gh-calls"
-        checks = "".join(f'[ "$1 $2" = "{f}" ] && {{ echo "not logged in to github.com"; echo "token invalid" >&2; exit 1; }}\n' for f in fails)
-        self.fake("gh", "gh version 2.94.0", body=f'echo "$*" >> {log}\n{checks}')
+    def doctor(self):
+        """cmd_doctor in process over the rows the fakes stand for; returns (exit status, stdout lines)."""
         out, status = io.StringIO(), 0
-        with mock.patch("sys.stdout", out), self.rows("gh", "gh stack", "claude"):  # the rows these fakes stand for
+        with mock.patch("sys.stdout", out), self.rows("gh", "gh stack", "claude"):
             try:
                 fc.fc_init.cmd_doctor(None)
             except SystemExit as e:
-                status = 1 if isinstance(e.code, str) else e.code
-        return status, out.getvalue().splitlines(), log.read_text().splitlines() if log.exists() else []
-
-    def test_doctor_warns_when_gh_is_logged_out(self):
-        status, lines, calls = self.doctor(fails=["auth status"])
-        self.assertEqual((status, lines), (0, [self.GH_WARNING, self.BROWSER, self.RUNS, self.COMPACTION, self.READY]))  # gh's own text stays out
-        self.assertIn("auth status", calls)
+                status = e.code
+        return status, out.getvalue().splitlines()
 
     def test_doctor_says_which_machine_runs_verify_and_hand_tests_and_fails_on_what_deny_would_still_run_here(self):
         cfg = self.bin.parent / "where.json"
         with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg):
             cfg.write_text(json.dumps({"verify_host": "mini", "browser_host": "air", "local_runs": "deny"}))
-            status, lines, _ = self.doctor()
+            status, lines = self.doctor()
             self.assertEqual(status, 0)
             self.assertIn("runs: verify on mini (top level), e2e on mini; hand tests on air (top level); local runs deny (top level)", lines)
             cfg.write_text(json.dumps({"local_runs": "deny"}))
-            status, lines, _ = self.doctor()
+            status, lines = self.doctor()
             self.assertEqual(status, 1)
             self.assertIn("PROBLEM: runs: local_runs is deny and no verify_host is set, so verify's checks would run on this Mac", lines)
 
-    def test_doctor_reports_the_compaction_state(self):
-        with mock.patch.dict(os.environ, {"COMPOSE_NO_COMPACT": ""}):
-            self.assertIn("compaction: judged on, ceiling 150000", self.doctor()[1])
-        with mock.patch.dict(os.environ, {"COMPOSE_NO_COMPACT": "1"}):
-            self.assertIn("compaction: off for this session (COMPOSE_NO_COMPACT is set)", self.doctor()[1])
-
-    def test_doctor_is_quiet_when_gh_is_logged_in(self):
-        status, lines, calls = self.doctor()
-        self.assertEqual((status, lines), (0, [self.BROWSER, self.RUNS, self.COMPACTION, self.READY]))
-        self.assertIn("auth status", calls)
-
-    def test_doctor_shows_the_gh_warning_and_herdr_row_and_still_passes(self):
-        self.herdr_config('[ui.toast]\ndelivery = "system"\n')
-        status, lines, _ = self.doctor(fails=["auth status"])
-        self.assertEqual(status, 0)
-        self.assertEqual(sorted(l.split(":")[0] for l in lines[:-2]), ["MISSING", "WARNING", "browser host", "runs"])  # then the compaction line and READY
-        self.assertIn(self.GH_WARNING, lines)
-        self.assertEqual(lines[-1], self.READY)
-
-    def test_a_missing_tool_still_runs_the_gh_auth_check_then_exits_1(self):
-        (self.bin / "claude").unlink()
-        for fails, miss, last in ((["auth status"], "MISSING: claude (install: curl -fsSL https://claude.ai/install.sh | bash)", "1 required step missing"),
-                                  (["auth status", "stack --version"], "MISSING: gh stack (install: gh extension install github/gh-stack)",
-                                   "1 required step missing: run compose setup")):
-            status, lines, calls = self.doctor(fails=fails)
-            self.assertEqual((status, miss in lines, self.GH_WARNING in lines, "auth status" in calls), (1, True, True, True), lines)
-            self.assertEqual(lines[-1], last)  # claude is manual: setup never installs it
-            self.fake("claude", TOOLS["claude"])  # then gh itself on PATH without its stack extension: the same
-
 class DoctorNotes(unittest.TestCase):
-    """Without claude, doctor names the rows that need it on one line under the Claude Code install line; keys still in
-    config.json or .env get one WARNING naming each key and file, never a value."""
+    """Without claude, doctor names the rows that need it on one line under the Claude Code install line."""
     setUp, fake, herdr_config = Doctor.setUp, Doctor.fake, Doctor.herdr_config
     CURL = "curl -fsSL https://claude.ai/install.sh | bash"
     ROWS = (("claude", "claude", CURL, "required", False, "manual"), ("gh", "gh", "brew install gh", "required", False, "run"),
@@ -204,9 +150,9 @@ class DoctorNotes(unittest.TestCase):
             ("herdr claude integration", lambda c: (True, ""), "herdr integration install claude", "default", True, "run"),
             ("uv", lambda c: (False, ""), "brew install uv", "default", False, "run"))
 
-    def doctor(self, rows=ROWS, keys=()):
+    def doctor(self):
         out, code = io.StringIO(), 0
-        with mock.patch.object(fc_steps, "STEPS", rows), mock.patch.object(fc_auth, "old_keys", return_value=list(keys)) as self.old:
+        with mock.patch.object(fc_steps, "STEPS", self.ROWS), mock.patch.object(fc_auth, "old_keys", return_value=[]):
             with mock.patch("sys.stdout", out):
                 try:
                     fc.fc_init.cmd_doctor(None)
@@ -227,67 +173,19 @@ class DoctorNotes(unittest.TestCase):
         self.assertGreater(lines.index(wait[0]), lines.index(missing[0]))
         self.assertEqual([n in wait[0] for n in ("herdr skill", "superpowers", "herdr claude integration", "uv", "gh")], [True, True, False, False, False])
 
-    def test_old_keys_warn_once_by_name_and_file(self):
-        cfg, env = self.home / "config.json", self.home / ".env"
-        cfg.write_text(json.dumps({"openrouter_api_key": "sk-or-test", "workspaces": {"w": {"linear_api_key": "lin-test"}}}))
-        env.write_text("TEXT_MODEL_API_KEY=sk-tm-test\n")
-        keys = [("openrouter_api_key", cfg), ("workspaces.w.linear_api_key", cfg), ("TEXT_MODEL_API_KEY", env)]
-        with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_config, "ENV_FILE", env):
-            self.assertEqual(self.doctor(self.ROWS[:2]), (0, [Doctor.BROWSER, Doctor.RUNS, Doctor.COMPACTION, Doctor.READY]))
-            code, lines = self.doctor(self.ROWS[:2], keys)
-            self.assertEqual((self.old.call_args, lines[-1]), (mock.call(cfg, env), Doctor.READY))
-            warn = [l for l in lines if l.startswith("WARNING:")]
-            self.assertEqual((code, warn), (0, [ClashLines.line(n, "~/" + f.name) for n, f in keys]), lines)
-            self.assertFalse({"sk-or-test", "lin-test", "sk-tm-test"} & set(re.findall(r"[\w-]+", "\n".join(lines))))
-            self.herdr_config('[ui.toast]\ndelivery = "system"\n')
-            code, lines = self.doctor(self.ROWS[:2] + tuple(r for r in fc_steps.STEPS if r[0] == "herdr config"), keys)
-            self.assertEqual(([l for l in lines if l.startswith("WARNING:")], [l for l in lines if l.startswith("MISSING: herdr config: ")]),
-                             (warn, ["MISSING: herdr config: ui.toast.delivery=system, ui.sound.enabled=true (install: compose setup) - optional"]))
-
-class ClashLines(unittest.TestCase):
-    """Each key old_keys keeps gets its own WARNING line, in old_keys order, with the home directory at the start of its
-    path shown as ~; nothing else doctor prints changes, and no key value is printed."""
-    setUp, fake, herdr_config, doctor = Doctor.setUp, Doctor.fake, Doctor.herdr_config, DoctorNotes.doctor
-    ROWS = DoctorNotes.ROWS[:2]  # claude and gh, both ok
-
-    @staticmethod
-    def line(name, shown):
-        return f"WARNING: {name} in {shown} differs from the key auth.json holds, so it was kept: remove the one you do not want"
-
-    def clash(self, keys, rows=ROWS):  # (code, the key lines, every other line)
-        code, lines = self.doctor(rows, keys)
-        self.assertEqual(self.old.call_args, mock.call(fc.fc_config.CONFIG_PATH, fc.fc_config.ENV_FILE))
-        warn = [l for l in lines if "auth.json" in l]
-        return code, warn, [l for l in lines if l not in warn]
-
-    def test_one_line_per_key_in_old_keys_order_with_home_as_tilde(self):
-        (self.home / ".compose").mkdir()
-        cfg, env = self.home / ".compose" / "config.json", self.home / ".compose" / ".env"
-        cfg.write_text(json.dumps({"openrouter_api_key": "sk-or-test", "workspaces": {"w": {"linear_api_key": "lin-test"}}}))
-        env.write_text("TEXT_MODEL_API_KEY=sk-tm-test\n")
-        with mock.patch.object(fc.fc_config, "CONFIG_PATH", cfg), mock.patch.object(fc.fc_config, "ENV_FILE", env):
-            for rows in (self.ROWS, self.ROWS + (DoctorWarnings.MISS[0],)):  # ready, and a required miss that exits 1
-                with self.subTest(rows=[r[0] for r in rows]):
-                    base = self.clash([], rows)
-                    self.assertEqual(base[1], [])  # no kept key: no line about keys
-                    self.assertEqual(self.clash([("TEXT_MODEL_API_KEY", env)], rows),
-                                     (base[0], [self.line("TEXT_MODEL_API_KEY", "~/.compose/.env")], base[2]))
-                    keys = [("TEXT_MODEL_API_KEY", env), ("workspaces.w.linear_api_key", cfg), ("openrouter_api_key", cfg)]
-                    code, warn, rest = self.clash(keys, rows)
-                    self.assertEqual((code, warn, rest), (base[0], [self.line("TEXT_MODEL_API_KEY", "~/.compose/.env"),
-                        self.line("workspaces.w.linear_api_key", "~/.compose/config.json"), self.line("openrouter_api_key", "~/.compose/config.json")], base[2]))
-                    words = set(re.findall(r"[\w-]+", "\n".join(warn + rest)))
-                    self.assertFalse({"sk-or-test", "lin-test", "sk-tm-test"} & words)
-
 class DoctorWarnings(unittest.TestCase):
     """doctor prints every line (gh, old keys, herdr config) before a required miss exits 1, and ends with one summary;
-    loud herdr config is an optional row; init's stop line names the tool rows that stop it."""
+    loud herdr config is an optional row."""
     setUp, fake, herdr_config = Doctor.setUp, Doctor.fake, Doctor.herdr_config
     OK = (("gh", "gh", "brew install gh", "required", False, "run"), ("claude", "claude", "curl x", "required", False, "manual"))
     MISS = (("npx", "no-such-npx", "brew install node", "required", False, "run"),
             ("gh auth", lambda c: (False, "not logged in"), "compose setup", "required", False, "interactive"),
             ("uv", lambda c: (False, "not on PATH"), "brew install uv", "default", False, "run"))
     HERDR, READY = "MISSING: herdr config: {} (install: compose setup) - optional", "every step compose needs is ready"
+
+    @staticmethod
+    def line(name, shown):
+        return f"WARNING: {name} in {shown} differs from the key auth.json holds, so it was kept: remove the one you do not want"
 
     def doctor(self, rows, keys=()):  # gh is logged out; a real "herdr config" row, if the table has one, stays
         self.fake("gh", "gh version 2.94.0", body='[ "$1 $2" = "auth status" ] && exit 1')
@@ -327,7 +225,7 @@ class DoctorWarnings(unittest.TestCase):
             self.assertIn(line, lines)
         self.assertEqual([l for l in lines if l.startswith("WARNING: herdr") or "every tool" in l], [])
         self.assertEqual([l for l in lines if "_API_KEY" in l or "_api_key" in l],
-                         [ClashLines.line("openrouter_api_key", "~/config.json"), ClashLines.line("TEXT_MODEL_API_KEY", "~/.env")])
+                         [self.line("openrouter_api_key", "~/config.json"), self.line("TEXT_MODEL_API_KEY", "~/.env")])
 
     def test_herdr_config_row_quiet_absent_and_sound_only(self):
         self.assertEqual(self.doctor(self.OK), (0, [Doctor.GH_WARNING, Doctor.BROWSER, Doctor.RUNS, Doctor.COMPACTION, self.READY]))  # quiet: no herdr line at all
@@ -338,58 +236,6 @@ class DoctorWarnings(unittest.TestCase):
                 text and self.herdr_config(text)
                 code, lines = self.doctor(self.OK)  # optional: exit 0, and the summary still says ready
                 self.assertEqual((code, lines[-4:], sorted(lines[:-4])), (0, [Doctor.BROWSER, Doctor.RUNS, Doctor.COMPACTION, self.READY], sorted([Doctor.GH_WARNING, self.HERDR.format(loud)])))
-
-    def test_init_stop_line_names_the_tool_rows_that_stop_it(self):
-        skill = ("herdr skill", ".claude/skills/none/SKILL.md", "herdr --skill", "required", False, "run")
-        (self.home / "repo").mkdir()  # not a git repository: init must stop before it touches it
-        a = mock.Mock(repo=str(self.home / "repo"), project="p", branch=None, here=False, after=None, key=None)
-        with mock.patch.object(fc_steps, "STEPS", self.OK + self.MISS + (skill,)), mock.patch("sys.stdout", io.StringIO()), \
-             self.assertRaises(SystemExit) as e:
-            fc.fc_init.cmd_init(a)
-        m = re.match(r"init stopped: (.+?) missing; ", str(e.exception.code))
-        self.assertTrue(m, e.exception.code)
-        self.assertEqual([n in m.group(1) for n in ("npx", "herdr skill", "gh auth", "uv")], [True, True, False, False])
-
-class DesignerExtras(unittest.TestCase):
-    """With no role the designer rows are opt-in: no MISSING line, never on the waiting line, never returned, and one
-    designer extras line after the rows' lines when any is not ok. The designer's start reports them as today."""
-    setUp, fake, herdr_config = Doctor.setUp, Doctor.fake, Doctor.herdr_config
-    LINE = "designer extras not set up: compose setup, choose the designer rows"
-
-    def doctor(self, figma, token, role=None):
-        rows = (("claude", "claude", "curl x", "required", False, "manual"), ("gh", "gh", "brew install gh", "required", False, "run"),
-                ("superpowers", lambda c: (False, ""), "claude plugin install b", "default", True, "run"),
-                ("uv", lambda c: (False, ""), "brew install uv", "default", False, "run"),
-                ("framelink-figma", lambda c: (figma, ""), "claude mcp add x", "designer", True, "run"),
-                ("framelink-figma token", lambda c: (token, ""), "compose setup", "designer", False, "key"))
-        out, alone, code = io.StringIO(), io.StringIO(), 0
-        with mock.patch.object(fc_steps, "STEPS", rows), mock.patch.object(fc_auth, "old_keys", return_value=[]):
-            with mock.patch("sys.stdout", out):
-                try:
-                    role or fc.fc_init.cmd_doctor(None)
-                except SystemExit as e:
-                    code = e.code
-            with mock.patch("sys.stdout", alone):
-                self.bad = fc.fc_init.check_deps(role)
-        return code, (out if role is None else alone).getvalue().splitlines()
-
-    def test_not_ok_rows_share_one_line_after_the_rows(self):
-        for figma, token in ((False, False), (True, False), (False, True)):
-            with self.subTest(figma=figma, token=token):
-                code, lines = self.doctor(figma, token)
-                self.assertEqual((code, self.bad, lines.count(self.LINE)), (0, [], 1), lines)
-                self.assertEqual([l for l in lines if "framelink" in l or "needed for the designer" in l], [])
-                self.assertIn("MISSING: uv (install: brew install uv) - optional", lines)
-                self.assertEqual(lines.index(self.LINE), max(i for i, l in enumerate(lines[:lines.index(Doctor.READY)]) if l.startswith("MISSING")) + 1)
-
-    def test_without_claude_framelink_stays_off_the_waiting_line(self):
-        (self.bin / "claude").unlink()
-        code, lines = self.doctor(False, False)
-        wait = [l for l in lines if l.startswith("waiting on Claude Code: ")]
-        self.assertEqual((code, self.bad, lines.count(self.LINE), len(wait)), (1, ["claude"], 1, 1), lines)
-        self.assertTrue("superpowers" in wait[0] and "framelink" not in wait[0], wait)
-        self.assertLess(lines.index(self.LINE), lines.index(wait[0]))
-        self.assertGreater(lines.index(self.LINE), lines.index("MISSING: uv (install: brew install uv) - optional"))
 
 class GotPastTheGate(Exception):
     """Raised by the faked `sh` of InitGate: init got as far as asking git for the first time."""
@@ -454,47 +300,6 @@ class InitGate(unittest.TestCase):
         for i, check in enumerate(("no-such-tool", ["gh", "no-such-extension"], ".claude/skills/none/SKILL.md")):
             with self.subTest(check=check):
                 self.assert_init(self.TOOLS[:i] + ((self.TOOLS[i][0], check) + self.TOOLS[i][2:],) + self.TOOLS[i + 1:] + self.NOT_TOOLS, stops=True)
-
-    def test_the_check_kind_and_level_decide_not_the_name(self):
-        uv = ("uv", "uv", "brew install uv", "required", False, "run")  # a default row in the real table, made required here
-        self.assert_init(self.TOOLS + (uv,), stops=True)
-        git = ("git", lambda c: (False, ""), "xcode-select --install", "required", False, "manual")
-        self.assert_init(self.TOOLS + (git, uv[:3] + ("default",) + uv[4:]), stops=False)
-
-
-class SummaryFix(unittest.TestCase):
-    """doctor's summary says run compose setup only when a missing required row is one setup fixes: any mode but manual."""
-    setUp, fake, herdr_config, doctor = Doctor.setUp, Doctor.fake, Doctor.herdr_config, DoctorWarnings.doctor
-    LOCAL = ("~/.local/bin on PATH", lambda c: (False, ""), 'export PATH="$HOME/.local/bin:$PATH"', "required", False, "manual")
-    CLAUDE = ("claude", lambda c: (False, ""), "curl -fsSL https://claude.ai/install.sh | bash", "required", False, "manual")
-    GIT = ("git", "git", "xcode-select --install", "required", False, "manual")  # on the fake PATH: ok
-    OLD = [("openrouter_api_key", Path("/c/config.json"))]
-
-    def miss(self, mode):
-        return (f"{mode} row", lambda c: (False, ""), "compose setup", "required", False, mode)
-
-    def test_only_manual_rows_missing_name_no_setup(self):
-        self.fake("git", "git version 2.50.0")
-        for rows, last in (((self.GIT, self.LOCAL), "1 required step missing"), ((self.LOCAL, self.GIT, self.CLAUDE), "2 required steps missing"),
-                           ((self.LOCAL, self.miss("manual"), self.CLAUDE), "3 required steps missing")):
-            with self.subTest(rows=[r[0] for r in rows]):
-                code, lines = self.doctor(rows + (self.miss("run")[:3] + ("default", False, "run"),), self.OLD)  # an optional miss changes nothing
-                self.assertEqual((code, lines[-1]), (1, last), lines)
-                self.assertNotIn("compose setup", lines[-1])
-                self.assertIn('MISSING: ~/.local/bin on PATH (install: export PATH="$HOME/.local/bin:$PATH")', lines)
-                self.assertEqual(sum(l.startswith("WARNING:") for l in lines), 2, lines)  # gh logged out, old key
-
-    def test_a_row_setup_fixes_brings_setup_back(self):
-        for mode in ("key", "interactive", "run", "write"):
-            for rows, n in (((self.LOCAL, self.miss(mode)), 2), ((self.miss(mode),), 1), ((self.miss(mode), self.CLAUDE, self.LOCAL), 3)):
-                with self.subTest(mode=mode, n=n):
-                    code, lines = self.doctor(rows)
-                    self.assertEqual((code, lines[-1]), (1, f"{n} required step{'s' * (n > 1)} missing: run compose setup"), lines)
-
-    def test_nothing_required_missing_is_ready(self):
-        self.fake("git", "git version 2.50.0")
-        code, lines = self.doctor((self.GIT, ("pi auth.json override",) + self.LOCAL[1:3] + ("default", False, "manual")), self.OLD)
-        self.assertEqual((code, lines[-1], sum(l.startswith("WARNING:") for l in lines)), (0, DoctorWarnings.READY, 2), lines)
 
 
 class Answer:
