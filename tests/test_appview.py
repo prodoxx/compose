@@ -1,10 +1,11 @@
 import hermetic  # first: no test sees the real home
 import json, os, tempfile, unittest
+from unittest import mock
 from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 from tests.test_trail_setup import fc  # loads compose.py, which puts bin/ on the path
-import fc_appview
+import fc_appview, fc_ask, fc_core
 
 
 def row(state="ready", attempts=0):
@@ -142,6 +143,63 @@ class Team(unittest.TestCase):
         bare = self.proj / "bare"
         self.assertEqual(fc_appview.team(bare, []), [])
         self.assertFalse(bare.exists())
+
+
+class Asks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.proj = Path(tmp.name)
+        (self.proj / "results" / "crew").mkdir(parents=True)
+
+    def asked_by(self, key):
+        return fc_appview.asked_by(self.proj, {"key": key})
+
+    def test_a_report_key_names_the_role_of_its_teammate(self):
+        (self.proj / "results" / "crew" / "shop-orchestrator.json").write_text(json.dumps({"role": "orchestrator"}))
+        self.assertEqual(self.asked_by("report:shop-orchestrator:2026-12-25 10:37:00"), "lead")
+
+    def test_another_key_or_a_missing_or_unreadable_record_names_nobody(self):
+        (self.proj / "results" / "crew" / "bad.json").write_text("{")
+        for key in ("go:shop", "agent:shop-orchestrator", "report:gone:2026-12-25 10:37:00", "report:bad:"):
+            with self.subTest(key):
+                self.assertEqual(self.asked_by(key), "")
+
+    def test_the_recommended_option_comes_first(self):
+        questions = fc_ask.questions_in("Q3. Which resume?\nA. The first one - affects: fill\nB. The one changed last\nC. Neither\nRecommendation: B")
+        item = {"kind": "answer", "ids": ["Q9", "Q3"], "recommendation": ""}
+        self.assertEqual(fc_appview.options(item, questions), ["The one changed last", "The first one", "Neither"])
+
+    def test_the_items_recommendation_is_moved_first_never_repeated(self):
+        questions = fc_ask.questions_in("Q3. Which resume?\nA. The first one\nB. The one changed last")
+        item = {"ids": ["Q3"], "recommendation": "The one changed last"}
+        self.assertEqual(fc_appview.options(item, questions), ["The one changed last", "The first one"])
+
+    def test_without_lettered_options_the_recommendation_stands_alone(self):
+        one_line = fc_ask.questions_in("- Q3: Which resume? - Recommendation: the last one - it is newest")
+        for item, questions in (({"recommendation": "The last one"}, {}), ({"ids": ["Q3"], "recommendation": "The last one"}, one_line)):
+            self.assertEqual(fc_appview.options(item, questions), ["The last one"])
+        self.assertEqual(fc_appview.options({"recommendation": ""}, {}), [])
+
+    def test_a_go_is_go_or_not_yet_whatever_else_it_holds(self):
+        questions = fc_ask.questions_in("Q3. Which?\nA. x\nB. y")
+        item = {"kind": "go", "ids": ["Q3"], "recommendation": "compose submit"}
+        self.assertEqual(fc_appview.options(item, questions), ["Go", "Not yet"])
+
+    def product(self, link):
+        with mock.patch.object(fc_core, "read_link", return_value=link):
+            return fc_appview.product("/repo")
+
+    def test_the_product_is_named_from_its_project_url(self):
+        for slug, name in (("autofill-1a2b3c", "Autofill"), ("resume-builder-1a2b3c4d5e6f/", "Resume builder"),
+                           ("resume-builder-1a2b3c4d5e6f/overview", "Resume builder")):
+            url = f"https://linear.app/acme/project/{slug}"
+            with self.subTest(slug):
+                self.assertEqual(self.product({"project": url, "team": "Engineering"}), {"name": name, "url": url})
+
+    def test_no_linear_project_is_no_product(self):
+        self.assertIsNone(self.product({}))
+        self.assertIsNone(self.product({"team": "Engineering"}))
 
 
 if __name__ == "__main__":

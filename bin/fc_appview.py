@@ -1,5 +1,6 @@
-"""What the Mac app draws of a project, in plain words: the stage a feature is at and who is on it."""
-import fc_status, fc_waiting
+"""What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
+import re
+import fc_core, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
 ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
@@ -51,8 +52,7 @@ def team(proj, rows):
             last = fc_waiting._last_line(path.with_suffix(".status"))
         except (OSError, ValueError):
             last = None
-        role = str(record.get("role") or "")
-        role = "lead" if role == "orchestrator" else role if role in ("planner", "designer", "verify") else "tests" if "test" in role else "other"
+        role = _role(record)
         status = {"needs-user": "needs_you", "blocked": "needs_you", "done": "done"}.get(last.get("state"), "working") if last else "idle"
         last = last or {}
         out.append(_member(role, path.stem, status, str(last.get("message") or "")[:80], since=last.get("at"), session=record.get("pane")))
@@ -67,3 +67,42 @@ def team(proj, rows):
 def _member(role, name, status, doing, count=1, since=None, session=None):
     """One entry of `team`, with every key the app decodes."""
     return {"role": role, "name": name, "count": count, "status": status, "doing": doing, "since": since, "session": session}
+
+def _role(record):
+    """The app's role for a crew record."""
+    role = str(record.get("role") or "")
+    return "lead" if role == "orchestrator" else role if role in ("planner", "designer", "verify") else "tests" if "test" in role else "other"
+
+def asked_by(proj, item):
+    """The role of the teammate whose report raised a waiting item; "" for any other item, or when its crew record is gone or unreadable."""
+    key = str(item.get("key") or "")
+    if not key.startswith("report:"):
+        return ""
+    try:
+        record = fc_waiting._crew_record(proj, key.split(":", 2)[1])
+    except ValueError:
+        return ""
+    return _role(record) if record else ""
+
+def options(item, questions):
+    """What the product owner can pick for a waiting item, the recommended one first. `questions` is `{id: question}` as
+    `fc_ask.open_questions` returns it; only an old card has lettered options, so most asks offer just their recommendation."""
+    if item.get("kind") == "go":
+        return ["Go", "Not yet"]
+    recommendation = item.get("recommendation") or ""
+    q = next((questions[i] for i in item.get("ids") or [] if i in questions), None)
+    if q and q["options"]:
+        picks = sorted(q["options"].items())  # letter -> (text, what it affects)
+        # an old card's recommendation reads "B. <text>"
+        picks.sort(key=lambda o: not (q["recommendation"] == f"{o[0]}. {o[1][0]}" or recommendation == o[1][0]))
+        return list(dict.fromkeys(text for _, (text, _) in picks))
+    return [recommendation] if recommendation else []
+
+def product(repo):
+    """The repo's product from its Linear link: the project's name read off its URL's slug, and the URL; None when it links none."""
+    url = fc_core.read_link(repo).get("project")
+    if not url or not isinstance(url, str):
+        return None
+    slug = url.split("/project/")[-1].strip("/").split("/")[0]
+    name = re.sub(r"-[0-9a-f]{6,}$", "", slug).replace("-", " ")
+    return {"name": name[:1].upper() + name[1:], "url": url}
