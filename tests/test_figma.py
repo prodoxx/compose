@@ -430,10 +430,11 @@ class FigmaJudge(unittest.TestCase):
         confirm call's reply, or a function of (system, user) giving it."""
         (self.proj / "results" / "001.tree.txt").write_text(text or big_tree())
         fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [judge_task("ENG-3", "001", "Cart page", [criterion])]})
-        self.states = []
+        self.states, self.questions = [], []
 
         def jev(env, cfg, state, q, label):
             self.states.append(state)
+            self.questions.append(q)
             choice, p = answer(state["tree"])
             return {"model": "jev-test", "answers": {"c0": {"choice": choice, "probabilities": {choice: 0.9, "NOT_MET": p}}}}
         reply = {"side_effect": lambda env, system, user, **kw: confirm(system, user)} if callable(confirm) else {"return_value": confirm}
@@ -498,6 +499,14 @@ class FigmaJudge(unittest.TestCase):
                 self.assertEqual((res["status"], row["choice"], res["failed"], res["chunks"]), ("passed", "MET", [], len(fc.fc_figma.fc_figmanodes.tree_chunks(text))))
                 self.assertEqual((res["chunks"] > 2, row["parts"].count("MET"), row["parts"].count(absent[0])), (True, 1, res["chunks"] - 1))
                 self.assertEqual({c.args[2].split("TREE:\n", 1)[1] for c in self.confirm.call_args_list}, {text} if absent[0] == "NOT_MET" else set())
+
+    def test_each_chunk_is_judged_as_a_part_so_a_node_it_lacks_is_unclear_not_a_violation(self):
+        self.judge_big(lambda t: ("MET", 0.0), text=big_tree(5))
+        for q in self.questions:
+            crit, rules = q["c0"]["criteria"], q["c0"]["instructions"]["rules"]
+            self.assertNotIn("omits", crit["NOT_MET"])
+            self.assertIn("another part", crit["UNCLEAR"])
+            self.assertIn("another part", rules)
 
     def test_a_tree_too_big_for_one_confirm_call_is_confirmed_chunk_by_chunk_where_absence_is_no_violation(self):
         has = lambda t: '"id": "2:12"' in t
@@ -909,6 +918,18 @@ class FigmaScreens(unittest.TestCase):
         self.assertEqual(self.shots.screens(self.dir / "s"), ([], []))
 
 
+class FigmaTiles(unittest.TestCase):
+    def test_tile_runs_jevs_tiles_tool_in_its_uv_project_and_reads_its_names(self):
+        shots = fc.fc_figma.fc_figmashots
+        done = subprocess.CompletedProcess([], 0, stdout='["1-2.1.png", "1-2.2.png"]\n', stderr="")
+        with mock.patch.object(shots.subprocess, "run", return_value=done) as run:
+            self.assertEqual(shots.tile(Path("/r/raw.png"), Path("/o"), "1-2", 4), [Path("/o/1-2.1.png"), Path("/o/1-2.2.png")])
+        self.assertEqual(run.call_args.args[0], ["uv", "run", "--quiet", "--project", str(fc.fc_config.JEV_DIR), "python", "-m", "jev_ultrafast.tiles", "/r/raw.png", "/o", "1-2", "4"])
+        with mock.patch.object(shots.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="PIL.UnidentifiedImageError")), self.assertRaises(RuntimeError) as e:
+            shots.tile(Path("/r/raw.png"), Path("/o"), "1-2", 4)
+        self.assertIn("UnidentifiedImageError", str(e.exception))
+
+
 class JevImages(unittest.TestCase):
     def ask(self, state):
         sent = {}
@@ -1005,9 +1026,10 @@ class FigmaJudgeScreens(unittest.TestCase):
         look: whether a picture can decide the criterion (LOOK or STRUCTURE), or an exception; named: the vision model's answer when
         asked to name the element a twice-given NOT_MET is about (default: it names the Total label)."""
         screens = list(screens) if isinstance(screens, list) else screens
-        self.screen_states, self.look_asks = [], []
+        self.screen_states, self.look_asks, self.named_asks = [], [], []
         named = named or {"violated": True, "element": "the Total label, cut off at its right end", "evidence": "the text ends mid-word"}
         def vision(env, system, user, images, key, **kw):
+            self.named_asks.append((system, user, images, key))
             if isinstance(named, Exception):
                 raise named
             return named
@@ -1042,6 +1064,17 @@ class FigmaJudgeScreens(unittest.TestCase):
         row = res["criteria"][0]
         self.assertEqual((res["status"], row["choice"], row["by"], len(res["failed"])), ("failed", "NOT_MET", "screens", 1))
         self.assertIn("001.screens", row["evidence"])
+
+    def test_a_screens_violation_is_recorded_with_the_element_the_vision_model_names(self):
+        """#466: Jev's choice answers carry no reason, so a model that can see the same images is asked to name the element."""
+        res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.8)])
+        row = res["criteria"][0]
+        self.assertIn("the Total label, cut off at its right end", row["evidence"])
+        self.assertEqual(row["screen"]["element"], "the Total label, cut off at its right end")
+        system, user, images, key = self.named_asks[0]
+        self.assertEqual((key, [label for label, _ in images]), ("violated", ["1:2"]))
+        self.assertIn("Shows the total", user)
+        self.assertIn(fc.fc_figma.fc_figmashots.SCREEN_RULES, system)
 
     def test_a_screens_not_met_that_names_no_element_stays_unclear(self):
         """#466: a NOT_MET nobody can point at is not a finding: the tree's UNCLEAR stands, and the task is unclear, not failed on a violation (#487)."""
@@ -1157,6 +1190,11 @@ class FigmaJudgeScreens(unittest.TestCase):
         (d / "b.jpg").write_bytes(jpeg)
         (d / "c.png").write_bytes(b"GIF89a")
         self.assertEqual((shots.image_size(d / "a.png"), shots.image_size(d / "b.jpg"), shots.image_size(d / "c.png")), ((720, 124), (500, 300), None))
+
+    def test_a_node_with_no_screen_is_never_missing_from_the_screens(self):
+        (self.proj / "results" / "001.screens" / "screens.json").write_text(json.dumps({"screens": [["1:2", "1-2.png"]], "missing": ["3:4"]}))
+        self.judge(("MET", 0.0), [("MET", 0.0)])
+        self.assertIn("(3:4)", self.screen_states[0][1]["c0"]["instructions"]["rules"])
 
 
 if __name__ == "__main__":
