@@ -1096,6 +1096,11 @@ class Night(unittest.TestCase):
         caffeinate.terminate.assert_called_once_with(); self.turn.assert_not_called()
         self.assertEqual(self.state["night"]["ended"]["state"], "no-credit")
 
+    def test_the_usage_step_reads_the_live_leads_and_prompts_them(self):
+        self.night_on(); self.leads.return_value = {"sign-in": "sign-in-orchestrator"}
+        fn.tick(self.repo, self.state, time.time())
+        self.read.assert_called_once_with("agent", "read", "sign-in-orchestrator", "--source", "recent-unwrapped", "--lines", "12")
+
     def race(self, during, turns=1, **kw):
         """One loop turn while a verb writes the state on disk: what the verb changed must survive the turn's save."""
         def turn(repo, state, now, **_):
