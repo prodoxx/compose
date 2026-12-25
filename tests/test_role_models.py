@@ -270,6 +270,15 @@ class ClaudeProcGroup(unittest.TestCase):
     def setUp(self):
         self.addCleanup(fc.fc_proc.STOP.clear); self.addCleanup(fc.fc_proc.HOOKS.clear); self.addCleanup(fc.fc_proc.RUNNING.clear)
 
+    def test_claude_once_starts_through_fc_proc_run_with_todays_argv_env_and_timeout(self):
+        d = tempfile.mkdtemp(); (Path(d) / "AGENTS.md").write_text("Keep it short.\n")
+        with mock.patch.object(fc.fc_proc, "run", return_value=subprocess.CompletedProcess([], 0, json.dumps({"is_error": False, "result": "ok"}), "")) as run, \
+                mock.patch.object(subprocess, "run", side_effect=AssertionError("went around fc_proc.run")):
+            self.assertEqual(fc.fc_claude.claude_once(d, "hi", timeout=9)[1], "ok")
+        (argv,), kw = run.call_args
+        self.assertEqual((argv[:3], argv[-2], kw["cwd"], kw["timeout"]), (["claude", "-p", "hi"], "--append-system-prompt", d, 9))
+        self.assertEqual({k: v for k, v in kw["env"].items() if k != "COMPOSE_CONFIG"}, {k: v for k, v in fc.fc_claude.headless_env().items() if k != "COMPOSE_CONFIG"})
+
     def test_after_the_stop_claude_never_starts(self):
         d = Path(tempfile.mkdtemp()); (d / "bin").mkdir(); fake = d / "bin" / "claude"
         fake.write_text(f"#!/bin/sh\ntouch {d / 'started'}\necho '{{\"is_error\": false, \"result\": \"ok\"}}'\n"); fake.chmod(0o755)
