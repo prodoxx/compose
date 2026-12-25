@@ -173,6 +173,10 @@ class LayerEdits(unittest.TestCase):
         self.git.refs[self.LAYER] = "FIX"
         self.assertEqual(D.layer_edits(REPO, self.proj), "")
 
+    def test_a_layer_of_groundwork_only_names_the_project_branch(self):
+        D.write(self.proj, {self.LAYER: {"built": "L1", "tasks": []}})
+        self.assertIn("`git switch compose/p && git cherry-pick FIX`", D.layer_edits(REPO, self.proj))
+
     def test_a_layer_rewritten_by_hand_stops(self):
         self.git.refs[self.LAYER] = "T1"  # does not contain L1
         why = D.layer_edits(REPO, self.proj)
