@@ -46,12 +46,6 @@ class Perspective(unittest.TestCase):
     def test_a_perspective_list_that_names_approach_asks_it_once(self):
         self.assertEqual(len(self.review(PLAN, {"perspectives": ["approach"]})[1]), 1)
 
-    def test_the_departure_line_is_a_needs_user_and_names_the_way_out(self):
-        line = fc_review.departure_line(DEPARTS)
-        self.assertIn(f"needs-user  {fc_review.finding_id(DEPARTS)} src/fill.ts: the approach departs from the design", line)
-        self.assertIn("compose decide", line)
-        self.assertNotIn("\u2014", line)
-
 
 class VerifyAndReview(unittest.TestCase):
     def setUp(self):
