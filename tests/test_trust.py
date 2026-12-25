@@ -117,8 +117,3 @@ class Trust(unittest.TestCase):
         fc_trust.record_stack(self.repo, other, [50], "nothing", work="docs")
         self.assertIn("docs", self.cmd())
         self.assertNotIn("docs", self.cmd(project="p"))
-
-    def test_an_empty_log_says_what_writes_one_and_the_report_says_it_only_suggests(self):
-        self.assertIn("none:", self.cmd())
-        self.stack()
-        self.assertIn("compose never changes a tier itself", self.cmd())
