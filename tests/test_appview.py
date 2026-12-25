@@ -80,6 +80,12 @@ class Stage(unittest.TestCase):
         self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("running"), row()])
         self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("interrupted"), row()])
 
+    def test_a_paused_first_turn_has_started(self):
+        self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("paused"), row()])
+
+    def test_one_story_is_singular(self):
+        self.check(("build", 3, "Building · 0 of 1 story done"), rows=[row("running")], stories=[story(0, 1)])
+
     def test_a_held_or_pending_task_has_not_started(self):
         self.check(("plan", 1, "Planned · 2 tasks"), rows=[row("held"), row()])
 
@@ -152,6 +158,9 @@ class Team(unittest.TestCase):
     def test_paused_rows_are_one_paused_group(self):
         self.assertEqual(self.team(row("paused", 1), row("paused")), [{"role": "builder", "name": "", "count": 2, "status": "paused",
                                                                        "doing": "2 paused", "since": None, "session": None}])
+
+    def test_a_paused_first_turn_is_on_the_team(self):
+        self.assertEqual([(t["status"], t["doing"]) for t in self.team(row("paused"))], [("paused", "1 paused")])
 
     def test_a_row_nobody_works_on_is_not_on_the_team(self):
         for state in ("pending", "held", "unproven", "blocked", "blocked_by_001", "unclear", "unchained"):

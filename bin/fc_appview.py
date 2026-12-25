@@ -7,9 +7,15 @@ ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
 STATUSES = ("needs_you", "stuck", "working", "paused", "done", "idle")
 
 
-def _word(row):
-    """The first word of a row's state, without what `status` adds after it: `merged (hand)` is `merged`."""
-    return row["state"].split(" ")[0]
+def _builder(row):
+    """The team status of the implementer on a task: `working`, `paused` or `stuck`; None when nobody is on it."""
+    word = row["state"].split(" ")[0]  # without what `status` adds after it: `merged (hand)`
+    return {"running": "working", "paused": "paused"}.get(word) or ("stuck" if word in fc_status.FAILED_STATES else None)
+
+
+def _started(row):
+    """Whether work on a task has begun. `attempts` counts finished turns, so it is 0 for the whole first turn, and stays 0 when that turn is paused."""
+    return row["attempts"] > 0 or fc_status.built(row) or _builder(row) is not None
 
 
 def _verify_runs(in_flight):
@@ -22,8 +28,7 @@ def stage(rows, run, verify, waiting, stories, team, in_flight=()):
     answers. The first rule that matches wins. `rows` are the board's, `verify`, `waiting` and `stories` are what fleet's state
     builds, `in_flight` the runs and verifies alive now; `run` is part of the fleet view's call, and no rule reads it."""
     working = {t["role"] for t in team if t["status"] == "working"}
-    # `attempts` counts finished turns, so it is 0 for the whole first turn of a task that is running
-    started = any(r["attempts"] > 0 or fc_status.built(r) or _word(r) in ("running", *fc_status.FAILED_STATES) for r in rows)
+    started = any(map(_started, rows))
     tasks = f"{len(rows)} task" + ("" if len(rows) == 1 else "s")
     if not rows and not stories:
         step, note = "shape", "Shaping"
@@ -36,7 +41,7 @@ def stage(rows, run, verify, waiting, stories, team, in_flight=()):
     elif not all(map(fc_status.built, rows)):  # before the last verify: results/verify.json outlives the board it judged
         if stories:
             done = sum(s["tasks"]["total"] > 0 and s["tasks"]["built"] == s["tasks"]["total"] for s in stories)
-            step, note = "build", f"Building · {done} of {len(stories)} stories done"
+            step, note = "build", f"Building · {done} of {len(stories)} {'story' if len(stories) == 1 else 'stories'} done"
         else:
             step, note = "build", f"Building · {sum(map(fc_status.built, rows))} of {tasks}"
     elif verify is None:
@@ -72,11 +77,11 @@ def team(proj, rows, in_flight=()):
         out.append(_member(role, path.stem, status, str(last.get("message") or "")[:80], since=last.get("at"), session=record.get("pane")))
     if _verify_runs(in_flight) and not any(t["role"] == "verify" for t in out):
         out.append(_member("verify", "", "working", "Verifying"))
-    for word, status, doing in (("running", "working", "building"), ("paused", "paused", "paused")):
-        if n := sum(_word(r) == word for r in rows):
+    for status, doing in (("working", "building"), ("paused", "paused")):
+        if n := sum(_builder(r) == status for r in rows):
             out.append(_member("builder", "", status, f"{n} {doing}", count=n))
     out += [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}")
-            for r in rows if _word(r) in fc_status.FAILED_STATES]
+            for r in rows if _builder(r) == "stuck"]
     return sorted(out, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"])))
 
 
