@@ -302,6 +302,13 @@ class PrBody(FakeCommits):
         self.assertEqual(s["How it was tested"], ["- Unit tests: the toggle survives a reload", "- Project checks: `make all`", "- compose verify passed",
                          "<details><summary>Commands to rerun</summary>", f"- Build 001: `python3 -m unittest tests.toggle`", "</details>"])
 
+    def test_a_groundwork_layer_says_in_one_sentence_what_it_prepares_with_no_issues_tests_or_tickets(self):
+        s = self.body(["groundwork", "groundwork"], [[("Ignore build output", ["a.txt"], "Keeps dist out of review.")], [("Pin the toolchain", ["b.txt"], "")]])
+        self.assertEqual(s, {"Why": ["Groundwork for Stacked PRs."], "What changed": ["- Ignore build output", "- Pin the toolchain"]})
+        s = self.body(["groundwork", "003"], [[("Ignore build output", ["a.txt"], "")], [("Build the menu", ["menu.src"], "")]])
+        self.assertEqual(s["Why"][0], "Open the menu.")  # a task in the layer makes it a task layer
+        self.assertEqual(s["Tickets"], ["- [NEB-3](https://linear.app/acme/issue/NEB-3)"])
+
 
 if __name__ == "__main__":
     unittest.main()
