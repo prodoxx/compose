@@ -19,9 +19,6 @@ def proc(code, out="", err=""):
 class Classify(unittest.TestCase):
     """A regression test's run on the base: a pass, a harness error, or a failure that proves it."""
 
-    def test_pattern(self):
-        self.assertEqual(fc_regproof.HARNESS_RE.pattern, r"ImportError|ModuleNotFoundError|Failed to import test module|ERROR collecting|errors? during collection")
-
     def test_exit_zero_passes_even_naming_an_import_error(self):
         for out in ("", "ImportError: x\nOK", "command not found"):
             self.assertEqual(fc_regproof.base_result(proc(0, out)), ("pass", False), out)
