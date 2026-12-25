@@ -6,13 +6,13 @@ with the text compose wrote for each (pr_text.json), and the Linear pages built 
 So it answers in milliseconds and can be polled by the Herdr app's compose panel (docs/hosts.md). `--live` adds each PR's state on
 GitHub (open, draft, merged, closed, and its review decision), one GraphQL call per repository. `--state` adds where the project
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
-progress and what the project cost. `--workspaces` instead prints every workspace with the repositories recorded under it and
+progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces` instead prints every workspace with the repositories recorded under it and
 which one is active, so a panel can show one workspace's projects alone; it holds no key and needs no repository.
 `--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
 sits: the one place where the terminal host is asked."""
 import functools, json, re, subprocess, sys
 from pathlib import Path
-import fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
+import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -148,23 +148,40 @@ def show_manager(proj):
         subprocess.run(["open", "-a", APPS[m["host"]]], capture_output=True, timeout=15, check=False)
     return {**out, "shown": True, "why": note or ""}
 
+def map_questions(cache):
+    """The open questions on the maps the last sync cached, by id (the feature's first); none when the cache holds no descriptions."""
+    try:
+        maps = {(cache.get("feature") or {}).get("id"): cache.get("feature"), **(cache.get("issues") or {})}
+        return fc_ask.open_questions({k: v["description"] for k, v in maps.items() if v and v.get("description")})
+    except (AttributeError, TypeError, ValueError):
+        return {}
+
 def state(repo, proj, cache, feature, base):
     """Where the project stands: the board's count, the run, the last verify with why it failed, the runs in flight, the open items
     of the waiting list as they are stored (read only: nothing is synced), its engineering manager (its host is asked whether the
-    session still runs, nothing more), its stories and its cost."""
+    session still runs, nothing more), its stories and its cost; for the Mac app, the stage, the team, and who raised each waiting
+    item with its options."""
     rows = fc_status.board(repo, proj)["rows"]
     m = fc_tasks.run_marker(proj)
     v, verify = proj / "results" / "verify.json", None
     if isinstance(vd := read(v, None), dict):
         verify = {"passed": bool(vd.get("passed")), "at": int(v.stat().st_mtime), "why": "" if vd.get("passed") else fc_status.verify_why(vd)}
+    questions = map_questions(cache)
     try:
-        waiting = [{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")} for i in fc_waiting.open_items(proj)]
-    except (OSError, ValueError, KeyError):
+        waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")},
+                    "by": fc_appview.asked_by(proj, i), "options": fc_appview.options(i, questions)} for i in fc_waiting.open_items(proj)]
+    except (OSError, ValueError, KeyError, TypeError):
         waiting = []
+    try:
+        team = fc_appview.team(proj, rows)
+    except (OSError, ValueError, KeyError, TypeError):
+        team = []
+    run = "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none"
+    by_story = stories(cache, feature, rows, base)
     return {"board": {"total": len(rows), "built": sum(fc_status.built(r) for r in rows), "failed": [r["id"] for r in rows if r["state"] in fc_status.FAILED_STATES]},
-            "run": "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none",
+            "run": run, "stage": fc_appview.stage(rows, run, verify, waiting, by_story, team), "team": team,
             "verify": verify, "in_flight": [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)],
-            "waiting": waiting, "manager": manager(proj), "stories": stories(cache, feature, rows, base), "cost": cost(repo, proj, rows)}
+            "waiting": waiting, "manager": manager(proj), "stories": by_story, "cost": cost(repo, proj, rows)}
 
 def project_view(repo, proj, live=False, full=False):
     """One project as `compose fleet --json` prints it. `issues` is every synced issue with its title, parent and Linear page, so a
@@ -195,7 +212,7 @@ def project_view(repo, proj, live=False, full=False):
     base = fc_background.linear_url(repo, "X")[:-1]  # the organization's issue page, "" when the link names no project
     issues = {k: {"title": (v or {}).get("title", ""), "parent": (v or {}).get("parentId") or "", "url": base + k if base else ""}
               for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
-    more = state(repo, proj, cache, feature, base) if full else {}
+    more = {**state(repo, proj, cache, feature, base), "product": fc_appview.product(repo)} if full else {}
     return {"project": proj.name, "worktree": str(repo), "repo": gh_repo, **more,
             "feature": {"id": feature, "title": titles[feature], "url": fc_background.linear_url(repo, feature) if feature else ""},
             "tasks": {"total": len(tasks), "done": sum(1 for t in tasks if fc_tasks.linear_done(t)), "states": states},

@@ -188,7 +188,7 @@ class FleetView(unittest.TestCase):
             {"id": "WAIT1", "key": "report:a", "kind": "attend", "line": "Sign in to Linear", "recommendation": "", "stops": True, "opened": "2026-12-05 10:00:00", "seen": None, "closed": None},
             {"id": "WAIT2", "key": "d:1", "kind": "confirm", "line": "old", "stops": False, "opened": "2026-12-04 10:00:00", "closed": "2026-12-05 09:00:00"}]}))
         before = (self.proj / "results" / "waiting.json").read_text()
-        rows = [{"id": "001", "state": "merged", "cost": 0.5, "reference_cost": 0.0}, {"id": "002", "state": "failed", "cost": 0.25, "reference_cost": 1.0}]
+        rows = [{"id": "001", "state": "merged", "attempts": 1, "cost": 0.5, "reference_cost": 0.0}, {"id": "002", "state": "failed", "attempts": 2, "cost": 0.25, "reference_cost": 1.0}]
         crew = [{"name": "shop-planner", "role": "planner", "model": "claude-opus-5-5", "turns": 3, "input": 10, "cache_created": 0, "cache_read": 5, "output": 7, "note": ""}]
         with mock.patch.object(fc_fleetview.fc_status, "board", return_value={"rows": rows}), mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=["  in flight  verify since 10:00  3m"]), \
                 mock.patch.object(fc_fleetview.fc_history, "read", return_value=[]), mock.patch.object(fc_fleetview.fc_cost, "rows", return_value=crew), \

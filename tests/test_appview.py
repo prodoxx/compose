@@ -5,7 +5,7 @@ from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 from tests.test_trail_setup import fc  # loads compose.py, which puts bin/ on the path
-import fc_appview, fc_ask, fc_core
+import fc_appview, fc_ask, fc_core, fc_fleetview
 
 
 def row(state="ready", attempts=0):
@@ -209,6 +209,65 @@ class Asks(unittest.TestCase):
     def test_no_linear_project_is_no_product(self):
         self.assertIsNone(self.product({}))
         self.assertIsNone(self.product({"team": "Engineering"}))
+
+class InFleet(unittest.TestCase):
+    """The four fields on a project of `compose fleet --json --state`, read from its own files."""
+    URL = "https://linear.app/acme/project/autofill-1a2b3c4d5e6f"
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.wt = Path(tmp.name)
+        self.proj = self.wt / ".compose" / "shop"
+        (self.proj / "results" / "crew").mkdir(parents=True)
+        (self.proj / "results" / "crew" / "shop-orchestrator.json").write_text(json.dumps({"name": "shop-orchestrator", "role": "orchestrator", "pane": "w3:p4"}))
+        (self.proj / "results" / "crew" / "shop-orchestrator.status").write_text(
+            json.dumps({"at": "2026-12-25 10:37:00", "state": "needs-user", "message": "Which resume?"}) + "\n")
+        (self.proj / "results" / "waiting.json").write_text(json.dumps({"next": 2, "items": [
+            {"id": "WAIT1", "key": "report:shop-orchestrator:2026-12-25 10:37:00", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last",
+             "ids": ["Q3"], "stops": True, "opened": "2026-12-25 10:37:00", "seen": None, "closed": None}]}))
+        self.cache("## Not yet specified\n\nQ3. Which resume?\nA. The first one\nB. The one changed last\nRecommendation: B\n")
+        rows = [{**row("passed", 1), "cost": 0, "reference_cost": 0}, {**row("running", 1), "id": "T2", "cost": 0, "reference_cost": 0}]
+        for p in (mock.patch.object(fc_core, "read_link", return_value={"project": self.URL}),
+                  mock.patch.object(fc_fleetview.fc_repos, "repo_name", return_value="acme/shop"),
+                  mock.patch.object(fc_fleetview.fc_status, "board", return_value={"rows": rows}),
+                  mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=[]),
+                  mock.patch.object(fc_fleetview.fc_history, "read", return_value=[]),
+                  mock.patch.object(fc_fleetview.fc_cost, "rows", return_value=[])):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def cache(self, description):
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({
+            "feature": {"id": "JOB-1", "title": "Autofill", "description": description}, "tasks": [], "issues": {"JOB-2": {"title": "no description"}}}))
+
+    def view(self, full=True):
+        return fc_fleetview.project_view(self.wt, self.proj, full=full)
+
+    def test_state_has_the_stage_team_product_and_who_asks_what(self):
+        v = self.view()
+        self.assertEqual(v["stage"], {"step": "build", "index": 3, "note": "Building \u00b7 1 of 2 tasks", "waits": True})
+        self.assertEqual(v["team"], [
+            {"role": "lead", "name": "shop-orchestrator", "count": 1, "status": "needs_you", "doing": "Which resume?", "since": "2026-12-25 10:37:00", "session": "w3:p4"},
+            {"role": "builder", "name": "", "count": 1, "status": "working", "doing": "1 building", "since": None, "session": None}])
+        self.assertEqual(v["product"], {"name": "Autofill", "url": self.URL})
+        self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
+                                         "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
+
+    def test_without_state_none_of_them_is_there(self):
+        v = self.view(full=False)
+        self.assertEqual([k for k in ("stage", "team", "product", "waiting") if k in v], [])
+
+    def test_a_cache_with_no_usable_maps_leaves_the_recommendation(self):
+        for description in ("", 7):
+            with self.subTest(description):
+                self.cache(description)
+                self.assertEqual(self.view()["waiting"][0]["options"], ["The one changed last"])
+
+    def test_a_team_or_an_item_that_cannot_be_read_never_fails_the_state(self):
+        with mock.patch.object(fc_appview, "team", side_effect=OSError), mock.patch.object(fc_appview, "options", side_effect=ValueError):
+            v = self.view()
+        self.assertEqual((v["team"], v["waiting"], v["stage"]["step"]), ([], [], "build"))
 
 
 if __name__ == "__main__":

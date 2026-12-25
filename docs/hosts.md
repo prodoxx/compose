@@ -94,6 +94,11 @@ Rex has no labels besides the block's own, so its panel-free listing is `compose
 herdr draws every agent it holds, so there only implementers go without a pane: each turn runs as a headless pi.
 
 The compose panels in the Herdr app read those labels live, and `compose fleet --json --live --state` for each project: its stack (every PR's number, repo, title, risk and summary, with the Linear page of the issue it closes), its stories, what waits on the product owner, the run, the last verify and the cost.
+The same state holds four fields for the Mac app.
+`stage` is the step the feature is at (`shape`, `plan`, `design`, `build`, `review`, `verify` or `ship`), with its `index` from 0 to 6, a `note`, and whether it `waits` on the product owner.
+`team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
+`product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
+Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
 They open on the active workspace.
