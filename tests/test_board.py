@@ -114,6 +114,14 @@ class Board(unittest.TestCase):
         with mock.patch.object(fc.fc_tasks, "pid_alive", return_value=False):
             self.assertEqual(self.states(fc.fc_status.board(self.repo, self.proj))["003"], "interrupted")
 
+    def test_watch_snapshot_costs_no_process_while_nothing_changed(self):
+        with mock.patch.object(fc.fc_herdr, "herdr", return_value=None):
+            first = fc.fc_watch.watch_snapshot(self.repo, self.proj)
+            n = self.questions()
+            self.assertEqual(fc.fc_watch.watch_snapshot(self.repo, self.proj), first)
+            self.assertEqual(self.questions(), n)
+        self.assertEqual({t: v["state"] for t, v in first["tasks"].items()}, {"001": "merged", "002": "passed", "003": "pending"})
+
     def test_a_watch_loop_asks_herdr_for_its_agents_once_per_interval(self):
         clock, agents = [1000.0], fc.fc_watch.Agents()
         with mock.patch.object(fc.fc_herdr, "herdr", return_value={"agents": [{"name": "p-orchestrator", "agent_status": "idle"}]}) as h, \
