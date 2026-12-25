@@ -37,12 +37,6 @@ RECORD = """Record the verdict of each listed criterion as soon as it is judged,
 """
 
 
-def stack_top(repo, proj):
-    """The commit `compose top` checks out, read without its rebase or its checkout: the driver's app may be running on it."""
-    chain = fc_layers.chain_order(repo, proj)
-    return fc_proof.commit_of(repo, proj, chain[-1] if chain else None)
-
-
 def tested_commit(proj, frame):
     """The commit the hand test that `frame` is from started on (its run folder's `top`); for a frame from elsewhere the newest run's, "" with none."""
     runs = (proj / "results" / "handtest").resolve()
@@ -68,7 +62,7 @@ def verdict(repo, proj, sid, n, met, seen, frame, by):
     if labels.get(n) != "hand":
         sys.exit(f"handtest: {sid} AC{n} is labelled auto: the checks prove it; write what you saw in findings.md" if n in labels else
                  f"handtest: {sid} AC{n} is not labelled; run compose route first")
-    top = stack_top(repo, proj)
+    top = fc_layers.stack_top(repo, proj)
     room = max(0, fc_ledger.DETAIL - len(f"{by}: ; frame {frame.name}"))  # the ledger cuts the end, where the frame's name is
     seen = " ".join(fc_core.scrub(seen).split())[:room]  # scrubbed before the cut, as the ledger does: half a secret is not recognized
     ev = fc_ledger.event("", tested_commit(proj, frame) or top, [], [fc_ledger.story_criterion_id(sid, n, text)], "hand", "handtest", "pass" if met else "fail", None,
@@ -110,7 +104,7 @@ def cmd_handtest(a):
     if a.verdict is not None:
         return record_verdict(a, proj)
     wt, repo = fc_herdr.project_worktree(proj), Path(a.repo)
-    words, top = EVERY, stack_top(repo, proj)
+    words, top = EVERY, fc_layers.stack_top(repo, proj)
     stories = [s for _, s, _ in fc_ac.stories(fc_tasks.linear_cache(proj).get("issues") or {})]
     bare = [s for s in stories if fc_routerec.story_proofs(s["description"]) is None]
     if len(bare) < len(stories):

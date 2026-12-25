@@ -2,7 +2,7 @@
 
 Verify gives you confidence that a stack works before anyone reviews it or pushes it.
 It runs on your machine, pushes nothing, and makes no network calls except to model APIs and Linear (the tickets' state and `## Evidence` tables).
-The exceptions are your own settings: `submit_after_verify` pushes a stack that passed, and evidence on GitHub pushes it after every full verify ([Evidence on GitHub](#evidence-on-github)).
+The exceptions are your own settings: `submit_after_verify` pushes a stack that passed, and evidence on GitHub pushes it after every full verify, both only once every story criterion has its proof ([Proof](#proof), [Evidence on GitHub](#evidence-on-github)).
 
 Run it with `compose verify --project <name>`.
 
@@ -14,7 +14,7 @@ The first line of a verify says it: `verify start project=<name> fix_rounds=2 pa
 
 | What | Side by side |
 |---|---|
-| Route catch-up, acceptance, sufficiency | One task per slot: each task's own issue and model call. |
+| Route catch-up, acceptance | One task per slot: each task's own issue and model call. |
 | Review | The perspectives, and the packs of a diff too big for one reviewer. |
 | e2e | Shards, each a whole stage in a worktree of its own ([e2e shards](#e2e-shards)). |
 | Fix round | One fixer per group of findings, each in a worktree of its own ([Fixers side by side](#fixers-side-by-side)). |
@@ -37,7 +37,7 @@ Verify reads `.compose/<project>/verify.json`.
   "checks": ["uv run ruff check .", "node --test 'tests/**/*.test.js'"],
   "docs": ["README.md", "DESIGN.md"],
   "perspectives": ["correctness", "security", "spec", "docs"],
-  "jev_acceptance": true, "acceptance_threshold": 0.6, "acceptance_gate": false,
+  "jev_acceptance": true, "acceptance_threshold": 0.6, "acceptance_gate": true,
   "e2e_setup": "python -m server.server --port $E2E_PORT &", "e2e_setup_wait": 3, "e2e_env": {"API_KEY": "..."},
   "e2e": [{"name": "signup", "url": "http://127.0.0.1:$E2E_PORT/", "goal": "Sign up as a new user.",
            "assert": "python .compose/<project>/e2e/check_signup.py"}],
@@ -83,6 +83,7 @@ A task whose base run is unknown there as well is rejected as a regression, with
 `submit_after_verify` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push a verified stack, kept for the project in `.compose/<project>/verify.json`.
 With it on, a full `verify` that passes runs `compose stack --submit` itself: a plain push of the layers and one PR each, opened ready for review, with no `--update` and no `land`.
 Verify's own exit code is unchanged.
+Nothing is pushed while a story criterion waits for its proof ([Proof](#proof)).
 If the submit stops, it is tried no more: a layer that needs `--update` (a force push with `--force-with-lease`) or a base ahead of its remote is reported to the team lead as `needs-user`, any other stop as `blocked`, and the force push stays the product owner's go.
 `submit_after_verify`, `push_stack`, `force_push_stack`, `pr_ready` and `land` can also be set for a workspace or the config's top level, and the most specific level wins ([config.md](config.md#standing-permissions-and-review-policy)); `force_push_stack` is the newer name of `force_push`.
 `force_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go for the force push as well, and turns `submit_after_verify` on with it, unless `submit_after_verify` is `false` in the same file: an explicit `false` wins, a passed verify keeps the stack local (the log says so, and `compose status` shows `submit_after_verify off`), and `force_push` still covers a `compose stack --submit --update` you ask for.
@@ -94,12 +95,12 @@ The watch's `verify passed` line and `compose status` read that record, never th
 A `verify.json` written by older compose code has no `submit`, so the line says that verify recorded no push decision, and `compose status` says that the last passed verify did not submit the stack while the setting is on now, and to run `compose stack --submit`.
 `early_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push each layer of the stack as a ready PR while `compose run` still builds the rest, and to force push it with `--force-with-lease` when a fix below it rewrote it.
 Each time a task passes, the layers of the tasks that have passed are submitted as ready PRs, after the layer checks and bottom up, so the stack on GitHub never has a gap; a layer that changes later is pushed again with a lease.
-It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, or `land`.
+It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, a criterion without its proof ([Proof](#proof): a project whose stories are labelled pushes nothing before the verify that proves them), or `land`.
 The first push that goes through starts `compose reviews`, which handles the AI reviewers' comments on the project's PRs until every PR is merged or closed.
 Without it `run` says once, when a task passes, that early push is off, and the layers go up at `compose stack --submit`; a `--no-stack` run pushes nothing and says nothing.
 `ai_reviewers` (a list of bot logins, such as `["copilot-pull-request-reviewer", "greptile-apps"]`) names the AI reviewers of this project, in place of the ones compose detects on the repo's recent PRs; a name that is not a known AI reviewer is dropped with a line, so a person's login never gets a reply or a fix.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
-With it on GitHub, every full `verify` pushes the stack and writes the tables on its PRs, so `submit_after_verify` adds nothing.
+With it on GitHub, every full `verify` pushes the stack once its criteria have their proof ([Proof](#proof)) and writes the tables on its PRs, so `submit_after_verify` adds nothing.
 `review_base` is the branch the project's work is reviewed and stacked against: `init` records the branch the project started from.
 One that names no branch (a project made before init recorded it holds `main`, also in a repository whose trunk is `master`) reads as the repository's default branch.
 `fix_model` names the model of the fix rounds, in place of `models.fix` in the config (Opus by default), and `fix_last_resort` and `fix_stuck_minutes` the model that takes over once they are stuck, and when ([Fixers side by side](#fixers-side-by-side)).
@@ -113,7 +114,7 @@ A start stops while a target differs from the record or an env file sets one the
 ## Stages
 
 Verify works on the tasks that were built.
-A task that was held (`compose hold`), waits on a blocker, or was never dispatched has no layer in the stack, so it is not judged for acceptance, design or sufficiency, has no fixer, runs no `test:`, and its brief is left out of the review's plan.
+A task that was held (`compose hold`), waits on a blocker, or was never dispatched has no layer in the stack, so it is not judged for acceptance or design, has no fixer, runs no `test:`, and its brief is left out of the review's plan.
 Verify says how many it left out: `verify skip  2 task(s) not built (held, waiting or never run), not judged, fixed or tested: 646, 647`.
 A task counts as built when its `results/<id>.json` has any status but `held` or `blocked_by_...` (a failed task is judged), when Linear has it Done, or when it is a design task.
 
@@ -155,7 +156,7 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A busy provider (HTTP 429, 502, 503 or 504) is asked again after 2, 5, 10 and 20 seconds, or after its `Retry-After` up to 60, before the call counts as an error.
    A NOT_MET above the threshold is checked by a second call that reads the same code and answers `{"evidence": str, "violated": bool}`: the lines that break the criterion, then whether they do.
    A criterion the code satisfies, an absent thing that should be absent included, is `violated: false`, and a `violated: true` whose evidence quotes no line of that code is not a violation: the criterion stays `unproven`.
-   Failures above the threshold that the second call confirms become findings.
+   Failures above the threshold that the second call confirms become findings and fail the stage, as does a criterion that stays unproven; `"acceptance_gate": false` makes the stage advisory.
    A second call whose reply is still not that object after one stricter retry (a `violation` key for `violated`, say) is the model's slip and not a defect of the code: only that row is held.
    It is printed as `unjudged` with its task, its criterion, and the model's reply (the first 300 characters), is neither a finding nor a reason to fail the stage or to start a fix round, and is asked again at the next verify, since a verdict is kept only when every call answered.
    A story that has such a row stays In Progress until a verify judges it, with or without `acceptance_gate`.
@@ -175,11 +176,10 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    A criterion only a design or an unbuilt task names is `skipped`.
    The rows replace the last verify's in `results/story_acceptance.json`, with the commit judged and whether `acceptance_gate` was on; a verify that judges no story (or whose story judge failed) removes the file.
    The roll-up (`run`, `resume`, the end of verify, `clean`) reads it: a story stays In Progress, and says which criterion and why, while one of its criteria is a NOT_MET the confirm call confirmed, was not judged, or has no row because the story changed since, and not dismissed, proven or MET.
-   An UNCLEAR holds only with `acceptance_gate: true`, as for a task's criteria.
+   An UNCLEAR holds too, unless `acceptance_gate` is `false`.
    A story that has no row in the file (built before this, or verify not run yet) is not held, so no story is stranded.
    The story's rows print like the tasks', with ids that `compose review --dismiss` takes; a dismissal frees the story at the next roll-up without a new verify.
    It never changes verify's pass or fail, whatever `acceptance_gate` says: a story criterion has no single task to fix, so the hold is on the story.
-   Then jev judges whether each task's evidence proves each criterion ([Evidence](#evidence)); that never changes the verdict.
 4. **design** compares the code of every task that has `figma_nodes:` with the node it names.
    The acceptance stage hunts for a line that breaks a criterion, so a build with none of the node's styling passes every criterion about words; this stage asks for a match with the design.
    It reads the Framelink JSON `run` kept for the task in `results/figma/nodes/<file key>-<node>.json` (fetched again only when it is missing), so the build is held to the design the implementer was given.
@@ -260,14 +260,14 @@ It fails only when a screen cannot be reached; whether it matches is for the rea
 ## Evidence
 
 Every task issue on Linear has an `## Evidence` section that only the CLI writes (with evidence on GitHub the same tables are a comment on each PR instead, see [Evidence on GitHub](#evidence-on-github)).
-It is the table of the evidence that counts for the task: a `Verdict:` line with each criterion's latest jev answer (or `not judged`), then the 60 newest rows.
+It is the table of the evidence that counts for the task: a `Verdict:` line with each criterion's latest answer in the older `sufficiency` rows (or `not judged`), then the 60 newest rows.
 The CLI rebuilds it after each write, so a hand edit is lost.
 `compose sync` leaves it out of the task's brief.
 On a task with no issue nothing is recorded.
 
 The rows themselves stay on your machine, in `.compose/<project>/results/evidence.jsonl`: one JSON row per line, with the issue it was recorded on (`issue`) and when (`at`).
 That file is the record.
-Every reader (the table, what counts, jev sufficiency, route catch-up) reads it, a row saved twice is read once, and no row is ever posted as a comment, on Linear or on GitHub.
+Every reader (the table, what counts, the proof, route catch-up) reads it, a row saved twice is read once, and no row is ever posted as a comment, on Linear or on GitHub.
 A `resume` needs nothing else: it reads the same file, `results/runs.json` and the task results.
 
 ````
@@ -295,7 +295,7 @@ The first time a project reads an issue's rows, those comments are read into the
 A `fail_expected` is a test that failed as it should before the change (the red check, or a prove case that fails because the feature is missing); any other failure is `fail`.
 An `error` is a tool error or a jev that gave up: it is never a `pass`, and never counts as proof.
 `skipped` is a stage that did not run, and `unclear` is a criterion jev could not call.
-`proven`, `unproven`, and `contradicted` belong to `sufficiency` rows, which also carry `cites` (event ids) and `needs`.
+`proven`, `unproven`, and `contradicted` belong to `sufficiency` rows, which also carry `cites` (event ids) and `needs`; older compose code wrote them, nothing writes them now, and a ledger that holds them still reads.
 `cost` is informational: it is never evidence for a criterion.
 
 ### Who writes rows
@@ -305,7 +305,7 @@ An `error` is a tool error or a jev that gave up: it is never a `pass`, and neve
 | `run` | `red`, `attempt` (one per test run), and `final`, when a task finishes | the task issue |
 | `verify --prove` | `case`, one per e2e case | the feature issue |
 | `verify` | `checks`, `e2e`, and `review` | the feature issue |
-| `verify` | `scoped`, `acceptance` (one per criterion) and `design` (one per task with `figma_nodes:`), then `sufficiency` | each task issue |
+| `verify` | `scoped`, `acceptance` (one per criterion) and `design` (one per task with `figma_nodes:`) | each task issue |
 | `compose done` | `done` | the task issue |
 
 `verify` writes a task's `scoped`, `acceptance` and `design` rows in one batch per task, and writes nothing for a task whose rows are all reused from an earlier verify: its rows are in the file already.
@@ -335,18 +335,28 @@ A table on Linear that cannot be rewritten is said in one line and never fails a
 If any is still unsaved it never passes: it prints `verify FAIL  evidence not saved: <ids>` and exits 1.
 `compose done` marks nothing done while its `done` event is unsaved: it prints `<tid> not done: its done event is not saved in the evidence ledger; run compose done again`, tries every other id, and exits 1.
 
-### Jev sufficiency
+### Proof
 
-After the acceptance stage of each round, jev reads the rows that count for each task and answers per criterion: `proven`, `unproven`, or `contradicted`.
-Each answer is a `sufficiency` row on the task issue, citing the rows jev ties to the criterion in `cites`.
-`needs` lists what further verification would help, from `test`, `prove`, `check`, `e2e`, `review`, `acceptance`, `manual`, and `none`; anything else is read as `manual`.
-jev reads at most the 30 newest rows per task.
-It runs unless `--skip-review` is set or `jev_acceptance` is `false`.
-A task whose acceptance verdict was reused, and whose sufficiency was judged at that earlier verify, is not judged again; verify prints `jev    sufficiency N of M tasks judged on this same code at their last verify, not rejudged`.
+Each story criterion is labelled `hand` or `auto`, and one rule says which are unproven at the stack top.
+Every criterion needs each task that covers it passed.
+A `hand` one also needs a met hand test verdict (`compose handtest`) on the code as it stands.
+An `auto` one needs the full checks passing at that commit and no confirmed NOT_MET.
+A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
 
-A `proven` answer is stored as `unproven` when it cites no row, when it cites only `error` rows, or when a counted `attempt`, `final`, `checks`, `scoped`, or `e2e` row failed; those failed rows are then added to `cites`.
-A missing or unknown answer is `unproven`.
-Sufficiency never changes verify's pass or fail, whatever `acceptance_gate` says.
+Every verify, at any depth, prints the answer after its stages: `proof  ok`, or `proof  N unproven` with a line per criterion that says why.
+`M stories unlabelled: compose route --recalculate labels them` counts the stories the rule cannot judge; they hold nothing.
+It also prints `verify WARN  the acceptance judge is off in verify.json` when `jev_acceptance` is `false`, and `verify WARN  verify.json has no checks` when `checks` is empty.
+
+While a criterion is unproven:
+
+- Its story stays In Progress.
+  The rule is judged again before every roll-up: when a task passes or is done by hand, at the end of a run and of a verify, and at `clean`, which judges at the stack top it was last judged at.
+- `compose stack --submit` pushes nothing: `submit refused: 2 criteria unproven`, each criterion, and the hand test's command when it can prove one.
+- A verify that would submit pushes nothing: `verify passed: 2 criteria wait for their proof, nothing pushed`.
+
+No flag overrides it.
+A hand test verdict, a passing verify, or a dismissal clears a criterion.
+`compose status` shows `proof N unproven` with the first three, from `results/proof.json`.
 
 ### Evidence on GitHub
 
@@ -357,10 +367,10 @@ Each PR has one comment that starts with `<!-- compose:evidence -->`: a table pe
 Compose adds it on a PR that has none and rewrites it in place when it changed, so a hand edit is lost.
 A PR that refuses it is named in an `evidence github:` line, and the next verify or submit writes it.
 
-The tables go on the PRs while the evidence is gathered, so the PRs go up before verification is done.
 PRs always open ready for review, never as drafts:
 
 1. Every full `verify`, passed or failed, then runs `compose stack --submit`: new layers open as ready PRs, after the same layer checks as any submit.
+   It waits while a story criterion has no proof ([Proof](#proof)): nothing is pushed, and the rows stay in the local file until the submit that goes through.
    A layer whose open PR changed stops the submit unless `force_push` or `early_push` is `true` in `verify.json`, which push it with `--force-with-lease`.
    A stop is reported to the team lead as `submit_after_verify`'s is.
 2. Then each PR's table is written.

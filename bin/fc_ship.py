@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust
+import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -27,9 +27,20 @@ def lease_push(b, head):
     """The git command that pushes layer `b` over the `head` GitHub holds, and nothing else."""
     return ["git", "push", "-q", f"--force-with-lease={b}:{head}", "origin", f"{b}:{b}"]
 
+REFUSED = "submit refused: "  # how the stop of a stack with unproven criteria starts
+
+def unproven(repo, proj):
+    """(the criteria without their proof at the stack top, judged now; the lines that list them, with the hand test's command when it can prove one)."""
+    rows = fc_proof.refresh(repo, proj, fc_layers.stack_top(repo, proj))
+    hand = [f"  the hand test proves the hand criteria: compose handtest --project {proj.name}"] if any(r["label"] == "hand" for r in rows) else []
+    return rows, fc_proof.lines(rows) + hand
+
 def layer_gate(a, repo, proj, layers, trunk, wt):
-    """The gate of a submit, run once the layers stand and before anything is pushed: fc_layergate.layer_checks, then every layer whose open PR
+    """The gate of a submit, run once the layers stand and before anything is pushed: every criterion has its proof (`unproven`), fc_layergate.layer_checks, then every layer whose open PR
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on."""
+    rows, listed = unproven(repo, proj)
+    if rows:
+        return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed])
     fc_fanout.widen(fc_core.project_config(proj), getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:
         why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False))
@@ -154,6 +165,15 @@ def report_stop(proj, who, what, why):
         fc_crew.crew_attention(proj, name, state, message)
     fc_core.say(f"{who} {state}: {message}")
 
+def proof_wait(a, proj, passed):
+    """Why the verify that just ended pushes nothing: criteria without their proof, said and listed. "" when every one has it."""
+    rows, listed = unproven(Path(a.repo).resolve(), proj)
+    if not rows:
+        return ""
+    why = f"{len(rows)} criteria wait for their proof, nothing pushed"
+    fc_core.say("\n".join([f"verify {'passed' if passed else 'did not pass'}: {why}", *listed]))
+    return why
+
 def evidence_to_github(a, proj, passed):
     """After a full verify of a project whose evidence goes to GitHub: submit the stack (a changed layer needs the standing go to force
     push: force_push, or early_push) and write the evidence tables on its PRs. The PRs open ready, so a verify that did not pass
@@ -168,7 +188,8 @@ def evidence_to_github(a, proj, passed):
 
 def cmd_verify(a):
     """`compose verify`, then the project's standing go for the push: with verify.json submit_after_verify on, a full verify that passed submits the stack.
-    A project whose evidence goes to GitHub submits it after every full verify and writes the evidence tables on its PRs (evidence_to_github)."""
+    A project whose evidence goes to GitHub submits it after every full verify and writes the evidence tables on its PRs (evidence_to_github).
+    Neither pushes while a criterion waits for its proof (proof_wait)."""
     proj = fc_core.project_dir(a)
     started = time.time()
     code = 0
@@ -178,10 +199,10 @@ def cmd_verify(a):
         code = e.code
     vd = verify_record(proj, started)
     if vd.get("submit") == "running":  # the decision fc_verify recorded: the tell and status read it too
-        if fc_evidence.on_github(proj):  # its push covers submit_after_verify's
-            why = evidence_to_github(a, proj, code in (0, None) and vd.get("passed") is True)
-        else:
-            why = submit_after_verify(a, proj)
+        passed = code in (0, None) and vd.get("passed") is True
+        why = proof_wait(a, proj, passed)
+        if not why:  # evidence on GitHub: its push covers submit_after_verify's
+            why = evidence_to_github(a, proj, passed) if fc_evidence.on_github(proj) else submit_after_verify(a, proj)
         record_submit(proj, vd, why)
     elif vd.get("submit") == "off" and vd.get("passed") is True and fc_tasks.submit_declined(proj):
         fc_core.say("verify passed: the stack stays local, because verify.json submit_after_verify is false"

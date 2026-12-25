@@ -555,6 +555,8 @@ def run_task(repo, proj, task, attempts, model=None, reset_files=False, tag=""):
         result["retrospective"] = fc_retro.record(proj, meta, result)
     fc_core.atomic_write(res, json.dumps(result, indent=2))
     if not reset_files and not tag:
+        if status == "passed":  # any other end leaves the task, so its story, In Progress
+            fc_layers.before_roll_up(repo, proj)
         fc_linear.linear_event(proj, meta, status if status in ("passed", "unproven") else "failed", result)
     return result
 

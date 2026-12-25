@@ -119,6 +119,21 @@ def hand_todo(repo, proj, top=None):
     return listed({sid: [r for r in rows if r["unseen"]] for sid, rows in stories.items()}, "story", "ac", "text")
 
 
+def lines(rows):
+    """One line per unproven criterion, as the submit gate and verify print them."""
+    return [f"  {r['story']} {r['ac']} ({r['label']}) {r['why']}" for r in rows]
+
+
+def verify_lines(repo, proj, top):
+    """What every verify says of the proof at the commit it stood on, judged now and kept: each unproven criterion, then what leaves the rule blind."""
+    rows, cfg = refresh(repo, proj, top), fc_core.project_config(proj)
+    bare = fc_ac.read(proj / "results" / fc_ac.PROOF).get("unlabelled")
+    return ([f"proof  {len(rows)} unproven" if rows else "proof  ok", *lines(rows)]
+            + ([f"{bare} stories unlabelled: compose route --recalculate labels them"] if bare else [])
+            + (["verify WARN  the acceptance judge is off in verify.json"] if not cfg.get("jev_acceptance", True) else [])
+            + (["verify WARN  verify.json has no checks"] if not cfg.get("checks") else []))
+
+
 def refresh(repo, proj, top=None):
     """`unproven`, also kept in results/proof.json for the readers that rank below this module or run no git: `stories` has an entry for each
     story judged, empty when all of it is proven."""

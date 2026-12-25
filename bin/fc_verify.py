@@ -1,7 +1,7 @@
 import contextlib, itertools, json, os, queue, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_vhost, fc_where, fc_e2e, fc_increview
+import fc_ac, fc_core, fc_proc, fc_config, fc_tasks, fc_ledger, fc_linear, fc_models, fc_herdr, fc_fleet, fc_stackhold, fc_worktree, fc_layers, fc_change, fc_routecost, fc_implement, fc_green, fc_gate, fc_init, fc_jev, fc_accept, fc_reroute, fc_costevent, fc_review, fc_history, fc_load, fc_trailpack, fc_update, fc_fixround, fc_layergate, fc_keepout, fc_designjudge, fc_fanout, fc_sidetrees, fc_vhost, fc_where, fc_e2e, fc_increview, fc_proof
 
 CHECK_TIMEOUT = 900  # seconds a check may run; past it the check fails, named as a timeout
 
@@ -177,7 +177,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
         rv["seconds"] = round(time.time() - t1, 1)
         fc_increview.record(proj, repo, cfg, rv)  # the next review reads from here
         report["review"] = rv
-        ok &= rv["pass"]  # review always gates; the jev acceptance stage below is advisory unless asked to gate
+        ok &= rv["pass"]  # review always gates; the jev acceptance stage below too, unless acceptance_gate is off
         fc_fleet.stage(panes, "review", "idle" if rv["pass"] else "blocked", f"{len(rv['confirmed'])} confirmed")
         verdict = "ok  " if rv["pass"] else "FAIL" if any(i["severity"] == "high" for i in rv["confirmed"]) else "TOOL ERROR"  # no confirmed high: only a confirm call failed
         fc_core.say(f"review {verdict} {fc_core.fmt(rv['seconds']):>8}  {rv['range']['text']}; {len(rv['confirmed'])} confirmed of {len(rv['issues'])} raised"
@@ -215,7 +215,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
             acc = {"pass": False, "criteria": [], "failed": [], "error": str(e)}
         acc["seconds"] = round(time.time() - t1, 1)
         report["acceptance"] = acc
-        gate = bool(cfg.get("acceptance_gate", False))  # tests already cover every criterion; the classifier is advisory unless asked to gate
+        gate = bool(cfg.get("acceptance_gate", True))
         if gate:
             ok &= acc["pass"]
         n = len(acc.get("criteria", []))
@@ -458,7 +458,6 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
         rounds.append(report)
         round_logged(ok)
         fc_ledger.verify_record(proj, repo, report)
-        report["sufficiency"] = fc_accept.jev_sufficiency(cfg, proj, repo, report.get("acceptance")) if not a.skip_review and cfg.get("jev_acceptance", True) else None
         while True:
             raised, failed = fc_reroute.after_round(cfg.get("main_repo") or repo, proj, base)
             if failed or not raised:
@@ -467,7 +466,6 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             rounds.append(report)
             round_logged(ok)
             fc_ledger.verify_record(proj, repo, report)
-            report["sufficiency"] = fc_accept.jev_sufficiency(cfg, proj, repo, report.get("acceptance")) if not a.skip_review and cfg.get("jev_acceptance", True) else None
         if failed:
             ok = False
             break
@@ -538,7 +536,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             if unrouted:
                 break
         else:
-            if note := fc_accept.no_change_note(report.get("acceptance"), proj.name) if cfg.get("acceptance_gate") else "":
+            if note := fc_accept.no_change_note(report.get("acceptance"), proj.name) if cfg.get("acceptance_gate", True) else "":
                 fc_core.say(note)
             break
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()  # the verified top, read before the layers are stood: that moves the worktree
@@ -580,6 +578,8 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
                  f"smoke {'PASS' if ok else 'FAIL'} ({', '.join('no ' + x for x in left_out)})" if left_out else f"verify {'PASS' if ok else 'FAIL'}")
                 + f"  wall {fc_core.fmt(final['seconds'])}  rounds={len(rounds)}")
     fc_history.record(proj, repo, "verify-end", rounds=len(rounds), seconds=final["seconds"], cost=final["cost"]["total"], reference_cost=final["cost"].get("reference"), outcome="pass" if ok else "fail")
+    for line in fc_proof.verify_lines(cfg.get("main_repo") or repo, proj, sha):  # before the roll-up, which reads what this judged
+        fc_core.say(line)
     if ok and not left_out:
         fc_linear.linear_reconcile(proj, verified=True)
     fc_core.say(fc_core.LEDGER.line())

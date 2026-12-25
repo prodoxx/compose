@@ -1,6 +1,6 @@
 import json, os, re, shlex, sys, time
 from pathlib import Path
-import fc_core, fc_herdr, fc_layerapply, fc_layercache, fc_layergroup, fc_message, fc_tasks, fc_stackhold, fc_worktree
+import fc_config, fc_core, fc_herdr, fc_layerapply, fc_layercache, fc_layergroup, fc_message, fc_proof, fc_tasks, fc_stackhold, fc_worktree
 
 
 group_units, group_by_record = fc_layergroup.group_units, fc_layergroup.group_by_record  # moved to keep this module short; tests and callers still find them here
@@ -43,6 +43,20 @@ def chain_order(repo, proj):
         out.append(b)
         order.remove(b)
     return out
+
+def stack_top(repo, proj):
+    """The commit of the stack top, which a verify stands on, read without its rebase or its checkout."""
+    chain = chain_order(repo, proj)
+    return fc_proof.commit_of(repo, proj, chain[-1] if chain else None)
+
+def before_roll_up(repo, proj, top=None):
+    """Judge the criteria again at the stack top (or at `top`) before a story rolls up: the roll-up trusts results/proof.json as it is. Like the Linear update it goes before, it never stops a run, and without a Linear key there is none."""
+    if not fc_config.LINEAR_KEY:
+        return
+    try:
+        fc_proof.refresh(repo, proj, top or stack_top(repo, proj))
+    except Exception as e:  # noqa: BLE001
+        fc_core.say(f"proof  not judged again ({str(e)[:200]}); the roll-up reads the last answer")
 
 def tip_copy(repo, proj, trunk):
     """(the commit the chain holds as a rebased copy of `trunk`'s tip, whether it is the newer of the two), or ("", False) when it holds none.

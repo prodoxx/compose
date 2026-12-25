@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
+import fc_ac, fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
 
 
 def project_head(repo, proj):
@@ -248,6 +248,11 @@ def submit_line(proj):
         return line + "\n  last passed verify did not submit the stack (it ran before submit_after_verify was on, or on older compose code): run `compose stack --submit`"
     return line
 
+def proof_lines(proj):
+    """How many criteria had no proof when they were last judged, and the first three (results/proof.json)."""
+    rows = [f"    {sid} {ac} {why}" for sid, found in (fc_ac.read(proj / "results" / fc_ac.PROOF).get("stories") or {}).items() for ac, why in found]
+    return [f"  proof {len(rows)} unproven", *rows[:3]] if rows else []
+
 def short(seconds):
     """A span as the status lines print it: 45s, 12m, 1h05m."""
     s = int(seconds)
@@ -324,6 +329,7 @@ def render_status(repo, projects):
         out.append(f"  cost  {t['input']}in  {t['cache_created']}cc  {t['cache_read']}cr  {t['output']}out  ({t['teammates']} teammates)" + (f"  {fc_cost.money(crew_rows)}" if t["teammates"] else ""))
         out.append("  runs  " + fc_where.describe(proj) + "".join(f"; PROBLEM: {c}" for c in fc_where.problems(proj)))  # which machine runs verify, its e2e stage and the hand tests, and where each setting came from
         out.append(submit_line(proj))
+        out.extend(proof_lines(proj))
         out.extend("  standing  " + l for l in fc_standing.lines(proj))
         out.append(f"  {'id':4} {'title':38} {'state':16} {'route':33} {'att':>3} {'esc':>3} {'fix':>3} {'time':>8} {'cost':>8}  {'model':14} note")
         for r in rows:
@@ -449,6 +455,7 @@ def cmd_done(a):
             continue
         fc_core.atomic_write(res, json.dumps(prev, indent=2))
         print(f"{tid} hand_done  {meta.get('title', '')}  ({a.note})")
+        fc_layers.before_roll_up(repo, proj)
         fc_linear.linear_event(proj, meta, "hand_done", prev)
         fc_fleet.close_task(proj, tid)  # the pi pane of its earlier attempts
         if builder := report_task_done(proj, tid, a.note):  # a design task's Claude builder: `done` is the designer's word, and it reported nothing

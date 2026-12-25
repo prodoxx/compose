@@ -753,7 +753,7 @@ class LedgerRound(unittest.TestCase):
 
 class LedgerRerun(unittest.TestCase):
     def rounds(self, stages, after, fix=0, main=None):
-        """verify_rounds with its stages (ok per run), evidence record, sufficiency and after_round (one return per call) faked; the fixer is a mock.
+        """verify_rounds with its stages (ok per run), evidence record and after_round (one return per call) faked; the fixer is a mock.
         Returns (exit code, call order, run_stages calls, rounds, after_round calls, fixer mock, passed from verify.json, the repo, the proj, the stage reports)."""
         repo = Path(tempfile.mkdtemp()).resolve(); self.addCleanup(shutil.rmtree, repo, True); proj = repo / ".compose" / "p"; proj.mkdir(parents=True)
         order, reports, rounds = [], [{"run": i} for i in range(len(stages))], []
@@ -761,7 +761,7 @@ class LedgerRerun(unittest.TestCase):
         run = mock.Mock(side_effect=lambda *a: (order.append("stages"), (stages[order.count("stages") - 1], reports[order.count("stages") - 1], "finding"))[1])
         cu = mock.Mock(side_effect=lambda *a: (order.append("after_round"), after[order.count("after_round") - 1])[1]); fixer = mock.Mock()
         with mock.patch.object(fc.fc_verify, "run_stages", run), mock.patch.object(fc_ledger, "verify_record", note("record")), \
-             mock.patch.object(fc.fc_accept, "jev_sufficiency", note("sufficiency", "judged")), mock.patch.object(fc_reroute, "after_round", cu), mock.patch.object(fc.fc_implement, "implementer", fixer), \
+             mock.patch.object(fc_reroute, "after_round", cu), mock.patch.object(fc.fc_implement, "implementer", fixer), \
              mock.patch.object(fc.fc_worktree, "review_base", return_value="BASE"), mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=[]), mock.patch.object(fc.fc_worktree, "ready_checkout"), \
              mock.patch.object(fc.fc_verify, "verify_failed"), mock.patch.object(fc.fc_layergate, "layer_pass", return_value=[]), mock.patch.object(fc.fc_linear, "linear_reconcile"), mock.patch.object(fc.fc_core, "say"), mock.patch.object(fc.fc_core, "sh", git_says("")):
             with self.assertRaises(SystemExit) as exit:
@@ -772,11 +772,11 @@ class LedgerRerun(unittest.TestCase):
         for main in None, "/main/checkout":
             with self.subTest(main=main):
                 code, order, ran, rounds, asked, _, passed, repo, proj, reports = self.rounds([True], [([], {})], main=main)
-                self.assertEqual((order, asked, rounds, (code, passed)), (["stages", "record", "sufficiency", "after_round"], [mock.call(main or repo, proj, "BASE")], reports, (0, True)))
+                self.assertEqual((order, asked, rounds, (code, passed)), (["stages", "record", "after_round"], [mock.call(main or repo, proj, "BASE")], reports, (0, True)))
 
     def test_each_raise_reruns_the_stages_with_the_same_tests_records_each_run_and_ends_when_no_depth_rises(self):
         code, order, ran, rounds, asked, _, passed, repo, proj, reports = self.rounds([True, True, True], [(["001"], {}), (["002"], {}), ([], {})])
-        self.assertEqual((order, len(asked), rounds, len({c.args[4] for c in ran}), (code, passed)), (["stages", "record", "sufficiency", "after_round"] * 3, 3, reports, 1, (0, True)))
+        self.assertEqual((order, len(asked), rounds, len({c.args[4] for c in ran}), (code, passed)), (["stages", "record", "after_round"] * 3, 3, reports, 1, (0, True)))
 
     def test_the_verdict_and_the_fix_decision_come_from_the_last_run(self):
         code, order, ran, rounds, asked, fixer, passed, *_ = self.rounds([False, True], [(["001"], {}), ([], {})], fix=1)

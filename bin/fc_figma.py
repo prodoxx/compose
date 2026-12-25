@@ -1,7 +1,7 @@
 import argparse, json, os, re, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-import fc_core, fc_config, fc_tasks, fc_linear, fc_models, fc_textmodel, fc_herdr, fc_fleet, fc_crew, fc_init, fc_figmaplan, fc_figmanodes, fc_figmashots, fc_figmascope, fc_framelink, fc_designmatch, fc_figmatree, fc_figmaauth
+import fc_core, fc_config, fc_tasks, fc_linear, fc_models, fc_textmodel, fc_herdr, fc_fleet, fc_layers, fc_crew, fc_init, fc_figmaplan, fc_figmanodes, fc_figmashots, fc_figmascope, fc_framelink, fc_designmatch, fc_figmatree, fc_figmaauth
 
 
 FIGMA_CONNECTOR = ("Figma tools: the authenticated Figma connector, `mcp__claude_ai_Figma__*` or the Figma plugin's `mcp__plugin_figma_figma__*` (the same server; use whichever ToolSearch finds), is for WRITES ONLY: `use_figma` (and the `create_session` it needs), never a read-only script, and never `whoami`, `get_libraries`, `search_design_system`, or `create_new_file`. Load it in one ToolSearch select call.\n"
@@ -509,6 +509,7 @@ def cmd_figma(a):
                   "finished_at": time.strftime("%Y-%m-%d %H:%M:%S")}
         fc_core.atomic_write(rf, json.dumps(result))
         if result["status"] == "passed":
+            fc_layers.before_roll_up(Path(a.repo), proj)
             fc_linear.linear_event(proj, meta, "passed", result)
         else:
             bad += 1

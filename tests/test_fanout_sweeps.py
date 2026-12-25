@@ -115,45 +115,6 @@ class CatchUpWide(unittest.TestCase):
         self.assertEqual(self.said, [f"reroute  checking {self.COUNT} task(s) on Linear for routes to record", "reroute  10 of 12 tasks"])
 
 
-class SufficiencyWide(unittest.TestCase):
-    def setUp(self):
-        self.proj = Path(tempfile.mkdtemp()) / "feat"; (self.proj / "results").mkdir(parents=True)
-        self.repo, self.said, self.meet = Path(tempfile.mkdtemp()), [], Meeting(3)
-        self.ids = [f"03{n}" for n in range(1, 7)]
-        write_tasks(self.proj, [{"id": t, "title": "t", "linear": f"ENG-{t}", "kind": "code", "files": ["a.py"], "protected": [], "test": "t", "body": BODY}
-                                                                                 for t in self.ids])
-        def ask(env, cfg, state, questions, label):
-            self.meet()
-            return {"answers": {n: {"choice": "proven", "probabilities": {"proven": 1}} if q["type"] == "choice" else {"noul": 1} for n, q in questions.items()}}
-        def rows(proj, issue, feature, tid):
-            if tid == "034":
-                raise RuntimeError("Linear: down")
-            time.sleep(0.03 if tid == "031" else 0)  # the first task answers last
-            return []
-        for mod, name, kw in ((fc.fc_config, "ENV_FILE", {"new": self.proj / "none.env"}), (fc.fc_models, "jev_ask", {"side_effect": ask}), (fc_evidence, "task_rows", {"side_effect": rows}),
-                              (fc_ledger, "counted", {"side_effect": lambda *a: a[-1]}), (fc_ledger, "record_task", {"return_value": True}), (fc_ledger, "run_id", {"return_value": "r1"}),
-                              (fc.fc_core, "say", {"new": self.said.append}), (fc.fc_core, "sh", {"return_value": subprocess.CompletedProcess([], 0, "a" * 40 + "\n", "")})):
-            p = mock.patch.object(mod, name, **kw); setattr(self, name, p.start()); self.addCleanup(p.stop)
-
-    def lines(self):
-        return [f"jev    sufficiency {t}: " + ("not judged (Linear: down)" if t == "034" else "0 proven, 2 unproven, 0 contradicted") for t in self.ids]  # no row to cite: unproven
-
-    def test_a_width_of_3_judges_3_tasks_at_once_and_says_and_returns_them_in_the_tasks_order(self):
-        with wide(3):
-            events = fc_accept.jev_sufficiency({}, self.proj, self.repo)
-        self.assertEqual(self.meet.most, 3)
-        self.assertEqual(self.said, self.lines())
-        self.assertEqual([e["task_ids"] for e in events], [[t] for t in self.ids if t != "034" for _ in range(2)])
-        self.assertEqual(sorted(c.args[2]["id"] for c in self.record_task.call_args_list), [t for t in self.ids if t != "034"])
-
-    def test_a_width_of_1_judges_one_at_a_time_and_says_each_line_as_its_task_ends(self):
-        when, self.meet = [], Meeting(2, 0.01)
-        self.record_task.side_effect = lambda repo, proj, meta, events: when.append(list(self.said)) or True
-        events = fc_accept.jev_sufficiency({}, self.proj, self.repo)
-        self.assertEqual((self.meet.most, self.said, len(events)), (1, self.lines(), 10))
-        self.assertEqual([len(said) for said in when], [0, 1, 2, 4, 5])  # every earlier task's line is out before the next task is recorded
-
-
 class AcceptanceWide(unittest.TestCase):
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()) / "feat"; (self.proj / "results").mkdir(parents=True)

@@ -83,7 +83,8 @@ class FakedLayerGate(unittest.TestCase):
         self.tips, self.pushes, self.said, self.refuse, self.diffs = {b: "x" + f"{i}" * 39 for i, b in enumerate(self.BRANCHES, 1)}, [], [], None, {}
         self.layers = [{"branch": b} for b in self.BRANCHES]
         for target, name, fake in ((fc.fc_layergate, "layer_checks", lambda *a, **k: ""), (fc.fc_stack, "layers_on", lambda *a: "main"), (fc.fc_ship, "pr_info", self.pr_info),
-                                   (fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append)):
+                                   (fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append),
+                                   (fc.fc_layers, "stack_top", lambda *a: "topsha"), (fc.fc_ship.fc_proof, "refresh", lambda *a: [])):
             patch = mock.patch.object(target, name, fake)
             patch.start(); self.addCleanup(patch.stop)
 
@@ -147,6 +148,16 @@ class FakedLayerGate(unittest.TestCase):
     def test_a_failed_layer_check_stops_the_gate_before_any_pr_is_read(self):
         with mock.patch.object(fc.fc_layergate, "layer_checks", return_value="layer 1 fails"), mock.patch.object(fc.fc_ship, "pr_info", side_effect=AssertionError):
             self.assertEqual(self.gate(update=True), "layer 1 fails")
+        self.assertEqual(self.pushes, [])
+
+    def test_a_submit_is_refused_while_a_criterion_is_unproven(self):
+        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest"}]
+        with mock.patch.object(fc.fc_ship.fc_proof, "refresh", return_value=rows) as refresh, mock.patch.object(fc.fc_layergate, "layer_checks", side_effect=AssertionError):
+            why = self.gate(update=True)
+        self.assertIn("submit refused: 1 criterion unproven", why)
+        self.assertIn("JOB-1 AC2 (hand) no hand test verdict", why)
+        self.assertIn("compose handtest --project", why)
+        self.assertEqual(refresh.call_args.args[2], "topsha")  # the top verify stood on, never a review layer's commit
         self.assertEqual(self.pushes, [])
 
     def test_stack_submit_hands_register_stack_a_gate_that_knows_update(self):

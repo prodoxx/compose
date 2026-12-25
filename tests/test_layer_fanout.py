@@ -156,7 +156,8 @@ class SubmitGate(unittest.TestCase):
         (proj / "verify.json").write_text(json.dumps({"verify_parallel": 4}))
         seen = []
         with mock.patch.object(fc.fc_layergate, "layer_checks", side_effect=lambda *a: seen.append(fc.fc_layergate.fc_fanout.WIDTH) or "layer 1 fails"), \
-                mock.patch.object(fc.fc_layergate.fc_sidetrees, "release") as release, mock.patch.object(fc.fc_layergate.fc_fanout, "WIDTH", 1):
+                mock.patch.object(fc.fc_layergate.fc_sidetrees, "release") as release, mock.patch.object(fc.fc_layergate.fc_fanout, "WIDTH", 1), \
+                mock.patch.object(fc.fc_ship, "unproven", return_value=([], [])):
             self.assertEqual(fc.fc_ship.layer_gate(SimpleNamespace(update=False, fresh=False), Path("/repo"), proj, [], "compose/p", Path("/wt")), "layer 1 fails")
         self.assertEqual(seen, [4])
         release.assert_called_once_with(Path("/repo"), proj)

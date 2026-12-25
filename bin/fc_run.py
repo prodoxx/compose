@@ -452,6 +452,7 @@ def run_tasks(repo, proj, tasks, a):
     for t in reflecting:  # every screen is on disk before the run reports its end
         t.join()
     if any(m.get("linear") for m in tasks):
+        fc_layers.before_roll_up(repo, proj)
         fc_linear.linear_reconcile(proj)
     results.sort(key=lambda r: r["id"])
     total = time.time() - t0

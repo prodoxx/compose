@@ -143,7 +143,7 @@ def cmd_review(a):
             print(f"           dismissed {d['id']} {d['file']}: {d['reason']}")
         if rv["confirmed"]:
             print(f"           a false finding is dismissed with its id and a reason, and is left out of every later review: compose review --project {proj.name} --dismiss <id> --reason \"<why it is false>\"")
-        # The review lands where Jev's sufficiency judgment reads it: each reviewed task's issue, else the feature's.
+        # The review lands on each reviewed task's issue, else the feature's.
         for m in group:
             fc_ledger.record_task(repo, proj, m, [review_event(proj, m, sha, rv)])
         if not group:

@@ -6,6 +6,7 @@ import fc_core
 import fc_crew
 import fc_fast
 import fc_herdr
+import fc_layers
 import fc_linear
 import fc_linearlock
 import fc_regproof
@@ -112,5 +113,6 @@ def regress(repo, proj, meta, result, attempts=1):
     fc_core.atomic_write(proj / "results" / f"{tid}.json", json.dumps(out, indent=2))
     if out["status"] == "passed":  # after the result: a kill between them leaves a passed result with its comments still pending, never a held task with none
         fc_reviewfix.done(proj, tid)  # a review fix with a proven test: its comments are answered
+        fc_layers.before_roll_up(repo, proj)
     fc_linear.linear_event(proj, meta, out["status"], out)
     return out

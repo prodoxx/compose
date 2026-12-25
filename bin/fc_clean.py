@@ -1,6 +1,6 @@
 import json, shutil, subprocess, sys
 from pathlib import Path
-import fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_background, fc_crew, fc_trust
+import fc_ac, fc_core, fc_tasks, fc_linear, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_background, fc_crew, fc_trust
 
 # ---------- clean: remove a finished or abandoned project's worktrees, branches, tabs, and results ----------
 
@@ -224,6 +224,8 @@ def clean_project(main_repo, name, wt, proj, delete_unmerged=False, explicit=Fal
         return
     if crewed:
         print(f"clean  {name}: live crew ({'; '.join(crew)}): removing only branches proven merged; --project {name} --force removes the rest")
+    if judged := fc_ac.read(proj / "results" / fc_ac.PROOF).get("commit"):  # judged again before the slots and branches go, at the stack top it was last judged at: the merged code has no other
+        fc_layers.before_roll_up(repo, proj, judged)
     has_remote = bool(fc_core.sh(["git", "remote"], repo, check=False).stdout.strip())
     if has_remote:
         fc_core.sh(["git", "fetch", "-q", "--prune"], repo, check=False)

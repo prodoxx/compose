@@ -232,6 +232,8 @@ class AfterVerify(unittest.TestCase):
         self.stacks, self.calls, self.out = [], [], io.StringIO()
         fc.fc_layers.STACK_STOP = ""
         self.addCleanup(setattr, fc.fc_layers, "STACK_STOP", "")
+        for target, name, value in ((fc.fc_layers, "stack_top", "topsha"), (fc.fc_ship.fc_proof, "refresh", [])):  # every criterion has its proof
+            p = mock.patch.object(target, name, return_value=value); p.start(); self.addCleanup(p.stop)
 
     def verify(self, exit_code=0, passed=True, writes=True, stop="", extra=None):
         if extra:
@@ -265,6 +267,15 @@ class AfterVerify(unittest.TestCase):
         self.assertEqual(self.verify(exit_code=1, passed=False), 1)
         self.assertEqual((len(self.stacks), self.calls), (1, []))
         self.assertNotIn("draft", self.out.getvalue())
+
+    def test_nothing_is_pushed_while_a_criterion_is_unproven(self):
+        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest"}]
+        with mock.patch.object(fc.fc_ship.fc_proof, "refresh", return_value=rows):
+            self.assertEqual(self.verify(), 0)
+        self.assertEqual((self.stacks, self.calls), ([], []))
+        self.assertIn("verify passed: 1 criteria wait for their proof, nothing pushed", self.out.getvalue())
+        self.assertIn("JOB-1 AC2 (hand) no hand test verdict", self.out.getvalue())
+        self.assertEqual(json.loads((self.proj / "results" / "verify.json").read_text())["submit"], "stopped: 1 criteria wait for their proof, nothing pushed")
 
     def test_no_full_verify_touches_nothing(self):
         self.verify(writes=False)

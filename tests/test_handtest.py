@@ -79,7 +79,7 @@ class HandTest(unittest.TestCase):
         (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
         out, started = io.StringIO(), []
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), mock.patch.object(fc.fc_core, "free_port", return_value=9411), \
-                mock.patch.object(fc.fc_handtest, "stack_top", return_value=TOP), \
+                mock.patch.object(fc.fc_layers, "stack_top", return_value=TOP), \
                 mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=crew or started.append):
             fc.fc_handtest.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="p", extra=extra, print_=print_, verdict=None))
         return out.getvalue(), started

@@ -77,6 +77,8 @@ class AfterVerify(unittest.TestCase):
         self.stacks, self.out = [], io.StringIO()
         fc.fc_layers.STACK_STOP = ""
         self.addCleanup(setattr, fc.fc_layers, "STACK_STOP", "")
+        for target, name, value in ((fc.fc_layers, "stack_top", "topsha"), (fc.fc_ship.fc_proof, "refresh", [])):  # every criterion has its proof
+            p = mock.patch.object(target, name, return_value=value); p.start(); self.addCleanup(p.stop)
 
     def verify(self, setting=True, exit_code=0, passed=True, writes=True, stop="", lead=True):
         """Run fc_ship.cmd_verify with a verify that exits `exit_code` after writing results/verify.json (when `writes`) and a stack submit that stops with `stop`."""

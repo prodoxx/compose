@@ -1,6 +1,6 @@
 import hermetic  # first: no test sees the real home
 from tasks_kit import write_tasks
-import hashlib, importlib.machinery, importlib.util, json, os, subprocess, tempfile, unittest
+import importlib.machinery, importlib.util, json, os, subprocess, tempfile, unittest
 from pathlib import Path
 from unittest import mock
 import sys
@@ -11,151 +11,6 @@ fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
 import fc_accept, fc_ledger, fc_evidence  # noqa: E402
-
-VERDICTS = ("proven", "unproven", "contradicted")
-NEEDS = ("test", "prove", "check", "e2e", "review", "acceptance", "manual", "none")
-META = {"id": "031", "title": "t", "body": "## Acceptance criteria\n* alpha\n* beta\n"}
-C1, C2 = (f"031.{n}:{hashlib.sha256(t.encode()).hexdigest()[:8]}" for n, t in ((1, "alpha"), (2, "beta")))
-
-
-class SufficiencyQuestions(unittest.TestCase):
-    def test_questions_per_criterion_and_row(self):
-        rows = [{"event_id": "x1", "criterion_id": [C1]}, {"event_id": "x2", "criterion_id": [C2]}, {"event_id": "x3", "criterion_id": []},
-                {"event_id": "x4", "criterion_id": [C2, C1]}]
-        qs = fc_accept.sufficiency_questions(META, rows)
-        self.assertEqual(list(qs), ["v1", "n1", "e1_x1", "e1_x3", "e1_x4", "v2", "n2", "e2_x2", "e2_x3", "e2_x4"])
-        for n, text in ((1, "alpha"), (2, "beta")):
-            self.assertEqual(qs[f"v{n}"]["type"], "choice")
-            self.assertEqual(list(qs[f"v{n}"]["criteria"]), list(VERDICTS))
-            self.assertEqual(qs[f"n{n}"]["type"], "choice")
-            self.assertEqual(list(qs[f"n{n}"]["criteria"]), list(NEEDS))
-            self.assertLessEqual({"031", text}, set(qs[f"v{n}"]["instructions"].values()))
-        for name, event_id in (("e1_x1", "x1"), ("e2_x4", "x4")):
-            self.assertEqual(qs[name]["type"], "noul")
-            self.assertTrue({"031", event_id} <= set(qs[name]["instructions"].values()))
-        self.assertIn("alpha", qs["e1_x3"]["instructions"].values())
-        self.assertIn("beta", qs["e2_x3"]["instructions"].values())
-
-    def test_no_rows_asks_only_verdict_and_needs(self):
-        self.assertEqual(list(fc_accept.sufficiency_questions(META, [])), ["v1", "n1", "v2", "n2"])
-
-    def test_needs_adds_likely_values_in_order(self):
-        needs = fc_accept.sufficiency_needs
-        self.assertEqual(needs({"choice": "test", "probabilities": {"test": 0.9, "e2e": 0.25, "review": 0.24}}), ["test", "e2e"])
-        self.assertEqual(needs({"choice": "review", "probabilities": {"test": 0.5, "check": 0.3, "prove": 0.1}}), ["test", "check", "review"])
-
-    def test_needs_drops_none_beside_another_value(self):
-        needs = fc_accept.sufficiency_needs
-        self.assertEqual(needs({"choice": "none", "probabilities": {"none": 0.6, "test": 0.3}}), ["test"])
-        self.assertEqual(needs({"choice": "test", "probabilities": {"none": 0.9}}), ["test"])
-        self.assertEqual(needs({"choice": "none", "probabilities": {"none": 0.9}}), ["none"])
-
-    def test_needs_reads_a_missing_or_unknown_choice_as_manual(self):
-        needs = fc_accept.sufficiency_needs
-        self.assertEqual(needs(None), ["manual"])
-        self.assertEqual(needs({"choice": "bogus", "probabilities": {}}), ["manual"])
-        self.assertEqual(needs({"choice": "bogus", "probabilities": {"test": 0.5}}), ["test", "manual"])
-
-
-KEYS = ["event_id", "run_id", "commit_sha", "task_ids", "criterion_id", "phase", "source", "result", "fails_on_base", "detail", "cites", "needs"]
-N1 = {"choice": "test", "probabilities": {"test": 1.0}}
-
-
-def row(eid, phase, result, cids=()):
-    return {"event_id": eid, "criterion_id": list(cids), "phase": phase, "result": result}
-
-
-class SufficiencyEvents(unittest.TestCase):
-    def judge(self, rows, answers):
-        events = fc_accept.sufficiency_events(META, rows, answers, 0.6, "run1", "sha1")
-        self.assertEqual(len(events), 2)
-        for e in events:
-            d = {k: v for k, v in e.items() if k != "event_id"}
-            self.assertEqual(list(e), KEYS)
-            self.assertEqual(e["event_id"], hashlib.sha256(json.dumps(d, sort_keys=True, separators=(",", ":")).encode()).hexdigest()[:12])
-        return events
-
-    def test_event_shape_and_cites_at_threshold_in_order(self):
-        rows = [row("r1", "review", "pass"), row("r2", "acceptance", "pass", [C2]), row("r3", "e2e", "pass", [C1])]
-        e1, e2 = self.judge(rows, {"v1": {"choice": "proven"}, "n1": N1, "e1_r1": {"noul": 0.7}, "e1_r3": {"noul": 0.5},
-                                    "v2": {"choice": "contradicted"}, "e2_r1": {"noul": 0.6}, "e2_r2": {"noul": 0.9}})
-        base = {"run_id": "run1", "commit_sha": "sha1", "task_ids": ["031"], "phase": "sufficiency", "source": "verify", "fails_on_base": None}
-        self.assertEqual({k: v for k, v in e1.items() if k != "event_id"}, {**base, "criterion_id": [C1], "result": "proven", "detail": "alpha",
-                                                                              "cites": ["r1"], "needs": fc_accept.sufficiency_needs(N1)})
-        self.assertEqual({k: v for k, v in e2.items() if k != "event_id"}, {**base, "criterion_id": [C2], "result": "contradicted", "detail": "beta",
-                                                                              "cites": ["r1", "r2"], "needs": fc_accept.sufficiency_needs(None)})
-
-    def test_missing_or_unknown_verdict_is_unproven(self):
-        rows = [row("r1", "review", "pass")]
-        e1, e2 = self.judge(rows, {"v2": {"choice": "bogus"}, "e1_r1": {"noul": 1}, "e2_r1": {"noul": 1}})
-        self.assertEqual((e1["result"], e2["result"], e1["cites"]), ("unproven", "unproven", ["r1"]))
-
-    def test_deterministic_fail_unproves_and_joins_cites_once(self):
-        rows = [row("f1", "attempt", "fail", [C1]), row("f2", "final", "fail", [C1]), row("f3", "review", "fail"), row("f4", "sufficiency", "fail", [C2]),
-                row("f5", "acceptance", "fail"), row("p1", "e2e", "pass")]
-        e1, e2 = self.judge(rows, {"v1": {"choice": "proven"}, "e1_f1": {"noul": 1}, "e1_f3": {"noul": 1}, "e1_p1": {"noul": 1},
-                                    "v2": {"choice": "proven"}, "e2_p1": {"noul": 1}})
-        self.assertEqual((e1["result"], e1["cites"]), ("unproven", ["f1", "f3", "p1", "f2"]))
-        self.assertEqual((e2["result"], e2["cites"]), ("proven", ["p1"]))
-
-    def test_deterministic_fail_does_not_change_other_verdicts(self):
-        e1, e2 = self.judge([row("f1", "checks", "fail")], {"v1": {"choice": "contradicted"}, "v2": {"choice": "unproven"}})
-        self.assertEqual((e1["result"], e1["cites"], e2["result"]), ("contradicted", [], "unproven"))
-
-    def test_proven_needs_a_cited_row_other_than_error(self):
-        rows = [row("x1", "checks", "error"), row("p1", "e2e", "pass", [C1])]
-        e1, e2 = self.judge(rows, {"v1": {"choice": "proven"}, "e1_x1": {"noul": 1}, "e1_p1": {"noul": 1}, "v2": {"choice": "proven"}, "e2_x1": {"noul": 1}})
-        self.assertEqual((e1["result"], e2["result"], e2["cites"]), ("proven", "unproven", ["x1"]))
-        self.assertEqual(self.judge([], {"v1": {"choice": "proven"}, "v2": {"choice": "contradicted"}})[0]["result"], "unproven")
-
-
-TASK = {"title": "t", "linear": "ENG-4", "kind": "code", "body": "## Acceptance criteria\n* alpha\n* beta\n"}
-
-
-class SufficiencyAsk(unittest.TestCase):
-    def setUp(self):
-        self.proj = Path(tempfile.mkdtemp()) / "feat"; (self.proj / "results").mkdir(parents=True)
-        self.repo, self.sha = Path(tempfile.mkdtemp()), "a" * 40
-        self.said, self.asks = [], []
-        answer = lambda name, q: {"choice": "proven", "probabilities": {"proven": 1}} if q["type"] == "choice" else {"noul": 1}
-        def ask(env, cfg, state, questions, label):
-            self.asks.append((state, list(questions), label))
-            return {"model": "m", "answers": {n: answer(n, q) for n, q in questions.items()}}
-        self.rows = [{"event_id": f"r{i}", "criterion_id": [], "phase": "review", "result": "pass"} for i in range(35)]
-        self.rows[3:3] = [{"event_id": "s1", "criterion_id": [], "phase": "sufficiency", "result": "proven"}, {"event_id": "c1", "criterion_id": [], "phase": "cost", "result": "pass"}]
-        for mod, name, kw in ((fc.fc_config, "ENV_FILE", {"new": self.proj / "none.env"}), (fc.fc_models, "jev_ask", {"side_effect": ask}), (fc_evidence, "task_rows", {"return_value": self.rows}),
-                              (fc_ledger, "counted", {"side_effect": lambda *a: a[-1]}), (fc_ledger, "record_task", {"return_value": True}), (fc_ledger, "run_id", {"return_value": "r1"}),
-                              (fc.fc_core, "say", {"new": self.said.append}),
-                              (fc.fc_core, "sh", {"return_value": subprocess.CompletedProcess([], 0, self.sha + "\n", "")})):
-            p = mock.patch.object(mod, name, **kw); setattr(self, name, p.start()); self.addCleanup(p.stop)
-
-    def tasks(self, *metas):
-        write_tasks(self.proj, [{"id": f"03{n}", **m} for n, m in enumerate(metas, 1)])
-
-    def test_judges_counted_rows_newest_30_in_batches_and_records(self):
-        self.tasks(TASK); (self.proj / "linear.json").write_text('{"feature": "ENG-9"}')
-        events = fc_accept.jev_sufficiency({}, self.proj, self.repo)
-        shown = [r for r in self.rows if r["phase"] not in ("sufficiency", "cost")][-30:]
-        self.task_rows.assert_called_once_with(self.proj, "ENG-4", "ENG-9", "031")
-        self.assertEqual([len(qs) for _, qs, _ in self.asks], [40, 24])
-        self.assertTrue(all(label == "Jev sufficiency" and state is self.asks[0][0] for state, _, label in self.asks))
-        self.assertEqual(self.asks[0][0], {"task": "t", "criteria": ["alpha", "beta"], "events": shown})
-        self.assertEqual([e["result"] for e in events], ["proven", "proven"])
-        self.assertEqual({e["commit_sha"] for e in events}, {self.sha})
-        self.assertEqual((self.record_task.call_args.args[2]["id"], self.record_task.call_args.args[-1]), ("031", events))
-        self.assertEqual(self.said, ["jev    sufficiency 031: 2 proven, 0 unproven, 0 contradicted"])
-
-    def test_no_criteria_or_no_issue_asks_nothing(self):
-        self.tasks({**TASK, "body": "## Goal\nx\n"}, {**TASK, "linear": None}, {**TASK, "kind": "design"})
-        self.assertEqual(fc_accept.jev_sufficiency({}, self.proj, self.repo), [])
-        self.assertEqual((self.asks, self.record_task.call_count, self.said), ([], 0, []))
-
-    def test_a_failing_task_is_not_judged_and_the_next_still_is(self):
-        self.tasks(TASK, TASK); err = "boom " + "x" * 300
-        self.task_rows.side_effect = [RuntimeError(err), self.rows]
-        events = fc_accept.jev_sufficiency({}, self.proj, self.repo)
-        self.assertEqual(self.said, [f"jev    sufficiency 031: not judged ({err[:200]})", "jev    sufficiency 032: 2 proven, 0 unproven, 0 contradicted"])
-        self.assertEqual(([e["task_ids"] for e in events], self.record_task.call_count), ([["032"], ["032"]], 1))
 
 
 class AcceptanceConfirm(unittest.TestCase):
@@ -257,8 +112,7 @@ class AcceptanceConfirm(unittest.TestCase):
 
 
 class AcceptanceReuse(unittest.TestCase):
-    """A task whose criteria, judged hunks, and files are as they were at its last verify keeps that verdict: jev is not asked again,
-    and neither is sufficiency once it has judged that verdict."""
+    """A task whose criteria, judged hunks, and files are as they were at its last verify keeps that verdict: jev is not asked again."""
     def setUp(self):
         self.proj = Path(tempfile.mkdtemp()) / "feat"; (self.proj / "results").mkdir(parents=True)
         (self.proj / "linear.json").write_text('{"feature": "ENG-1"}')
@@ -297,11 +151,6 @@ class AcceptanceReuse(unittest.TestCase):
     def acceptance_asked(self):
         return [t for label, t in self.asked if label == "Jev acceptance"]
 
-    def sufficiency(self, acc):
-        self.asked.clear(); self.said.clear()
-        out = fc_accept.jev_sufficiency({}, self.proj, self.repo, acc)
-        return out, [t for label, t in self.asked if label == "Jev sufficiency"]
-
     def test_a_second_verify_of_the_same_code_and_criteria_asks_jev_for_no_task(self):
         first = self.judge()
         self.assertEqual(self.acceptance_asked(), ["031", "032"])
@@ -337,23 +186,6 @@ class AcceptanceReuse(unittest.TestCase):
         fc_accept.jev_acceptance({}, self.proj, self.diff())
         self.assertEqual(self.acceptance_asked(), ["031", "032"] * 2)
         self.assertFalse((self.proj / "results" / "acceptance").exists())
-
-    def test_sufficiency_is_not_asked_again_for_a_reused_task_it_judged_before(self):
-        out, asked = self.sufficiency(self.judge())
-        self.assertEqual((asked, [e["task_ids"] for e in out]), (["031", "032"], [["031"], ["032"]]))
-        out, asked = self.sufficiency(self.judge(self.diff(b="+b2")))  # 031 reused, 032 judged again
-        self.assertEqual((asked, [e["task_ids"] for e in out]), (["032"], [["032"]]))
-        self.assertEqual(len([s for s in self.said if "not rejudged" in s]), 1)
-        out, asked = self.sufficiency(self.judge(self.diff(b="+b2")))
-        self.assertEqual((asked, out), ([], []))
-
-    def test_a_reused_task_whose_sufficiency_never_ran_is_judged(self):
-        self.judge()
-        acc = self.judge()
-        self.assertEqual(acc["criteria"][0]["reused"], True)
-        out, asked = self.sufficiency(acc)
-        self.assertEqual((asked, [e["task_ids"] for e in out]), (["031", "032"], [["031"], ["032"]]))
-        self.assertEqual([s for s in self.said if "not rejudged" in s], [])
 
 
 class AcceptanceCode(unittest.TestCase):
@@ -445,7 +277,7 @@ class StoryAcceptance(unittest.TestCase):
         acc = self.judge()
         kept = json.loads((self.proj / "results" / "story_acceptance.json").read_text())
         self.assertEqual((kept["commit"], kept["gate"], [(r["ac"], r["choice"], r["task"]) for r in kept["stories"]["ENG-2"]["rows"]]),
-                         ("a" * 40, False, [(1, "MET", "story-ENG-2"), (2, "NOT_MET", "story-ENG-2")]))
+                         ("a" * 40, True, [(1, "MET", "story-ENG-2"), (2, "NOT_MET", "story-ENG-2")]))
         self.assertEqual([r["criterion"] for r in acc["failed"]], ["AC2: saving a changed description reruns the score"])
         self.assertEqual((self.hold(self.proj), self.hold()), ("In Progress", "In Review"))  # without a project: as before
         review = fc.fc_verify.fc_review
@@ -455,13 +287,14 @@ class StoryAcceptance(unittest.TestCase):
         """#593: task 031 added a line to form.ts that task 032 replaced, and the story was NOT MET on the line the stack no longer has."""
         gone = "diff --git a/form.ts b/form.ts\n+  session.set(description);\n"
         with mock.patch.object(fc_accept, "own_changes", return_value={"031": self.DIFF1 + gone, "032": self.DIFF2}):
-            self.judge(evidence="  session.set(description);")
+            self.judge(evidence="  session.set(description);", acceptance_gate=False)  # with the gate on the unconfirmed claim holds too, as unproven
         self.assertNotIn("session.set", self.asked[0][0]["code"])
         self.assertEqual(self.hold(self.proj), "In Review")
 
-    def test_a_not_met_the_confirm_call_cannot_quote_does_not_hold_the_story(self):
-        self.judge(evidence="the code never reruns it")  # quotes no line of the code: a claim, not a finding
-        self.assertEqual(self.hold(self.proj), "In Review")
+    def test_a_not_met_the_confirm_call_cannot_quote_holds_the_story_only_with_the_gate_on(self):
+        for gate, state in ((False, "In Review"), (True, "In Progress")):  # quotes no line of the code: a claim, not a finding, which holds only as unproven
+            self.judge(evidence="the code never reruns it", acceptance_gate=gate)
+            self.assertEqual(self.hold(self.proj), state)
 
     def test_a_criterion_only_an_unbuilt_task_names_is_skipped_and_does_not_hold(self):
         (self.proj / "results" / "032.json").write_text(json.dumps({"status": "held"}))

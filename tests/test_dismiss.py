@@ -205,7 +205,7 @@ class HeldFindings(unittest.TestCase):
         proj = repo / ".compose" / "p"; (proj / "results").mkdir(parents=True)
         report = {"review": {"confirmed": [RING], "held": [RING], "issues": [RING], "pass": False}}
         fixer, said = mock.Mock(), []
-        with mock.patch.object(fc.fc_verify, "run_stages", return_value=(False, report, "")), mock.patch.object(fc_ledger, "verify_record"), mock.patch.object(fc.fc_accept, "jev_sufficiency", return_value=None), \
+        with mock.patch.object(fc.fc_verify, "run_stages", return_value=(False, report, "")), mock.patch.object(fc_ledger, "verify_record"), \
                 mock.patch.object(fc.fc_verify.fc_reroute, "after_round", return_value=([], {})), mock.patch.object(fc.fc_implement, "implementer", fixer), mock.patch.object(fc.fc_worktree, "review_base", return_value="BASE"), \
                 mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=[]), mock.patch.object(fc.fc_verify, "verify_failed"), mock.patch.object(fc.fc_linear, "linear_reconcile"), \
                 mock.patch.object(fc.fc_core, "say", said.append), mock.patch.object(fc.fc_core, "sh", return_value=SimpleNamespace(stdout="", stderr="", returncode=0)), \

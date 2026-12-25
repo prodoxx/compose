@@ -63,7 +63,9 @@ class Pusher:
                 why = fc_ship.submit_quietly(ns)
             except Exception as e:
                 why = f"{type(e).__name__}: {e}"
-            if why:
+            if why.startswith(fc_ship.REFUSED):
+                pass  # the stack's STOP line said it, and a criterion that waits for its proof is no stop to wake the team lead for at each task
+            elif why:
                 fc_ship.report_stop(self.proj, "early push", "layers not pushed", why)
             elif not self.reviewing:
                 fc_reviews.start(self.repo, self.proj)
