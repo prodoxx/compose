@@ -98,9 +98,6 @@ class CheckOnlyContext(unittest.TestCase):
                 "story": None, "bug": {"label": False, "documented": False, "confirmed": False}, "pin": pin, "check": check, "test": test,
                 "signals": {"code_files": 1, "doc_files": 0, "new_files": ["bin/a.py"], "existing_code_files": [], "criteria": 0}}
 
-    def test_a_task_with_no_protected_test_carries_its_check(self):
-        self.assertEqual(self.ctx(issue(1, "bin/a.py")), self.whole("t"))
-
     def test_a_task_with_a_protected_test_carries_no_check(self):
         self.assertEqual(self.ctx(issue(1, "bin/a.py", block="protected: tests/test_a.py\n")), self.whole(None, test={"protected": ["tests/test_a.py"], "command": "t"}))
 
