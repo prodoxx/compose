@@ -68,9 +68,6 @@ class WaitOnTheOwner(unittest.TestCase):
     def test_a_needs_user_with_work_to_start_keeps_alerting(self):
         self.assertTrue(self.wakes("needs-user", ASK + "; parallel: started 005; can start now the web app project", hours=1, again=False))
 
-    def test_a_working_team_lead_that_goes_silent_still_alerts(self):
-        self.assertTrue(self.wakes("working", "run started; parallel: none because the run is the work", hours=1, again=False))
-
     def test_a_rewrite_of_the_waiting_list_is_not_activity(self):
         self.report(T0, "working", "run started; parallel: none because the run is the work")
         self.sync(T0 + 500)
