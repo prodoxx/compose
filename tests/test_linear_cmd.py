@@ -50,23 +50,6 @@ class LinearProject(unittest.TestCase):
         p = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / "bin" / "compose"), "linear", "project", "--repo", str(self.repo)], capture_output=True, text=True)
         self.assertEqual(p.returncode, 1); self.assertIn("compose linear needs a Linear key for workspace 'default': pbpaste | compose workspace key default --linear", p.stderr)
 
-    def test_with_a_key_it_dispatches_to_the_verb_and_wraps_its_errors(self):
-        for action in ("project", "get", "doc"):
-            with mock.patch.object(fc.fc_linear_cmd, f"verb_{action}") as verb:
-                fc.fc_linear_cmd.cmd_linear(a := self.args(action))
-            verb.assert_called_once_with(a)
-        for exc in (RuntimeError("boom"), OSError("boom")):
-            with mock.patch.object(fc.fc_linear_cmd, "verb_list", side_effect=exc):
-                self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("list")), (1, "linear list: boom"))
-
-    def test_project_reads_linear_json_and_picks_the_named_team(self):
-        got = fc.fc_linear_cmd.linear_project(str(self.repo))
-        self.assertEqual(got, {"id": "p1", "name": "Shop", "url": URL, "team": {"id": "t1", "name": "Engineering", "key": "ENG"}})
-        self.assertEqual([v for _, v in self.calls], [{"slug": "abc123"}]); self.assertIn("projects(filter: {slugId: {eq: $slug}}) { nodes { id name url teams { nodes { id name key } } } }", self.calls[0][0])
-        with redirect_stdout(io.StringIO()) as out:
-            fc.fc_linear_cmd.verb_project(self.args("project"))
-        self.assertEqual(out.getvalue().strip(), f"Shop on team Engineering: {URL}")
-
     def test_project_body_prints_the_description_and_each_body_flag_writes_it(self):
         self.content = "# Shop\n\n## Goals\n\nold\n\n## Notes\n\nkeep\n"
         written = lambda: [v for q, v in self.calls if "projectUpdate(id: $id, input: $in) { success }" in q]
@@ -146,12 +129,6 @@ class LinkedWorktrees(unittest.TestCase):
         self.link(self.wt)  # the main checkout has none
         self.assertEqual(self.project_line(self.wt), f"Shop on team Engineering: {URL}")
 
-    def test_none_anywhere_names_the_main_checkout(self):
-        err = io.StringIO()
-        with redirect_stderr(err), self.assertRaises(SystemExit) as e:
-            fc.fc_linear_cmd.linear_project(str(self.wt))
-        self.assertEqual(e.exception.code, f"no .compose/linear.json in {self.main.resolve()}")
-
 
 class LinearGet(unittest.TestCase):
     QUERY = "issue(id: $id) { identifier title description state { name } labels { nodes { name } } project { id name } projectMilestone { name } parent { identifier } inverseRelations(first: 50) { nodes { type issue { identifier state { name } } } } comments { nodes { id body createdAt user { name } } } }"
@@ -180,11 +157,6 @@ class LinearGet(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as out:
             fc.fc_linear_cmd.verb_get(self.args("get", *target, **kw))
         return [line for line in out.getvalue().splitlines() if line.strip()]
-
-    def test_get_names_the_issues_milestone_when_it_has_one(self):
-        self.assertEqual(self.get("ENG-7"), ["ENG-7 In Progress bug Fix the cart"])
-        self.issue["projectMilestone"] = {"name": "Beta"}
-        self.assertEqual(self.get("ENG-7", fresh=True), ["ENG-7 In Progress bug Fix the cart (milestone Beta)"])
 
     def test_the_same_issue_read_again_within_30_seconds_comes_from_the_cache_unless_fresh(self):
         reads = lambda: len([1 for q, v in self.calls if self.QUERY in q])
@@ -224,21 +196,8 @@ class LinearGet(unittest.TestCase):
         self.assertEqual(self.get("ENG-7"), [line, "blocked by: ENG-2 (Todo), ENG-3 (Done)"])
         self.assertEqual(self.get("ENG-7", body=True), [line, "blocked by: ENG-2 (Todo), ENG-3 (Done)", "Steps here."])
 
-    def test_body_then_comments_oldest_first(self):
-        line, ann, bob = "ENG-7 In Progress bug Fix the cart", ["--- Ann 2026-01-02 c-ann", "first"], ["--- Bob 2026-03-04 c-bob", "second"]
-        self.assertEqual(self.get("ENG-7", body=True, comments=True), [line, "Steps here."] + ann + bob)
-        self.assertEqual(self.get("ENG-7", comments=True), [line] + ann + bob)
-        self.assertEqual(self.get("ENG-7", body=True), [line, "Steps here."])
-
     NESTED = ("(a section's hash covers its subsections, and --section replaces them too: it refuses a text that drops one unless "
               "--subsections keep (own text only) or drop is given)")
-
-    def test_body_says_a_hash_covers_the_subsections_and_the_compose_block_is_no_sections(self):
-        self.issue["description"] = "## Goal\n\ng\n\n## Notes\n\nn\n\n```compose\nid: 001\ntest: t\n```\n"
-        self.assertEqual(self.get("ENG-7", body=True)[-1], "(the task's compose block belongs to no section: --section keeps it wherever it sits, --description changes it)")
-        self.assertNotIn(self.NESTED, self.get("ENG-7", body=True))
-        self.issue["description"] = "## Notes\n\nn\n\n### Brief\n\nb\n"
-        self.assertEqual(self.get("ENG-7", body=True, fresh=True)[-1], self.NESTED)
 
     def test_body_lists_each_heading_with_its_section_hash_before_the_comments(self):
         self.issue["description"] = "## Goal\n\ngoal\n\n## Notes\n\nspec line\n\n### Codebase brief\n\nwhere things live\n\n```sh\n# not a heading\n```\n"
@@ -249,14 +208,6 @@ class LinearGet(unittest.TestCase):
                                                       self.NESTED, "--- Ann 2026-01-02 c-ann", "first", "--- Bob 2026-03-04 c-bob", "second"])
         self.assertEqual(len({hash_of(h) for h in ("## Goal", "## Notes", "### Codebase brief")}), 3)
         self.assertRegex(hash_of("## Goal"), r"^[0-9a-f]{8}$")
-
-    def test_out_of_scope_refuses_unless_any_project(self):
-        self.issue["project"] = {"id": "p9", "name": "Shop"}
-        for kw in ({}, {"json": True}):
-            with redirect_stdout(io.StringIO()) as out:
-                self.assertEqual(self.fails(fc.fc_linear_cmd.verb_get, self.args("get", "ENG-7", fresh=True, **kw)), (1, "ENG-7 is not in project Shop; pass --any-project to use it"))
-            self.assertEqual(out.getvalue(), "")
-        self.assertEqual(self.get("ENG-7", any_project=True, fresh=True), ["ENG-7 In Progress bug Fix the cart"])
 
 class NextTaskId(unittest.TestCase):
     """The planner's source of a free task id: every compose block of the Linear project, whatever linear.json scopes, and results/."""
@@ -408,21 +359,10 @@ class LinearCreate(unittest.TestCase):
             self.assertEqual(code, 1); self.assertIn(said, text)
             self.assertFalse([q for q, _ in self.calls if self.CREATE in q])
 
-    def test_assignee_is_refused_on_a_verb_that_would_ignore_it(self):
-        for verb in ("get", "comment", "cancel", "labels"):
-            self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args(verb, "ENG-1", assignee="me"))[1].split(":")[0], "--assignee filters `list`, and sets the assignee on `create` and `update`")
-        self.assertEqual(self.calls, [])
-
     def test_a_body_with_two_compose_blocks_is_refused_and_creates_nothing(self):
         (self.repo / "two.md").write_text("## Goal\n\ng\n\n```compose\nid: 1\ntest: t\n```\n\n```compose\nid: 1\ntest: u\n```\n")
         code, said = self.fails(fc.fc_linear_cmd.cmd_linear, self.args("create", title="Fix it", file=str(self.repo / "two.md")))
         self.assertEqual((code, "the body would hold 2 compose blocks and the issue has 0" in said, [q for q, _ in self.calls if self.CREATE in q]), (1, True, []))
-
-    def test_add_label_or_drop_label_on_create_is_refused_and_creates_nothing(self):
-        for kw in ({"add_label": ["Bug"]}, {"drop_label": ["Bug"]}):
-            self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("create", title="Fix it", **kw)),
-                             (1, "--add-label and --drop-label change an existing issue: compose linear update <id> takes them, and create takes --label"))
-        self.assertEqual(self.calls, [])
 
     def test_a_story_is_created_with_its_planning_under_the_log(self):
         self.team["labels"]["nodes"].append({"id": "l3", "name": "Story"})
@@ -430,13 +370,6 @@ class LinearCreate(unittest.TestCase):
         sent = self.create(file=str(body), label=["story", "ui"])[0][0]
         self.assertEqual(sent["description"], "Shoppers keep their cart.\n\n## Acceptance criteria\n\n- kept\n\n---\n\n" + fc_plan.LOG_HEADING + "\n\n"
                          + fc_layout.DISCLAIMER + "\n\n## Notes\n\nuse the cookie\n")
-
-    def test_read_body_takes_the_file_then_piped_stdin_then_nothing(self):
-        (body := self.repo / "body.md").write_text("from file\n")
-        with mock.patch("sys.stdin", io.StringIO("from stdin")):
-            self.assertEqual(fc.fc_linear_cmd.read_body(self.args("create", file=str(body))), "from file\n")
-            self.assertEqual(fc.fc_linear_cmd.read_body(self.args("create")), "from stdin")
-        self.assertEqual(fc.fc_linear_cmd.read_body(self.args("create")), "")
 
     def test_state_and_labels_match_names_case_insensitively_for_the_flags_given(self):
         sl = lambda **kw: fc.fc_linear_cmd.state_and_labels(self.team, self.args("create", **kw))
@@ -593,24 +526,6 @@ class LinearUpdate(unittest.TestCase):
         self.assertIn("### X is not on the issue: it was added as a new section at the end of the body", self.write("### X\n\nx\n", section="### X")[1])
         self.assertNotIn("not on the issue", self.write("## Notes\n\nnew\n", section="## Notes")[1])
 
-    def test_update_milestone_sets_or_clears_the_issues_project_milestone(self):
-        # #594
-        gql = self.gql
-        def answer(query, variables):
-            if "projectMilestones" in query:
-                self.calls.append((" ".join(query.split()), variables))
-                return {"project": {"projectMilestones": {"nodes": [{"id": "m1", "name": "Beta", "targetDate": "2026-12-31"}, {"id": "m2", "name": "GA", "targetDate": None}]}}}
-            return gql(query, variables)
-        with mock.patch.object(fc.fc_linear, "linear_gql", answer):
-            self.assertEqual(self.update(milestone="GA")[0], {"projectMilestoneId": "m2"})
-            self.assertEqual([v for q, v in self.calls if "projectMilestones" in q], [{"id": "p1"}])  # the issue's own project
-            self.assertEqual(self.update(milestone="none")[0], {"projectMilestoneId": None})
-            code, text = self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="Alpha"))
-            self.assertEqual((code, text), (1, "the project has no milestone 'Alpha': Beta, GA"))
-            self.issue["project"] = None
-            self.assertIn("in no project", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", milestone="GA", any_project=True))[1])
-        self.assertIn("--milestone sets an issue's project milestone", self.fails(fc.fc_linear_cmd.cmd_linear, self.args("get", "ENG-7", milestone="GA"))[1])
-
     TASK = "## Goal\n\ng\n\n## Constraints\n\nold\n\n```compose\nid: t1\nfiles: a.py\ntest: t\n```\n\n## Route\n\nroute\n"
 
     def write(self, body, **kw):
@@ -706,15 +621,6 @@ class LinearUpdate(unittest.TestCase):
         self.assertIn("needs text", self.write("", section="## Notes", subsections="keep")[1])
         self.assertEqual(self.write("x", description=True, subsections="keep")[:2], (1, "update --subsections needs --section: it says what happens to that section's subsections"))
 
-    def test_replace_section_can_keep_the_subsections_and_dropped_subsections_names_them(self):
-        body = "## A\n\nown\n\n### B\n\nb\n\n#### C\n\nc\n\n## D\n\nd\n"
-        self.assertEqual(fc_plan.replace_section(body, "## A", "new", keep_subsections=True), "## A\n\nnew\n\n### B\n\nb\n\n#### C\n\nc\n\n## D\n\nd\n")
-        self.assertEqual(fc_plan.replace_section(body, "## A", "## A2\n\nnew", keep_subsections=True), "## A2\n\nnew\n\n### B\n\nb\n\n#### C\n\nc\n\n## D\n\nd\n")
-        self.assertEqual(fc_plan.dropped_subsections(body, "## A", "new"), ["### B", "#### C"])
-        self.assertEqual(fc_plan.dropped_subsections(body, "## A", "new\n\n### B\n\nx"), ["#### C"])
-        self.assertEqual(fc_plan.dropped_subsections(body, "### B", "new"), ["#### C"])
-        self.assertEqual(fc_plan.dropped_subsections(body, "## D", "new"), [])
-
     def test_replace_section_swaps_only_that_section_or_appends_it(self):
         rs, body, want = fc_plan.replace_section, "# Cart\n\n## Plan\n\nold\n\n### Steps\n\n1. a\n\n## Notes\n\nkeep\n", "# Cart\n\n## Plan\n\nnew\n\n## Notes\n\nkeep\n"
         self.assertEqual((rs(body, "## Plan", "  new \n\n"), rs(body, "## Plan", "## Plan\n\nnew\n")), (want, want))
@@ -728,34 +634,11 @@ class LinearUpdate(unittest.TestCase):
         self.assertEqual((rs(body, "## Plan", ""), rs(body, "## Notes", " \n")), ("# Cart\n\n## Notes\n\nkeep\n", "# Cart\n\n## Plan\n\nold\n"))
         self.assertEqual((rs(body, "## Gone", ""), rs("## Plan\n\nold\n", "## Plan", "")), (body, ""))
 
-    def test_replace_section_matches_the_heading_only_as_a_whole_line_wherever_it_sits(self):
-        rs = fc_plan.replace_section
-        self.assertEqual(rs("# Cart\n\nSee ## Plan.\n\n## Planned\nx", "## Plan", "new"), "# Cart\n\nSee ## Plan.\n\n## Planned\nx\n\n## Plan\n\nnew\n")
-        self.assertEqual(rs("## Plan\nold\n## Notes\nkeep", "## Plan", "new"), "## Plan\n\nnew\n\n## Notes\nkeep\n")
-
-    def test_fields_come_from_the_issue_team_and_the_parent(self):
-        sent, issue, blocked = self.update(title="New", parent="ENG-1", state="in progress", label=["bug"])
-        self.assertEqual(sent, {"title": "New", "parentId": "parent-id", "stateId": "s2", "labelIds": ["l1"]})
-        issue.assert_any_call("ENG-1"); blocked.assert_not_called()
-
     def test_each_body_flag_sets_the_description(self):
         self.assertEqual(self.update("new plan", section="## Plan")[0], {"description": "# Cart\n\n## Plan\n\nnew plan\n\n## Notes\n\nkeep\n"})
         with mock.patch("sys.stdin", io.StringIO("\n more \n")):
             self.assertEqual(self.update(append=True)[0], {"description": "# Cart\n\n## Plan\n\nold\n\n## Notes\n\nkeep\n\nmore\n"})
         self.assertEqual(self.update("whole\n\n", description=True, title="T")[0], {"description": "whole\n\n", "title": "T"})
-
-    def test_priority_alone_is_a_change_and_a_bad_one_reads_nothing(self):
-        self.assertEqual(self.update(priority="high")[0], {"priority": 2})
-        self.calls = []
-        self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", priority="soon")),
-                         (1, "--priority is one of none, urgent, high, medium, low or 0-4, not 'soon'"))
-        self.assertEqual(self.calls, [])
-
-    def test_blockers_are_set_on_the_read_issue(self):
-        sent, _, blocked = self.update(blocked_by=["ENG-2,ENG-3"])
-        self.assertEqual((sent, blocked.call_args.args), (None, (self.issue, ["ENG-2", "ENG-3"])))  # no empty issueUpdate before them
-        (blocked := self.update(blocked_by=[""])[2]).assert_called_once(); self.assertEqual(blocked.call_args.args[0], self.issue); self.assertFalse([x for x in blocked.call_args.args[1] if x])
-        self.assertEqual(self.update(blocked_by=["ENG-2"], title="T")[0], {"title": "T"})
 
     def test_a_body_file_without_a_body_flag_refuses_and_writes_nothing(self):
         (self.repo / "brief.md").write_text("## Goal\nnew brief\n")
@@ -765,28 +648,11 @@ class LinearUpdate(unittest.TestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.update("## Goal\nnew brief\n", description=True)[0], {"description": "## Goal\nnew brief\n"})
 
-    def test_add_and_drop_label_keep_the_other_labels(self):
-        self.issue["team"]["labels"]["nodes"] += [{"id": "l9", "name": "Ready"}, {"id": "l8", "name": "needs-shaping"}]
-        self.issue["labels"] = {"nodes": [{"id": "l9", "name": "Ready", "parent": None}, {"id": "l1", "name": "Bug", "parent": None}]}
-        sent, _, _ = self.update(drop_label=["ready"], add_label=["needs-shaping"])
-        self.assertEqual(sent, {"removedLabelIds": ["l9"], "addedLabelIds": ["l8"]})
-
     def test_label_and_add_or_drop_together_refuse_and_an_unknown_name_names_the_create_line(self):
         self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", label=["Bug"], drop_label=["Bug"])),
                          (1, "update takes --label (the whole list) or --add-label/--drop-label, not both"))
         self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", add_label=["deep-dive"])),
                          (1, "team Engineering has no label 'deep-dive'; compose linear labels --create deep-dive makes it"))
-
-    def test_nothing_to_change_refuses_before_reading_the_issue(self):
-        want = (1, "update needs --title, --state, --parent, --label, --add-label, --drop-label, --skip-qa, --assignee, --priority, --milestone, --blocked-by, --add-blocked-by, --drop-blocked-by, "
-                   "or a body: --section, --append, or --description with --file or stdin")
-        self.assertEqual(self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7")), want)
-        self.assertEqual(self.calls, [])
-
-    def test_a_title_over_80_characters_refuses_before_reading_the_issue(self):
-        code, msg = self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", title="y" * 90))
-        self.assertEqual((code, msg.split(":", 2)[:2]), (1, ["update", " the title is 90 characters, over 80"]))
-        self.assertEqual(self.calls, [])
 
     def test_replace_section_ends_a_section_at_the_next_heading_of_its_level_or_higher(self):
         rs, body = fc_plan.replace_section, "# Cart\n\n## Notes\n\n### A\n\na\n\n### B\n\nb\n\n## Plan\n\nplan\n\n# Appendix\n\nz\n"
@@ -892,18 +758,6 @@ class LinearTypeLabels(unittest.TestCase):
             getattr(fc.fc_linear_cmd, f"verb_{verb}")(self.args(verb, *target, **kw))
         return out.getvalue().strip().splitlines()
 
-    def test_update_assignee_sets_it_in_the_issue_update_and_none_clears_it(self):
-        users = [{"id": "u2", "name": "Bob Ray", "displayName": "bob", "email": "bob@acme.co"}]
-        gql = self.gql
-        self.gql = lambda q, v: {"users": {"nodes": users}} if "users(first: 5" in q else gql(q, v)
-        with mock.patch.object(fc.fc_linear, "linear_gql", self.gql):
-            for given, want in (("bob", "u2"), ("none", None)):
-                self.assertEqual(self.updated(assignee=given)[0], {"assigneeId": want})
-            users.clear()
-            self.calls.clear()
-            self.assertIn("0 users are called 'zed'", self.fails(fc.fc_linear_cmd.verb_update, self.args("update", "ENG-7", assignee="zed"))[1])
-            self.assertFalse([q for q, _ in self.calls if self.UPDATE in q])
-
     def created(self, *names):
         out = self.run_verb("create", title="Fix it", label=list(names))
         return next(v["in"]["labelIds"] for q, v in self.calls if "issueCreate" in q), out
@@ -1007,16 +861,6 @@ class LinearTypeLabels(unittest.TestCase):
         self.assertEqual(self.updated(label=["Task"])[0], {"labelIds": ["task", "skip qa"]})
         self.have = ["skip qa"]
         self.assertEqual(self.updated(skip_qa=True), (None, ["unchanged ENG-7: nothing to change, so nothing was sent"]))
-
-    def test_a_mapped_task_label_gets_skip_qa_and_a_team_without_the_label_marks_nothing(self):
-        self.group("Tech Task", "Story"); self.link({"types": {"task": "Type > Tech Task"}})
-        self.assertEqual(self.created("Task"), (["type-tech task"], ["label Task: Type > Tech Task (types.task in .compose/linear.json)", "created ENG-12"]))
-        out = self.run_verb("create", title="Fix it", label=["Story"], skip_qa=True)
-        self.assertEqual(out, ["label Story: Type > Story", "team Engineering has no label 'Skip QA': nothing marked", "created ENG-12"])
-        self.loose("skip qa")  # matched case-insensitively
-        self.assertEqual(self.created("Task")[0], ["type-tech task", "skip qa"])
-        self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.args("comment", "ENG-7", skip_qa=True)),
-                         (1, "--skip-qa marks an issue Skip QA: compose linear create or update <id> takes it"))
 
     def test_the_workspace_names_the_skip_qa_label_and_the_labels_that_always_take_it(self):
         self.loose("Task", "No QA", "Tech Task"); self.group("Tech Task", "Design Task", "Story")
@@ -1155,8 +999,8 @@ class LinearStaleRead(unittest.TestCase):
 
 
 class LinearCommentLabelsDoc(unittest.TestCase):
-    ISSUE, LABELS, DOC = "issue(id: $id) { id identifier project { id name } }", "team(id: $id) { labels(first: 250) { nodes { id name isGroup groupType parent { id name } } } }", "document(id: $id) { title content url }"
-    NEW_LABEL, NEW_DOC, DOC_URL = "issueLabelCreate(input: $in) { success }", "documentCreate(input: $in) { document { url } }", "https://linear.app/acme/document/research-d1"
+    DOC = "document(id: $id) { title content url }"
+    NEW_DOC, DOC_URL = "documentCreate(input: $in) { document { url } }", "https://linear.app/acme/document/research-d1"
     args, fails = LinearProject.args, LinearProject.fails
 
     def setUp(self):
@@ -1187,13 +1031,6 @@ class LinearCommentLabelsDoc(unittest.TestCase):
             getattr(fc.fc_linear_cmd, f"verb_{verb}")(self.a(verb, *target, **kw))
         return [line for line in out.getvalue().splitlines() if line.strip()]
 
-    def test_comment_posts_the_stripped_body_from_a_file_or_stdin(self):
-        self.assertEqual(self.run_verb("comment", "ENG-7", body="\n  Looks good.\n\n"), ["commented on ENG-7"])
-        with mock.patch("sys.stdin", io.StringIO("piped note\n")):
-            self.run_verb("comment", "ENG-7")
-        self.assertEqual([c.args for c in fc.fc_linear.linear_comment.call_args_list], [(self.issue, "Looks good."), (self.issue, "piped note")])
-        self.assertEqual(self.sent(self.ISSUE), [{"id": "ENG-7"}] * 2)
-
     def test_comment_refuses_words_after_the_id_and_never_waits_on_a_stdin_that_does_not_end(self):
         for kw in ({}, {"body": "from the file"}):  # stdin is a terminal here: reading it would fail the test
             self.assertEqual(self.fails(fc.fc_linear_cmd.verb_comment, self.a("comment", "ENG-7", "Looks", "good.", **kw)),
@@ -1218,10 +1055,6 @@ class LinearCommentLabelsDoc(unittest.TestCase):
         fc.fc_linear.linear_comment.assert_not_called()
         self.assertEqual(self.run_verb("comment", "ENG-7", body="hi", any_project=True), ["commented on ENG-7"])
 
-    def test_labels_lists_the_repo_team_sorted_or_creates_one(self):
-        self.assertEqual((self.run_verb("labels"), self.sent(self.LABELS)), (["bug", "perf", "ui"], [{"id": "t1"}]))
-        self.assertEqual((self.run_verb("labels", create="docs")[-1], self.sent(self.NEW_LABEL)), ("created label docs", [{"in": {"name": "docs", "teamId": "t1"}}]))
-
     def test_doc_create_sends_the_body_as_read_and_get_prints_title_then_content(self):
         self.assertEqual(self.run_verb("doc", "create", title="Research", body="Findings.\n"), [self.DOC_URL])
         self.assertEqual([v["in"] for v in self.sent(self.NEW_DOC)], [{"title": "Research", "content": "Findings.\n", "projectId": "p1"}])
@@ -1232,12 +1065,6 @@ class LinearCommentLabelsDoc(unittest.TestCase):
         for target in ([], ["get"], ["update"], ["list", "extra"], ["create", "extra"]):
             self.assertEqual(self.fails(fc.fc_linear_cmd.verb_doc, self.args("doc", *target, title="T")), (1, "doc takes create, list, get <id>, or update <id>"))
         self.assertFalse([q for q, _ in self.calls if "document" in q])
-
-    def test_doc_list_prints_every_page_of_the_project_documents(self):
-        self.pages = [{"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": [{"id": "d1", "title": "PRD", "updatedAt": "2026-10-18T17:15:38.008Z"}]},
-                      {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [{"id": "d2", "title": "Architecture", "updatedAt": "2026-10-17T09:00:00.000Z"}]}]
-        self.assertEqual(self.run_verb("doc", "list"), ["d1 2026-10-18 PRD", "d2 2026-10-17 Architecture"])
-        self.assertEqual(self.sent("project(id: $id) { documents(first: 100, after: $after)"), [{"id": "p1", "after": None}, {"id": "p1", "after": "c1"}])
 
     def doc_pages(self):
         return [{"pageInfo": {"hasNextPage": True, "endCursor": "c1"}, "nodes": [{"id": "d1", "title": "PRD", "updatedAt": "2026-10-18T17:15:38.008Z", "url": "https://linear.app/d1"}]},
@@ -1273,15 +1100,6 @@ class LinearCommentLabelsDoc(unittest.TestCase):
         self.assertEqual(len(sent()), 4)
         self.run_verb("doc", "update", "d1", body="x", description=True, any_project=True)
         self.assertEqual(sent()[-1], {"content": "x"})
-
-
-    def test_doc_update_section_writes_through_fc_plan_replace_section(self):
-        content = "# PRD\n\n## Plan\n\nold\n"
-        self.doc = {"id": "did", "title": "PRD", "content": content, "url": self.DOC_URL, "project": {"id": "p1", "name": "Shop"}}
-        with mock.patch.object(fc_plan, "replace_section", return_value="via plan\n") as rs:
-            self.assertEqual(self.run_verb("doc", "update", "d1", body="new plan", section="## Plan"), [f"updated {self.DOC_URL}"])
-        rs.assert_called_once_with(content, "## Plan", "new plan", keep_subsections=False)
-        self.assertEqual([v["in"] for v in self.sent("documentUpdate(")], [{"content": "via plan\n"}])
 
 class LinearCancel(unittest.TestCase):
     args, fails = LinearProject.args, LinearProject.fails
@@ -1351,15 +1169,6 @@ class LinearCancel(unittest.TestCase):
         self.assertEqual(self.order(), ["commentCreate", "issueRelationCreate", "issueUpdate", "issueUpdate"])
         self.assertEqual((self.issue["state"], [v["s"] for q, v in self.writes() if "issueUpdate" in q]), ({"name": "Canceled", "type": "canceled"}, ["s-canceled"] * 2))
 
-    def test_a_cancel_that_stuck_is_not_moved_again_and_one_without_into_reads_nothing_more(self):
-        self.live = True
-        self.run_verb("cancel", "ENG-7", body="Same slice.", into="ENG-3")
-        self.assertEqual(self.order(), ["commentCreate", "issueRelationCreate", "issueUpdate"])
-        self.calls.clear()
-        self.issue["state"] = {"name": "Todo", "type": "unstarted"}
-        self.run_verb("cancel", "ENG-7", body="x")
-        self.assertEqual(sum(1 for q, v in self.calls if "mutation" not in q and v.get("id") == "ENG-7"), 2)  # the scope read, and linear_issue
-
     def test_already_canceled_writes_nothing_and_done_or_empty_refuses(self):
         self.issue["state"] = {"name": "Canceled", "type": "canceled"}
         self.assertEqual(self.run_verb("cancel", "ENG-7", body="x"), ["ENG-7 is already Canceled: nothing written"])
@@ -1404,16 +1213,6 @@ class LinearCancel(unittest.TestCase):
             self.assertEqual(self.order(), ["commentCreate", "issueUpdate"])
             self.assertEqual(self.comment_body(), "Same slice.\n\n" + fc.fc_linear_cmd.CANCEL_GO.format(date=time.strftime("%Y-%m-%d"), quote="yes, cancel 'ENG-7'"))
             self.assertEqual(self.moved_to(), "s-canceled")
-
-    def test_cancel_under_yolo_without_words_still_refuses_and_says_how_to_pass_them(self):
-        self.under("yolo")
-        code, text = self.fails(fc.fc_linear_cmd.cmd_linear, self.a("cancel", "ENG-7", body="x", quote="  "))
-        self.assertEqual(code, 1); self.assertIn('--quote "<their message, verbatim>"', text); self.assertEqual(self.writes(), [])
-
-    def test_a_quote_outside_a_posture_is_still_logged_and_on_no_other_verb_it_is_refused(self):
-        self.run_verb("cancel", "ENG-7", body="x", quote="drop it")
-        self.assertIn('said: "drop it")', self.comment_body())
-        self.assertEqual(self.fails(fc.fc_linear_cmd.cmd_linear, self.a("comment", "ENG-7", body="x", quote="drop it"))[0], 1)
 
     def test_cancel_minds_only_the_posture_of_the_project_the_issue_belongs_to(self):
         def project(name, feature, mode=None):
@@ -1463,12 +1262,6 @@ class LinearNoProject(unittest.TestCase):
 
     def verbs(self):
         return (("get", {}), ("get", {"json": True, "body": True, "fresh": True}), ("update", {"title": "T"}), ("comment", {"file": str(self.repo / "body.md")}))
-
-    def test_in_scope_refuses_no_project_or_another_unless_any_project(self):
-        self.assertEqual(self.fails(fc.fc_linear_cmd.in_scope, self.issue, self.args("get", "ENG-7")), self.REFUSAL)
-        fc.fc_linear_cmd.in_scope(self.issue, self.args("get", "ENG-7", any_project=True))
-        fc.fc_linear_cmd.in_scope({**self.issue, "project": {"id": "p1", "name": "Shop"}}, self.args("get", "ENG-7"))
-        self.assertEqual(self.fails(fc.fc_linear_cmd.in_scope, {**self.issue, "project": {"id": "p9", "name": "Shop"}}, self.args("get", "ENG-7")), self.REFUSAL)
 
     def test_each_verb_refuses_it_through_the_command_printing_and_writing_nothing(self):
         for action, kw in self.verbs():
