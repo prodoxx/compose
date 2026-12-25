@@ -242,6 +242,14 @@ class PaneNames(unittest.TestCase):
         self.assertEqual(self.labels, {"w7:p1": None, "w7:p2": "my notes", "w7:p3": None})
         self.assertFalse([c for c in self.calls if c[:2] == ("pane", "rename")])
 
+    def test_clean_takes_the_project_off_the_manager_pane(self):
+        proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
+        (proj / "results").mkdir(parents=True)
+        self.labels["w7:p1"] = "manager: shop"
+        with mock.patch.object(fc.fc_herdr, "herdr_project_space", return_value=None):
+            self.run_as({}, fc.fc_clean.close_space, proj, "shop")
+        self.assertIsNone(self.labels["w7:p1"])
+
 
 
 class NoHerdr(unittest.TestCase):
