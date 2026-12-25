@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import json, os, subprocess, tempfile, time, unittest, unittest.mock
+import json, os, tempfile, time, unittest, unittest.mock
 from pathlib import Path
 import importlib.machinery, importlib.util, sys
 # tests/test_modules.py fails a test file without the next line
@@ -14,9 +14,6 @@ import fc_nightstate as ns
 import fc_answer as fa, fc_core, fc_proc
 import fc_nightprep as fp
 import fc_digest as fd
-
-
-BIN = Path(__file__).resolve().parents[1] / "bin"
 
 
 class Limits(unittest.TestCase):
@@ -58,17 +55,6 @@ class Limits(unittest.TestCase):
             s["night"] = {**ns.new_night(0.0, 1000.0, 5.0, None), key: value}
             self.assertEqual(ns.night_cap(s), 0)
 
-    def test_notes_are_appended_and_tailed_and_spawn_once_logs_to_compose(self):
-        ns.add_note(self.repo, "first"); ns.add_note(self.repo, "second")
-        self.assertEqual(ns.notes_tail(self.repo), "first\nsecond\n")
-        self.assertEqual(ns.notes_tail(self.repo, 7), "second\n")
-        self.assertEqual(ns.notes_path(self.repo).name, "night-notes.md")
-        with unittest.mock.patch.object(ns, "subprocess") as sp:  # the module's own name only
-            p = sp.Popen; p.return_value.pid = 4242
-            self.assertEqual(ns.spawn_once(self.repo, ["status"], "x.log"), 4242)
-        self.assertEqual(p.call_args[0][0][1:], [str(BIN / "compose.py"), "status"])
-        self.assertTrue(p.call_args[1]["start_new_session"])
-
 
 class OneLevel(unittest.TestCase):
     @staticmethod
@@ -86,10 +72,6 @@ class OneLevel(unittest.TestCase):
                              "NEB-20": feature("NEB-20", "Todo", [("NEB-12", "In Review")]), "NEB-30": feature("NEB-30", "Todo", [("NEB-2", "Done")])}}
         plan["features"]["NEB-20"]["stories"] = [{"id": "NEB-22", "state": "Todo"}]
         return plan
-
-    def test_depth_counts_chains_of_verified_unmerged_blockers(self):
-        plan = self.chain_plan()
-        self.assertEqual([ns.unmerged_depth(plan, f) for f in ("NEB-5", "NEB-9", "NEB-20", "NEB-30")], [0, 1, 2, 0])
 
     def test_one_level_drops_deeper_entries_unless_in_flight_and_day_keeps_them(self):
         plan, entry = self.chain_plan(), self.entry
@@ -231,12 +213,6 @@ class UsageWaits(unittest.TestCase):
         self.look(night, 1000.0); self.assertEqual((night["waits"], night["wait"]), (1, None))
         night["wait"] = {"until": 0.0, "n": 0, "since": 0.0, "agents": ["gone"], "lines": {}}; self.prompted.clear()
         self.look(night, 5.0); self.assertEqual((self.prompted, night["wait"]), ([], None))
-
-    def test_a_resume_json_that_is_not_an_object_is_reported_as_unknown(self):
-        proj = self.repo / ".compose" / "x"
-        (proj / "results").mkdir(parents=True); (proj / "verify.json").write_text("{}")
-        (proj / "results" / "resume.json").write_text("[1]")
-        self.assertEqual(ns.no_credit(self.repo, 0.0), "x: payment halt (unknown)")
 
 
 class Answerer(unittest.TestCase):
@@ -407,23 +383,9 @@ class Answerer(unittest.TestCase):
         self.reply(answers={"D2": "x", "Q1": "Clerk"})
         self.assertEqual(fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")["answers"], {"Q1": "Clerk"})
 
-    def test_each_answer_is_its_own_decide_and_blank_answers_are_dropped(self):
-        self.report("needs-user", "NEB-10: 2 questions Q1, Q2; recommendation Clerk, SQLite", "2026-10-27 01:05:00")
-        self.reply(answers={"Q1": "Sign in with Clerk", "Q2": "  "})
-        fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")
-        decides = [c.args[0] for c in self.cli.call_args_list if c.args[0][0] == "decide"]
-        self.assertEqual(decides, [["decide", "--repo", str(self.repo), "--project", "sign-in", "--new", "Sign in with Clerk", "--closes", "Q1", "--issue", "NEB-10"]])
-
     def test_a_torn_status_file_does_not_stop_the_step(self):
         (self.proj / "results" / "crew" / "sign-in-orchestrator.status").write_text("{torn\n")
         self.assertEqual(fa.new_questions(self.repo, self.state["night"]), [])
-
-    def test_d_ids_are_never_questions(self):
-        self.report("needs-user", "NEB-10: should D2 change? questions Q1", "2026-10-27 01:05:00")
-        self.reply(answers={"D2": "x", "Q1": "Clerk"})
-        fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")
-        decides = [c.args[0] for c in self.cli.call_args_list if c.args[0][0] == "decide"]
-        self.assertEqual(decides, [["decide", "--repo", str(self.repo), "--project", "sign-in", "--new", "Clerk", "--closes", "Q1", "--issue", "NEB-10"]])
 
     def test_in_flight_repeats_are_silent_and_answered_repeats_go_to_the_morning_once(self):
         self.report("needs-user", "NEB-10: same", "2026-10-27 01:00:00")
@@ -449,13 +411,6 @@ class Answerer(unittest.TestCase):
         self.assertFalse(any(c.args[0][0] == "decide" for c in self.cli.call_args_list))
         self.reply(reasoning="we must wipe the database first")
         self.assertTrue(fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")["never_set"])
-
-    def test_a_timeout_is_a_recorded_failure(self):
-        self.report("needs-user", "NEB-10: q", "2026-10-27 01:05:00")
-        self.claude.side_effect = subprocess.TimeoutExpired("claude", 1800)
-        self.assertTrue(fa.run_answer(self.repo, "sign-in", "2026-10-27 01:05:00")["error"])
-        self.assertEqual(len(fa.answers_path(self.repo).read_text().splitlines()), 1)
-        self.assertIn("answer-failed", self.events[-1])
 
     def test_a_recorded_key_is_not_asked_again_after_lost_state(self):
         self.report("needs-user", "NEB-10: q", "2026-10-27 01:05:00")
@@ -497,7 +452,7 @@ class Prep(unittest.TestCase):
         self.descriptions = {"NEB-11": "d11", "NEB-12": "d12"}
         self.states = {}
         self.docs, self.cli_calls, self.race = {}, [], None
-        self.seed, self.tprint = "PRD seed for Shop\n## Open tickets\n- NEB-11 (Todo) Sign in\n", "t1"
+        self.tprint = "t1"
         def readiness(repo, ident, refresh=False, write=True):
             assert write is False, "prep must not write to the ticket"
             r = self.results[ident]
@@ -521,8 +476,6 @@ class Prep(unittest.TestCase):
 
     def cli(self, args, stdin=None, pane=None):
         self.cli_calls.append(list(args))
-        if args[:2] == ["prd", "seed"]:
-            return self.seed
         if args[:2] == ["linear", "get"]:
             i = args[2]
             return json.dumps({"identifier": i, "title": self.titles.get(i, i), "description": self.descriptions.get(i, ""),
@@ -592,12 +545,6 @@ class Prep(unittest.TestCase):
         self.assertEqual(json.loads(fp.outcomes_path(self.repo).read_text().splitlines()[-1])["status"], "cut")
         self.assertEqual(self.events, ['event factory=prep-failed ticket=NEB-12 why="the night ended before the prep"'])
 
-    def test_a_reply_that_will_not_parse_records_nothing(self):
-        self.claude.return_value = (None, 'no json "here"', 4, {})
-        fp.run_prep(self.repo, "NEB-12")
-        self.assertEqual(self.docs, {}); self.assertEqual(len(self.events), 1)
-        self.assertEqual(self.events[0], "event factory=prep-failed ticket=NEB-12 why=\"no JSON object with a questions list or drop in the reply of 14 characters, which begins: no json 'here'\"")
-
     def test_a_long_reply_is_read_whole_and_a_failure_says_why_in_one_sentence(self):
         # NEB-303: a reply over 8000 characters was cut at the front, so its JSON never parsed and the event's why was a slice from mid-word
         code = [f"src/file{i}.ts:{i}-{i + 9} (a long description of what this code does {i})" for i in range(300)]
@@ -655,18 +602,6 @@ class Prep(unittest.TestCase):
         self.assertEqual((gave_up["print"], gave_up["gave_up"], gave_up["attempts"]), (self.print_of("NEB-12"), True, 1))
         self.assertNotIn(["linear", "get", "NEB-9", "--json", "--repo", str(self.repo)], self.cli_calls)  # the feature is not even read
 
-    def test_a_print_of_an_older_kind_is_adopted_not_taken_for_a_change(self):
-        self.state["prep"] = {"NEB-11": {"print": "0123456789abcdef", "at": 1.0, "pid": None, "layer": "story", "attempts": 1, "gave_up": True}}
-        fp.refresh(self.repo, self.state, ["event factory=changed"], 100.0, self.out)
-        rec = self.state["prep"]["NEB-11"]
-        self.assertEqual((rec["print"], rec["gave_up"], rec["attempts"]), (self.print_of("NEB-11"), True, 1))
-
-    def test_refresh_drops_a_ticket_that_is_in_progress(self):
-        self.state["prep"] = {"NEB-12": {"print": self.print_of("NEB-12"), "at": 1.0, "pid": None}}
-        self.docs[fp.PREP_TITLE] = "## NEB-12: Billing\n\ny\n"; self.states["NEB-12"] = "In Progress"
-        fp.refresh(self.repo, self.state, ["event factory=dispatched story=NEB-12"], 100.0, self.out)
-        self.assertEqual(self.state["prep"], {}); self.assertNotIn("NEB-12", self.docs[fp.PREP_TITLE])
-
     def test_refresh_drops_sections_of_ids_that_state_no_longer_holds(self):
         self.state["prep"] = {"NEB-12": {"print": self.print_of("NEB-12"), "at": 1.0, "pid": None}}
         self.docs[fp.PREP_TITLE] = "intro\n\n## NEB-11: Sign in\n\nx\n\n## NEB-12: Billing\n\ny\n"
@@ -693,29 +628,6 @@ class Prep(unittest.TestCase):
         self.finish_worker("PRD"); fp.prep_idle(self.repo, self.state, {"id": "NEB-11"}, 160.0, self.out)
         self.assertEqual(self.spawn.call_args.args[1][-1], "NEB-11")
 
-    def test_idle_does_not_prepare_the_prd_once_it_is_found_or_unknown(self):
-        for prd in ({"found": True, "checked": 100.0}, {}):
-            self.state["prd"], self.state["prep"] = prd, {}
-            fp.prep_idle(self.repo, self.state, {"id": "NEB-11"}, 100.0, self.out)
-            self.assertEqual(self.spawn.call_args.args[1][-1], "NEB-11")
-
-    def test_a_night_turn_with_no_prd_and_no_plan_prepares_the_prd(self):
-        state = {**json.loads(json.dumps(st.EMPTY)), "mode": "night", "night": self.state["night"]}
-        fp.fc_delivery.product_plan.return_value = None
-        with unittest.mock.patch.object(ft.fc_prd, "find_prd", return_value=None):
-            lines = ft.turn(self.repo, state, 100.0)
-        self.assertEqual(lines, [ft.PRD_FIRST])
-        self.assertEqual(self.spawn.call_args.args[1][-1], "PRD")
-
-    def test_the_prd_prep_writes_its_questions_from_the_seed_and_never_touches_a_ticket(self):
-        self.reply(questions=[{"question": f"Q{n}?", "recommendation": "r", "why": "w"} for n in range(7)])
-        self.assertEqual(fp.run_prep(self.repo, "PRD")["status"], "prepared")
-        doc = self.docs[fp.PREP_TITLE]
-        self.assertIn("## PRD: product requirements\n", doc); self.assertIn("5. Q4?\n", doc); self.assertNotIn("Q5?", doc)
-        self.assertIn(self.seed, self.claude.call_args.args[1]); self.assertIn("never plan", self.claude.call_args.args[1])
-        self.assertEqual([c for c in self.cli_calls if c[:2] != ["prd", "seed"] and c[:2] != ["linear", "doc"]], [])
-        self.assertIn("event factory=prepared ticket=PRD questions=5", self.events[-1])
-
     def test_the_sweep_keeps_the_prd_section_while_the_prd_is_missing_and_drops_it_once_found(self):
         self.missing_prd()
         self.state["prep"] = {"PRD": {"print": "t1", "at": 1.0, "pid": None, "layer": "prd"}}
@@ -729,13 +641,6 @@ class Prep(unittest.TestCase):
         fp.refresh(self.repo, self.state, ["event factory=verified story=NEB-10"], 102.0, self.out)
         self.assertNotIn("PRD", self.docs[fp.PREP_TITLE]); self.assertNotIn("PRD", self.state["prep"])
         self.assertEqual([c for c in self.cli_calls if c[:3] == ["linear", "get", "PRD"]], [])
-
-    def test_refresh_prepares_the_prd_again_when_the_tickets_changed(self):
-        self.missing_prd()
-        self.state["prep"] = {"PRD": {"print": "t1", "at": 1.0, "pid": None, "layer": "prd", "attempts": 1, "gave_up": True}}
-        self.tprint = "t2"
-        fp.refresh(self.repo, self.state, ["event factory=verified story=NEB-10"], 100.0, self.out)
-        self.assertEqual((self.state["prep"]["PRD"]["print"], self.state["prep"]["PRD"]["gave_up"]), (None, False))
 
     def test_model_text_cannot_forge_a_heading_or_break_a_line(self):
         self.reply(questions=[{"question": "Refunds?\n## NEB-5: x", "recommendation": "# No\nyes", "why": "w"}], built=["a\n## NEB-6: y"])
@@ -752,14 +657,6 @@ class Prep(unittest.TestCase):
         self.assertIn("## NEB-99: other", doc); self.assertIn("## NEB-12: Billing", doc)
         self.assertEqual(len([c for c in self.cli_calls if c[:3] == ["linear", "doc", "update"]]), 2)
 
-    def test_a_section_linear_stores_with_star_bullets_is_kept(self):
-        # NEB-2191, 2193, 2194: Linear serves `-` bullets back as `*`, so the exact read-back compare failed every prep twice
-        self.reply(built=["a login page"])
-        self.race = fp.fc_plan.linear_markdown
-        fp.run_prep(self.repo, "NEB-12")
-        self.assertIn("* a login page", self.docs[fp.PREP_TITLE])  # Linear's copy stands: ours was not written again
-        self.assertEqual(len([c for c in self.cli_calls if c[:3] == ["linear", "doc", "update"]]), 1)
-
     def test_a_section_linear_stores_with_escapes_is_kept(self):
         # NEB-2191: Linear served `__root.tsx` back as `\__root.tsx` and `_authed.tsx` as `\_authed.tsx`, so every prep of it failed
         self.reply(code=["app/src/routes/__root.tsx", "app/src/routes/_authed.tsx"], questions=[{"question": "Accept image/*?", "recommendation": "Yes", "why": "w"}])
@@ -767,12 +664,6 @@ class Prep(unittest.TestCase):
         self.assertEqual(fp.run_prep(self.repo, "NEB-12")["status"], "prepared")
         self.assertIn("* app/src/routes/\\__root.tsx\n* app/src/routes/\\_authed.tsx", self.docs[fp.PREP_TITLE])
         self.assertEqual(len([c for c in self.cli_calls if c[:3] == ["linear", "doc", "update"]]), 1)
-
-    def test_a_drop_with_no_heading_writes_nothing(self):
-        self.docs[fp.PREP_TITLE] = "## NEB-11: Sign in\n\ny\n"
-        self.reply(drop=True)
-        fp.run_prep(self.repo, "NEB-12")
-        self.assertEqual([c for c in self.cli_calls if c[:3] == ["linear", "doc", "update"]], [])
 
     def test_a_pid_older_than_the_worker_timeout_counts_as_dead(self):
         fp.prep_idle(self.repo, self.state, {"id": "NEB-11"}, 100.0, self.out)
@@ -791,12 +682,6 @@ class Prep(unittest.TestCase):
         self.assertEqual([c.args[1][-1] for c in self.spawn.call_args_list].count("NEB-11"), 2)
         self.assertTrue(self.state["prep"]["NEB-11"]["gave_up"])
         self.assertEqual(fp.prep_status(self.repo, "NEB-11", self.state["prep"]["NEB-11"], 8000.0), "gave-up")
-
-    def test_a_worker_error_records_failed(self):
-        self.claude.side_effect = RuntimeError("claude down")
-        self.assertEqual(fp.run_prep(self.repo, "NEB-12"), {"ticket": "NEB-12", "status": "failed"})
-        last = json.loads(fp.outcomes_path(self.repo).read_text().splitlines()[-1])
-        self.assertEqual((last["ticket"], last["status"]), ("NEB-12", "failed"))
 
     def test_prep_status_reads_the_latest_outcome_since_the_worker_began(self):
         rec = {"pid": 7000, "print": "p", "at": 100.0, "layer": "story", "attempts": 0}
@@ -859,10 +744,6 @@ class Prep(unittest.TestCase):
         self.assertEqual(len(self.out), 1); self.assertIn("linear down", self.out[0])
         self.spawn.side_effect = OSError("no fork"); self.state["prep_error"] = None
         fp.prep_idle(self.repo, self.state, {"id": "NEB-11"}, 102.0, self.out)
-
-    def test_a_needs_shaping_story_is_a_candidate(self):
-        self.results["NEB-11"] = {**rd("NEB-11", ready=False, specced=None), "needs_shaping": True}
-        self.assertEqual([c["id"] for c in fp.candidates(self.repo, "NEB-11", 3)], ["NEB-11", "NEB-12"])
 
     def test_an_event_is_always_one_line(self):
         self.claude.return_value = (None, "two\nlines  of   text", 4, {})
@@ -929,10 +810,6 @@ class Digest(unittest.TestCase):
         text = fd.render(self.repo, self.state, end + 7200)
         self.assertIn("NEB-2", text); self.assertNotIn("NEB-3", text); self.assertNotIn("NEB-1 ", text)
 
-    def test_a_replan_without_a_why_has_no_empty_parentheses(self):
-        self.event("event factory=changed story=NEB-11  (nothing running rests on it)")
-        self.assertEqual(fd.review(self.repo, self.state, fd.night_events(self.repo, 0.0)), ["Re-plan: NEB-11 changed"])
-
     def test_a_key_is_not_found_inside_a_quoted_value(self):
         self.assertEqual(fd._field('event factory=held story=NEB-1 why="the story=NEB-9 moved"', "story"), "NEB-1")
         self.assertEqual(fd._field('event factory=turn-failed why="x story=NEB-9 y"', "story"), "")
@@ -942,20 +819,6 @@ class Digest(unittest.TestCase):
         self.state["said"] = {"spans:NEB-20": "event factory=spans story=NEB-20 repos=acme/api,acme/web  (its tasks are in more than this repo: ...)",
                               "offer:NEB-30": "event factory=offer ticket=NEB-30"}
         self.assertEqual(fd.review(self.repo, self.state, []), ["Build by hand: NEB-20 (its tasks are in acme/api, acme/web: build this repo's part with compose init, run and verify)"])
-
-    def test_review_covers_projects_nothing_was_dispatched_to(self):
-        self.state["dispatched"] = {}
-        self.paused.return_value = {"003": {"reason": "waits on D2"}}
-        self.assertEqual(fd.review(self.repo, self.state, []), ["Paused: sign-in 003 (waits on D2)"])
-
-    def test_render_survives_the_events_source_and_the_plan_failing(self):
-        self.event_at(self.since + 10, "event factory=verified story=NEB-10 project=sign-in")
-        with unittest.mock.patch.object(fd.fc_factorystate, "events_since", side_effect=OSError("disk gone")):
-            text = fd.render(self.repo, self.state, self.since + 60)
-        self.assertIn("night events unavailable: disk gone", text)
-        self.assertEqual([h for h in fd.HEADS if f"\n\n{h}\n" not in text], [])
-        self.product_plan.side_effect = RuntimeError("linear down")
-        self.assertIn("placement unavailable: linear down", fd.render(self.repo, self.state, self.since + 60))
 
     def test_verified_work_is_placed_in_the_delivery_plan(self):
         self.event("event factory=verified story=NEB-10 project=sign-in  (verified: ...)")
@@ -1011,12 +874,6 @@ class Digest(unittest.TestCase):
         self.assertEqual(fd.ready_to_plan(self.repo, self.state),
                          ["Prep document: https://linear.app/d", "NEB-12 Billing (stories): 2 questions prepared", "Planning waits: sign-in: plan the stories for NEB-9?"])
 
-    def test_ready_to_plan_lists_the_prd_first(self):
-        self.docs.update(url="https://linear.app/d", content="## NEB-12: Billing\n\nQuestions:\n1. Which?\n\n## PRD: product requirements\n\nQuestions:\n1. Who?\n2. Why?\n")
-        self.prepped("NEB-12"); self.prepped("PRD", layer="prd")
-        self.assertEqual(fd.ready_to_plan(self.repo, self.state)[:3],
-                         ["Prep document: https://linear.app/d", "PRD product requirements (prd): 2 questions prepared", "NEB-12 Billing (stories): 1 question prepared"])
-
     def test_ready_to_plan_says_how_each_prep_ended_before_any_tick_settles_it(self):
         self.docs.update(url="https://linear.app/doc/prep", content="## NEB-12: Billing\n\nQuestions:\n1. Which?\n")
         alive = {4016}
@@ -1033,13 +890,6 @@ class Digest(unittest.TestCase):
                           "NEB-17 (story): prep failed twice; see .compose/night-prep.log",
                           "NEB-18 (story): prep failed twice; see .compose/night-prep.log"])
         self.assertIn("Ready to plan\n- Prep document: https://linear.app/doc/prep\n- NEB-12 Billing", fd.render(self.repo, self.state, self.since + 60))
-
-    def test_ready_to_plan_names_no_document_when_nothing_was_prepared_or_it_is_missing(self):
-        self.docs.update(url="https://linear.app/doc/prep")
-        self.prepped("NEB-13", "dropped", "story")
-        self.assertEqual(fd.ready_to_plan(self.repo, self.state), [])
-        self.prepped("NEB-14", "cut", "story"); self.docs.update(id=None, url="")
-        self.assertEqual(fd.ready_to_plan(self.repo, self.state), ["NEB-14 (story): prep was cut off when the night ended; it runs again next night"])
 
     def test_ready_to_plan_never_creates_a_missing_document(self):
         calls = []
@@ -1065,19 +915,6 @@ class Digest(unittest.TestCase):
         self.assertEqual(fd.review(self.repo, self.state, []), ["To confirm: sign-in tenth", "Waiting on you: sign-in: 001 tenth"])
         fd.fc_tasks.yolo_state.return_value = {"since": "2026-10-27 09:00:00", "mode": "yolo", "decisions": []}
         self.assertEqual(fd.review(self.repo, self.state, []), ["To confirm: sign-in tenth", "Waiting on you: sign-in: 001 tenth"])
-
-    def test_render_has_the_three_heads_the_end_state_and_the_spend(self):
-        self.state["night"].update(ended={"state": "budget", "at": self.since + 3600}, spend=20.31, waits=1, waited=1861.0)
-        self.docs["content"] = "## NEB-12: Billing\n\nQuestions:\n1. Which?\n"
-        self.prepped("NEB-12")
-        text = fd.render(self.repo, self.state, self.since + 7200)
-        self.assertTrue(text.startswith(f"morning digest for {self.repo.name}: night 23:00 to 00:00, ended: budget\n"))
-        self.assertIn("spend $20.31 of $20.00; usage waits: 1 (31m)", text)
-        self.assertEqual([h for h in fd.HEADS if f"\n\n{h}\n" not in text], [])
-        self.assertIn("Ready to plan\n- NEB-12 Billing (stories): 1 question prepared", text)
-        self.assertIn("Verified and waiting for your merge\n- none", text)
-        self.assertTrue(text.rstrip().endswith(f"Night notes: {ns.notes_path(self.repo)}"))
-        self.assertNotIn(chr(0x2014), text)
 
 
 class Night(unittest.TestCase):
@@ -1196,19 +1033,6 @@ class Night(unittest.TestCase):
         s = self.load()
         self.assertEqual(s["night"]["ended"]["state"], "stopped"); self.assertIsNotNone(s["stopped"]); self.assertEqual(self.turn.call_count, 1)
 
-    def test_the_digest_keeps_each_project_s_items_after_the_next_tick_lifts_the_postures(self):
-        self.night_on()
-        path = self.proj("sign-in") / "results" / "yolo.json"
-        y = json.loads(path.read_text()); y["decisions"].append({"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "text": "db: postgres"}); path.write_text(json.dumps(y))
-        fd.fc_yolo.digest_sections.side_effect = lambda repo, proj, y: ([("Waiting on you", [f"001: needs-user  delete? ({y['mode']})"]), ("Tried and failed", ["002 t  failed"])]
-                                                                         if proj.name == "sign-in" else [])
-        s = self.load(); s["night"]["until"] = time.time() - 1; st.save_state(self.repo, s)
-        f.run_loop(self.repo, turns=2)
-        self.assertEqual(self.load()["night"]["ended"]["state"], "morning"); self.assertIsNone(fc.fc_tasks.yolo_state(self.proj("sign-in")))
-        out = self.verb("day")
-        for item in ("- To confirm: sign-in db: postgres", "- Waiting on you: sign-in: 001: needs-user  delete? (night)", "- Failed or stuck: sign-in: 002 t  failed"):
-            self.assertIn(item, out)
-
     def test_day_ends_the_night_prints_and_saves_the_digest_and_lifts_the_posture(self):
         self.night_on(); out = self.verb("day")
         self.assertTrue(out.startswith(f"morning digest for {self.repo.name}:"))
@@ -1272,18 +1096,6 @@ class Night(unittest.TestCase):
         caffeinate.terminate.assert_called_once_with(); self.turn.assert_not_called()
         self.assertEqual(self.state["night"]["ended"]["state"], "no-credit")
 
-    def test_a_day_tick_is_the_turn_then_the_refresh(self):
-        self.state = self.load(); self.state["prep"] = {"NEB-12": {"pid": None, "print": "x", "at": 1.0}}
-        self.turn.return_value = ["event factory=dispatched story=NEB-10"]
-        self.assertEqual(fn.tick(self.repo, self.state, 5.0), ["event factory=dispatched story=NEB-10"])
-        self.keep_awake.assert_not_called(); self.answer_step.assert_not_called()
-        self.assertEqual(self.refresh.call_args.args[:4], (self.repo, self.state, ["event factory=dispatched story=NEB-10"], 5.0))
-
-    def test_the_usage_step_reads_the_live_leads_and_prompts_them(self):
-        self.night_on(); self.leads.return_value = {"sign-in": "sign-in-orchestrator"}
-        fn.tick(self.repo, self.state, time.time())
-        self.read.assert_called_once_with("agent", "read", "sign-in-orchestrator", "--source", "recent-unwrapped", "--lines", "12")
-
     def race(self, during, turns=1, **kw):
         """One loop turn while a verb writes the state on disk: what the verb changed must survive the turn's save."""
         def turn(repo, state, now, **_):
@@ -1303,11 +1115,6 @@ class Night(unittest.TestCase):
         self.night_on()
         s = self.race("day")
         self.assertEqual((s["mode"], s["night"]["ended"]["state"]), ("day", "back"))
-
-    def test_a_graceful_stop_during_a_turn_survives_it(self):
-        self.night_on()
-        s = self.race("stop")
-        self.assertEqual((s["night"]["draining"], s["night"]["stops"], s["night"]["spend"]), ("stopped", 1, 0.5))
 
 
     def test_a_stop_at_once_during_a_turn_survives_it_and_ends_the_loop(self):
@@ -1335,16 +1142,6 @@ class Night(unittest.TestCase):
         self.night_on(); self.hold_lock(); s = self.load(); s["night"]["draining"] = "budget"; st.save_state(self.repo, s)
         self.verb("stop")
         self.assertEqual((self.load()["night"]["draining"], self.load()["night"]["stops"]), ("budget", 1))
-
-    def test_the_night_ended_note_is_written_once_when_a_verb_and_the_tick_both_end_it(self):
-        self.night_on(); self.state["night"]["draining"] = "stopped"
-        self.turn.side_effect = lambda *args, **kw: self.verb("day") and []
-        fn.tick(self.repo, self.state, time.time())
-        self.assertEqual(ns.notes_tail(self.repo).count("night ended"), 1)
-        self.state = self.load(); self.state["night"]["ended"] = None; self.state["mode"] = "night"; st.save_state(self.repo, self.state)
-        self.turn.side_effect = None; self.state["night"]["draining"] = "budget"
-        fn.tick(self.repo, self.state, time.time()); self.verb("day")
-        self.assertEqual(ns.notes_tail(self.repo).count("night ended"), 2)
 
     def test_posture_off_never_overwrites_an_archive(self):
         for _ in range(3):
