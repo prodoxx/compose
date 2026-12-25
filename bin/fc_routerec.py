@@ -13,8 +13,9 @@ def workflow_part(route, pin):
         bug = "Bug label and " if route["workflow"] == "fix-then-regression-test" else ""
         return f"workflow {route['workflow']} from its {bug}protected test"
     floored = route["decided_by"] == "floor"
-    part = f"workflow {pin} pinned" if pin else f"workflow {'check-only' if floored else route['workflow']} from its proof labels"
-    return part + (", refused by the floor" if floored else "")
+    if pin:
+        return f"workflow {pin} pinned" + (", refused by the floor" if floored else "")
+    return f"workflow {route['workflow']} from " + ("the floor, whatever its proof labels say" if floored else "its proof labels")
 
 
 def route_reason(route, state):

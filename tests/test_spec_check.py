@@ -719,6 +719,12 @@ class ProofLabels(unittest.TestCase):
 
     def test_a_task_a_policy_forces_to_test_first_still_owes_a_protected_test(self):
         self.assertEqual(self.gaps("1 test, 2 test", "test-first", files="src/x.js", test="bun run build"), ["empty `protected:`"])
+        sure = lambda choice: {"choice": choice, "probabilities": {choice: 0.9}, "confidence": 0.9}
+        state = {"criteria": ["a", "b"], "bug": {"label": False}, "test": None}
+        with mock.patch.object(fc.fc_models, "jev_ask", return_value={"answers": {"depth": sure("STANDARD"), "proof1": sure("TEST"), "proof2": sure("CHECK")}}):  # implement-then-test, but for the policy
+            route = fc.fc_route.fc_routejev.decide({}, {}, state, [{"name": "Payments", "checks": []}], [], dict)
+        proof = ", ".join(f"{n} {p}" for n, p in enumerate(route["proofs"], 1))
+        self.assertEqual(self.gaps(proof, route["workflow"], files="src/x.js, src/x.test.js", test="bun test src/x.test.js"), ["empty `protected:`"])
 
     def test_scenarios_name_the_criteria_labelled_test_only(self):
         kv = {"files": "src/x.js, src/x.test.js", "test": "bun test src/x.test.js"}
@@ -726,6 +732,13 @@ class ProofLabels(unittest.TestCase):
         self.assertEqual(self.gaps("1 check, 2 test", scenarios=[(1, FULL), (2, FULL)], **kv), ["scenario ids 1, 2 do not match the criteria labelled `test` (expected 2)"])
         self.assertEqual(self.gaps("1 check, 2 check", "check-only", scenarios=[(1, FULL)], files="src/x.js"), ["scenario ids 1 do not match the criteria labelled `test` (expected none)"])
         self.assertEqual(self.gaps("1 check, 2 check", scenarios=[(1, FULL), (2, FULL)], protected="src/x.test.js", files="src/x.js"), [])
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", scenarios=[(1, FULL), (2, FULL)], status="Done", files="src/x.js"), [])  # built before it was labelled
+
+    def test_the_test_file_a_test_label_asks_for_is_not_counted_toward_the_file_cap(self):
+        kv = {"files": "src/a.js, src/b.js, spec/a_spec.rb", "test": "rspec spec/a_spec.rb"}
+        self.assertEqual(self.gaps("1 check, 2 test", **kv), [])
+        self.assertEqual(self.gaps("1 check, 2 check", "check-only", **kv), ["too big: owns 3 files (max 2)"])
+        self.assertEqual(self.gaps("1 check, 2 test", **{**kv, "files": "src/a.js, src/b.js, src/c.js, spec/a_spec.rb"}), ["too big: owns 3 files (max 2)"])
 
 
 class SharedTestFile(unittest.TestCase):

@@ -34,7 +34,7 @@ class Ask(unittest.TestCase):
     def test_confident_answers_route_without_retry(self):
         good = reply(depth=ans("STANDARD", 0.65), proof1=ans("TEST", 0.6), policy0=ans("APPLIES", 0.9))
         route, ask, more = self.decide([good], plain=PLAIN[:1])
-        self.assertEqual(route, {"workflow": "implement-then-test", "proofs": ["test"], "depth": "DEEP", "decided_by": "jev", "confidence": 0.6,
+        self.assertEqual(route, {"workflow": "test-first", "proofs": ["test"], "depth": "DEEP", "decided_by": "floor", "confidence": 0.6,
                                  "answers": good["answers"], "retry": None, "fallback": None, "fell_back": [], "floor": ["Secrets"], "checks": ["t"]})
         self.assertEqual((ask.call_args.args[2:], more.call_count), ((STATE, fc_routejev.route_questions(STATE, PLAIN[:1]), "Jev route"), 0))
         route, ask, _ = self.decide([reply(depth=ans("FAST", 0.9), proof1=ans("CHECK", 0.9))], state={**STATE, "pin": "fix-then-regression-test"})
@@ -128,12 +128,12 @@ class Floor(unittest.TestCase):
         with mock.patch.object(fc.fc_models, "jev_ask", side_effect=side_effect) as ask:
             return fc_routejev.decide({}, {}, STATE, list(matched), list(plain), mock.Mock(return_value=CALLERS)), ask.call_count
 
-    def test_glob_match_and_applying_plain_policies_floor_deep_and_change_nothing_else(self):
+    def test_glob_match_and_applying_plain_policies_floor_deep_and_force_test_first(self):
         good = reply(**SURE, policy0=ans("DOES_NOT_APPLY", 0.6), policy1=ans("APPLIES", 0.9), policy2=ans("DOES_NOT_APPLY", 0.95))
         bare, _ = self.decide([good])
         self.assertEqual(pick(bare, "depth", "floor", "checks"), ("STANDARD", [], []))
         route, calls = self.decide([good], [GATE], TRIO)
-        self.assertEqual((route, calls), ({**bare, "depth": "DEEP", "floor": ["Gate", "Docs"], "checks": ["v", "d"]}, 1))
+        self.assertEqual((route, calls), ({**bare, "workflow": "test-first", "decided_by": "floor", "depth": "DEEP", "floor": ["Gate", "Docs"], "checks": ["v", "d"]}, 1))
 
     def test_floor_reads_the_last_reply_and_an_unsure_policy_floors_without_a_fallback(self):
         first = reply(**SURE, policy0=ans("APPLIES", 0.9), policy1=ans("DOES_NOT_APPLY", 0.4), policy2=ans("APPLIES", 0.9))
@@ -177,9 +177,11 @@ class CheckOnlyDecide(unittest.TestCase):
 
     def test_a_floored_task_counts_every_criterion_as_test(self):
         gate = {"name": "Gate", "statement": "Verify.", "globs": ["bin/x.py"], "checks": []}
-        said = reply(depth=ans("STANDARD", 0.9), proof1=ans("CHECK", 0.9), proof2=ans("CHECK", 0.9))
-        route, _ = self.decide([said], state=TWO, matched=[gate])
-        self.assertEqual((route["workflow"], set(route["proofs"]), len(route["proofs"])), ("test-first", {"test"}, 2))
+        for first, bug, want in (("CHECK", False, "test-first"), ("TEST", False, "test-first"), ("TEST", True, "fix-then-regression-test")):
+            with self.subTest(first=first, bug=bug):
+                said = reply(depth=ans("STANDARD", 0.9), proof1=ans(first, 0.9), proof2=ans("CHECK", 0.9))
+                route, _ = self.decide([said], state={**TWO, "bug": {"label": bug}}, matched=[gate])
+                self.assertEqual(pick(route, "workflow", "proofs", "depth"), (want, ["test", "test"], "DEEP"))
 
     def test_a_reassessment_keeps_check_only_asks_the_depth_and_a_floor_only_deepens(self):
         state = {**CHECK, **RECORDED}

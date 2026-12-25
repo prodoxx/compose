@@ -68,7 +68,7 @@ Every title, description, and criterion you write follows sections/0w.md: plain 
    needs it and lacks it gets `compose linear update <story> --skip-qa`. The CLI adds the team's Skip QA label when the team keeps one,
    and adds it by itself to every task, old ones too, and to every issue with a label the workspace lists in `linear_skip_qa.always`. A story with any change a user can see or do keeps no mark.
    Cut each checked story into task issues with `compose linear create`. A task is the smallest unit worth its own review, right-sized when all hold:
-   - one or two files in `files:` (a named lockfile does not count), one test command, at most five acceptance criteria
+   - one or two files in `files:` (a named lockfile does not count, nor does the test file added for a `test` label), one test command, at most five acceptance criteria
    - `test:` is the cheapest existing check that shows the work exists (the unit's existing test file, the build, a lint, a probe), and the task writes no test unless the judge labels one of its criteria `test` (step 5)
    - a task whose files a Verification policies glob matches, or that the product owner asked a test for, names its test path under `protected:` and gets a writer, whatever its labels
    - no `route:` line: the labels decide the workflow (`compose quick` pins `check-only` when it is asked for)

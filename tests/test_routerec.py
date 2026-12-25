@@ -73,10 +73,10 @@ class CheckOnlyReason(unittest.TestCase):
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1, pin="check-only")),
                          f"workflow check-only pinned, depth FAST from check-only after a retry, dependency analysis unavailable; {REST}; n")
 
-    def test_a_floored_route_says_the_floor_refused_check_only(self):
-        r = route(decided_by="floor", depth="DEEP", floor=["Secrets", "Gate"])
+    def test_a_floored_route_says_the_floor_decided_it(self):
+        r = route(workflow="test-first", decided_by="floor", depth="DEEP", floor=["Secrets", "Gate"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1)),
-                         f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow check-only from its proof labels, refused by the floor; {REST}; floor DEEP from Secrets, Gate")
+                         f"Jev: depth STANDARD (p 0.72, confidence 0.65), workflow test-first from the floor, whatever its proof labels say; {REST}; floor DEEP from Secrets, Gate")
         r = route(decided_by="floor", depth="DEEP", confidence=None, answers={}, floor=["Secrets"])
         self.assertEqual(fc_routerec.route_reason(r, state(ONE, 1, pin="check-only")), f"workflow check-only pinned, refused by the floor; {REST}; floor DEEP from Secrets")
 

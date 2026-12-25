@@ -109,8 +109,9 @@ def decide(env, cfg, state, matched, plain, more):
         decided_by = "jev" if retry is None else "jev after retry"
         if fell:
             decided_by = "fallback" if len(fell) == len(asked) else decided_by + " + fallback"
-    if floor and workflow == "check-only" and not recorded:
-        workflow, decided_by, pin, rule = "test-first", "floor", None, None
+    if floor and not recorded and (workflow == "check-only" or not (pin or rule)):  # the policy asks for a test, whatever the labels say
+        if workflow != "fix-then-regression-test":
+            workflow, decided_by, pin, rule = "test-first", "floor", None, None
         proofs = ["test"] * len(names)  # as with a protected test
         fell = [k for k in fell if k == "depth"]  # an unsure label decided nothing
     label = "pin" if pin else "rule" if rule else None

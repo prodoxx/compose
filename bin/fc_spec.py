@@ -220,7 +220,7 @@ def cmd_tasks(a):
         print("\n  WARNING two design tasks own the same page (one page per task):")
         for p, ids in page_clashes.items():
             print(f"    {p}: {', '.join(ids)}")
-    big = [(m["id"], why) for m in open_tasks if (why := too_big(m))]
+    big = [(m["id"], why) for m in open_tasks if (why := too_big(m, fc_routerec.task_proofs((issues.get(m.get("linear")) or {}).get("description") or "")))]
     if big:
         print("\n  WARNING TASK TOO BIG: split it before `run`; a task is one tiny change a fast model finishes in one short turn:")
         for tid, why in big:
@@ -391,10 +391,11 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
         bullets = fc_tasks.parse_criteria(desc)
         if meta:
             gaps = list(placed[meta["id"]][1])
+            built = (meta.get("linear_state") or "").lower() in ("in review", "done")  # a built task is judged on its code, not on a brief nobody builds from again
             if more := fc_tasks.extra_blocks(desc):  # a write that held a block once added another (#454); a reroute does not (#485)
                 gaps.append(more + "; keep the one you mean and write the whole body with `compose linear update <id> --description`")
-            if too_big(meta):
-                gaps.append(f"too big: {too_big(meta)}")
+            if why := too_big(meta, fc_routerec.task_proofs(desc)):
+                gaps.append(f"too big: {why}")
             if len(bullets) > 5:
                 gaps.append(f"{len(bullets)} bullets under `## Acceptance criteria` (max 5)")
             if meta["kind"] == "design":  # it names its Figma page and frames, and its test is the judge
@@ -408,7 +409,6 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
                              and (proofs is None or fc_routerec.parse_route(desc).get("workflow") == "test-first"))  # else no writer's test is due: it deletes, a pin or its labels say how it is proven, or it is built by hand
                 if unwritten:
                     gaps.append("empty `protected:`")
-                built = (meta.get("linear_state") or "").lower() in ("in review", "done")  # a built task is judged on its code, not on a brief nobody builds from again
                 if not unwritten and not built:
                     gaps += label_gaps(meta, proofs)
                 if meta["figma_nodes"] and not built and not any(fc_designmatch.MEASURED.search(b) for b in bullets):  # criteria of words alone let a build with none of the node's styling pass (#496)
@@ -426,7 +426,7 @@ def spec_check(data, checks=(), defined=None, scripts=None, repos=None, bases=No
             gaps += whole_shared_text(whole.get(meta["id"], {}))
             if re.search(r"(?i)contract\.md|\b(?:from|in|per|see) the (?:groundwork )?contract\b", desc):
                 gaps.append("the brief points at the contract, which implementers never see: state its signatures and exact lines in the brief")
-            gaps += scenario_gaps(desc, None if meta["protected"] else fc_routerec.task_proofs(desc))
+            gaps += scenario_gaps(desc, None if meta["protected"] or built else fc_routerec.task_proofs(desc))
             gaps += beyond_implementer(meta, desc)
             gaps += [] if (meta.get("linear_state") or "").lower() in ("in review", "done") else fc_clauses.departure(data["feature"].get("description") or "", desc)  # "keep the existing X" against a decision to follow a prototype (#576)
             out.append((not gaps, i["id"], "task", gaps))
@@ -536,14 +536,14 @@ def scenario_gaps(desc, proofs=None):
 
 MAX_TASK_FILES, MAX_TASK_BRIEF = 2, 2500  # the size the fast implementers pass first try; bigger ones are where they miss
 
-def too_big(meta):
+def too_big(meta, proofs=None):
     """Why a task is too big for one fast turn, or None. Cheap signals only: files it owns and the length of its brief.
-    A lockfile it names is regenerated, not written, so it counts toward neither the cap nor the branch's lines.
+    A lockfile it names is regenerated, not written, so it counts toward neither the cap nor the branch's lines. The test file a `test` label in `proofs` asks for is outside the cap too.
     A hand task is never dispatched, so no implementer reads its brief or misses on its size."""
     if meta.get("kind") == "hand":
         return None
     why = []
-    owned = [f for f in meta["files"] if not fc_worktree.GENERATED_RE.search(f)]
+    owned = [f for f in meta["files"] if not fc_worktree.GENERATED_RE.search(f) and f not in (fc_reads.tests_run(meta["files"], meta["test"])[:1] if "test" in (proofs or ()) else ())]
     if len(owned) > MAX_TASK_FILES:
         why.append(f"owns {len(owned)} files (max {MAX_TASK_FILES})")
     if len(meta.get("body") or "") > MAX_TASK_BRIEF:
