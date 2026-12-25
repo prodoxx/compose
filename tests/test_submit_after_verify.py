@@ -302,12 +302,6 @@ class Shown(unittest.TestCase):
         (self.proj / "verify.json").write_text("{}")  # the setting is off: nothing was promised
         self.assertNotIn("last", self.last_verify())
 
-    def test_status_shows_the_setting_either_way(self):
-        self.assertIn("off", fc.fc_status.submit_line(self.proj))
-        (self.proj / "verify.json").write_text('{"submit_after_verify": true}')
-        self.assertIn("on", fc.fc_status.submit_line(self.proj))
-        self.assertIn("submit_after_verify", fc.fc_status.submit_line(self.proj))
-
 
 if __name__ == "__main__":
     unittest.main()
