@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import argparse, io, json, os, re, tempfile, unittest
+import argparse, io, json, os, re, shutil, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -29,12 +29,14 @@ class Verdict(unittest.TestCase):
         self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, False, "nothing shows", self.frame, "qa")["result"], "fail")
         self.assertEqual(proof(), ["AC1", "AC2"])
 
-    def test_a_verdict_names_the_commit_the_newest_hand_test_started_on(self):
-        for run, sha in (("20261224-090000", TOP), ("20261225-090000", SEEN)):
-            (self.proj / "results" / "handtest" / run).mkdir(parents=True)
-            (self.proj / "results" / "handtest" / run / "top").write_text(sha)
-        (self.proj / "results" / "handtest" / "20261225-100000").mkdir()  # its teammates never started
-        self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", self.frame, "qa")["commit_sha"], SEEN)
+    def test_a_verdict_names_the_commit_of_the_hand_test_its_frame_is_from(self):
+        runs = self.proj / "results" / "handtest"
+        for run, sha in (("20261224-090000", SEEN), ("20261225-090000", TOP)):
+            (runs / run / "frames").mkdir(parents=True)
+            (runs / run / "top").write_text(sha)
+        frame = runs / "20261224-090000" / "frames" / "0007.png"
+        frame.write_text("")
+        self.assertEqual(fc_handtest.verdict(self.repo, self.proj, "JOB-1", 1, True, "it says Saved", frame, "qa")["commit_sha"], SEEN)
         self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text())["commit"], TOP)
 
     def test_a_verdict_without_its_frame_or_for_a_criterion_not_labelled_hand_is_refused(self):
@@ -73,12 +75,12 @@ class HandTest(unittest.TestCase):
         self.proj = self.repo / ".compose" / "p"
         (self.proj / "results").mkdir(parents=True)
 
-    def handtest(self, print_, extra=None):
+    def handtest(self, print_, extra=None, crew=None):
         (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
         out, started = io.StringIO(), []
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("sys.stdout", out), mock.patch.object(fc.fc_core, "free_port", return_value=9411), \
                 mock.patch.object(fc.fc_handtest, "stack_top", return_value=TOP), \
-                mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=started.append):
+                mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=crew or started.append):
             fc.fc_handtest.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="p", extra=extra, print_=print_, verdict=None))
         return out.getvalue(), started
 
@@ -114,6 +116,10 @@ class HandTest(unittest.TestCase):
         self.assertTrue(all(s.action == "start" and s.project == "p" and s.model is None for s in started))
         self.assertEqual(len(list((self.proj / "results" / "handtest").iterdir())), 1)
         self.assertIn("findings land in", out)
+        shutil.rmtree(self.proj / "results" / "handtest")
+        with self.assertRaises(SystemExit):  # the driver came up but waits at a dialog: the test goes on once the lead answers it
+            self.handtest(False, crew=[None, SystemExit("blocked")])
+        self.assertEqual([p.read_text() for p in (self.proj / "results" / "handtest").glob("*/top")], [TOP])
 
 
 if __name__ == "__main__":

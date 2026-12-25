@@ -27,13 +27,13 @@ Judge like a QA engineer, the UX and not the pixels:
 {record}Push: once a journey's happy path is walked, send one edge case at a time with `compose crew prompt --project {slug} --role handtest "qa: <what to try>"` and wait for its result in {steps} before the next. Pick the ones a user hits: empty, very long and invalid input, double click, back and reload mid-flow, a narrow viewport, a repeated action, a state the criteria do not mention. Also send a question when a step's result is unclear from the frames.
 Write each finding in {findings} under `## Findings` as it appears: `- <blocking|minor> <bug|criterion|ux|inconsistency>: <what>; steps: <how to reproduce>; frame <file>`.
 Change no code and no file outside {run}.
-Finish when every criterion is judged and the driver wrote `DONE` after your last request: end your `bp record`, send `qa: finished`, and report `done "<n> findings, <the blocking ones in a line>; {findings}"`.
+Finish when every criterion is judged or noted in {findings} as not reached, and the driver wrote `DONE` after your last request: end your `bp record`, send `qa: finished`, and report `done "<n> findings, <the blocking ones in a line>; {findings}"`.
 """
 
 # The words of the briefs that depend on the list: walk and judge only the listed criteria, or every story's when no story is labelled.
 LISTED = {"stories": "the stories listed below", "journeys": "the journeys of the listed stories only,", "listed": "listed "}
 EVERY = {"stories": "each story's acceptance criteria", "journeys": "every story's journey", "listed": "", "todo": "", "record": ""}
-RECORD = """Record the verdict of each listed criterion as soon as it is judged, with the frame that shows it: `compose handtest --project {slug} --verdict <story>:AC<n>=met --seen "<what was seen, under 100 characters>" --frame {run}/frames/<file>`, or `=unmet` when it is not met. A criterion not reached gets no verdict: say so in {findings}. A later verdict replaces the one before.
+RECORD = """Record the verdict of each listed criterion as soon as it is judged, with the frame that shows it: `compose handtest --project {slug} --verdict <story>:AC<n>=met --seen "<what was seen, under 100 characters>" --frame {run}/frames/<file>`, or `=unmet` when it is not met. The frame is the file in {run}: the verdict counts for the build this run started on. A criterion not reached gets no verdict: say so in {findings}. A later verdict replaces the one before.
 """
 
 
@@ -43,14 +43,16 @@ def stack_top(repo, proj):
     return fc_proof.commit_of(repo, proj, chain[-1] if chain else None)
 
 
-def tested_commit(proj):
-    """The commit the newest started hand test runs on (its run folder's `top`), "" when none was started."""
-    tops = sorted((proj / "results" / "handtest").glob("*/top"))
-    return tops[-1].read_text().strip() if tops else ""
+def tested_commit(proj, frame):
+    """The commit the hand test that `frame` is from started on (its run folder's `top`); for a frame from elsewhere the newest run's, "" with none."""
+    runs = (proj / "results" / "handtest").resolve()
+    tops, frame = sorted(runs.glob("*/top")), frame.resolve()
+    mine = [t for t in tops if frame.is_relative_to(t.parent)] or tops[-1:]
+    return mine[0].read_text().strip() if mine else ""
 
 
 def verdict(repo, proj, sid, n, met, seen, frame, by):
-    """Record on story `sid` that the hand test saw its criterion `AC<n>` met or not, at the commit that test runs on (else the stack top), and
+    """Record on story `sid` that the hand test saw its criterion `AC<n>` met or not, at the commit that test started on (else the stack top), and
     refresh results/proof.json for today's top. The ledger event."""
     if not frame.is_file():
         sys.exit(f"handtest: no frame file {frame}; pass --frame the screenshot that shows it")
@@ -69,7 +71,7 @@ def verdict(repo, proj, sid, n, met, seen, frame, by):
     top = stack_top(repo, proj)
     room = max(0, fc_ledger.DETAIL - len(f"{by}: ; frame {frame.name}"))  # the ledger cuts the end, where the frame's name is
     seen = " ".join(fc_core.scrub(seen).split())[:room]  # scrubbed before the cut, as the ledger does: half a secret is not recognized
-    ev = fc_ledger.event("", tested_commit(proj) or top, [], [fc_ledger.story_criterion_id(sid, n, text)], "hand", "handtest", "pass" if met else "fail", None,
+    ev = fc_ledger.event("", tested_commit(proj, frame) or top, [], [fc_ledger.story_criterion_id(sid, n, text)], "hand", "handtest", "pass" if met else "fail", None,
                          f"{by}: {seen}; frame {frame.name}")
     if not fc_ledger.record(proj, sid, [ev]):
         sys.exit(f"handtest: the verdict on {sid} AC{n} was not saved; free the disk and run it again")
@@ -130,8 +132,8 @@ def cmd_handtest(a):
         return print("\n".join(f"===== {role}\n{brief}" for role, brief in briefs.items()))
     if bad := fc_where.hand_test_problem(proj): sys.exit(bad)  # bp would refuse every launch: stop before two teammates start on it
     run.mkdir(parents=True, exist_ok=True)
+    (run / "top").write_text(top)  # before the start: a teammate that waits at a dialog ends this command, and the hand test still goes on
     for role, brief in briefs.items():
         fc_crew.cmd_crew(argparse.Namespace(repo=a.repo, project=proj.name, action="start", role=role, title=role.replace("-", " "), brief=brief,
                                             force=getattr(a, "force", False), model=None))
-    (run / "top").write_text(top)  # once both started: a start refused because a hand test is live must not move that one's verdicts to this commit
     print(f"hand test started: {f['driver']} drives, {f['qa']} watches; findings land in {f['findings']}")

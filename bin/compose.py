@@ -360,7 +360,7 @@ def main():
             s.add_argument("--extra", help="notes for both teammates, such as the seeded user or a journey to start with; `-` reads them from stdin")
             s.add_argument("--print", dest="print_", action="store_true", help="print the two briefs instead of starting the teammates")
             s.add_argument("--force", action="store_true", help="start the teammates although the Mac's battery is nearly empty")
-            s.add_argument("--verdict", metavar="STORY:ACn=met|unmet", help="record what the hand test saw of one `hand` criterion, at the commit the newest hand test started on, instead of starting the teammates; needs --seen and --frame")
+            s.add_argument("--verdict", metavar="STORY:ACn=met|unmet", help="record what the hand test saw of one `hand` criterion, at the commit that the hand test the frame is from started on, instead of starting the teammates; needs --seen and --frame")
             s.add_argument("--seen", help="with --verdict: what was seen, in one short line")
             s.add_argument("--frame", help="with --verdict: the screenshot file that shows it")
             s.add_argument("--by", default="qa", help="with --verdict: who judged it (default: qa)")
