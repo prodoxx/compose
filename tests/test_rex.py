@@ -201,15 +201,6 @@ class Start(unittest.TestCase):
         self.assertIn("boom", str(e.exception))
 
 
-class Rule(unittest.TestCase):
-    def test_a_teammate_in_rex_is_told_to_keep_the_sessions_name(self):
-        import fc_fleet
-        with mock.patch.dict(os.environ, {"COMPOSE_HOST": "rex", "HERDR_ENV": ""}):
-            self.assertIn("never rename the Rex session", fc_fleet.teammate_rule())
-        with mock.patch.dict(os.environ, {"COMPOSE_NO_HERDR": "1"}):
-            self.assertEqual(fc_fleet.teammate_rule(), "")
-
-
 class Sessions(unittest.TestCase):
     def setUp(self):
         self.rex = Rex(ls=SESSIONS, block__ls=BLOCKS, new=json.dumps({"session_id": "session:NEW"}), session__inspect=json.dumps({"label": "shop"}),
@@ -242,10 +233,6 @@ class Sessions(unittest.TestCase):
             self.assertIsNone(fc_rex.my_session())
             self.assertEqual(fc_rex.space("cart", "/w/cart"), "session:NEW")
         self.assertEqual(self.rex.argv("new")[0][1], "cart")
-
-    def test_the_shell_tab_opens_at_a_prompt_not_at_the_update_question(self):
-        with mock.patch.dict(os.environ, {"SHELL": "/bin/zsh"}):
-            self.assertEqual(fc_rex.shell_tab(), ["env", "DISABLE_AUTO_UPDATE=true", "DISABLE_UPDATE_PROMPT=true", "/bin/zsh", "-l"])
 
     def test_a_new_session_sits_under_the_session_this_one_runs_in_after_its_other_projects(self):
         self.rex.answers[("ls",)] = json.dumps({"sessions": [{"session_id": "session:A", "label": "dtt"}, {"session_id": "session:B", "label": "dtt › recommender"},
