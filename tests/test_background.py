@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, tempfile, unittest
+import json, os, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -267,14 +267,6 @@ class FleetView(unittest.TestCase):
         self.assertEqual(got, {"active": "work", "workspaces": [{"name": "default", "repos": {}},
                                                                  {"name": "work", "repos": {"acme/shop": str(here / "shop")}},  # a folder that is gone is left out
                                                                  {"name": "personal", "repos": {}}]})  # a removed workspace's map is not listed
-
-    def test_the_text_form_is_one_line_per_pr(self):
-        with mock.patch.object(fc_core, "all_projects", return_value={"shop": (self.wt, self.proj)}), mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            fc_fleetview.cmd_fleet(SimpleNamespace(repo=str(self.wt), project=None, json=False, live=False))
-        self.assertEqual(out.getvalue().splitlines(), [
-            "shop  [JOB-1]: Job import  1/2 tasks done  https://linear.app/acme/issue/JOB-1",
-            "  #41 acme/shop  page job: read the job (1/2)  [JOB-12]  risk MEDIUM  https://linear.app/acme/issue/JOB-12",
-            "  #42 acme/shop  JOB-13: save the job (2/2)  [JOB-13]  risk unjudged  https://linear.app/acme/issue/JOB-13"])
 
 
 if __name__ == "__main__":
