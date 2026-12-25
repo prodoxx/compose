@@ -46,6 +46,12 @@ class AttemptLoop(unittest.TestCase):
             self.assertEqual(fc.fc_implement.fc_attempt.error_step(True, fallback), "stop")
         self.assertEqual((fc.fc_implement.fc_attempt.error_step(False, BACKUP), fc.fc_implement.fc_attempt.error_step(False, None)), ("retry", "end"))
 
+    def test_a_contradiction_says_the_implementers_reads_were_restricted_only_when_the_guard_refused_some(self):
+        # #451: "the brief lacks X" read as a missing fact although X existed and the guard had refused the read
+        hint = fc.fc_implement.fc_attempt.reads_hint
+        self.assertEqual(hint(0), "")
+        self.assertIn("2 refused", hint(2)); self.assertIn("`reads:`", hint(2))
+
     def test_a_refused_turn_a_payment_stop_or_a_turn_slept_in_is_no_attempt_and_a_turn_and_its_test_are_one(self):
         log = [{"attempt": 1, "rate_limited": True}, {"attempt": 1}, {"attempt": 1, "cut_short": True}, {"attempt": 2, "slept": 5220},
                {"attempt": 2, "payment_required": {}}, {"attempt": 3}, {"leak_reverted": ["a.txt"]}]
@@ -319,7 +325,7 @@ class ReadyCheckout(unittest.TestCase):
 class FixScope(unittest.TestCase):
     TRACKED = {"a.go", "yarn.lock"}
 
-    def verify(self, writes, reply="", tasks=(), dirty=(), report=None, rerun=0, top=None):
+    def verify(self, writes, reply="", cfg=None, tasks=(), dirty=(), report=None, rerun=0, top=None):
         """A stack with one layer changing a.go; the first stage run fails, the fixer writes `writes`, later runs pass.
         `self.scopes` holds the tests each stage run was given (None: the full checks). `dirty` lists the paths the user left
         uncommitted before verify starts. The first stage run's `report` (by default one failing check, `c1`) is what the fix
@@ -352,7 +358,7 @@ class FixScope(unittest.TestCase):
                 mock.patch.object(fc.fc_worktree, "dirty_paths", return_value=list(dirty)), \
                 mock.patch.object(fc.fc_core, "say", self.said.append):  # a failed verify screens: never call Jev
             with self.assertRaises(SystemExit) as cm:
-                fc.fc_verify.verify_rounds(repo, proj, {"review_base": "main"}, type("A", (), {"fix": 2, "skip_review": True})(), [], time.time())
+                fc.fc_verify.verify_rounds(repo, proj, {"review_base": "main", **(cfg or {})}, type("A", (), {"fix": 2, "skip_review": True})(), [], time.time())
         return cm.exception.code, repo, json.loads((proj / "results" / "verify.json").read_text())
 
     def test_uncommitted_changes_of_the_user_still_skip_the_fix(self):
@@ -414,6 +420,17 @@ class FixScope(unittest.TestCase):
         code, _, res = self.verify({}, tasks=tasks)
         self.assertEqual((code, fix_tasks(res)), (1, ["absent"]))  # the fixer changed nothing
         self.assertEqual(sorted(res), ["cost", "fixes", "head", "passed", "rejected_fixes", "rounds", "seconds", "submit", "submit_pid"])  # a full verify records its push decision; nothing else changed
+
+    def test_a_fix_round_that_changes_nothing_for_a_blocking_acceptance_criterion_says_so_and_names_the_dismissal(self):
+        """#492: the fixer ran 2.8s with changed=no and verify ended "Unresolved" with nothing the team lead could act on."""
+        report = {"checks": [], "acceptance": {"criteria": [], "failed": [{"id": "abcd1234", "task": "264", "criterion": "c", "choice": "NOT_MET"}], "unclear": []}}
+        code, _, _ = self.verify({}, report=report)
+        self.assertEqual(code, 1)
+        [note] = [s for s in self.said if s.startswith("fix    nothing")]
+        self.assertIn("compose review --project", note)
+        self.assertIn("--dismiss <id>", note)
+        self.verify({}, cfg={"acceptance_gate": False}, report=report)  # the criteria do not gate then: nothing is said
+        self.assertEqual([s for s in self.said if s.startswith("fix    nothing")], [])
 
     def test_review_drops_a_claim_a_passing_test_in_the_code_already_proves_wrong(self):
         code = "def test_a_floor_turns_check_only_into_deep(self):\n    assert floor(x) == 'deep'\nreturn floor(x)"
@@ -639,6 +656,17 @@ class Workspaces(unittest.TestCase):
         ws("personal")  # no auth.json entry of its own
         self.same((fc.fc_config.apply_config(), *self.keys()), ("personal", "sk-or-test-d0d0", "lin-test-def", "sk-or-test-d0d0", "sk-or-test-d0d0"))
 
+    def test_old_keys_move_first_one_stderr_line_each_and_stdout_stays_clean(self):
+        fc_auth = fc.fc_config.fc_auth  # the module apply_config calls, also after another test file reloaded bin/
+        def move(*paths):  # the move lands the old config.json key in auth.json
+            self.auth.write_text(json.dumps({"workspaces": {"work": {"openrouter": "sk-or-test-mv01"}}}))
+            return ["moved workspaces.work.openrouter_api_key out of config.json", "moved TEXT_MODEL_API_KEY out of .env"]
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(fc_auth, "move_keys", side_effect=move) as moved, redirect_stdout(out), redirect_stderr(err):
+            fc.fc_config.apply_config()
+        moved.assert_called_once_with(self.path, fc.fc_config.ENV_FILE, self.auth)
+        self.same((err.getvalue().splitlines(), out.getvalue(), fc.fc_config.OPENROUTER_KEY), (move(), "", "sk-or-test-mv01"))
+
     def test_parallel_comes_from_the_config_and_a_workspace_overrides_it(self):
         fc.fc_config.apply_config()
         self.assertIsNone(fc.fc_config.PARALLEL)  # unset: each command keeps its own default
@@ -863,6 +891,15 @@ class ProbeKey(unittest.TestCase):
                 self.assertFalse(set(self.OTHERS) & set(env))
                 self.keyless(argv)
                 self.assertEqual(result, (True, "answered", False))
+
+    def test_pi_probe_without_the_process_key_has_none(self):
+        for environ in ({}, self.OTHERS):
+            with self.subTest(environ=list(environ)):
+                argv, env, headless, _ = self.probe(self.PI[0], environ)
+                self.assertFalse("OPENROUTER_API_KEY" in env)  # never print an env: it may hold keys
+                self.assertFalse("sk-" in json.dumps(env))
+                self.assertEqual(env, headless)
+                self.keyless(argv)
 
     def test_claude_probe_env_is_headless_env_exactly(self):
         for environ in ({"OPENROUTER_API_KEY": self.KEY, **self.OTHERS}, {}):
