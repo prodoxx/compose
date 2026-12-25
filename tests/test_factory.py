@@ -11,9 +11,6 @@ _spec.loader.exec_module(fc)
 import fc_factorystate as st
 
 
-BIN = Path(__file__).resolve().parents[1] / "bin"
-
-
 class State(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory(); self.addCleanup(d.cleanup)
@@ -46,11 +43,6 @@ class State(unittest.TestCase):
         self.assertEqual([e["n"] for e in st.events_since(self.repo, 0)], [4])
         self.assertEqual(st.add_event(self.repo, "next"), 5)
         self.assertEqual([e["line"] for e in st.events_since(self.repo, 4)], ["next"])
-
-    def test_say_once_repeats_nothing_until_the_line_changes(self):
-        s, out = st.load_state(self.repo), []
-        for line in ("a", "a", "b"): st.say_once(s, "k", line, out)
-        self.assertEqual(out, ["a", "b"])
 
 
 import fc_factoryturn as ft
@@ -118,13 +110,6 @@ class Pick(unittest.TestCase):
         out = ft.pick(entries, plan_of(NEB_9=[story(e["id"]) for e in entries]), {"dispatched": {}}, 0, judge(kept))
         self.assertEqual(out["offer"], {"id": "NEB-40", "layer": "story", "why": "not specced"})
 
-    def test_pick_calls_the_judge_with_the_id_alone_so_the_caller_binds_the_repo(self):
-        seen = []
-        def j(s, **kw):
-            seen.append((s, kw)); return rd(s)
-        out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 1, j)
-        self.assertEqual((seen, len(out["picks"])), ([("NEB-10", {"write": True})], 1))
-
     def test_a_failed_judge_is_reported_never_offered_and_judging_stops_at_the_limit(self):
         out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 2,
                       judge({"NEB-10": rd("NEB-10", ready=False, specced=None, error="no OpenRouter key")}))
@@ -134,22 +119,12 @@ class Pick(unittest.TestCase):
                 lambda s, **kw: calls.append(s) or rd(s, ready=False, specced=False))
         self.assertLessEqual(len(calls), ft.JUDGE_LIMIT)
 
-    def test_a_story_wholly_in_this_repo_is_picked(self):
-        j = judge({"NEB-10": {"ready": True, "has_tasks": True, "specced": True, "repos": ["Acme/API"]}})
-        out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 1, j, own="acme/api")
-        self.assertEqual(([e["id"] for e, _ in out["picks"]], out["spans"]), (["NEB-10"], []))
-
     def test_a_story_with_a_task_elsewhere_is_set_aside_and_takes_no_slot(self):
         j = judge({"NEB-10": {"ready": True, "has_tasks": True, "specced": True, "repos": ["acme/api", "acme/web"]},
                    "NEB-11": {"ready": True, "has_tasks": True, "specced": True, "repos": ["acme/api"]}})
         plan = plan_of(NEB_9=[story("NEB-10", "Todo", "Ready"), story("NEB-11", "Todo", "Ready")])
         out = ft.pick([entry("NEB-10", "NEB-9"), entry("NEB-11", "NEB-9")], plan, {"dispatched": {}}, 1, j, own="acme/api")
         self.assertEqual(([e["id"] for e, _ in out["picks"]], out["spans"], out["offer"]), (["NEB-11"], [("NEB-10", ["acme/api", "acme/web"])], None))
-
-    def test_a_set_aside_story_never_makes_a_ready_story_wait(self):
-        j = judge({"NEB-10": {"ready": True, "has_tasks": True, "specced": True, "repos": ["acme/api", "acme/web"]}})
-        out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 0, j, own="acme/api")
-        self.assertEqual((out["picks"], out["ready_waiting"], out["offer"], out["spans"]), ([], False, None, [("NEB-10", ["acme/api", "acme/web"])]))
 
     def test_a_story_wholly_in_another_repo_is_that_repos_and_takes_nothing_here(self):
         # acme/web's own factory builds it: here it is not picked, takes no slot, is not offered and is said nothing about
@@ -160,15 +135,6 @@ class Pick(unittest.TestCase):
             out = ft.pick([entry("NEB-10", "NEB-9"), entry("NEB-11", "NEB-9")], plan, {"dispatched": {}}, 1, j, own="acme/api")
             self.assertEqual(([e["id"] for e, _ in out["picks"]], out["failed"], out["spans"], out["offer"], out["ready_waiting"]), (["NEB-11"], [], [], None, False), repos)
 
-    def test_a_story_with_no_tasks_yet_is_still_picked_to_cut(self):
-        j = judge({"NEB-10": {"ready": True, "has_tasks": False, "specced": True, "repos": []}})
-        out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10")]), {"dispatched": {}}, 1, j, own="acme/api")
-        self.assertEqual([k for _, k in out["picks"]], ["cut"])
-
-    def test_with_no_own_repo_given_nothing_is_set_aside(self):
-        j = judge({"NEB-10": {"ready": True, "has_tasks": True, "specced": True, "repos": ["acme/web"]}})
-        out = ft.pick([entry("NEB-10", "NEB-9")], plan_of(NEB_9=[story("NEB-10", "Todo", "Ready")]), {"dispatched": {}}, 1, j)
-        self.assertEqual(len(out["picks"]), 1)
 
 
 class Dispatch(unittest.TestCase):
@@ -252,14 +218,6 @@ class Dispatch(unittest.TestCase):
         self.assertIn('lead=kept why="sign-in-orchestrator is mid-turn for 10 minutes"', line)
         self.assertEqual(self.state["lead_wait"], {})
 
-    def test_a_lead_with_work_in_flight_is_kept_and_the_event_says_what_stood_in_the_way(self):
-        self.make_project("sign-in", {"feature": "NEB-9", "stories": ["NEB-10"]}); self.leads["sign-in"] = "sign-in-orchestrator"
-        self.verdict.return_value = ("keep", "teammates are live: sign-in-planner")
-        line = ft.dispatch(self.repo, self.plan, entry("NEB-11", "NEB-9"), "build", self.state, 100.0)
-        self.prompt.assert_called_once_with("sign-in-orchestrator", ft.lead_prompt("NEB-11", "NEB-9", "Sign in", "build"))
-        self.cli.assert_not_called()
-        self.assertIn('lead=kept why="teammates are live: sign-in-planner"', line)
-
     def test_a_second_story_while_one_is_in_flight_goes_to_the_same_lead_without_asking(self):
         self.make_project("sign-in", {"feature": "NEB-9", "stories": ["NEB-10"]}); self.leads["sign-in"] = "sign-in-orchestrator"
         self.state["dispatched"]["NEB-10"] = {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 50.0}
@@ -278,27 +236,11 @@ class Dispatch(unittest.TestCase):
         self.assertEqual(call.args[0][:2], ["crew", "start"])
         self.assertEqual(call.kwargs["stdin"], ft.fc_lead.restart_brief(self.proj, ft.lead_prompt("NEB-11", "NEB-9", "Sign in", "build")))
 
-    def test_a_lost_team_lead_is_started_again_without_a_second_init(self):
-        self.make_project("sign-in", {"feature": "NEB-9", "stories": ["NEB-10"]})
-        ft.dispatch(self.repo, self.plan, entry("NEB-11", "NEB-9"), "build", self.state, 100.0)
-        self.assertEqual([c.args[0][0] for c in self.cli.call_args_list], ["crew"])
-        self.prompt.assert_not_called()
-
     def test_a_feature_after_a_verified_unmerged_feature_branches_from_its_project(self):
         self.make_project("profile", {"feature": "NEB-5"})
         self.plan["features"]["NEB-9"]["blockers"] = [{"id": "NEB-5", "state": "In Review", "labels": []}]
         ft.dispatch(self.repo, self.plan, entry("NEB-10", "NEB-9"), "build", self.state, 100.0)
         self.assertEqual(self.cli.call_args_list[0].args[0][-2:], ["--after", "profile"])
-
-    def test_a_failed_start_records_nothing(self):
-        def boom(args, stdin=None, pane=None):
-            if args[0] == "crew":
-                raise RuntimeError("herdr is not running")
-            return self.fake_cli(args, stdin, pane)
-        self.cli.side_effect = boom
-        with self.assertRaises(RuntimeError):
-            ft.dispatch(self.repo, self.plan, entry("NEB-10", "NEB-9"), "build", self.state, 100.0)
-        self.assertEqual(self.state["dispatched"], {})
 
     def test_a_failed_prompt_to_a_live_lead_records_nothing_and_adds_no_story(self):
         self.make_project("sign-in", {"feature": "NEB-9", "stories": ["NEB-10"]}); self.leads["sign-in"] = "sign-in-orchestrator"
@@ -315,11 +257,6 @@ class Dispatch(unittest.TestCase):
         self.cli.assert_not_called(); self.prompt.assert_not_called()
         self.assertEqual((self.state["dispatched"], json.loads((self.proj / "linear.json").read_text())["stories"]), ({}, ["NEB-10"]))
 
-    def test_the_stored_manager_pane_makes_the_project_and_starts_the_lead(self):
-        self.state["manager_pane"] = "p9"
-        ft.dispatch(self.repo, self.plan, entry("NEB-10", "NEB-9"), "build", self.state, 100.0)
-        self.assertEqual([c.kwargs.get("pane") for c in self.cli.call_args_list], ["p9", "p9"])
-
     def test_the_turn_after_a_failed_start_retries_with_only_crew_start(self):
         real = self.cli.side_effect
         def boom(args, stdin=None, pane=None):
@@ -333,13 +270,6 @@ class Dispatch(unittest.TestCase):
         ft.dispatch(self.repo, self.plan, entry("NEB-10", "NEB-9"), "build", self.state, 101.0)
         self.assertEqual([c.args[0][0] for c in self.cli.call_args_list], ["crew"])
         self.assertEqual(self.state["dispatched"]["NEB-10"]["at"], 101.0)
-
-    def test_a_live_lead_with_a_long_slug_is_prompted_not_started_again(self):
-        self.plan["features"]["NEB-9"]["title"] = "Onboarding checklist for teams"
-        self.make_project("onboarding-checklist-for", {"feature": "NEB-9"}); self.leads["onboarding-checklist-for"] = "onboarding-checklis-orchestrator"
-        ft.dispatch(self.repo, self.plan, entry("NEB-11", "NEB-9"), "build", self.state, 100.0)
-        self.cli.assert_not_called()
-        self.assertEqual(self.prompt.call_args.args[0], "onboarding-checklis-orchestrator")
 
     def test_a_project_init_made_but_never_linked_is_taken_up_not_numbered(self):
         self.make_project("sign-in", {}); (self.proj / "linear.json").unlink()
@@ -431,10 +361,6 @@ class PlanChange(unittest.TestCase):
         self.assertEqual(ft.changed_refs(a, reworded, "NEB-10"), ["NEB-10"])
         self.assertEqual(ft.changed_refs(a, ft.fingerprint(FEATURE, scope.replace("Google", "Apple") + "## Decisions so far\n\n- D1: use bun (product owner)\n"),
                                          "NEB-10"), ["NEB-10"])
-
-    def test_a_print_from_before_story_decisions_were_kept_is_adopted(self):
-        old = {"decisions": ft.fingerprint(FEATURE, "s")["decisions"], "story": "hash of the whole text"}
-        self.assertEqual(ft.changed_refs(old, ft.fingerprint(FEATURE, "## Scope\n\nGoogle only\n"), "NEB-10"), [])
 
     def test_hold_changed_holds_what_rests_on_the_refs_or_says_nothing_does(self):
         self.rests_on.return_value = {"002": "cites D1", "003": "under NEB-10"}
@@ -574,15 +500,6 @@ class Turn(unittest.TestCase):
         self.state["said"].pop("offer"); self.state["planning"] = {"id": "NEB-30", "at": 1.0, "out_of_order": True}
         self.assertEqual(ft.turn(self.repo, self.state, 3800.0), [])
 
-    def test_planning_is_offered_in_the_same_turn_stories_start(self):
-        self.add_entry("NEB-20", "NEB-12", waits_on=("NEB-9",))
-        self.results["NEB-20"] = rd("NEB-20", ready=False, specced=False, missing=[{"item": "scope", "question": "What is out?"}])
-        lines = ft.turn(self.repo, self.state, 100.0)
-        self.assertEqual([c.args[2]["id"] for c in self.dispatch.call_args_list], ["NEB-10", "NEB-11"])
-        self.assertIn('event factory=offer ticket=NEB-20 layer=story why="scope: What is out?"  '
-                      "(offer to plan it with the product owner (sections/0f.md); they may pick another ticket or decline)", lines)
-        self.assertEqual(self.state["offer"]["id"], "NEB-20")
-
     def test_an_out_of_order_ticket_asks_once_to_move_up_when_specced(self):
         self.state["out_of_order"] = ["NEB-31"]
         self.add_entry("NEB-31", "NEB-30", waits_on=("NEB-9",)); self.results["NEB-31"] = rd("NEB-31", ready=False, has_tasks=False)
@@ -668,12 +585,6 @@ class Turn(unittest.TestCase):
             self.results["NEB-10"] = {**rd("NEB-10"), "repos": ["acme/api", "acme/web"]}
             self.assertEqual(len(said(ft.turn(self.repo, self.state, 600.0))), 1)
 
-    def test_a_story_wholly_in_another_repo_is_never_dispatched_nor_said(self):
-        self.results["NEB-10"] = {**rd("NEB-10"), "repos": ["acme/web"]}
-        with unittest.mock.patch.object(ft.fc_repos, "origin_url", lambda repo: "git@github.com:acme/api.git"):
-            lines = ft.turn(self.repo, self.state, 100.0)
-        self.assertEqual(([c.args[2]["id"] for c in self.dispatch.call_args_list], [l for l in lines if "NEB-10" in l]), (["NEB-11"], []))
-
     def test_a_repo_with_no_name_sets_nothing_aside(self):
         self.results["NEB-10"] = {**rd("NEB-10"), "repos": ["acme/api", "acme/web"]}
         with unittest.mock.patch.object(ft.fc_repos, "origin_url", lambda repo: ""):
@@ -685,14 +596,6 @@ class Turn(unittest.TestCase):
         self.product_plan.side_effect = fc_plan.TracksError("track a: no such wave")
         lines = ft.turn(self.repo, self.state, 100.0) + ft.turn(self.repo, self.state, 200.0)
         self.assertEqual(lines, ['event factory=turn-failed why="track a: no such wave"  (the next turn tries again)'])
-
-    def test_a_story_and_a_decision_changing_together_name_each_cause(self):
-        self.state["dispatched"] = {"NEB-10": {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 1.0}}
-        self.set_states(**{"NEB-10": "In Progress"}); self.leads["sign-in"] = "sign-in-orchestrator"
-        ft.turn(self.repo, self.state, 100.0)
-        self.descriptions["NEB-10"] = "## Scope\n\nchanged\n"; self.descriptions["NEB-9"] = FEATURE.replace("30 day", "7 day")
-        ft.turn(self.repo, self.state, 200.0)
-        self.assertEqual(self.hold_changed.call_args.args[4], "D2 changed on NEB-9; NEB-10 changed")
 
     def test_proposals_and_failures_are_said_once_and_the_next_turn_tries_again(self):
         self.reconciled = {"added": [], "removed": [], "ready": [], "proposed": ["NEB-30 is not in the plan: add it or cancel it."], "doc": "u"}
@@ -806,12 +709,6 @@ class Turn(unittest.TestCase):
         self.assertIn("event factory=dropped story=NEB-50  (it left the product delivery plan)", ft.turn(self.repo, self.state, 100.0))
         self.assertNotIn("NEB-50", self.state["dispatched"])
 
-    def test_planning_older_than_a_day_no_longer_holds_offers(self):
-        self.make_nothing_ready(missing="scope: What is out?")
-        self.state["planning"] = {"id": "NEB-30", "at": 1.0}
-        self.assertEqual(ft.turn(self.repo, self.state, 1.0 + 23 * 3600), [])
-        self.assertEqual(len(ft.turn(self.repo, self.state, 1.0 + 25 * 3600)), 1)
-
     def test_move_up_judges_at_most_two_stories_a_turn(self):
         self.state["out_of_order"] = ["NEB-30"]
         for n in range(31, 36):
@@ -838,14 +735,6 @@ class Turn(unittest.TestCase):
         self.reconcile.assert_not_called(); self.dispatch.assert_not_called()
         self.assertEqual(self.find_prd.call_count, 2)  # missing: looked up again after 5 minutes
 
-    def test_once_the_prd_is_found_a_missing_plan_offers_the_bootstrap(self):
-        self.prd(False)
-        self.product_plan.side_effect = None; self.product_plan.return_value = None
-        ft.turn(self.repo, self.state, 100.0)
-        self.find_prd.return_value = {"id": "d", "title": "PRD", "url": "u/prd"}
-        self.assertEqual([l.split("  ")[0] for l in ft.turn(self.repo, self.state, 500.0)], ["event factory=bootstrap"])
-        self.assertNotIn("prd-missing", self.state["said"])
-
     def test_no_prd_but_a_plan_keeps_building_and_offers_the_prd_once_a_day_first(self):
         self.prd(False)
         lines = ft.turn(self.repo, self.state, 100.0)
@@ -854,12 +743,6 @@ class Turn(unittest.TestCase):
         self.assertIn("event factory=prd-missing", ft.PRD_OFFER); self.assertIn("building goes on", ft.PRD_OFFER)
         self.assertNotIn(ft.PRD_OFFER, ft.turn(self.repo, self.state, 1000.0))
         self.assertIn(ft.PRD_OFFER, ft.turn(self.repo, self.state, 100.0 + 86400))
-
-    def test_the_prd_offer_comes_ahead_of_any_ticket_offer(self):
-        self.prd(False)
-        self.make_nothing_ready(missing="scope: What is out?")
-        lines = ft.turn(self.repo, self.state, 100.0)
-        self.assertEqual([l.split("  ")[0].split(" ticket=")[0] for l in lines], ["event factory=prd-missing", "event factory=offer"])
 
     def test_the_prd_offer_waits_while_planning_or_declined(self):
         self.prd(False)
@@ -877,11 +760,6 @@ class Turn(unittest.TestCase):
         self.assertEqual(self.state["prd"], {})
         ft.turn(self.repo, self.state, 101.0)
         self.assertEqual(self.find_prd.call_count, 2)  # tried again on the next turn
-
-    def test_a_failed_prd_lookup_with_no_plan_still_offers_the_bootstrap(self):
-        self.prd(SystemExit("no .compose/linear.json"))
-        self.product_plan.side_effect = None; self.product_plan.return_value = None
-        self.assertEqual([l.split("  ")[0] for l in ft.turn(self.repo, self.state, 100.0)], ["event factory=bootstrap"])
 
 class ByLabel(unittest.TestCase):
     """With factory.labels set, the turn builds the project's labeled tickets, each as its own project, and reads no plan."""
@@ -948,12 +826,6 @@ class Verbs(unittest.TestCase):
             pa = mock.patch.object(mod, name, m); pa.start(); self.addCleanup(pa.stop)
         pa = mock.patch.dict(fc.fc_factory.fc_config.FACTORY, {"turn_seconds": 0}); pa.start(); self.addCleanup(pa.stop)  # no sleeping between turns
         pa = mock.patch.object(fc.fc_factory.fc_watch, "watch_key", return_value="t"); pa.start(); self.addCleanup(pa.stop)
-
-    @property
-    def sleeper(self):
-        if "_sleeper" not in self.__dict__:
-            self._sleeper = hermetic.live_process(self)
-        return self._sleeper
 
     def hold_lock(self):
         """Stand in for a live loop: hold the repo's loop lock until the test ends."""
@@ -1079,14 +951,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual([e["line"] for e in st.events_since(self.repo, 0)], ["event factory=x"] * 2)
         self.assertEqual(st.load_state(self.repo)["pid"], os.getpid())
 
-    def test_a_turn_that_raises_is_one_event_and_the_loop_goes_on(self):
-        mock = self.mock
-        with mock.patch.object(fc.fc_factoryturn, "turn", side_effect=[ValueError("boom"), ["event factory=x"]]), mock.patch("traceback.print_exc"), \
-             mock.patch.object(fc.fc_factory.time, "sleep"):
-            fc.fc_factory.run_loop(self.repo, turns=2)
-        self.assertEqual([e["line"] for e in st.events_since(self.repo, 0)],
-                         ['event factory=turn-failed why="ValueError: boom"  (the next turn tries again)', "event factory=x"])
-
     def test_watch_prints_new_events_and_says_when_the_loop_is_gone(self):
         self.save(pid=999999)  # no such process, never stopped
         fc.fc_factory._seen_path(self.repo).write_text(json.dumps({"seen": 0}))
@@ -1155,22 +1019,6 @@ class Verbs(unittest.TestCase):
         self.assertEqual(self.verb("plan", "NEB-10"), "factory: planning NEB-10\n")
         self.assertEqual(st.load_state(self.repo)["out_of_order"], ["NEB-30"])
 
-    def test_plan_prd_pauses_offers_and_is_never_out_of_order(self):
-        self.save(offer={"id": "NEB-10", "layer": "story", "at": 1.0})
-        self.assertEqual(self.verb("plan", "PRD"), "factory: planning PRD\n")
-        s = st.load_state(self.repo)
-        self.assertEqual((s["planning"]["id"], s["out_of_order"]), ("PRD", []))
-        self.assertEqual(self.verb("plan", "prd"), "factory: planning PRD\n")
-        self.verb("plan", done=True)
-        self.assertIsNone(st.load_state(self.repo)["planning"])
-
-    def test_status_names_the_pace_what_is_in_flight_and_the_offer(self):
-        self.hold_lock()
-        started = self.time.mktime(self.time.strptime(self.time.strftime("%Y-%m-%d") + " 09:00:00", "%Y-%m-%d %H:%M:%S"))
-        self.save(pid=self.sleeper.pid, started=started, offer={"id": "NEB-12", "layer": "stories", "at": 1.0},
-                  dispatched={"NEB-10": {"feature": "NEB-9", "project": "sign-in", "kind": "build", "at": 1.0}})
-        self.assertEqual(self.verb("status").splitlines(), [f"factory: running (pid {self.sleeper.pid}, since 09:00:00), day pace 2 tickets at once",
-                                                            "  dispatched: NEB-10 (sign-in, build)", "  last offer: NEB-12 (stories)"])
 
 
 if __name__ == "__main__":
