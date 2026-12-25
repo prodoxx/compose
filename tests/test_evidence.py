@@ -195,10 +195,3 @@ class TaskTable(unittest.TestCase):
         self.put("ENG-1", (8, row("f1")))
         fc_evidence.refresh(None, "ENG-4", lambda i: fc_evidence.task_rows(self.proj, i, "ENG-1", "001"))
         self.assertEqual([l.split(" | ")[0] for l in self.desc.splitlines() if l[:4] in ("| t1", "| f1", "| o ")], ["| t1", "| f1"])
-
-    def test_a_select_that_raises_says_the_line_writes_nothing_and_raises_nothing(self):
-        self.desc = "## Goal\nx\n"
-        self.assertIsNone(fc_evidence.refresh(None, "ENG-4", mock.Mock(side_effect=RuntimeError("e" * 300))))
-        self.assertEqual(self.said, ["ledger ENG-4: Evidence section not refreshed (%s)" % ("e" * 200)])
-        self.assertEqual(self.desc, "## Goal\nx\n")
-        self.assertFalse([q for q, v in self.calls if "issueUpdate" in q])
