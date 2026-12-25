@@ -56,8 +56,12 @@ class Seat(unittest.TestCase):
     def proj(self, name):
         return self.projs[name][1]
 
+    def only(self, **env):
+        """An environment of `env` alone, but for the test's own home and the switch that keeps a watch off this machine's load and processes."""
+        return mock.patch.dict(os.environ, {**{k: os.environ[k] for k in ("HOME", "COMPOSE_NO_LOAD")}, **env}, clear=True)
+
     def as_session(self, pane, **env):
-        return mock.patch.dict(os.environ, {"HERDR_PANE_ID": pane, **env}, clear=True)
+        return self.only(HERDR_PANE_ID=pane, **env)
 
     def claim(self, pane, name, takeover=False):
         err = io.StringIO()
@@ -235,7 +239,7 @@ class FactorySeat(Seat):
 
     def test_a_session_with_no_pane_leaves_the_seat_alone(self):
         self.claim(OLD)
-        with mock.patch.dict(os.environ, {}, clear=True):
+        with self.only():
             fc.fc_manager.factory_claim(self.repo, False)
         self.assertEqual(self.seat(), OLD)
 
