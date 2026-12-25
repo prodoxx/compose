@@ -10,6 +10,7 @@ BIN = ROOT / "bin"
 
 # tests/modules/rank.txt lists the modules lowest first: each imports only those above it.
 RANK = tuple(l for l in (Path(__file__).resolve().parent / "modules" / "rank.txt").read_text().splitlines() if l)
+BUDGET = 1.3  # lines of test per line of bin/ code; when this fails, trim tests (AGENTS.md), never raise it
 HELPERS = {"fc_cost", "fc_mcp", "fc_sessions"}
 CONFIG_ONLY = ("DEFAULT_MODEL", "FALLBACK_MODEL", "FALLBACK_AFTER", "TEST_READER", "OPENROUTER_KEY", "LINEAR_KEY", "WORKSPACE", "CREW_MODELS", "CREW_EFFORT", "CREW_FALLBACK")
 
@@ -102,6 +103,10 @@ class Modules(unittest.TestCase):
 
 
 class TestModules(unittest.TestCase):
+    def test_the_suite_stays_within_its_budget(self):
+        lines = lambda paths: sum(len(p.read_text().splitlines()) for p in paths)
+        self.assertLessEqual(lines(ROOT.glob("tests/**/*.py")), BUDGET * lines(ROOT.glob("bin/*.py")))
+
     def test_every_test_module_clears_herdr_env(self):
         """Run from a herdr pane, a test that reaches herdr_space would open a real space; discover never imports tests/__init__.py."""
         for f in sorted((ROOT / "tests").glob("test_*.py")):
