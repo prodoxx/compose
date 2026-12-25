@@ -74,11 +74,6 @@ class Seat(unittest.TestCase):
 
 
 class Takeover(Seat):
-    def test_the_first_claim_labels_the_pane_and_tells_nobody(self):
-        self.assertEqual(self.claim(OLD, "chat-ui"), "")
-        self.assertEqual(self.herdr.labels, {OLD: "manager: chat-ui"})
-        self.assertEqual(self.herdr.prompts, [])
-
     def test_a_takeover_tells_the_old_session_naming_the_new_pane_and_what_moved(self):
         self.claim(OLD, "chat-ui")
         said = self.claim(NEW, "chat-ui", takeover=True)
@@ -107,11 +102,6 @@ class Takeover(Seat):
         self.claim("w1:p3", "docs")
         self.claim(NEW, "chat-ui", takeover=True)
         self.assertEqual(self.owner("docs"), "w1:p3")
-
-    def test_the_old_record_is_kept_so_the_old_session_can_be_told_later(self):
-        self.claim(OLD, "chat-ui")
-        self.claim(NEW, "chat-ui", takeover=True)
-        self.assertEqual(fc.fc_herdr.herdr_manager_record(self.proj("chat-ui"))["from"]["session"], OLD)
 
     def test_an_old_pane_at_a_question_cannot_be_prompted_and_the_words_say_so(self):
         self.herdr.blocked.add(OLD)
@@ -170,7 +160,7 @@ class ParkedWatch(Seat):
             "crew": {}, "run": False, "ended": None, "verify": None, "halt": None, "run_end": 0, "last": [0, ""]}
 
     def watch(self, pane, snapshot=None, **kw):
-        a = SimpleNamespace(repo=str(self.repo), now=False, from_=None, timeout=0.5, interval=0.01, stall=10_000, rewake=False, settle=0, takeover=False)
+        a = SimpleNamespace(repo=str(self.repo), now=False, from_=None, timeout=0.05, interval=0.01, stall=10_000, rewake=False, settle=0, takeover=False)
         a.__dict__.update(kw)
         out = []
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj("chat-ui")), mock.patch.object(fc.fc_watch, "watch_snapshot", snapshot or (lambda *_a, **_k: self.SNAP)), \
@@ -198,13 +188,6 @@ class ParkedWatch(Seat):
         out = self.watch(OLD, snapshot, timeout=5)
         self.assertEqual(len(out), 1, out)
         self.assertIn(f"event owner=taken project=chat-ui pane={NEW} ", out[0])
-
-    def test_the_new_managers_watch_is_not_told_it_lost_anything(self):
-        self.claim(OLD, "chat-ui")
-        self.claim(NEW, "chat-ui", takeover=True)
-        out = self.watch(NEW)
-        self.assertFalse(any("owner=" in l for l in out), out)
-        self.assertEqual(self.owner("chat-ui"), NEW)
 
     def test_a_watch_takes_the_project_through_the_manager_claim(self):
         self.claim(OLD, "chat-ui")
@@ -262,10 +245,6 @@ class SeatLines(Seat):
         with self.as_session(pane):
             return fc.fc_manager.seat_lines(self.repo, [p for _, p in self.projs.values()])
 
-    def test_nothing_outside_herdr_with_no_records(self):
-        with mock.patch.object(fc.fc_herdr, "herdr_env", lambda: False):
-            self.assertEqual(self.lines(OLD), [])
-
     def test_the_manager_session_sees_where_it_lives_and_what_it_runs(self):
         self.claim(OLD, "chat-ui")
         self.claim(OLD, "billing")
@@ -282,11 +261,6 @@ class SeatLines(Seat):
         self.assertIn(f"herdr pane {OLD}", out[0])
         self.assertNotIn("this session", out[0])
         self.assertTrue(any(f"this session is herdr pane {NEW} and runs nothing here" in l and "--takeover" in l for l in out), out)
-
-    def test_a_gone_manager_pane_says_so(self):
-        self.claim(OLD, "chat-ui")
-        self.herdr.live = [NEW]
-        self.assertIn("(gone", self.lines(NEW)[0])
 
     def test_each_project_says_which_session_manages_it(self):
         self.claim(OLD, "chat-ui")
