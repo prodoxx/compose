@@ -1,6 +1,6 @@
 """Which story criteria are unproven, and why: one rule over the evidence ledger, by each criterion's label (fc_routerec.story_proofs).
 Each needs every task that covers it passed. Then `hand` needs a met hand test verdict on the code as it stands, and `auto` the full checks
-passing at the stack top and no confirmed NOT_MET. A criterion with no covering task passed yet is not judged, nor is a Done story; a story
+passing at the stack top and no confirmed NOT_MET. With no `checks` in verify.json neither label is proven, and with `jev_acceptance` false no `auto` one. A criterion with no covering task passed yet is not judged, nor is a Done story; a story
 with no labels is only counted, and so is a labelled one whose tasks name no criteria (no `covers:`). fc_ac, which ranks below, reads the answer from results/proof.json."""
 import json
 
@@ -8,6 +8,8 @@ import fc_ac, fc_core, fc_evidence, fc_ledger, fc_routerec, fc_tasks
 
 BUILT = ("passed", "already_green", "hand_done")  # the results a submit takes (fc_reviewfix.KEPT and fc_stack.HELD_STATUSES, which rank above)
 NOT_RUN = "no verify has passed its checks at the stack top: compose verify"  # the one gap a fix round's own layer gate closes too (fc_ship.layer_gate)
+NO_CHECKS = "verify.json has no checks"  # nothing ever runs then: no criterion is proven, a `hand` one neither
+JUDGE_OFF = "the acceptance judge is off in verify.json (jev_acceptance)"  # the switch only: a judge stage the depth skips (FAST) is no missing proof
 
 
 def commit_of(repo, proj, top=None):
@@ -24,7 +26,7 @@ def checks_gap(repo, proj, feature, top):
     row is known by either form."""
     cmds = fc_core.project_config(proj).get("checks")
     if not cmds:
-        return "verify.json has no checks"
+        return NO_CHECKS
     root = fc_ac.read(proj / "results" / "slots.json").get("stackroot") or proj / "worktrees" / ".stackroot"  # fc_worktree.stack_worktree, which ranks above
     shown = lambda c: fc_ledger.event("", "", [], [], "", "", "", None, f"{c}: exit ")["detail"]  # as the ledger cleans and cuts it
     rows = [r for r in fc_evidence.rows(proj, feature) if r["phase"] == "checks" and r["source"] == "verify" and top and r["commit_sha"] == top]
@@ -71,6 +73,7 @@ def judge(repo, proj, top):
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
     built, aside = passed_tasks(proj, issues), {t["id"] for t in fc_tasks.elsewhere(proj)}
     accepted, dismissed = fc_ac.acceptance(proj), fc_ac.dismissed(proj)
+    off = "" if fc_core.project_config(proj).get("jev_acceptance", True) else JUDGE_OFF
     checks, out, blind = checks_gap(repo, proj, feature, top), {}, {"unlabelled": 0, "uncovered": 0}
     for sid, story, kids in fc_ac.stories(issues):
         if story.get("status") == "Done":
@@ -94,9 +97,9 @@ def judge(repo, proj, top):
             why = [f"task {t} has not passed its check" for t in unbuilt if t not in aside]
             if label == "hand":
                 files = sorted({f for t in cover if t in metas for f in metas[t]["files"] + metas[t].get("delete", [])})
-                why.append(gap := hand_gap(repo, proj, sid, cid, files, top))
+                why += [gap := hand_gap(repo, proj, sid, cid, files, top), checks if checks == NO_CHECKS else ""]
             elif label == "auto":
-                why.append(checks)
+                why += [checks, off]
                 if verdict.get("confirmed") and not verdict.get("proven_by"):
                     why.append(f"not met at the verified tip {str(accepted.get('commit') or '')[:7]} ({str(verdict.get('evidence') or '')[:80].strip()})")
             else:

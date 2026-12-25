@@ -158,11 +158,15 @@ class Unproven(unittest.TestCase):
         self.assertEqual(fc_proof.hand_todo(self.repo, self.proj), [])
         self.assertIn("1 stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks", fc_proof.verify_lines(self.repo, self.proj, TOP))
 
-    def test_empty_checks_prove_nothing_and_the_reason_says_so(self):
+    def test_empty_checks_and_a_judge_switched_off_prove_nothing_and_the_reason_says_so(self):
         self.checks()
         self.hand("pass")
+        self.check()  # no judge ran (a FAST verify) and the judge is on: proven
         (self.proj / "verify.json").write_text('{"checks": []}')
-        self.check(("AC2", "auto", "verify.json has no checks"))
+        self.check(("AC1", "hand", "verify.json has no checks"), ("AC2", "auto", "verify.json has no checks"))
+        self.assertEqual(fc_proof.hand_todo(self.repo, self.proj), [])  # seen and met: no hand test clears it
+        (self.proj / "verify.json").write_text('{"checks": ["lint", "unit"], "jev_acceptance": false}')
+        self.check(("AC2", "auto", "the acceptance judge is off in verify.json (jev_acceptance)"))
 
     def test_a_story_with_no_labels_is_counted_and_only_a_confirmed_not_met_holds_it(self):
         self.sync(proof="")

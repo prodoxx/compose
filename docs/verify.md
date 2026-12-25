@@ -344,6 +344,9 @@ Every criterion needs each task that covers it passed.
 A `hand` one also needs a met hand test verdict (`compose handtest`) on the code as it stands.
 An `auto` one needs the full checks passing at that commit and no confirmed NOT_MET.
 A verify runs those checks.
+With no `checks` in verify.json no criterion is proven, a `hand` one neither (`verify.json has no checks`).
+With `jev_acceptance` set to `false` no `auto` criterion is proven (`the acceptance judge is off in verify.json (jev_acceptance)`).
+Both hold the push and the roll-up; a judge stage that a `FAST` verify skips is no missing proof.
 On a submit that is a fix round, the layer gate's pass on the top layer counts as theirs.
 A review fix that an older compose left on `refs/compose/<project>/review/<task>` is started again after the update.
 A criterion the team lead dismissed counts as proven, and one no passed task covers yet is not judged.
