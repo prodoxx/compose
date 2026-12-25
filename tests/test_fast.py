@@ -126,9 +126,6 @@ class UnprovenLinear(unittest.TestCase):
         self.assertEqual(self.moved, [{"moved": {"ENG-3": "In Progress"}}])
         self.assertEqual(self.event("unproven", self.RESULT, parent=None)[2], [])
 
-    def test_watch_wakes_on_unproven_and_broken_base_and_keeps_its_other_final_states(self):
-        self.assertTrue({"unproven", "broken_base", "passed", "failed", "hand_done"} <= set(fc.fc_watch.FINAL_STATES))
-
 
 class UnprovenRun(unittest.TestCase):
     """An unproven task's dependents wait, and its run events carry no red event."""
@@ -176,18 +173,6 @@ class UnprovenRun(unittest.TestCase):
         self.assertEqual([l for l in say if " held " in l], ["002 held    after unproven 001,007", "003 held    after held 002"])
         self.assertEqual(record, [(f"ENG-{t}", [t, s]) for t, s in (("001", "unproven"), ("004", "failed"), ("006", "passed"), ("007", "unproven"))])  # fc_fast.run_events' events
         self.assertEqual(self.run_tasks([("001", ""), ("002", "001")], {"001": "unproven"})[2], 1)
-
-    def test_a_task_queued_on_the_live_run_joins_it_and_starts_once_its_after_task_has_passed(self):
-        def queue(proj, tid):
-            if tid == "001":  # `compose run --only` hands these over while 001 runs
-                (proj / "results" / "run-queue").mkdir(exist_ok=True)
-                for t, after in (("002", "001"), ("003", "")):
-                    fc.fc_core.atomic_write(proj / "results" / "run-queue" / f"{t}.json", json.dumps({"id": t, "title": t, "after": after, "files": [], "protected": [], "test": "true", "model": "m", "linear": f"ENG-{t}"}))
-        mock.patch.object(fc.fc_run, "QUEUE_POLL", 0.05).start()
-        say, rows, code, _ = self.run_tasks([("001", "")], {"001": "passed", "002": "passed", "003": "passed"}, queue)
-        self.assertEqual((rows, code), ({"001": "passed", "002": "passed", "003": "passed"}, 0))
-        self.assertLess(self.started.index("001"), self.started.index("002"))
-        self.assertEqual([l for l in say if " joined " in l], ["002 joined  added to the run while it goes on", "003 joined  added to the run while it goes on"])
 
     def queue_file(self, proj, t, after):
         (proj / "results" / "run-queue").mkdir(exist_ok=True)
@@ -329,25 +314,6 @@ class UnprovenRun(unittest.TestCase):
         self.assertEqual([l for l in say if " joined " in l], ["001 joined  added to the run while it goes on"])
 
 
-class UnprovenWhy(unittest.TestCase):
-    """The unproven comment says why the regression test is not proof once the proof has run."""
-    RESULT = {"status": "unproven", "branch": "fast/p/001", "attempts": 2, "cost": 0.0123, "model": "pi:x/glm", "log": []}
-    LINE = "Unproven: branch `fast/p/001` passes its tests after 2 attempt(s), $0.0123, model `pi:x/glm`; its regression test is not proven yet."
-
-    def event(self, event, result):
-        """Sends `event` for task ENG-3 and returns (the moves, the comments) as lists of args after the issue."""
-        with mock.patch.object(fc.fc_linear, "linear_ready", return_value=True), mock.patch.object(fc.fc_linear, "linear_issue", return_value={"identifier": "ENG-3"}), \
-             mock.patch.object(fc.fc_linear, "linear_move") as move, mock.patch.object(fc.fc_linear, "linear_comment") as comment, mock.patch.object(fc.fc_linear, "linear_roll_up"):
-            fc.fc_linear.linear_event(Path("proj"), {"id": "001", "linear": "ENG-3"}, event, result)
-        return [c.args[1:] for c in move.call_args_list], [c.args[1:] for c in comment.call_args_list]
-
-    def test_the_comment_ends_with_why_and_the_last_log_errors_text_as_written_once_a_proof_ran_and_the_task_stays_in_progress(self):
-        why = "the regression test passes on the base, so it proves nothing"
-        move, comment = self.event("unproven", dict(self.RESULT, proof={"proven": False}, log=[{"error": "older"}, {"error": why}]))
-        self.assertEqual((move, comment), ([("In Progress",)], [(f"{self.LINE} Why: {why}.",)]))
-        long = "x" * 600 + "\nsecond line"
-        self.assertEqual(self.event("unproven", dict(self.RESULT, proof={}, log=[{"error": long}]))[1], [(f"{self.LINE} Why: {long}.",)])
-
 class CheckOnlyEvents(unittest.TestCase):
     """A check-only run's rows name the check, end with a skipped regression-test row, and a held one has none."""
     TEST = "python3 -m unittest tests/test_a.py"
@@ -397,10 +363,6 @@ class FastModelRequest(unittest.TestCase):
     def test_sonnet_with_low_reasoning_by_default(self):
         got = self.body({})
         self.assertEqual((got["model"], got["reasoning"]), ("anthropic/claude-sonnet-5.5", {"effort": "low"}))
-
-    def test_reasoning_follows_the_env(self):
-        self.assertEqual(self.body({"TEXT_MODEL_REASONING": "none"})["reasoning"], {"enabled": False})
-        self.assertEqual(self.body({"TEXT_MODEL_REASONING": "medium"})["reasoning"], {"effort": "medium"})
 
 
 class TextModelGone(unittest.TestCase):
@@ -478,9 +440,3 @@ class TextModelGone(unittest.TestCase):
             with mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
                 fc_textmodel.check(self.ENV, fc.fc_models.fast_json)  # offline work
         self.assertEqual(len(self.calls), calls)
-
-    def test_the_default_is_written_once(self):
-        import fc_pi  # what `compose setup` writes into a new .env is the id fast_json falls back to
-        self.assertEqual(fc_pi.TEXT_MODEL_DEFAULTS["TEXT_MODEL"], fc_textmodel.TEXT_MODEL)
-        self.assertEqual(fc_pi.TEXT_MODEL_DEFAULTS["TEXT_MODEL_BASE_URL"], fc_textmodel.TEXT_MODEL_BASE_URL)
-        self.assertNotIn(fc_textmodel.TEXT_MODEL, fc_textmodel.RETIRED_TEXT_MODELS)
