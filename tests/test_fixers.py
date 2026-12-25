@@ -44,6 +44,12 @@ class Findings(unittest.TestCase):
         self.assertEqual(fc_fixround.group_report(report, [F("d", "design")]), {"review": {"confirmed": []}, "design": report["design"]})
         self.assertIs(fc_fixround.group_report(report, [F("r1", "review", "a.py", ref=r1), "plain"]), report)
 
+    def test_a_fixer_is_told_the_first_line_of_what_the_others_hold_and_never_its_own(self):
+        groups = [("task 001", [F("[high] a.py: wrong\nEvidence: x", "review", "a.py")]), ("checks", [F("Command failed: t\nlong tail", "check"), F("Command failed: u", "check")])]
+        self.assertEqual(fc_fixround.others_note(groups, "task 001"), "- (checks) Command failed: t\n- (checks) Command failed: u")
+        self.assertEqual(fc_fixround.others_note(groups, "checks"), "- (task 001) [high] a.py: wrong")
+        self.assertLessEqual(len(fc_fixround.others_note([("a", ["x" * 500] * 100), ("b", ["y"])], "b")), fc_fixround.OTHERS_CHARS)
+
 
 class Model(unittest.TestCase):
     def model(self, cfg, rnd, env=None, fallbacks=None, stuck=False, fix="opus", last="fable"):
@@ -63,6 +69,10 @@ class Model(unittest.TestCase):
         self.assertEqual(self.model({"fix_model": "mine"}, 1, "theirs", stuck=True), "fable")
         self.assertEqual(self.model({"fix_last_resort": "other"}, 1, stuck=True), "other")
 
+    def test_with_no_last_resort_a_stuck_round_stays_on_the_fix_model(self):
+        self.assertEqual(self.model({}, 2, stuck=True, last=None), "opus")
+        self.assertEqual(self.model({"fix_last_resort": False}, 2, stuck=True), "opus")  # a project turns it off
+
     def test_a_model_the_project_or_the_config_names_is_every_rounds(self):
         up = {"fast": "strong", "mine": "strong", "theirs": "strong"}
         self.assertEqual([self.model({"fix_model": "mine"}, r, "theirs", up) for r in (0, 1)], ["mine", "mine"])
@@ -72,6 +82,11 @@ class Model(unittest.TestCase):
         up = {"fast": "strong", "strong": "frontier"}
         self.assertEqual([self.model({}, r, fallbacks=up, fix=None, last=None) for r in (0, 1, 2)], ["strong", "frontier", "frontier"])
         self.assertEqual([self.model({}, r, fix=None, last=None) for r in (0, 1)], ["fast", "fast"])
+
+    def test_the_last_resort_and_the_stuck_time_come_from_verify_json_then_the_config(self):
+        with mock.patch.object(fc_config, "FIX_LAST_RESORT", "fable"), mock.patch.object(fc_config, "FIX_STUCK_MINUTES", 20):
+            self.assertEqual((fc_fixround.last_resort({}), fc_fixround.last_resort({"fix_last_resort": "x"}), fc_fixround.last_resort({"fix_last_resort": None})), ("fable", "x", None))
+            self.assertEqual((fc_fixround.stuck_after({}), fc_fixround.stuck_after({"fix_stuck_minutes": 5}), fc_fixround.stuck_after({"fix_stuck_minutes": 0})), (1200, 300, 0))
 
     def test_fixers_at_once_stop_at_the_groups_the_places_the_width_and_claude_parallel_for_claude(self):
         with mock.patch.object(fc_fanout, "WIDTH", 4), mock.patch.object(fc_config, "CLAUDE_PARALLEL", 2):
@@ -463,6 +478,12 @@ class VerifyModels(unittest.TestCase):
         with mock.patch.object(fc_config, "read_config", return_value=cfg), mock.patch.object(fc_config, "session_harness", return_value=harness):
             fc_config.apply_config(move=False)
         return fc_config.REVIEW_MODEL, fc_config.FIX_MODEL, fc_config.FIX_LAST_RESORT, fc_config.FIX_STUCK_MINUTES
+
+    def test_unset_opus_reviews_and_fixes_at_high_effort_and_fable_at_medium_is_the_last_resort_after_20_minutes(self):
+        for harness in (None, "claude"):
+            with self.subTest(harness):
+                self.assertEqual(self.apply({}, harness), ("claude:claude-opus-5-5", "claude:claude-opus-5-5", "claude:claude-fable-5-2", 20))
+                self.assertEqual([fc_config.effort_for(m) for m in ("claude:claude-opus-5-5", "claude:claude-fable-5-2")], ["high", "medium"])
 
     def test_the_config_names_each_of_them_and_null_turns_the_review_model_or_the_last_resort_off(self):
         got = self.apply({"models": {"review": "claude:claude-sonnet-5-5", "fix": "pi:x/y", "fix_last_resort": {"model": "claude:claude-opus-5-5", "effort": "max"}}, "fix_stuck_minutes": 7.5})
