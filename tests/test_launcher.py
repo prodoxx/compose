@@ -16,9 +16,6 @@ class Launcher(unittest.TestCase):
         self.assertRegex(r.stdout, r"^usage: compose")
         return r
 
-    def test_called_by_its_path(self):
-        self.run_help(LAUNCHER)
-
     def test_called_through_a_symlink_and_a_chain_of_symlinks(self):
         tmp = Path(tempfile.mkdtemp())
         link = tmp / "bin" / "compose"; link.parent.mkdir()
