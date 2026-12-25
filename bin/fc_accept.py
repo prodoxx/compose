@@ -294,12 +294,19 @@ def story_acceptance(cfg, proj, diff, repo=None, fresh=False):
 def story_gate(proj, acc):
     """The confirmed NOT_METs of the story acceptance `acc` that fail verify and go to its fix round: each on a criterion labelled `auto`, or of a story
     with no labels. One on a `hand` criterion fails nothing: its hand test verdict decides it, and the judge's reading of the diff is never its proof."""
-    issues = fc_tasks.linear_cache(proj).get("issues") or {}
+    issues = (fc_tasks.linear_cache(proj).get("issues") or {}) if proj else {}
     def hand(r):
         desc = (issues.get(r["task"].removeprefix("story-")) or {}).get("description") or ""
         labels = fc_routerec.story_proofs(desc) or {}
         return any(text == r["criterion"] and labels.get(n) == "hand" for n, text in fc_ac.numbered(desc))
     return [r for r in acc.get("failed") or [] if not hand(r)]
+
+def gated(cfg, proj, report):
+    """The confirmed NOT_METs in a round's `report` that fail verify and go to its fix round: each task's, and the stories' by `story_gate`; none with
+    `acceptance_gate` off. A fix for one is kept when it changed a file, as for a failed e2e case: the next round's judge says whether it is met now."""
+    if not (cfg or {}).get("acceptance_gate", True):
+        return []
+    return list((report.get("acceptance") or {}).get("failed") or []) + story_gate(proj, report.get("story_acceptance") or {})
 
 def proven_by_test(repo, proj, rows):
     """Set `proven_by` on each row whose task's test passed at the verified tip: the newest counted ledger event of the task's run

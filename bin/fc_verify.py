@@ -330,7 +330,7 @@ def cmd_verify(a):
 
 def fix_answers(repo, fixed, report, install=None, host=None, cfg=None, proj=None):
     """Whether a fix round answers something reproduced: it removes the line a confirmed review finding or design mismatch quotes, an e2e case
-    failed (the next round reruns it), a check that failed passes when run again, or it changes the file a confirmed finding
+    failed (the next round reruns it), a criterion is a confirmed NOT_MET that fails verify (fc_accept.gated: the next round judges it again), a check that failed passes when run again, or it changes the file a confirmed finding
     names and adds a test of its own that fails without the fix and passes with it (a fix that only adds code, a guard)."""
     diff = fc_fixround.fix_diff(repo, fixed)
     removed = " ".join(" ".join(l[1:] for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")).split())
@@ -339,7 +339,7 @@ def fix_answers(repo, fixed, report, install=None, host=None, cfg=None, proj=Non
     failed = lambda rs: [r for r in rs if r["exit"] and not r.get("tool_error") and not r.get("dismissed")]  # a dismissed e2e case is no failure to answer
     ran = [r["cmd"] for r in report.get("checks", []) + report.get("scoped", [])]
     named = [str(i.get("file") or "").lstrip("./") for i in (report.get("review") or {}).get("confirmed", [])]
-    return any(q and q in removed for q in quotes) or bool(failed(report.get("e2e", []))) or \
+    return any(q and q in removed for q in quotes) or bool(failed(report.get("e2e", []))) or bool(fc_accept.gated(cfg, proj, report)) or \
         any(check_run(r["cmd"], repo, check_env(), cfg or {}, proj, host).returncode == 0
             for r in failed(report.get("checks", []) + report.get("scoped", []))) or \
         (any(n and (f == n or f.endswith("/" + n)) and not fc_gate.TEST_FILE_RE.search(f) for n in named for f in fixed)

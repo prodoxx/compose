@@ -344,6 +344,14 @@ class Beside(unittest.TestCase):
         done, rejected, _, _, _ = self.run_round({"fix_a": {"a.py": "bad_a\nrest\nmore\n"}, "fix_e": {"b.py": "anything\n"}}, groups, report)
         self.assertEqual((done, [r["group"] for r in rejected]), (["b.py"], ["task 001"]))
 
+    def test_a_fix_for_a_confirmed_not_met_of_a_task_or_a_story_is_kept_when_it_changed_a_file_and_one_that_changed_nothing_is_not(self):
+        groups = [("task 001", [F("[high] acceptance criterion not met (task 001, p=0.9): fix_a", "acceptance", task="001")]),
+                  ("acceptance", [F("[high] story acceptance criterion not met (JOB-1, p=0.9): fix_s", "acceptance")])]
+        report = {"acceptance": {"failed": [{"task": "001", "criterion": "c", "id": "a1"}]}, "story_acceptance": {"failed": [{"task": "story-JOB-1", "criterion": "s", "id": "b2"}]}}
+        edits = {"fix_a": {"a.py": "bad_a\nrest\nmore\n"}, "fix_s": {"b.py": "bad_b\nrest\nmore\n"}}  # no review quote to remove and no check to rerun: the next round's judge says whether it is met
+        self.assertEqual(self.run_round(edits, groups, report)[:2], (["a.py", "b.py"], []))
+        self.assertEqual(self.run_round({**edits, "fix_s": {}}, groups, report)[:2], (["a.py"], []))  # nothing changed: nothing to keep
+
     def test_more_groups_than_worktrees_wait_for_one_and_a_fixer_that_changes_nothing_commits_nothing(self):
         rc = {"file": "c.py", "evidence": "bad_c"}
         groups = [("task 001", [F("[high] a.py: fix_a", "review", "a.py")]), ("task 002", [F("[high] b.py: fix_b", "review", "b.py")]), ("file c.py", [F("[high] c.py: fix_c", "review", "c.py", ref=rc)])]

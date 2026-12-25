@@ -98,12 +98,12 @@ def fix_groups(parts, tasks):
 
 def group_report(report, group):
     """The part of the round's report one group's fix must answer (fc_verify.fix_answers): its own review findings, and the failed
-    checks, e2e cases or design mismatches only when the group holds those. A group with a finding of no kind gets the whole report."""
+    checks, e2e cases, design mismatches or acceptance criteria only when the group holds those. A group with a finding of no kind gets the whole report."""
     kinds = {getattr(p, "kind", "") for p in group}
     if "" in kinds:
         return report
     out = {"review": {"confirmed": [p.ref for p in group if p.kind == "review" and p.ref is not None]}}
-    out.update({k: report[k] for k, kind in (("checks", "check"), ("scoped", "check"), ("e2e", "e2e"), ("design", "design")) if kind in kinds and k in report})
+    out.update({k: report[k] for k, kind in (("checks", "check"), ("scoped", "check"), ("e2e", "e2e"), ("design", "design"), ("acceptance", "acceptance"), ("story_acceptance", "acceptance")) if kind in kinds and k in report})
     return out
 
 def fix_diff(place, files):

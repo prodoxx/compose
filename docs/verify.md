@@ -217,6 +217,7 @@ A task counts as built when its `results/<id>.json` has any status but `held` or
    Findings the fixer can land still go to it, and a round with nothing but held findings is skipped.
    A round is discarded when it answers no reproduced failure: it must change a failing check, or remove a line a confirmed finding cites.
    A round that answers a confirmed finding by adding code, with no failing check before it, is kept when it changes a file the finding names and its own new test fails without the rest of the fix and passes with it.
+   A fix for a confirmed NOT_MET that fails verify, a task's or a story's, is kept when it changed a file, like one for a failed e2e case: the next round's judge says whether the criterion is met now.
    A fix commit holds only the files the fixer changed: never the agent wiring (`.claude/settings.json`), which a session hook rewrites, nor files a check left behind.
    Uncommitted changes of your own skip the fix, so a bad fix can always be reverted.
    A verify passes only once the full checks pass on the final code, so the fixes' scoped tests never hide a regression.
