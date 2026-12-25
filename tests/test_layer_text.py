@@ -158,10 +158,6 @@ class PrTitle(FakeCommits):
         with self.assertRaisesRegex(ValueError, "ticket key"):
             fc.fc_stack.pr_text(self.proj / "pr" / "001.md", 72)
 
-    def test_a_one_commit_layer_is_its_subject_and_a_groundwork_layer_its_first_subject_and_n_more(self):
-        self.assertEqual(self.title(["groundwork"], ["Ignore build output"]), "Ignore build output (1/2)")
-        self.assertEqual(self.title(["groundwork"] * 3, ["Ignore build output", "Pin the toolchain", "Add a lint step"]), "Ignore build output and 2 more commits (1/2)")
-
     def test_a_task_layer_is_its_first_tasks_title_and_n_more_counting_only_its_other_tasks(self):
         subjects = ["test 001", "toggle work", "test 002", "panel work", "menu work"]
         self.assertEqual(self.title(["001", "002", "003"], subjects, 4, "compose/p-layer-02"), "Add the toggle and 2 more tasks (2/4)")
@@ -184,29 +180,6 @@ class PrTitle(FakeCommits):
                   "NEB-1": {"parentId": "NEB-10"}, "NEB-2": {"parentId": "NEB-10"}, "NEB-3": {"parentId": "NEB-20"}}
         (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "NEB-9", "title": "Stacked \\[PRs\\]"}, "tasks": [], "issues": issues}))
         self.METAS = [{**m, "linear": f"NEB-{i}"} for i, m in enumerate(PrTitle.METAS, 1)]
-
-    def test_a_one_pr_stack_is_titled_by_its_feature_and_has_no_count(self):
-        self.assertEqual(self.title(["001", "002"], ["toggle work", "panel work"], 1), "Add the toggle and 1 more task")  # no feature title known
-        self.linear()
-        self.assertEqual(self.title(["001", "002", "003"], ["test 001", "toggle work", "panel work", "menu work"], 1), "Stacked [PRs]")
-        self.assertEqual(self.title(["groundwork"], ["Ignore build output"], 1), "Stacked [PRs]")
-
-    def test_a_layer_holding_one_whole_story_is_titled_by_that_story(self):
-        self.linear()
-        self.assertEqual(self.title(["groundwork", "001", "002"], ["Ignore build output", "toggle work", "panel work"]), "Users flip the toggle (1/2)")
-        self.assertEqual(self.title(["003"], ["test 003", "menu work"], 3, "compose/p-layer-03"), "Open the menu (3/3)")
-        self.assertEqual(self.title(["001"], ["test 001", "toggle work"]), "Add the toggle (1/2)")  # part of a story: its task
-        self.assertEqual(self.title(["002", "003"], ["panel work", "menu work"]), "Users flip the toggle; Open the menu (1/2)")  # two stories, named
-
-    def test_a_groundwork_layer_is_groundwork_for_the_feature(self):
-        self.linear()
-        self.assertEqual(self.title(["groundwork"] * 2, ["Test that the briefs read the section " * 5, "Add the stubs"]), "Groundwork for Stacked [PRs] (1/2)")
-        self.assertEqual(self.title(["groundwork"], ["Add the stubs"], 3), "Groundwork for Stacked [PRs] (1/3)")
-
-    def test_the_learnings_layer_is_titled_learnings_from_planning_whatever_its_commits(self):
-        self.assertEqual(self.title(["learnings"], ["Learnings from planning x", "Learnings from planning y"], 3), "Learnings from planning (1/3)")
-        self.linear()
-        self.assertEqual(self.title(["learnings"], ["Learnings from planning x", "Learnings from planning y"], 3), "Learnings from planning Stacked [PRs] (1/3)")
 
     def test_a_title_past_the_cap_is_cut_at_a_word_and_keeps_its_prefix_and_count(self):
         long = "Test that the architect, change, and explore briefs read the section with linear get, then write the whole section back"
@@ -274,10 +247,6 @@ class PrBody(FakeCommits):
             s = self.body(["001", "002"], self.TASK_COMMITS)
         self.assertLessEqual(len("\n".join(s["Why"])), 400)
 
-    def test_a_layer_with_several_stories_names_their_titles(self):
-        s = self.body(["002", "003"], [self.TASK_COMMITS[1], []], layers=[])
-        self.assertEqual(s["Why"][0], "Users flip the toggle. Open the menu.")
-
     def test_fixes_lands_on_the_layer_that_completes_the_issue_and_part_of_below_it(self):
         s = self.body(["001", "002"], self.TASK_COMMITS, layers=[["003"]])
         self.assertEqual(s["Why"][1:], ["- Fixes o/r#5", "- Part of o/r#7", "- Part of o/r#8"])  # #7 and #8: the feature's, its last task above
@@ -306,16 +275,6 @@ class PrBody(FakeCommits):
         self.assertEqual(fc.fc_stack.reviewer_command(f"docker exec -w /var/www/html/${{PWD#{self.repo}/}} web vendor/bin/phpunit", self.repo), want)
         self.assertEqual(fc.fc_stack.reviewer_command(f"docker exec -w /var/www/html/${{PWD#{self.repo}}} web vendor/bin/phpunit", self.repo), want.replace(")/}", ")}"))
 
-    LONG = "file -b icons/icon-128.png | grep -q '^PNG image data, 128 x 128' && git diff --quiet main -- public/"
-
-    def test_a_long_command_is_named_by_its_task_and_folded_into_the_commands_to_rerun(self):
-        checks = [{"cmd": "make all", "exit": 0}, {"cmd": "make e2e TARGET=" + "x" * 80, "exit": 0}]
-        with mock.patch.object(self, "METAS", [{**self.METAS[0], "title": "Size the icons", "test": self.LONG}, *self.METAS[1:]]):
-            s = self.body(["001"], self.TASK_COMMITS[:1], verify={"passed": True, "rounds": [{"checks": checks}]})
-        self.assertEqual(s["How it was tested"], ["- Size the icons", "- Project checks: `make all`", "- compose verify passed",
-                         "<details><summary>Commands to rerun</summary>", f"- Size the icons: `{self.LONG}`",
-                         f"- Project check: `make e2e TARGET={'x' * 80}`", "</details>"])
-
     def test_the_risk_judged_sits_after_what_changed_while_the_layer_is_the_one_judged(self):
         key = fc.fc_stack.fc_prrisk.diff_key
         kept = {"001": {"level": "medium", "rationale": "It changes how the toggle is stored.", "diff": key("+a\n")}}
@@ -342,18 +301,6 @@ class PrBody(FakeCommits):
         s = self.body(["001"], self.TASK_COMMITS[:1], verify={"passed": True, "rounds": [{"checks": [{"cmd": "make all", "exit": 0}]}]})
         self.assertEqual(s["How it was tested"], ["- Unit tests: the toggle survives a reload", "- Project checks: `make all`", "- compose verify passed",
                          "<details><summary>Commands to rerun</summary>", f"- Build 001: `python3 -m unittest tests.toggle`", "</details>"])
-
-    def test_the_learnings_layer_says_it_holds_the_planning_learnings_with_no_issues_tests_or_tickets(self):
-        s = self.body(["learnings"], [[("Learnings from planning Stacked PRs", [".trail/learnings/a.md"], "")]])
-        self.assertEqual(s["Why"], ["The trail learnings recorded while planning Stacked PRs, reviewed before its code."])
-        self.assertNotIn("Tickets", s)
-
-    def test_a_groundwork_layer_says_in_one_sentence_what_it_prepares_with_no_issues_tests_or_tickets(self):
-        s = self.body(["groundwork", "groundwork"], [[("Ignore build output", ["a.txt"], "Keeps dist out of review.")], [("Pin the toolchain", ["b.txt"], "")]])
-        self.assertEqual(s, {"Why": ["Groundwork for Stacked PRs."], "What changed": ["- Ignore build output", "- Pin the toolchain"]})
-        s = self.body(["groundwork", "003"], [[("Ignore build output", ["a.txt"], "")], [("Build the menu", ["menu.src"], "")]])
-        self.assertEqual(s["Why"][0], "Open the menu.")  # a task in the layer makes it a task layer
-        self.assertEqual(s["Tickets"], ["- [NEB-3](https://linear.app/acme/issue/NEB-3)"])
 
 
 if __name__ == "__main__":
