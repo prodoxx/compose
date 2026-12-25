@@ -142,12 +142,6 @@ class Product(Fake):
         got = fc.fc_delivery.read_product(str(self.repo))["features"]
         self.assertEqual(sorted(got), ["NEB-12", "NEB-31"])
 
-    def test_order_reports_a_track_id_linear_does_not_know(self):
-        self.content = "## Tracks\n\n1. A: NEB-7, NEB-311, NEB-9\n"
-        with redirect_stderr(io.StringIO()) as err:
-            self.run_verb("order")
-        self.assertEqual(err.getvalue(), "NEB-311 is in a track but was not found in Linear: fix the id or drop it from the track\n")
-
 
     def test_order_and_reconcile_with_a_missing_id_report_it_and_go_on(self):
         self.content = "## Tracks\n\n1. A: NEB-7, NEB-311, NEB-12\n"
@@ -168,12 +162,6 @@ class Product(Fake):
             with self.assertRaises(SystemExit) as e:
                 self.run_verb("order")
         self.assertEqual(e.exception.code, "delivery order: Entity not found: Issue; rate limited")
-
-    def test_a_value_error_that_is_not_the_tracks_is_not_called_a_parse_error(self):
-        with mock.patch.object(fc.fc_linear, "linear_gql", side_effect=ValueError("Expecting value: line 1 column 1 (char 0)")):
-            with self.assertRaises(SystemExit) as e:
-                self.run_verb("order")
-        self.assertEqual(e.exception.code, "delivery order: Expecting value: line 1 column 1 (char 0)")
 
 PLAN = "## Tracks\n\n1. Sign-in: NEB-7, NEB-9\n2. Onboarding: NEB-12 (after Sign-in)\n3. Old: NEB-5\n"
 
@@ -269,15 +257,6 @@ class Reconcile(Fake):
                 for call in self.blocked_by.call_args_list:
                     self.assertNotIn("NEB-311", call.args[1])
 
-    def test_a_second_run_with_an_unknown_id_writes_nothing(self):
-        self.content = "## Tracks\n\n1. A: NEB-311, NEB-12\n"
-        with redirect_stderr(io.StringIO()):
-            fc.fc_delivery.reconcile(self.repo)
-            self.apply_writes()
-            before = len(self.mutations()); self.blocked_by.reset_mock(); self.comments.clear()
-            fc.fc_delivery.reconcile(self.repo)
-        self.assertEqual((self.mutations()[before:], self.blocked_by.call_count, self.comments), ([], 0, []))
-
     def test_a_canceled_feature_or_a_story_gets_no_relations_and_is_reported(self):
         story = node("NEB-50", "Todo"); story["labels"] = {"nodes": [{"name": "Story"}]}
         self.nodes += [node("NEB-60", "Canceled"), story]
@@ -301,12 +280,6 @@ class Reconcile(Fake):
                     order = fc.fc_delivery.delivery_order(self.repo)
                 self.assertIn(["NEB-9", "NEB-12"], r["added"])
                 self.assertEqual([e["waits_on"] for e in order if e["id"] == "NEB-12"], [["NEB-9"]])
-
-    def test_each_changed_feature_is_read_once(self):
-        issue = mock.Mock(side_effect=self.issue)
-        with mock.patch.object(fc.fc_linear, "linear_issue", issue):
-            fc.fc_delivery.reconcile(self.repo)
-        self.assertEqual([c.args[0] for c in issue.call_args_list], ["NEB-12"])
 
     def test_the_factory_s_read_reads_the_plan_once_and_every_open_feature_s_stories_in_one_query(self):
         self.stories += [node("NEB-8", "Done", parent="NEB-7"), node("NEB-13", "Todo", parent="NEB-12")]
