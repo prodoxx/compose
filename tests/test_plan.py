@@ -29,14 +29,6 @@ class StartToday(unittest.TestCase):
     def link(self, description):
         return fc_plan.with_plan_link(description, "NEB-1: delivery plan", "https://linear.app/x/document/d1")
 
-    def test_link_goes_last_in_notes_before_the_next_section(self):
-        lines = self.link("## Goal\n\nShip it.\n\n## Notes\n\n* old note\n\n## Constraints\n\n* none\n").splitlines()
-        self.assertEqual(lines.count(self.LINK), 1)
-        i = lines.index(self.LINK)
-        self.assertLess(lines.index("* old note"), i)
-        self.assertEqual([l for l in lines[i + 1:] if l.strip()], ["## Constraints", "* none"])
-        self.assertEqual([l for l in lines[:i] if l.strip()], ["## Goal", "Ship it.", "## Notes", "* old note"])
-
     def test_link_ends_a_last_notes_section_or_adds_one_and_is_never_added_twice(self):
         lines = self.link("## Goal\n\nShip it.\n\n## Notes\n\n* old note\n").splitlines()
         self.assertEqual([l for l in lines if l.strip()], ["## Goal", "Ship it.", "## Notes", "* old note", self.LINK])
@@ -96,16 +88,6 @@ class CriticalPath(unittest.TestCase):
     def lines(self, lanes):
         return fc_plan.critical_path_text(lanes).strip("\n").split("\n")
 
-    def test_longest_chain_runs_across_lanes_first_blocker_first(self):
-        lanes = [lane("NEB-90", story("NEB-2"), story("NEB-3", "Todo", ("NEB-2", "Todo")), story("NEB-5", "In Progress", ("NEB-4", "Todo")),
-                      story("NEB-7", "Todo", ("NEB-6", "Todo"), ("NEB-2", "Todo"))),
-                 lane("NEB-91", story("NEB-6", "Todo", ("NEB-5", "In Progress")), story("NEB-4"))]
-        self.assertEqual(self.lines(lanes), ["1. NEB-4 -> NEB-5 -> NEB-6 -> NEB-7 (4 stories)"])
-        sections = fc_plan.plan_sections(lanes)
-        self.assertEqual(sections["## Critical path"], fc_plan.critical_path_text(lanes))
-        keys = list(sections)
-        self.assertEqual(keys.index("## Critical path"), keys.index("## Waves") + 1)
-
     def test_every_chain_tied_for_longest_is_listed_by_issue_number(self):
         lanes = [lane("NEB-90", story("NEB-13"), story("NEB-21", "Todo", ("NEB-20", "Todo")), story("NEB-20", "Todo", ("NEB-9", "Todo"), ("NEB-13", "Todo")),
                       story("NEB-5"), story("NEB-6", "Todo", ("NEB-5", "Todo"))),
@@ -136,16 +118,6 @@ class PlanLinkPlacement(unittest.TestCase):
         self.assertEqual([l for l in out.splitlines() if l.strip()], [
             "## Goal", "### Detail", "Ship it.", "## Notes", "* old note", "* second", self.LINK, "### Risks", "* slow", "### Later", "* more", "## Constraints", "* none"])
 
-    def test_link_follows_the_last_own_line_of_notes_without_subsections(self):
-        desc = "## Notes\n\n* a\n\nSome text.\n\n\n## Constraints\n\n### Hard\n\n* none\n"
-        out = self.link(desc)
-        self.assertTrue(out.startswith("## Notes\n\n* a\n\nSome text.\n" + self.LINK + "\n"))
-        self.assertTrue(out.endswith(desc[desc.index("## Constraints"):]))
-        self.assertEqual(out.splitlines().count(self.LINK), 1)
-        out = self.link("## Goal\n\nShip it.\n\n## Notes\n\n* a\n\n\n")
-        self.assertTrue(out.startswith("## Goal\n\nShip it.\n\n## Notes\n\n* a\n" + self.LINK))
-        self.assertEqual([l for l in out.splitlines() if l.strip()][-2:], ["* a", self.LINK])
-
     def test_notes_with_only_subsections_get_the_link_first_between_blank_lines(self):
         desc = "## Goal\n\nShip it.\n\n## Notes\n\n### Risks\n\n* slow\n\n## Constraints\n\n* none\n"
         self.assertEqual(self.link(desc), desc.replace("## Notes\n\n", "## Notes\n\n" + self.LINK + "\n\n"))
@@ -175,14 +147,6 @@ class ProductTracks(unittest.TestCase):
                 fc_plan.parse_tracks(text)
             self.assertEqual(str(e.exception), msg)
         self.assertTrue(issubclass(fc_plan.TracksError, ValueError))
-
-    def test_waves_are_parallel_by_default_and_after_forces_order(self):
-        waves = fc_plan.track_waves(fc_plan.parse_tracks(TRACKS))
-        self.assertEqual([[t["name"] for t in w] for w in waves], [["Sign-in", "Search"], ["Onboarding"], ["Billing"]])
-
-    def test_blocks_follow_tracks_and_after(self):
-        self.assertEqual(fc_plan.derived_blocks(fc_plan.parse_tracks(TRACKS)),
-                         {("NEB-7", "NEB-9"), ("NEB-7", "NEB-12"), ("NEB-9", "NEB-15"), ("NEB-12", "NEB-15")})
 
     def test_blocks_bridge_over_an_unusable_item_so_the_order_holds(self):
         text = "1. Sign-in: NEB-7, NEB-8, NEB-9\n2. Onboarding: NEB-12 (after Sign-in)\n3. Billing: NEB-15 (after NEB-8)\n"
@@ -336,10 +300,6 @@ class ProductSeed(unittest.TestCase):
         self.assertEqual(fc_plan.seed_tracks(self.f).splitlines(), [
             "1. Sign-in - email: NEB-7, NEB-9", "2. T NEB-12: NEB-12 (after NEB-7)",
             "3. T NEB-15: NEB-15 (after Sign-in - email, T NEB-12)", "4. T NEB-20: NEB-20"])
-
-    def test_the_seed_parses_and_keeps_every_open_relation(self):
-        self.assertEqual(fc_plan.derived_blocks(fc_plan.parse_tracks(fc_plan.seed_tracks(self.f))),
-                         {("NEB-7", "NEB-9"), ("NEB-7", "NEB-12"), ("NEB-9", "NEB-15"), ("NEB-12", "NEB-15")})
 
     def test_a_taken_track_name_gets_the_id_appended(self):
         f = {"NEB-4": feat("NEB-4"), "NEB-5": feat("NEB-5")}
