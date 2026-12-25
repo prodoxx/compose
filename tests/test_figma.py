@@ -774,6 +774,13 @@ class FigmaPublish(unittest.TestCase):
         self.assertIn("library_content:read", str(e.exception))
         self.assertIn("do not ask", str(e.exception))
 
+    def test_a_library_is_remembered_and_junk_or_none_is_refused(self):
+        self.publish()
+        self.assertTrue(self.publish(library=None).startswith("publish: none"))
+        self.assertIn("not a Figma file url or key: junk", self.publish(library="junk"))
+        self.set({})
+        self.assertIn("no library file", self.publish(library=None))
+
     def test_figma_api_needs_the_token_and_never_leaks_it(self):
         env = self.proj / "fl.env"
         with self.assertRaises(RuntimeError) as e:

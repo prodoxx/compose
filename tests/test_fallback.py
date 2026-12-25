@@ -466,6 +466,19 @@ class FixScope(unittest.TestCase):
         self.assertIn("return a - b", calls[0][3])  # the diff goes in on stdin, never on the command line
         self.assertFalse(any("return a - b" in a for a in calls[0][0]))
 
+    def test_a_review_cut_off_at_its_token_budget_is_asked_again_with_a_bigger_one(self):
+        full = json.dumps({"issues": [{"file": "a.go", "severity": "low", "note": "n"}]})
+        for need, found in ((3000, "n"), (10 ** 6, "did not return usable findings")):  # tokens the whole reply needs
+            budgets = []
+            def http(req, provider, timeout=90, need=need):
+                budgets.append(json.loads(req.data)["max_tokens"])
+                short = budgets[-1] < need
+                return {"choices": [{"message": {"content": full[:20] if short else full}, "finish_reason": "length" if short else "stop"}]}
+            with mock.patch.object(fc.fc_models, "http_json", http), mock.patch.object(fc.fc_core, "load_env", return_value={"TEXT_MODEL_API_KEY": "k"}):
+                rv = fc.fc_verify.fc_review.llm_review({"perspectives": ["spec"]}, "diff", "plan", "", True)
+            self.assertEqual(budgets, [1500, 1500 * fc.fc_models.CUT_RETRY])
+            self.assertIn(found, rv["issues"][0]["note"])
+
     def test_a_review_reply_that_is_not_json_is_asked_again(self):
         good = json.dumps({"issues": [{"file": "a.go", "severity": "low", "note": "n"}]})
         for replies, found in ((['{\n  issues": []\n}', good], "n"), (["{issues: []}", "", "never asked"], "did not return usable findings")):

@@ -893,6 +893,12 @@ class Undo(unittest.TestCase):
         self.assertEqual(self.lin.issues["ENG-3"]["description"], BEFORE["ENG-3"]["description"])
         self.assertEqual(self.lin.issues["ENG-3"]["status"], "In Review")  # content goes back; the run's state move is the run's
 
+    def test_a_canceled_task_brought_back_blocks_the_undo(self):
+        synced(self.proj, MAP_AFTER, dict(AFTER, **{"ENG-4": dict(AFTER["ENG-4"], status="Todo")}), ahead=3)
+        with self.assertRaises(SystemExit) as e:
+            change(self.proj, self.repo, "undo", cid="C1")
+        self.assertIn("004", str(e.exception))
+
     def sync_linear(self, ahead):
         """Sync Linear as it now is, the way the team lead does after an undo."""
         synced(self.proj, self.lin.issues["ENG-1"]["description"],

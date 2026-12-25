@@ -483,6 +483,10 @@ class HerdrPromptSession(unittest.TestCase):
     def test_an_error_in_the_json_counts_even_on_exit_zero(self):
         self.assertEqual(self.call("print(json.dumps({'error': {'code': 'timeout'}}))", "agent", "prompt", "a", "hi"), (None, "timeout"))
 
+    def test_a_failure_without_json_returns_stderr_or_error(self):
+        self.assertEqual(self.call("sys.stderr.write('boom: pane gone\\n'); sys.exit(2)", "agent", "prompt", "a", "hi"), (None, "boom: pane gone"))
+        self.assertEqual(self.call("sys.exit(3)", "agent", "prompt", "a", "hi"), (None, "error"))
+
 
 class BlockedAgent(unittest.TestCase):
     """#481: herdr refuses a blocked fullscreen session's history (`agent_not_idle`) and its prompt (`agent_blocked`); compose must

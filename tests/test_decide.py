@@ -439,6 +439,9 @@ class Decide(unittest.TestCase):
     def test_a_bare_id_with_nothing_recorded_refuses(self):
         self.refuses("Q9", "Q9", quote="yes")
 
+    def test_a_bare_id_naming_an_open_question_says_how_to_answer_it(self):
+        self.refuses("--closes Q1", "Q1", quote="yes")
+
     def test_a_bare_id_without_a_quote_refuses_under_yolo(self):
         self.recorded("- D1: one store (yolo recommendation, unconfirmed, 2026-10-21)")
         self.yolo()

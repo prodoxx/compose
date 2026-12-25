@@ -951,6 +951,14 @@ class Verbs(unittest.TestCase):
         self.assertEqual([e["line"] for e in st.events_since(self.repo, 0)], ["event factory=x"] * 2)
         self.assertEqual(st.load_state(self.repo)["pid"], os.getpid())
 
+    def test_a_turn_that_raises_is_one_event_and_the_loop_goes_on(self):
+        mock = self.mock
+        with mock.patch.object(fc.fc_factoryturn, "turn", side_effect=[ValueError("boom"), ["event factory=x"]]), mock.patch("traceback.print_exc"), \
+             mock.patch.object(fc.fc_factory.time, "sleep"):
+            fc.fc_factory.run_loop(self.repo, turns=2)
+        self.assertEqual([e["line"] for e in st.events_since(self.repo, 0)],
+                         ['event factory=turn-failed why="ValueError: boom"  (the next turn tries again)', "event factory=x"])
+
     def test_watch_prints_new_events_and_says_when_the_loop_is_gone(self):
         self.save(pid=999999)  # no such process, never stopped
         fc.fc_factory._seen_path(self.repo).write_text(json.dumps({"seen": 0}))
