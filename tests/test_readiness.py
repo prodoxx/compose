@@ -313,6 +313,12 @@ class StoryReadiness(unittest.TestCase):
         self.assertEqual(self.updates, [])
         self.assertFalse(fc_readiness.cache_path(self.repo).exists())
 
+    def test_a_closed_story_is_not_judged(self):
+        for state in ("Done", "In Progress", "Canceled"):
+            self.tree = tree(state=state)
+            self.assertEqual(tuple(fc_readiness.story_readiness(self.repo, "ENG-7")[k] for k in ("ready", "specced", "state")), (False, None, state))
+        self.judge.assert_not_called()
+
     def test_a_story_labeled_needs_shaping_is_not_ready_for_that_reason_and_is_never_judged(self):
         self.tree = tree(labels_=("Story", "Needs-Shaping"), story=STORY + "\n## Open questions\n\n- Old? (readiness check, 2026-10-01)\n")
         r = fc_readiness.story_readiness(self.repo, "ENG-7")
@@ -409,6 +415,11 @@ class StoryReadiness(unittest.TestCase):
         self.verdict["missing"] = [{"item": "intent", "issue": "ENG-7", "question": "What is ENG-7 for, and who is it for?"}]
         fc_readiness.story_readiness(self.repo, "ENG-7", write=False)
         self.assertEqual(self.updates, [])
+
+    def test_refresh_judges_again_although_cached(self):
+        fc_readiness.story_readiness(self.repo, "ENG-7")
+        fc_readiness.story_readiness(self.repo, "ENG-7", refresh=True)
+        self.assertEqual(self.judge.call_count, 2)
 
     def test_with_questions_removes_the_section_when_nothing_is_left(self):
         body = STORY + "\n## Open questions\n\n- Old? (readiness check, 2026-10-01)\n"
