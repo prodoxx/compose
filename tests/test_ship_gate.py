@@ -84,7 +84,8 @@ class FakedLayerGate(unittest.TestCase):
         self.layers = [{"branch": b} for b in self.BRANCHES]
         for target, name, fake in ((fc.fc_layergate, "layer_checks", lambda *a, **k: ""), (fc.fc_stack, "layers_on", lambda *a: "main"), (fc.fc_ship, "pr_info", self.pr_info),
                                    (fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append),
-                                   (fc.fc_layers, "stack_top", lambda *a: "topsha"), (fc.fc_ship.fc_proof, "refresh", lambda *a: [])):
+                                   (fc.fc_layers, "stack_top", lambda *a: "topsha"), (fc.fc_ship.fc_proof, "refresh", lambda *a: []),
+                                   (fc.fc_ship.fc_drift, "record_pushed", lambda *a: None)):  # it writes layer-heads.json, here into the repo's own root
             patch = mock.patch.object(target, name, fake)
             patch.start(); self.addCleanup(patch.stop)
 
