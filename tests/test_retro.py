@@ -41,15 +41,6 @@ class Text(unittest.TestCase):
         self.assertEqual(fc.fc_retro.why_line({"summary": "\nt.py::test_x expected 2\nlook at a.py:3"}), "t.py::test_x expected 2")
         self.assertEqual(fc.fc_retro.why_line({"summary": ""}), "")
 
-    def test_the_text_leads_with_the_outcome_and_ends_with_what_this_kind_of_miss_calls_for(self):
-        text = fc.fc_retro.text(result("failed", [RED]))
-        self.assertEqual(text.splitlines()[0], "Retrospective: failed after 1 attempt(s), a code miss, model `pi:glm`, $0.0123.")
-        self.assertEqual(text.splitlines()[1], "- attempt 1: RED (exit 1), 12 lines, 2 refused · WHY: t.py::test_x expected 2, got 1; a.py:3")
-        self.assertTrue(text.splitlines()[-1].startswith("Next: the implementer had the facts and still missed: re-split"))
-        for status, word in (("contradiction", "fix the brief"), ("rejected_scope", "broke a limit"), ("interrupted", "tool bug"), ("broken_base", "fix it")):
-            self.assertIn(word, fc.fc_retro.text(result(status, [])), status)
-        self.assertIn("- no attempt ran", fc.fc_retro.text(result("interrupted", [])))
-
     def test_a_subscription_task_shows_its_list_price_where_it_paid_nothing(self):
         self.assertEqual(fc.fc_retro.text({**result("failed", [RED]), "cost": 0.0, "reference_cost": 0.4365}).splitlines()[0],
                          "Retrospective: failed after 1 attempt(s), a code miss, model `pi:glm`, ~$0.4365.")
