@@ -39,31 +39,6 @@ class Classify(unittest.TestCase):
         for code in (1, 2, 5, -9):
             self.assertEqual(fc_regproof.base_result(proc(code, "AssertionError: 1 != 2")), ("fail_expected", True), code)
 
-class Land(unittest.TestCase):
-    """A review fix (`land` set) moves onto its task branch only when its regression test is proven and the branch still takes it."""
-
-    def prove(self, moved, land="refs/compose/p/review/001"):
-        calls = []
-        def run(cmd, cwd=None, **k):
-            calls.append(cmd)
-            return subprocess.CompletedProcess(cmd, 0, "sha\n" if cmd[1] == "rev-parse" else "", "")
-        tests = iter([proc(1, "AssertionError"), proc(0)])  # red on the base, green on the fix
-        result = {"branch": "fast/p/001", "worktree": "/clone", "land": land} if land else {"branch": "fast/p/001", "worktree": "/clone"}
-        with mock.patch.object(fc_regproof.subprocess, "run", run), mock.patch.object(fc_regproof.fc_worktree, "use_treehouse", return_value=False), \
-             mock.patch.object(fc_regproof.fc_worktree, "ready_checkout"), mock.patch.object(fc_regproof.fc_implement, "run_test", side_effect=lambda *a: next(tests)), \
-             mock.patch.object(fc_regproof.fc_reviewfix, "onto_tip", return_value=moved) as onto:
-            out = fc_regproof.prove(Path("/repo"), Path("/repo/.compose/p"), {"id": "001"}, result, "abc1234", "t")
-        return out, onto, [c for c in calls if c[1] == "fetch" and c[-1] == "fast/p/001:fast/p/001"]
-
-    def test_a_proven_review_fix_lands_on_the_task_branch_unless_the_branch_moved_under_it(self):
-        out, onto, fetch = self.prove(None)
-        self.assertEqual((out["proven"], len(fetch)), (True, 1)); onto.assert_called_once()
-        out, onto, fetch = self.prove("the fix does not apply on fast/p/001's tip, which moved under it")
-        self.assertEqual((out["proven"], out["tip_output"], fetch), (False, "the fix does not apply on fast/p/001's tip, which moved under it", []))
-        out, onto, fetch = self.prove("moved", land="")  # a task that is no review fix has no side ref to check
-        self.assertEqual((out["proven"], len(fetch)), (True, 1)); onto.assert_not_called()
-
-
 class Record(unittest.TestCase):
     """A proof's red and final rows go on the task's ledger."""
     META = {"id": "001", "linear": "ENG-3"}

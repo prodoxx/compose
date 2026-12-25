@@ -186,7 +186,7 @@ class Unproven(unittest.TestCase):
         """What the submit gate says before it looks at a layer, "" when it goes on to them."""
         with mock.patch.object(fc.fc_ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(fc.fc_ship.fc_layergate, "layer_checks", return_value="reached the layers"), \
                 mock.patch.object(fc.fc_ship.fc_sidetrees, "release"):
-            why = fc.fc_ship.layer_gate(SimpleNamespace(update=False), self.repo, self.proj, [], "main", self.repo)
+            why = fc.fc_ship.layer_gate(SimpleNamespace(update=False), self.repo, self.proj, [{"branch": "top"}], "main", self.repo)
         return "" if why == "reached the layers" else why
 
     def test_a_criterion_only_another_repos_task_holds_does_not_refuse_the_submit(self):
@@ -200,6 +200,23 @@ class Unproven(unittest.TestCase):
         self.hand("pass")
         self.sync(other="AC1, AC2")  # the same task, of this repo and not built
         self.assertIn("submit refused: 2 criteria unproven", self.refusal())
+
+    def test_the_layer_gates_pass_on_the_top_opens_the_proof_gate_without_a_verify_and_a_stale_hand_verdict_still_refuses(self):
+        ship, ran = fc.fc_ship, []
+        def gate(checks=""):
+            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append("checks") or checks), \
+                    mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", return_value=None):
+                return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, [{"branch": "top"}], "main", self.repo)
+        self.hand("pass", SEEN)
+        self.changed = {"form.py"}  # the fix changed what the hand test saw
+        self.assertIn("the code under it changed since its hand test verdict", gate())
+        self.assertEqual(ran, [])  # refused before a check runs
+        self.changed = set()
+        self.assertEqual(gate("the top fails lint"), "the top fails lint")
+        self.check(("AC2", "auto", "no verify has passed its checks at the stack top"))
+        self.assertEqual(gate(), "")
+        self.check()
+        self.assertEqual(ran, ["checks"] * 2)
 
     def test_an_unproven_hand_criterion_dismissed_with_a_reason_no_longer_refuses_the_submit(self):
         self.checks()

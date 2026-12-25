@@ -96,7 +96,7 @@ class FakedLayerGate(unittest.TestCase):
             self.pushes.append(cmd)
             return subprocess.CompletedProcess(cmd, int(self.refuse == cmd[-1].split(":")[0]), "", "nope")
         if cmd[1] == "rev-parse":
-            return done(self.tips[cmd[-1]])
+            return done("tree" if cmd[-1].endswith("^{tree}") else self.tips[cmd[-1]])  # the top layer holds the stack top's files
         return done("\n".join(self.diffs.get(tuple(cmd[3:]), [])))
 
     def gate(self, update=False):
@@ -151,7 +151,7 @@ class FakedLayerGate(unittest.TestCase):
         self.assertEqual(self.pushes, [])
 
     def test_a_submit_is_refused_while_a_criterion_is_unproven(self):
-        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest", "elsewhere": False}]
+        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest", "elsewhere": False, "not_run": False}]
         with mock.patch.object(fc.fc_ship.fc_proof, "refresh", return_value=rows) as refresh, mock.patch.object(fc.fc_layergate, "layer_checks", side_effect=AssertionError):
             why = self.gate(update=True)
         self.assertIn("submit refused: 1 criterion unproven", why)

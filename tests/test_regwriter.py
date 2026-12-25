@@ -67,23 +67,6 @@ class Writer(unittest.TestCase):
             path = fc_regwriter.start_writer(self.repo, self.proj, {"id": "001", "title": "T", "body": body}, self.result)
         return path, ready, vars(crew.call_args[0][0])
 
-    def test_a_review_fix_writer_is_briefed_with_the_comments_as_the_expected_behavior(self):
-        (self.proj / "results").mkdir()
-        (self.proj / "results" / "001.review.md").write_text("rename x to y")
-        brief = self.start()[2]["brief"]
-        self.assertIn("## Expected behavior\nrename x to y\n\n(The task's own behavior, as context:)\n* a\n* b\n\n## The fix", brief)
-        self.assertIn("## Expected behavior\nrename x to y\n\n## The fix", self.start("## Goal\nno criteria here")[2]["brief"])  # neither heading: still a brief
-        with self.assertRaises(ValueError):  # a task that is not a review fix still needs one of them
-            fc_regwriter.writer_brief({"id": "001", "title": "T", "body": "## Goal\nx"}, "D")
-
-    def test_a_review_fix_waiting_on_its_side_ref_is_what_the_writer_branches_from(self):
-        calls = []
-        sh = lambda argv, *a, **kw: calls.append(argv) or SimpleNamespace(stdout="+fixed\n", returncode=0)
-        self.result["land"] = "refs/compose/p/review/001"
-        with mock.patch.object(fc.fc_crew, "cmd_crew"), mock.patch.object(fc.fc_worktree, "ready_checkout"), mock.patch.object(fc.fc_core, "sh", sh):
-            fc_regwriter.start_writer(self.repo, self.proj, {"id": "001", "title": "T", "body": BODY}, self.result)
-        self.assertIn(["git", "branch", "-f", "fast/p/regress-001", "refs/compose/p/review/001"], calls)
-
     def test_plain_worktree_ready_with_install_and_started(self):
         path, ready, crew = self.start()
         self.assertEqual(path, self.proj / "worktrees" / "regress-001")

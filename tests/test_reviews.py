@@ -27,6 +27,7 @@ class Poll(unittest.TestCase):
                                  ("request", (R.fc_aireview, "request"), {}),
                                  ("hand", (R.fc_reviewfix, "hand"), {}),
                                  ("report_stop", (R.fc_ship, "report_stop"), {}),
+                                 ("unproven", (R.fc_ship, "unproven"), {"return_value": ([], [])}),
                                  ("layers", (R, "layers"), {"return_value": {12: LAYER}}),
                                  ("own_diff", (R, "own_diff"), {"return_value": "diff one"}),
                                  ("threads", (R, "threads"), {"side_effect": lambda repo, numbers: self.open}),
@@ -77,6 +78,15 @@ class Poll(unittest.TestCase):
         self.assertEqual((rec["outcome"], rec["task"], rec["rounds"]), ("fixing", "004", 1))
         self.m["reply"].assert_not_called()
         self.assertIn("reviews PR #12 greptile-apps valid app.py:10", self.said)
+
+    def test_a_comment_judged_test_asks_for_a_case_only_on_a_task_that_owns_a_test_file(self):
+        review = self.proj / "results" / "004.review.md"
+        for files, label, asks in ((["app.py", "tests/test_app.py"], True, True), (["app.py", "tests/test_app.py"], False, False), (["app.py"], True, False)):
+            self.verdict["test"] = label
+            (self.proj / "results" / "reviews.json").unlink(missing_ok=True); review.unlink(missing_ok=True)
+            with mock.patch.object(R.fc_tasks, "load_tasks", return_value=[{"id": "004", "files": files, "protected": [], "test": "python3 -m unittest tests/test_app.py"}]):
+                self.poll()
+            self.assertEqual(review.read_text().strip().endswith("Add one test case for this in tests/test_app.py."), asks, (files, label))
 
     def test_the_tasks_ready_in_one_poll_go_to_one_run(self):
         self.open = {12: [thread(), thread("T2", line=11)]}

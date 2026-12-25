@@ -7,6 +7,7 @@ import json
 import fc_ac, fc_core, fc_evidence, fc_ledger, fc_routerec, fc_tasks
 
 BUILT = ("passed", "already_green", "hand_done")  # the results a submit takes (fc_reviewfix.KEPT and fc_stack.HELD_STATUSES, which rank above)
+NOT_RUN = "no verify has passed its checks at the stack top"  # the one gap a submit's own layer gate closes (fc_ship.layer_gate)
 
 
 def commit_of(repo, proj, top=None):
@@ -19,7 +20,7 @@ def commit_of(repo, proj, top=None):
 
 def checks_gap(repo, proj, feature, top):
     """Why the full checks do not stand at `top`, "" when they do: each command now in `checks` needs its newest row there to be a pass (verify
-    writes a row per check). At a stack top verify runs, and records, a command with its absolute paths moved to the stack worktree, so a
+    writes a row per check, and so does the layer gate that passed them on the top: fc_ledger.checks_stand). At a stack top verify runs, and records, a command with its absolute paths moved to the stack worktree, so a
     row is known by either form."""
     cmds = fc_core.project_config(proj).get("checks")
     if not cmds:
@@ -31,7 +32,7 @@ def checks_gap(repo, proj, feature, top):
         forms = (shown(c), shown(fc_core.at_root(c, (repo, fc_core.main_checkout(repo)), root)))
         mine = [r for r in rows if r["detail"].startswith(forms)]
         if not mine or any(r["result"] != "pass" for r in mine if r["at"] == mine[-1]["at"]):  # two long commands the cut makes alike: both must pass
-            return "no verify has passed its checks at the stack top"
+            return NOT_RUN
     return ""
 
 
@@ -63,7 +64,7 @@ def hand_gap(repo, proj, sid, cid, files, top):
 
 def judge(repo, proj, top):
     """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)
-    and whether it waits only for tasks of another repo (`elsewhere`)} of every story judged, how many stories have no labels) at the commit `top`."""
+    and whether it waits only for tasks of another repo (`elsewhere`) or, of this repo, only for the checks to run at `top` (`not_run`)} of every story judged, how many stories have no labels) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
@@ -99,10 +100,10 @@ def judge(repo, proj, top):
                     why.append(f"not met at the verified tip {str(accepted.get('commit') or '')[:7]} ({str(verdict.get('evidence') or '')[:80].strip()})")
             else:
                 why.append("not labelled: compose route")
-            elsewhere = not any(why)
+            here = [w for w in why if w]
             why += [f"task {t} has not passed its check" for t in unbuilt if t in aside]
             if why := "; ".join(filter(None, why)):
-                found.append({"story": sid, "ac": f"AC{n}", "id": cid, "label": label, "why": why, "text": text, "unseen": bool(gap), "elsewhere": elsewhere})
+                found.append({"story": sid, "ac": f"AC{n}", "id": cid, "label": label, "why": why, "text": text, "unseen": bool(gap), "elsewhere": not here, "not_run": here == [NOT_RUN]})
     return out, unlabelled
 
 
@@ -151,4 +152,4 @@ def refresh(repo, proj, top=None):
     (proj / "results").mkdir(parents=True, exist_ok=True)
     fc_core.atomic_write(proj / "results" / fc_ac.PROOF, json.dumps(
         {"commit": sha, "stories": {sid: [[r["ac"], r["why"]] for r in rows] for sid, rows in stories.items()}, "holds_push": sum(not r["elsewhere"] for rows in stories.values() for r in rows), "unlabelled": unlabelled}, indent=2))
-    return listed(stories, "story", "ac", "label", "why", "elsewhere")
+    return listed(stories, "story", "ac", "label", "why", "elsewhere", "not_run")

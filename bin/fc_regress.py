@@ -11,7 +11,6 @@ import fc_linear
 import fc_linearlock
 import fc_regproof
 import fc_regwriter
-import fc_reviewfix
 import fc_tasks
 import fc_unproven
 import fc_worktree
@@ -104,15 +103,12 @@ def regress(repo, proj, meta, result, attempts=1):
     if passed and proof and proof["proven"] and saved is True:
         pin_test(proj, meta, proof["paths"], proof["command"])
         end_writer(repo, proj, tid)
-        if result.get("land"):  # a review fix: proven, so prove() moved it onto the task branch
-            fc_core.sh(["git", "update-ref", "-d", result["land"]], repo, check=False)
         out["status"] = "passed"
     else:
         out["status"] = "unproven"
         out["log"] = [*result.get("log", []), {"error": fc_unproven.reason(proof, saved)}]
     fc_core.atomic_write(proj / "results" / f"{tid}.json", json.dumps(out, indent=2))
-    if out["status"] == "passed":  # after the result: a kill between them leaves a passed result with its comments still pending, never a held task with none
-        fc_reviewfix.done(proj, tid)  # a review fix with a proven test: its comments are answered
+    if out["status"] == "passed":
         fc_layers.before_roll_up(repo, proj)
     fc_linear.linear_event(proj, meta, out["status"], out)
     return out

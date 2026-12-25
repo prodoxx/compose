@@ -2,10 +2,10 @@
 
 
 def workflow(proj, meta):
-    """The task's routed workflow from its issue description in the sync cache (a review fix is always fix-then-regression-test); None without a route."""
+    """The task's routed workflow from its issue description in the sync cache (a review fix is always check-only); None without a route."""
     import fc_routerec, fc_tasks, fc_reviewfix
-    if fc_reviewfix.pending(proj, meta["id"]):  # a review fix proves itself like a bug fix: a test that fails on the branch tip and passes after it
-        return "fix-then-regression-test"
+    if fc_reviewfix.pending(proj, meta["id"]):  # a review fix is a plain fix: the task's own check proves it
+        return "check-only"
     issue = fc_tasks.linear_cache(proj).get("issues", {}).get(meta.get("linear"))
     if not issue:
         return None
@@ -43,7 +43,9 @@ def broken_base(proj, meta, red, base_name, branch, wt):
 def run_events(proj, repo, meta, result):
     """The task's run events for the ledger: a FAST task's carry no `red` event and end `unproven` when it is."""
     import fc_ledger
-    flow = workflow(proj, meta)
+    flow = "check-only" if result.get("review") else workflow(proj, meta)
+    if result.get("review"):  # it started from the branch tip, where no test was red
+        result = {k: v for k, v in result.items() if k != "base"}
     if flow == "check-only":
         events = fc_ledger.run_events(proj, repo, meta, result)
         if not events:

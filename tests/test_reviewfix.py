@@ -55,12 +55,11 @@ class ReviewFix(unittest.TestCase):
         self.assertTrue(self.words[0].startswith("Do the thing.\n\n## Review comments to fix\nrename x to y"))
         self.assertIn(["git", "checkout", "-q", "-b", "fast/p/004", "tip004"], self.cmds)  # from the branch tip, not its lower layer
 
-    def test_a_review_fix_proves_itself_as_a_fix_then_regression_test_and_a_done_task_is_not_reopened(self):
+    def test_a_review_fix_starts_no_regression_writer_and_a_done_task_is_not_reopened(self):
         fast = fc.fc_implement.fc_fast.workflow
         self.assertIsNone(fast(self.proj, self.task))
         (self.proj / "results" / "004.review.md").write_text("fix")
-        self.assertEqual(fast(self.proj, self.task), "fix-then-regression-test")  # the regression test must fail on the tip and pass after the fix
-        self.assertTrue(fc.fc_implement.fc_attempt.fast_route("", False, lambda: fast(self.proj, self.task)))
+        self.assertEqual(fast(self.proj, self.task), "check-only")
         with mock.patch.object(fc.fc_worktree, "replace_branch", side_effect=AssertionError("replaced")):  # Done on Linear still stops it: the stored result comes back, no attempt
             self.assertEqual(fc.fc_implement.run_task(self.repo, self.proj, {**self.task, "linear_state": "Done"}, 1)["status"], "passed")
         self.assertEqual(self.words, [])
@@ -109,15 +108,13 @@ class ReviewFix(unittest.TestCase):
         self.assertIn({"error": "the fix does not apply on fast/p/004's tip, which moved under it"}, result["log"])
         self.assertFalse([c for c in self.cmds if c[:2] == ["git", "fetch"]])  # the moved branch is left as it is
 
-    def test_a_review_fix_waits_on_a_side_ref_and_never_touches_the_task_branch_before_its_proof(self):
+    def test_a_review_fix_lands_on_its_task_branch_and_archives_the_comments_once_its_check_passes(self):
         (self.proj / "results" / "004.review.md").write_text("rename x")
         rf = fc.fc_implement.fc_reviewfix
         with mock.patch.object(rf, "changed_nothing", return_value=False), mock.patch.object(rf, "onto_tip", return_value=None):
-            result = self.quiet_run()
-        ref = "refs/compose/p/review/004"
-        self.assertEqual((result["status"], result["land"]), ("unproven", ref))
-        fetches = [c for c in self.cmds if c[:2] == ["git", "fetch"]]
-        self.assertEqual([c[-1] for c in fetches], [f"+fast/p/004:{ref}"])  # fc_regproof.prove moves it onto fast/p/004 once the test is proven
+            result = self.quiet_run()  # the task has a protected test, which passes on the tip already
+        self.assertEqual((result["status"], rf.pending(self.proj, "004")), ("passed", ""))
+        self.assertEqual([c[-1] for c in self.cmds if c[:2] == ["git", "fetch"]], ["fast/p/004:fast/p/004"])
 
     def test_abandon_restores_the_result_before_it_archives_the_comments_so_a_kill_in_between_loses_nothing(self):
         rf, r = fc.fc_implement.fc_reviewfix, self.proj / "results"
@@ -184,21 +181,6 @@ class ReviewFix(unittest.TestCase):
             fc.fc_run.queue_tasks(self.proj, [m])
         self.assertTrue((self.proj / "results" / "run-queue" / "004.json").exists())
 
-    def regress(self, proven):
-        res = {"id": "004", "title": "t", "status": "unproven", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "fast/p/004", "log": []}
-        (self.proj / "results" / "004.review.md").write_text("fix")
-        import fc_regress, fc_regproof, fc_regwriter
-        proof = {"commit": "abc1234", "command": "true", "paths": ["t.js"], "proven": proven, "base": ("fail_expected", True), "tip_exit": 0 if proven else 1, "base_output": ""}
-        with mock.patch.object(fc_regwriter, "start_writer"), mock.patch.object(fc_regwriter, "wait_ready", return_value=("abc1234", "true")), mock.patch.object(fc_regproof, "prove", return_value=proof), \
-             mock.patch.object(fc_regproof, "record_proof", return_value=True), mock.patch.object(fc_regress, "pin_test"), mock.patch.object(fc_regress, "end_writer"), mock.patch.object(fc.fc_linear, "linear_event"):
-            return fc_regress.regress(self.repo, self.proj, {"id": "004", "title": "t", "body": ""}, res)
-
-    def test_the_comments_are_archived_when_the_fixs_regression_test_is_proven_and_stay_when_it_is_not(self):
-        self.assertEqual(self.regress(False)["status"], "unproven")
-        self.assertEqual(fc.fc_implement.fc_reviewfix.pending(self.proj, "004"), "fix")
-        self.assertEqual(self.regress(True)["status"], "passed")
-        self.assertEqual(fc.fc_implement.fc_reviewfix.pending(self.proj, "004"), "")
-
     def test_a_task_that_passed_in_the_live_run_is_adopted_again_while_its_review_file_exists(self):
         import fc_ledger, fc_costevent
         started, proj = [], self.proj
@@ -224,7 +206,7 @@ class ReviewFix(unittest.TestCase):
         for t in ("004", "005"):
             (self.proj / "results" / f"{t}.json").write_text(json.dumps({"id": t, "status": "passed", "branch": f"fast/p/{t}"}))
             rf.add(self.proj, t, "fix")  # the watcher hands both
-        (self.proj / "results" / "004.json").write_text(json.dumps({"id": "004", "status": "unproven"}))  # in flight: the proof runs
+        (self.proj / "results" / "004.json").write_text(json.dumps({"id": "004", "status": "running"}))  # in flight
         (self.proj / "results" / "005.json").write_text(json.dumps({"id": "005", "status": "failed"}))  # ended without passing
         statuses = {t: stack.submit_status(self.proj, t) for t in ("004", "005")}
         self.assertEqual(stack.held_tasks(["004", "005"], statuses, set()), [])

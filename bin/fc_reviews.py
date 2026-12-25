@@ -3,7 +3,7 @@ answers the invalid ones, hands the valid ones to the task that wrote the line, 
 A human's thread is never touched."""
 import fcntl, hashlib, json, os, time
 from pathlib import Path
-import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_verify, fc_ship
+import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_attempt, fc_verify, fc_ship
 
 FIX_CAP = 3
 UNJUDGED_CAP = 3  # polls that could not judge a thread before it goes to the team lead
@@ -95,7 +95,7 @@ def owner_task(repo, proj, layer, below, path, line):
 
 def state(proj):
     """{thread id: {"pr", "bot", "path", "line", "outcome", "task", "rounds", "since", "why"}} from results/reviews.json, the outcome
-    one of invalid, fixing, fixed, escalated, dropped (a person closed it before it was handed), or unjudged (with `tries`, the polls that could not judge it); a `fixing` thread also keeps whether it was handed to its task, the confirm step's fix, and the PR head and diff hash at the comment; every
+    one of invalid, fixing, fixed, escalated, dropped (a person closed it before it was handed), or unjudged (with `tries`, the polls that could not judge it); a `fixing` thread also keeps whether it was handed to its task, the confirm step's fix and whether it needs a test (`test`), when its passed fix was last `held` by a criterion without its proof and whether the team lead was `told`, and the PR head and diff hash at the comment; every
     record keeps `seen`, the newest bot comment it answered, and `replied` once its reply went out."""
     f = Path(proj) / "results" / "reviews.json"
     try:
@@ -113,7 +113,7 @@ def judge(repo, proj, t, layer=None):
     env = {**fc_core.load_env(cfg.get("env_file", fc_config.ENV_FILE)), **os.environ}  # the keys, loaded as fc_review.llm_review does
     if fc_config.REVIEW_MODEL:
         env["TEXT_MODEL"] = fc_config.REVIEW_MODEL
-    return fc_review.confirm_claim(env, cfg, plan, diff, docs, True, {"severity": "medium", "file": t["path"], "line": t["line"], "note": t.get("last") or t["body"]})
+    return fc_review.confirm_claim(env, cfg, plan, diff, docs, True, {"severity": "medium", "file": t["path"], "line": t["line"], "note": t.get("last") or t["body"]}, label=True)
 
 def escalated(proj):
     """One line per escalated thread, for `status` and the start of a run: they are kept in reviews.json for the team lead, who may not be listening."""
@@ -130,6 +130,25 @@ def result(proj, rec):
         return (json.loads(f.read_text()).get("status"), m) if m > rec["since"] else (None, None)
     except (OSError, ValueError):
         return None, None
+
+def hold(repo, proj, s, rec, alive):
+    """Whether the proof holds the push of a passed fix. The team lead is told once per fix which criteria and what to run: the early push
+    ends such a submit without a word. A criterion that waits for a task of a live run is not told, that run may still finish it."""
+    rows, listed = fc_ship.unproven(repo, proj, gated=False)
+    if not rows:
+        return False
+    rec["held"] = time.time()
+    fix = [r for r in s.values() if r["outcome"] == "fixing" and r.get("handed") and r["task"] == rec["task"]]
+    tell = not any(r.get("told") for r in fix) and not (alive and all("has not passed its check" in r["why"] for r in rows))
+    if tell:
+        rec["told"] = True
+    save(proj, s)  # before the report: a kill after it never tells twice
+    if tell:
+        go = fc_tasks.project_flag(Path(proj), "early_push") or fc_tasks.force_push(Path(proj))  # with a standing go the push is the team lead's, else the stop is the product owner's (fc_ship.submit_stop_state)
+        push = "then `compose stack --submit --update` pushes it"
+        fc_ship.report_stop(proj, "reviews", f"the review fix of task {rec['task']} passed and waits for its proof" + (f"; {push}" if go else ""),
+                            "\n".join(["it is not pushed while these criteria are unproven", *listed]) + ("" if go else f"\n  {push}"))
+    return True
 
 def poll(repo, proj):
     """One pass over the project's open PRs. False when none is open any more. Every record is saved before the GitHub call or report it
@@ -190,7 +209,9 @@ def poll(repo, proj):
             rec["outcome"] = "fixed"
             keep()
             say(rec, "fixed")
-        elif status == "passed" and time.time() - mtime > STALL:  # live run or not: a passed fix is pushed by then
+        elif status == "passed" and hold(repo, proj, s, rec, alive):
+            continue
+        elif status == "passed" and time.time() - max(mtime, rec.get("held", 0)) > STALL:  # live run or not: a passed fix is pushed by then
             off = "" if fc_tasks.project_flag(Path(proj), "early_push") else "; early_push is off: compose stack --submit --update pushes it"
             escalate(rec, f"the review fix of task {rec['task']} passed but did not reach PR #{rec['pr']} within {STALL // 60} minutes{off}")
         elif alive:
@@ -229,7 +250,7 @@ def poll(repo, proj):
         elif not (owner := owner_task(repo, proj, layer, layer["below"], t["path"], t["line"])):
             escalate(rec, f"no task of the layer wrote {t['path']}:{t['line']}; {t['url']}")
         else:
-            rec.update(outcome="fixing", task=owner, rounds=rounds + 1, handed=False, fix=v.get("fix", ""), body=t.get("last") or t["body"],
+            rec.update(outcome="fixing", task=owner, rounds=rounds + 1, handed=False, fix=v.get("fix", ""), test=v.get("test", False), body=t.get("last") or t["body"],
                        head=t["head"], diff=digest(own_diff(repo, layer)))
             keep()
             say(rec, "valid")
@@ -241,7 +262,9 @@ def poll(repo, proj):
         for r in ready:
             r.update(handed=True, since=time.time())
         keep()  # before the hand: a kill after this leaves no result, which escalates after STALL, never a second hand
-        fc_reviewfix.add(proj, task, "".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n" for r in ready))
+        owned = [f for m in fc_tasks.load_tasks(proj) if m["id"] == task for f in fc_attempt.owed_tests(m, "", ["test"])][:1]  # the task's own test file; none beside a protected test
+        case = lambda r: f"Add one test case for this in {owned[0]}.\n\n" if owned and r.get("test") else ""
+        fc_reviewfix.add(proj, task, "".join(f"## {r['path']}:{r['line']}\n\n{r['body']}\n\nFix: {r['fix']}\n\n{case(r)}" for r in ready))
         handing.append(task)
     if handing:  # one run for all of them
         fc_reviewfix.hand(repo, proj, handing)

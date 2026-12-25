@@ -238,6 +238,11 @@ class FakedGateRun(unittest.TestCase):
         self.assertEqual(self.ran(), ["layer-01", "layer-03"])
         self.assertTrue(any("compose/p-layer-02" in l and "own diff unchanged since its checks passed" in l for l in self.said), self.said)
 
+    def test_a_fix_round_checks_only_the_top_layer(self):
+        self.assertEqual(self.check(pushed={l["branch"] for l in self.layers}), "")
+        self.assertEqual(self.ran(), ["layer-03"])
+        self.assertIn("layers skip  layer 1 of 3 (compose/p-layer-01)  already pushed: a fix round checks the top", self.said)
+
     def test_the_top_layer_never_takes_the_memo_of_its_own_diff(self):
         self.assertEqual(self.check(), "")
         self.said.clear()

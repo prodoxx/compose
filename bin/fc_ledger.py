@@ -96,7 +96,7 @@ def run_events(proj, repo, meta, result):
             out.append(ev("", "attempt", "error", None, f"attempt {e['attempt']}: {e['error']}"))
     status = result["status"]
     final = "pass" if status == "passed" else "fail" if status == "failed" or status.startswith("rejected_") else "error"
-    out.append(ev(sha(result.get("land") or result["branch"]) if status == "passed" else "", "final", final, None, f"{status} after {result['attempts']} attempts"))
+    out.append(ev(sha(result["branch"]) if status == "passed" else "", "final", final, None, f"{status} after {result['attempts']} attempts"))
     return out
 
 def counted(repo, proj, meta, rows):
@@ -137,6 +137,13 @@ def record_task(repo, proj, meta, events):
     if ok:
         fc_evidence.refresh(proj, issue, lambda i: counted(repo, proj, meta, fc_evidence.task_rows(proj, i, feature, meta["id"])))
     return ok
+
+def checks_stand(proj, sha, cmds):
+    """Record that a submit's layer gate passed every check of `cmds` on the tree of `sha`, a row per check as verify writes them, so fc_proof
+    reads the checks as standing there. No exit code: the gate also accepts a test that fails on the stack's base and that the stack does not touch."""
+    path = proj / "linear.json"
+    feature = json.loads(path.read_text()).get("feature") if path.exists() else None
+    return record(proj, feature, [event("", sha, [], [], "checks", "verify", "pass", None, f"{c}: exit accepted by the layer gate on the top layer") for c in cmds])
 
 def verify_record(proj, repo, report):
     """Record one verify round's evidence: checks, e2e, review on the feature issue, scoped, acceptance and design on each task issue in

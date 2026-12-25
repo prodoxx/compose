@@ -1,7 +1,7 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
 import fcntl, json, os, subprocess, sys, time
 from pathlib import Path
-import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
+import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_green, fc_ledger, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
 from types import SimpleNamespace
 
 LAND_POLL = 20      # seconds between looks at a pull request that is not ready yet
@@ -29,25 +29,41 @@ def lease_push(b, head):
 
 REFUSED = "submit refused: "  # how the stop of a stack with unproven criteria starts
 
-def unproven(repo, proj):
-    """(the criteria whose missing proof holds a push at the stack top, judged now; the lines that list them, with the hand test's command when it can
-    prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push."""
-    rows = [r for r in fc_proof.refresh(repo, proj, fc_layers.stack_top(repo, proj)) if not r["elsewhere"]]
+def unproven(repo, proj, top=None, gated=True):
+    """(the criteria whose missing proof holds a push at `top`, by default the stack top, judged now; the lines that list them, with the hand test's
+    command when it can prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push. Before the
+    layer gate ran (`gated` False) one that waits only for the checks is left out: the gate runs them."""
+    rows = [r for r in fc_proof.refresh(repo, proj, top or fc_layers.stack_top(repo, proj)) if not r["elsewhere"] and (gated or not r["not_run"])]
     hand = [f"  the hand test proves the hand criteria: compose handtest --project {proj.name}"] if any(r["label"] == "hand" for r in rows) else []
     return rows, fc_proof.lines(rows) + hand + fc_proof.dismiss_line(rows, proj.name)
 
+def refusal(repo, proj, top, gated):
+    """The refusal of a submit whose criteria are not all proven at `top`, "" when they are."""
+    rows, listed = unproven(repo, proj, top, gated)
+    return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed]) if rows else ""
+
+def gate_top(repo, proj, layers):
+    """The commit a submit's proof is judged at: the stack top, which a verify stands on, or the top layer's when their trees differ (a held task's work is left out of the push)."""
+    top, tip = fc_layers.stack_top(repo, proj), layers[-1]["branch"]
+    return top if fc_green.tree_of(repo, top) == fc_green.tree_of(repo, tip) else fc_proof.commit_of(repo, proj, tip)
+
 def layer_gate(a, repo, proj, layers, trunk, wt):
-    """The gate of a submit, run once the layers stand and before anything is pushed: every criterion has its proof (`unproven`), fc_layergate.layer_checks, then every layer whose open PR
+    """The gate of a submit, run once the layers stand and before anything is pushed: no criterion lacks a proof the checks cannot give (`unproven`), fc_layergate.layer_checks, whose pass
+    is the checks standing at the top, every criterion has its proof, then every layer whose open PR
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on."""
-    rows, listed = unproven(repo, proj)
-    if rows:
-        return "\n".join([f"{REFUSED}{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} unproven. Nothing was pushed.", *listed])
-    fc_fanout.widen(fc_core.project_config(proj), getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
+    top, cfg = gate_top(repo, proj, layers), fc_core.project_config(proj)
+    if why := refusal(repo, proj, top, gated=False):
+        return why
+    pushed = {b for _, b, _, _ in fc_ghevidence.placements(proj)}
+    fc_fanout.widen(cfg, getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:
-        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False))
+        why = fc_layergate.layer_checks(repo, proj, layers, trunk, wt, getattr(a, "fresh", False), pushed)
     finally:
         fc_sidetrees.release(repo, proj)
     if why:
+        return why
+    fc_ledger.checks_stand(proj, top, cfg.get("checks") or [])
+    if why := refusal(repo, proj, top, gated=True):
         return why
     below, pushes = fc_stack.layers_on(repo, proj, trunk), []
     bottom = below

@@ -8,6 +8,7 @@ import fc_config
 import fc_core
 import fc_fanout
 import fc_models
+import fc_routejev
 
 
 SIMPLICITY_BAR = ("A finding must be a defect against the plan's requirements. Hardening the requirements do not ask for (portability, "
@@ -183,10 +184,11 @@ def review_packs(cfg, diff, plan, docs_text, tests_pass, dismissed=(), plan_of=N
 def flat(s):
     return " ".join(str(s).split())
 
-def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told=""):
+def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told="", label=False):
     """One independent call judges one claim: it must name the line that breaks a requirement and how it must read, or the claim is
     dropped. Returns the claim with `confirmed`, `evidence`, `fix`, `proof` (the passing test that disproves it) when there is one, and `unjudged` or `judge_error` when it went unjudged. `told` is
-    what the call is told was dismissed. Raises fc_models.PaymentRequired."""
+    what the call is told was dismissed. With `label` the call also says what the fix needs (fc_routejev.PROOFS): `test` is True for TEST, and
+    False for CHECK or any other answer. Raises fc_models.PaymentRequired."""
     docs = docs_text[:20000] if claim.get("perspective") == "docs" else ""
     try:
         # The verdict comes last, so the model compares the line with the requirement before it decides.
@@ -199,18 +201,20 @@ def confirm_claim(env, cfg, plan, diff, docs_text, tests_pass, claim, told=""):
             "the claim's own text says the code is correct, or the claim contradicts the plan or the design context, confirmed is "
             "false. If the claim is wrong, speculative, contradicted by passing tests, or about style, reject it. "
             '"proof": the name of a test in the code, copied verbatim, whose assertions already prove the code does what the claim says it '
-            'does not ("" if no test does). ' + SIMPLICITY_BAR,
+            'does not ("" if no test does). ' + (f'"needs": what the fix needs, "TEST" or "CHECK". TEST: {fc_routejev.PROOFS["TEST"]} CHECK: {fc_routejev.PROOFS["CHECK"]} ' if label else "") + SIMPLICITY_BAR,
             told + (f"DESIGN CONTEXT (authoritative):\n{cfg.get('review_context')}\n\n" if cfg.get("review_context") else "") +
             f"PLAN AND CRITERIA:\n{plan[:15000]}\n\nCLAIM: [{claim['severity']}] {claim['file']}{':' + str(claim['line']) if claim.get('line') else ''}: {claim['note']}\n\n"
             f"CODE (may be cut off at the end; truncation is not evidence):\n{diff[:150000]}\n\n" + (f"DOCS:\n{docs}\n\n" if docs else "")
             + ("The tests currently pass." if tests_pass else ""),
-            '{"requirement": str, "wrong_line": str, "fixed_line": str, "proof": str, "confirmed": bool}', "confirmed")
+            '{"requirement": str, "wrong_line": str, "fixed_line": str, "proof": str, ' + ('"needs": "TEST|CHECK", ' if label else "") + '"confirmed": bool}', "confirmed")
         wrong, claim["fix"] = str(v.get("wrong_line") or ""), str(v.get("fixed_line") or "")
         claim["confirmed"], claim["evidence"] = bool(v["confirmed"]), wrong[:300]
         if claim["confirmed"] and (not flat(wrong) or flat(wrong) not in flat(diff + "\n" + docs)):
             claim["confirmed"], claim["evidence"] = False, "evidence is not a quote from the code: " + wrong[:300]
         elif claim["confirmed"] and flat(claim["fix"]) == flat(wrong):
             claim["confirmed"], claim["evidence"] = False, "the line as it must read is the line as it is: " + wrong[:300]
+        if label:
+            claim["test"] = v.get("needs") == "TEST"
         proof = flat(v.get("proof") or "")
         if claim["confirmed"] and tests_pass and proof and proof in flat(diff + "\n" + docs):  # a claim a passing test disproves is no finding, however it reads
             claim["confirmed"], claim["evidence"], claim["proof"] = False, "a passing test already proves it: " + proof[:300], proof[:300]

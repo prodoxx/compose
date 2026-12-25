@@ -4,6 +4,12 @@ labels, one retry with more context, the fallback of each answer that stays unsu
 
 import fc_models
 
+# What a change needs: the labels of a task's criterion, and of an AI review comment (fc_review.confirm_claim).
+PROOFS = {"TEST": "Important logic that can break without anyone seeing it at once: a branch, a loop, a parser, a data transformation, "
+                  "money, security, a contract between modules. It needs one unit or integration test.",
+          "CHECK": "Everything else: layout, wording, wiring, configuration, a delete or a rename. The repo's existing checks and a "
+                   "look at the running product prove it; no new test."}
+
 
 def rule_workflow(state):
     """What a protected test decides without a pin: fix-then-regression-test for a Bug-labelled task, else test-first; None otherwise."""
@@ -15,10 +21,6 @@ def rule_workflow(state):
 def route_questions(state, plain):
     """The choice questions for one task: depth, `proof<n>` per criterion (unless its protected test, a check-only pin or a recorded
     route decides the labels), and one per policy without globs."""
-    proofs = {"TEST": "Important logic that can break without anyone seeing it at once: a branch, a loop, a parser, a data transformation, "
-                      "money, security, a contract between modules. It needs one unit or integration test.",
-              "CHECK": "Everything else: layout, wording, wiring, configuration, a delete or a rename. The repo's existing checks and a "
-                       "look at the running product prove it; no new test."}
     depths = {"FAST": "Low regression risk and low implementation uncertainty: only docs or prose change, or a one-line or "
                       "one-argument edit, or a new file nothing else uses yet; the task text says exactly what to write.",
               "STANDARD": "Some regression risk or some uncertainty: new behavior in an existing code module, up to about three "
@@ -36,7 +38,7 @@ def route_questions(state, plain):
         questions["depth"] = {"type": "choice", "criteria": depths, "instructions": {"task": state.get("task", "")}}
         if not state.get("test") and not recorded:
             for n, criterion in enumerate(state.get("criteria", []), 1):
-                questions[f"proof{n}"] = {"type": "choice", "criteria": proofs, "instructions": {"task": state.get("task", ""), "criterion": criterion}}
+                questions[f"proof{n}"] = {"type": "choice", "criteria": PROOFS, "instructions": {"task": state.get("task", ""), "criterion": criterion}}
     for i, policy in enumerate(plain):
         if policy.get("globs"):
             continue

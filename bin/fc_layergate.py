@@ -123,11 +123,11 @@ def base_why(new, hit, ok, unknown, base):
                                   f"fails on the base too, in what this stack changes: {ids_text(hit)}" if hit else "",
                                   f"{len(ok)} more already fail on the base and are ignored" if ok else "") if x))
 
-def layer_checks(repo, proj, layers, trunk, wt, fresh=False):
+def layer_checks(repo, proj, layers, trunk, wt, fresh=False, pushed=frozenset()):
     """layer_refusals as the one reason a submit stops with: "" when every layer passes, else the refusal of every layer that fails."""
-    return "\n\n".join(layer_refusals(repo, proj, layers, trunk, wt, fresh))
+    return "\n\n".join(layer_refusals(repo, proj, layers, trunk, wt, fresh, pushed=pushed))
 
-def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose stack --submit"):
+def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose stack --submit", pushed=frozenset()):
     """The gate on a submit: verify.json `checks` (the cheap ones, never e2e) on each layer's own tree, bottom up, in the CLI's
     worktree. Each layer runs the tests of the tasks it is the lowest layer for (layer_commands); the top layer also every check, a layer below it only the cheap ones (layer_commands).
     A failing test that fails on the stack's base too, in a test the stack does not touch, was red before this work: it is accepted
@@ -139,7 +139,8 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
     runs this gate too (#456) and pushes nothing. A layer that
     passed once is not run again while its own diff (own_stamp) and its commands stay the same, however the layers below it moved, and one that leaned on the base also the base and top; the top layer always runs.
     A command already green on a layer's tree (fc_green: verify, the run or an earlier submit left it) is not run again either, and the
-    layer says so; one that goes red is forgotten. `fresh` runs everything."""
+    layer says so; one that goes red is forgotten. A layer below the top whose branch is in `pushed` (it has an open PR) is not checked: a fix
+    round checks the top. `fresh` runs everything."""
     cfg = fc_core.project_config(proj)
     checks = cfg.get("checks") or []
     if not checks:
@@ -158,6 +159,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
         """layer_refusal, and when the layer is below the top and the command is green on the top layer's tree, why: the layer lacks a commit that sits above it."""
         above = below and fc_green.taken(proj, top_tree, c, fresh) is not None
         return layer_refusal(name, c, out, "; ".join(x for x in (why, NEEDS_ABOVE if above else "") if x), again)
+    skipped = set() if fresh else {l["branch"] for l in layers[:-1]} & set(pushed)
     plans = []
     for i, l in enumerate(layers, 1):
         tip = fc_core.sh(["git", "rev-parse", l["branch"]], repo).stdout.strip()
@@ -168,6 +170,9 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
         """One layer: ([what refuses it, each written when called], the failing tests accepted from the base, the install refusal that ends the gate or None)."""
         i, l, tip, cmds, stamp, lean, tree = plan
         name = f"layer {i} of {len(layers)} ({l['branch']})"
+        if l["branch"] in skipped:
+            say(f"layers skip  {name}  already pushed: a fix round checks the top")
+            return [], 0, None
         if unchanged_layer(seen, l["branch"], stamp, lean, fresh, i == len(layers)):
             say(f"layers ok    {name}  own diff unchanged since its checks passed")
             return [], 0, None
@@ -216,7 +221,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
         finally:
             if here is not None:
                 trees.put(here)
-    to_run = sum(not unchanged_layer(seen, l["branch"], stamp, lean, fresh, i == len(layers)) and any(fc_green.taken(proj, tree, c, fresh) is None for c in cmds)
+    to_run = sum(l["branch"] not in skipped and not unchanged_layer(seen, l["branch"], stamp, lean, fresh, i == len(layers)) and any(fc_green.taken(proj, tree, c, fresh) is None for c in cmds)
                  for i, l, _, cmds, stamp, lean, tree in plans)
     sides = fc_sidetrees.lease(repo, proj, top, min(fc_fanout.WIDTH, to_run) - 1) if min(fc_fanout.WIDTH, to_run) > 1 else []
     for t in (wt, *sides):
@@ -253,7 +258,7 @@ def layer_refusals(repo, proj, layers, trunk, wt, fresh=False, again="compose st
     if refused:
         fc_core.say(f"layers FAIL  {len(refused)} of {len(layers)} layer(s) fail on their own tree")
         return refused
-    fc_core.say(f"layers ok    {len(layers)} layer(s): every check on the top, the cheap ones below, each layer's own tasks' tests" + (f"; {accepted} failing test(s) already red on the base accepted" if accepted else ""))
+    fc_core.say(f"layers ok    {len(layers)} layer(s): every check on the top, the cheap ones below, each layer's own tasks' tests" + (f"; {len(skipped)} already pushed, not checked" if skipped else "") + (f"; {accepted} failing test(s) already red on the base accepted" if accepted else ""))
     return []
 
 def layer_pass(main, proj, a, findings=()):
