@@ -182,6 +182,7 @@ fc_regress
 fc_run
 fc_status
 fc_recover
+fc_appview
 fc_fleetview
 fc_autoland
 fc_openstacks
