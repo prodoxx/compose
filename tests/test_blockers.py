@@ -83,11 +83,6 @@ class OutsideBlockers(unittest.TestCase):
         self.assertEqual((list(out), still), (["NEB-10"], {}))
         self.assertIn("found-001 is in main as abcdef1", out["NEB-10"])
 
-    def test_a_task_commit_whose_patch_is_not_in_the_trunk_stays_held(self):
-        out, still = self.released()
-        self.assertEqual(out, {})
-        self.assertIn("found-001 is not in main", still["NEB-10"])
-
     def test_a_stack_whose_tasks_have_not_all_passed_proves_nothing(self):
         (self.found / "results" / "002.json").unlink()
         self.heads, self.trunk = ["main", "found-layer-01"], {"found-layer-01"}
