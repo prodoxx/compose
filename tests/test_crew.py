@@ -428,6 +428,25 @@ class Crew(unittest.TestCase):
         self.assertEqual(again.count("teammate on compose project"), 1)
         self.assertTrue(again.endswith("\n\n" + task))
 
+    def test_guarded_roles_mark_their_own_tab_and_every_other_role_is_crew(self):
+        for role, env in (("planner", "planner"), ("planner-neb-7", "planner"), ("orchestrator", "orchestrator"), ("architect", "crew"), ("q-planner", "crew")):
+            calls = []
+            def herdr(*args, **kw):
+                calls.append(args)
+                if args[:2] == ("agent", "list"):
+                    return {"agents": []}
+                if args[:2] == ("agent", "get"):
+                    return {"agent": {"agent_status": "working"}}
+                return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {}
+            a = type("A", (), {"action": "start", "role": role, "title": role, "brief": "Plan the feature."})
+            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
+                    mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
+                    mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
+                fc.fc_crew.cmd_crew(a)
+            self.assertEqual(calls[1][:2], ("tab", "create"))
+            self.assertIn(f"COMPOSE_ROLE={env}", calls[1], role)
+            self.assertEqual(next(c for c in calls if c[:2] == ("agent", "start"))[2], f"shop-{role}")
+
     def test_same_named_agent_in_another_space_neither_blocks_start_nor_shows_in_list(self):
         stranger = {"name": "shop-explore", "workspace_id": "wC", "agent_status": "idle"}
         calls = []
@@ -478,6 +497,28 @@ class Crew(unittest.TestCase):
                     mock.patch.object(fc.fc_herdr.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, stat, "")):
                 fc.fc_crew.cmd_crew(type("A", (), {"action": "list"}))
             self.assertIn(shown, out.getvalue())
+
+    def test_a_handoff_is_current_when_written_since_the_lead_started_or_its_story_before_ended(self):
+        name = "shop-orchestrator"
+        def at(state, when):
+            with open(fc.fc_crew.crew_dir(self.proj) / f"{name}.status", "a") as f:
+                f.write(json.dumps({"at": when, "state": state, "message": "x"}) + "\n")
+        def handoff(when):
+            path = fc.fc_crew.handoff_path(self.proj, name)
+            path.parent.mkdir(parents=True, exist_ok=True); path.write_text("## Open threads\nnone\n")
+            os.utime(path, (time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S")),) * 2)
+        self.assertIn("no handoff", fc.fc_crew.handoff_gap(self.proj, name))
+        at("working", "2026-10-30 09:00:00"); at("done", "2026-10-30 10:00:00")
+        handoff("2026-10-30 08:59:00")
+        self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # written before the lead even started
+        handoff("2026-10-30 09:30:00")
+        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))  # written during its first story
+        at("working", "2026-10-30 10:05:00"); at("done", "2026-10-30 11:00:00")
+        self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # the second story never touched it: the first story's write is old news
+        handoff("2026-10-30 10:30:00")
+        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
+        fc.fc_crew.handoff_path(self.proj, name).write_text("  \n")
+        self.assertIn("empty", fc.fc_crew.handoff_gap(self.proj, name))
 
     def test_start_in_an_untrusted_worktree_says_so_before_opening_a_tab(self):
         calls = []
@@ -813,6 +854,13 @@ class EndedSlots(unittest.TestCase):
         self.dirty = []
         self.holder = "compose:shop-other"
         self.assertEqual(self.release(), [])
+
+    def test_crew_list_gives_the_slot_back(self):
+        a = type("A", (), {"action": "list", "role": None})
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_worktree, "treehouse", self.treehouse), \
+                mock.patch.object(fc.fc_herdr, "herdr", return_value={"agents": [{"name": "shop-orchestrator", "workspace_id": "w1"}]}), mock.patch("builtins.print"):
+            fc.fc_crew.cmd_crew(a)
+        self.assertEqual(self.returned, [self.slot])
 
     def test_a_team_lead_in_the_project_worktree_has_no_slot_to_give_back(self):
         self.record("shop-toolsmith", cwd=str(self.slot))  # no branch, no worktree: it ran where it was pointed
