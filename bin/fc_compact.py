@@ -59,20 +59,6 @@ def floor_for(usage, floors=PROFILES["lead"]["floors"]):
             return round(left_floor - (left_floor - right_floor) * ((usage - left_usage) / (right_usage - left_usage)), 3)
     return floors[-1][1]
 
-def effective_budget(limit, budget):
-    """The size the floor measures context against: the budget when it is set and below the host's limit (or that limit
-    is unknown), since a budget only ever relaxes the floor; otherwise the limit; None when neither is known."""
-    if budget and budget > 0 and not (limit and limit > 0 and limit <= budget):
-        return budget
-    return limit if limit and limit > 0 else None
-
-def context_pressure(tokens, limit, budget):
-    """Tokens over the effective budget; None when it is unknown."""
-    denominator = effective_budget(limit, budget)
-    if denominator is None or not math.isfinite(tokens):
-        return None
-    return tokens / denominator
-
 def qualifies(score_, usage, floors):
     return score_ >= floor_for(usage, floors)
 

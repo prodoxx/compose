@@ -111,17 +111,6 @@ def herdr_loud():
             if cfg.get(key, default) != quiet]
     return (False, ", ".join(f"{k}={v}" for k, v in loud)) if loud else (True, "")
 
-def herdr_toast_warning():
-    """One line when herdr's own toasts or sounds are on, for the product owner to read: herdr then alerts them for every agent
-    that finishes or needs input, in every pane, while compose already sends the engineering manager's one alert itself
-    (desktop_notify). None when quiet."""
-    ok, loud = herdr_loud()
-    if ok:
-        return None
-    return ("WARNING: herdr alerts the product owner for every agent, not only the engineering manager (" + loud
-            + '): set [ui.toast] delivery = "off" and [ui.sound] enabled = false in ~/.config/herdr/config.toml; '
-            "compose sends the engineering manager's alert itself")
-
 def key_problems():
     """(problems, warnings) for the workspace's OpenRouter and Linear keys, found with a call that costs nothing: OpenRouter's
     key-info endpoint and Linear's `viewer` query. A key its service turns away (or an OpenRouter key whose credit is used up)
