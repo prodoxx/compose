@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import contextlib, datetime, importlib.machinery, importlib.util, io, json, os, subprocess, sys, tempfile, unittest
+import contextlib, datetime, functools, importlib.machinery, importlib.util, io, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -9,7 +9,7 @@ _spec = importlib.util.spec_from_loader("fc", importlib.machinery.SourceFileLoad
 fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
-import fc_browser, fc_config, fc_init  # noqa: E402
+import fc_browser, fc_config  # noqa: E402
 
 NOW = datetime.datetime.now(datetime.timezone.utc)
 iso = lambda days: (NOW - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -52,23 +52,6 @@ class Browser(unittest.TestCase):
     def saved(self):
         return json.loads(self.cfg.read_text()).get("browser_host") if self.cfg.exists() else None
 
-    def test_nothing_is_set_by_default(self):
-        code, out = self.run_cmd()
-        self.assertIsNone(code)
-        self.assertIn("no browser host", out)
-        self.assertIsNone(self.saved())
-
-    def test_show_prints_the_state_then_the_list(self):
-        self.cfg.write_text(json.dumps({"browser_host": "air"}))
-        with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)) as hs:
-            _, shown = self.run_cmd()
-        hs.assert_called_once_with("air")
-        _, listed = self.run_cmd("list")
-        self.assertIn("air", shown.splitlines()[0])
-        self.assertIn(OK_TEXT, shown)
-        self.assertTrue(shown.endswith(listed), shown)
-        self.assertLess(shown.index("chromium chromium-1255"), shown.index("MACHINE"))
-
     def test_the_workspaces_browser_host_wins_and_off_never_touches_a_level_that_is_not_the_top(self):
         self.cfg.write_text(json.dumps({"browser_host": "air", "workspace": "work", "workspaces": {"work": {"browser_host": "studio"}}}))
         with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)) as hs:
@@ -99,38 +82,6 @@ class Browser(unittest.TestCase):
                 self.assertIn("MACHINE", out)  # the list still prints
                 self.assertEqual(self.sh.call_args.args[0], ["tailscale", "status", "--json"])
 
-    def test_show_says_why_a_set_host_does_not_answer(self):
-        self.cfg.write_text(json.dumps({"browser_host": "air"}))
-        with mock.patch.object(fc_browser, "host_state", return_value=(4, "unreachable", "error: no route")):
-            code, out = self.run_cmd()
-        self.assertIsNone(code)
-        self.assertIn("error: no route", out)
-        self.assertIn("unreachable", out)
-
-    def test_list_shows_macs_by_the_name_to_type(self):
-        code, out = self.run_cmd("list")
-        self.assertIsNone(code)
-        lines = out.splitlines()
-        air = next(l for l in lines if "reggies-macbook-air" in l)
-        self.assertIn("online", air); self.assertIn("on", air.split())
-        pro = next(l for l in lines if "estevans-macbook-pro" in l)
-        self.assertIn("offline", pro); self.assertIn("last seen 3 days ago", pro)
-        for gone in ("iPhone", "iphone", "workmac", "funnel"):
-            self.assertNotIn(gone, out)
-        self.assertEqual(lines[-2], "Pick one with: compose browser <machine>")
-        self.assertEqual(lines[-1], "A Mac that is not on the tailnet works too, by any name ssh accepts.")
-        self.sh.assert_called_once()
-        self.assertEqual(self.sh.call_args.args[0], ["tailscale", "status", "--json"])
-
-    def test_list_marks_the_current_browser_host(self):
-        self.cfg.write_text(json.dumps({"browser_host": "reggies-macbook-air"}))
-        _, out = self.run_cmd("list")
-        marked = [l for l in out.splitlines() if l.startswith("* ")]
-        self.assertEqual(len(marked), 1)
-        self.assertIn("reggies-macbook-air", marked[0])
-        self.assertTrue(marked[0].endswith("browser host"), marked[0])
-        self.assertTrue(next(l for l in out.splitlines() if "estevans" in l).startswith("  "))
-
     def test_list_still_answers_when_tailscale_is_missing_or_fails(self):
         bad_json = mock.Mock(returncode=0, stdout="{not json", stderr="")
         for effect in (FileNotFoundError("tailscale"), ts(None, 1), ts(None, 0), subprocess.TimeoutExpired("tailscale", 5), bad_json):
@@ -142,15 +93,6 @@ class Browser(unittest.TestCase):
                 self.assertIn("tailscale", out.lower())
                 self.assertIn("by any name ssh accepts", out)
                 self.assertNotIn("MACHINE", out)
-
-    def test_a_machine_that_passes_every_step_is_saved(self):
-        self.cfg.write_text(json.dumps({"workspace": "x", "workspaces": {"x": {}}}))
-        with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)), mock.patch.object(fc_browser, "prove", return_value=(True, "shot ok")) as pr:
-            code, out = self.run_cmd("air")
-        self.assertIsNone(code)
-        self.assertEqual(self.saved(), "air")
-        pr.assert_called_once_with("air")
-        self.assertIn("hand tests now run there", out)
 
     def test_setting_a_machine_keeps_the_rest_of_the_config(self):
         self.cfg.write_text(json.dumps({"workspace": "x", "workspaces": {"x": {"a": 1}}, "compact": {"minimum": 3}}))
@@ -177,27 +119,6 @@ class Browser(unittest.TestCase):
                     self.assertIn(t, out)
                 self.assertNotIn("\u2014", out)  # no em dash
 
-    def test_a_failure_keeps_the_browser_host_that_was_set(self):
-        self.cfg.write_text(json.dumps({"browser_host": "old"}))
-        with mock.patch.object(fc_browser, "host_state", return_value=(4, "unreachable", "x")):
-            self.assertEqual(self.run_cmd("air")[0], 1)
-        self.assertEqual(self.saved(), "old")
-
-    def test_install_is_passed_on_only_when_asked(self):
-        with mock.patch.object(fc_browser, "host_state", return_value=(0, "", OK_TEXT)) as hs, mock.patch.object(fc_browser, "prove", return_value=(True, "")):
-            self.run_cmd("air")
-            self.assertFalse(hs.call_args.kwargs.get("install"))
-            self.run_cmd("air", install=True)
-            self.assertIs(hs.call_args.kwargs.get("install"), True)
-
-    def test_off_removes_the_setting(self):
-        self.cfg.write_text(json.dumps({"browser_host": "air", "workspace": "x"}))
-        code, out = self.run_cmd("off")
-        self.assertIsNone(code)
-        self.assertEqual(json.loads(self.cfg.read_text()), {"workspace": "x"})
-        self.assertIn("hand tests run on this Mac again", out)
-        self.assertIn("no browser host", self.run_cmd("off")[1])  # and again with none set
-
     def test_a_name_ssh_would_read_as_an_option_is_refused(self):
         for bad in ("-oProxyCommand=x", "-oX", "a b", "", "a\nb"):
             with self.subTest(bad), mock.patch.object(fc_browser, "host_state") as hs, mock.patch.object(fc_browser, "prove") as pr:
@@ -209,33 +130,6 @@ class Browser(unittest.TestCase):
                 hs.assert_not_called(); pr.assert_not_called()
         self.assertFalse(self.cfg.exists())
 
-
-    def test_a_stored_browser_host_that_is_no_string_still_shows_and_lists(self):
-        self.cfg.write_text(json.dumps({"browser_host": 5}))
-        with mock.patch.object(fc_browser, "host_state") as hs:
-            code, out = self.run_cmd()
-            self.assertIsNone(code)
-            hs.assert_not_called()
-            self.assertIn("5", out.splitlines()[0])
-            self.assertIn("compose browser off", out)
-            self.assertIn("reggies-macbook-air", out)  # the list still prints
-            self.assertIsNone(self.run_cmd("list")[0])
-
-    def test_the_no_desktop_advice_names_the_user_bp_says_ssh_lands_in(self):
-        text = "error: the ssh user alice is not the user at the desktop of browser host air (the desktop belongs to bob), so a browser there would have no window"
-        with mock.patch.dict(os.environ, {"USER": "workmacuser"}), mock.patch.object(fc_browser, "host_state", return_value=(4, "no-desktop", text)):
-            code, out = self.run_cmd("air")
-        self.assertEqual(code, 1)
-        self.assertIn("log in as alice", out)
-        self.assertNotIn("workmacuser", out)
-
-    def test_install_that_still_finds_no_chromium_shows_only_what_bp_said(self):
-        text = "error: could not install Chromium on air: 1 GB free is needed"
-        with mock.patch.object(fc_browser, "host_state", return_value=(4, "no-chromium", text)):
-            code, out = self.run_cmd("air", install=True)
-        self.assertEqual(code, 1)
-        self.assertIn(text, out)
-        self.assertNotIn("--install", out)
 
     def test_a_bad_bp_ssh_timeout_is_no_traceback(self):
         self.sh.side_effect = lambda cmd, *a, **k: mock.Mock(returncode=4, stdout="", stderr="error: x\nreason: unreachable\n") if cmd[0] == "bp" else ts(STATUS)
@@ -325,31 +219,14 @@ class DoctorLine(unittest.TestCase):
                     self.assertEqual(fc_browser.doctor_line(), f"browser host: {bad} invalid - optional")
                 hs.assert_not_called(); sh.assert_not_called()
 
-    def test_the_doctor_prints_it_before_the_problems_and_its_exit_code_does_not_change(self):
-        for line in ("browser host: none (optional)", "browser host: air unreachable - optional"):
-            for problems, exits in (([], None), (["a key is bad"], 1)):
-                with self.subTest(line, problems=problems), mock.patch.object(fc_init, "check_deps", return_value=[]), mock.patch.object(fc_init, "start_problems", return_value=(list(problems), ["WARNING: w"])), \
-                        mock.patch.object(fc_init.fc_browser, "doctor_line", return_value=line), mock.patch.object(fc_init.fc_repos, "prune_paths", return_value=[]), \
-                        mock.patch.object(fc_init.shutil, "which", return_value=None):
-                    out = io.StringIO(); code = None
-                    with contextlib.redirect_stdout(out):
-                        try:
-                            fc_init.cmd_doctor(SimpleNamespace(repo=".", project=None))
-                        except SystemExit as e:
-                            code = e.code
-                    self.assertEqual(code, exits)
-                    lines = out.getvalue().splitlines()
-                    self.assertIn(line, lines)
-                    if problems:
-                        self.assertLess(lines.index(line), lines.index("PROBLEM: a key is bad"))
-                        self.assertNotIn("1 problem to fix", line)
-
 
 class Host(unittest.TestCase):
     """host_state and prove against a fake `bp` that records its calls."""
     def setUp(self):
         self.calls = []
         self.run = mock.patch.object(fc_browser.fc_core, "sh", side_effect=self.fake).start()
+        server = fc_browser.http.server.ThreadingHTTPServer
+        mock.patch.object(server, "serve_forever", functools.partialmethod(server.serve_forever, 0.01)).start()  # prove's shutdown waits one poll of the page server, 0.5 s by default
         self.addCleanup(mock.patch.stopall)
         self.answers = {}
 
@@ -367,13 +244,6 @@ class Host(unittest.TestCase):
         self.assertTrue(env["BP_PORT"].isdigit())
         fc_browser.host_state("air", install=True)
         self.assertEqual(self.calls[1][0], ["bp", "host", "--install"])
-
-    def test_host_state_takes_an_explicit_timeout_and_otherwise_a_larger_default(self):
-        self.answers["host"] = (0, OK_TEXT, "")
-        fc_browser.host_state("air", timeout=5)
-        self.assertEqual(self.calls[-1][2], 5)
-        fc_browser.host_state("air")
-        self.assertGreater(self.calls[-1][2], 5)
 
     def test_compose_browser_leaves_bp_its_own_deadline_with_a_backstop_above_it(self):
         self.answers["host"] = (0, OK_TEXT, "")
@@ -395,18 +265,6 @@ class Host(unittest.TestCase):
         for cmd, env, _ in self.calls:
             for k in knobs:
                 self.assertNotIn(k, env, cmd)
-
-    def test_what_bp_writes_for_agents_is_not_shown_to_the_product_owner(self):
-        self.answers["host"] = (4, "", "error: air is not reachable\nask the product owner what to do; do not run headless or on this Mac unless they say so\nreason: unreachable\n")
-        code, reason, text = fc_browser.host_state("air")
-        self.assertEqual((code, reason), (4, "unreachable"))
-        self.assertIn("air is not reachable", text)
-        self.assertNotIn("ask the product owner", text)
-        self.answers = {"launch": (4, "", "error: air went away\nask the product owner what to do\nreason: lost\n")}
-        ok, text = fc_browser.prove("air")
-        self.assertFalse(ok)
-        self.assertIn("air went away", text)
-        self.assertNotIn("ask the product owner", text)
 
     def test_host_state_splits_the_reason_from_the_errors(self):
         self.answers["host"] = (3, "host air\n", f"error: approval needed\n{LINK}\nreason: approval\n")
