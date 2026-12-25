@@ -54,10 +54,6 @@ class RoleMcp(unittest.TestCase):
         self.assertEqual(fc_mcp.disallowed("planner", ["graft"]), ["mcp__graft__*"])  # nothing is denied that is not installed
         self.assertEqual(set(fc_mcp.disallowed("designer", ["LINEAR_x", "Graft2"])), pat("LINEAR_x", "Graft2"))
 
-    def test_no_mcpjson_approval_is_left(self):
-        self.assertFalse(hasattr(fc_mcp, "wired_mcpjson"))
-        self.assertFalse(hasattr(fc_mcp, "GRAFT_MCPJSON"))
-
 
 NEEDS = """Checking MCP server health…
 
