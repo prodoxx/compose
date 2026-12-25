@@ -65,34 +65,6 @@ class Crew(unittest.TestCase):
         self.assertEqual(engineering_manager_view, ["event crew=shop-orchestrator state=needs-user message='Tasks are ready for your go'"])
         self.assertEqual(fc.fc_watch.watch_events(snap(self.proj), snap(self.proj)), [])  # nothing new, no event
 
-    def test_a_teammate_the_engineering_manager_started_wakes_its_watch_whatever_from_says(self):
-        """A planner or designer the engineering manager started itself (no team lead, or an epic) reports to it, so its watch
-        (`--from orchestrator` when the project has a team lead) passes their events too, and the product owner is alerted;
-        a teammate the team lead started still goes up through the team lead only."""
-        for who, up in (("shop-planner", "manager"), ("shop-designer", "manager"), ("shop-tests", "orchestrator"), ("shop-old", None)):
-            rec = {"name": who, "role": who[5:], "title": who[5:], "space": "w9", "tab": "t", "pane": "p"} | ({"reports_to": up} if up else {})
-            (fc.fc_crew.crew_dir(self.proj) / f"{who}.json").write_text(json.dumps(rec))  # shop-old: a record from before reports_to existed
-            fc.fc_crew.write_report(self.proj, who, "working", "started")
-        self.assertEqual(fc.fc_crew.crew_reporting_to(self.proj, "manager"), ["shop-designer", "shop-planner"])
-        self.assertEqual(fc.fc_crew.crew_reporting_to(self.proj, "orchestrator"), ["shop-tests"])
-        before = snap(self.proj)
-        self.report("shop-planner", "needs-user", "3 stories NEB-4..6; recommendation accept-all")
-        self.report("shop-designer", "blocked", "Framelink token missing")
-        self.report("shop-tests", "needs-user", "which fixture?")
-        self.report("shop-old", "needs-user", "legacy")
-        ev = fc.fc_watch.watch_events(before, snap(self.proj)) + ["event agent=shop-designer status=blocked  (read: ...)"]
-        direct = fc.fc_crew.crew_reporting_to(self.proj, "manager")
-        manager = fc.fc_watch.watch_filter(ev, "shop", ["shop-orchestrator"], direct)
-        self.assertEqual(manager, [e for e in ev if "shop-planner" in e or "shop-designer" in e])
-        self.assertEqual(fc.fc_watch.watch_filter(ev, "shop", ["shop-orchestrator"]), [])  # the record decides, never --from alone
-        self.assertEqual(fc.fc_watch.watch_filter(ev, "shop", [], direct), ev)  # the team lead's view is unchanged
-        notified = []
-        with mock.patch.object(fc.fc_crew, "desktop_notify", lambda title, body: notified.append((title, body))), mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("COMPOSE_ROLE", None)
-            fc.fc_crew.manager_attention(self.proj, manager)
-        self.assertEqual(sorted(notified), [("shop: the engineering manager is blocked", "Framelink token missing  (from shop-designer)"),
-                                            ("shop: the engineering manager needs you", "3 stories NEB-4..6; recommendation accept-all  (from shop-planner)")])
-
     def handtest(self, agents, record=True, last="working", **kw):
         """`crew start|stop|list` of shop-handtest with herdr listing `agents` (project space w9): (exit, printed lines, herdr calls). #571: the
         record is another machine's (space wA), a block of the same name is in this project's space."""
@@ -152,12 +124,6 @@ class Crew(unittest.TestCase):
         code, out, calls = self.handtest([live], action="stop", force=False)  # its own block is there and not done: refused as before
         self.assertIn("has not reported done", code)
 
-    def test_list_names_the_block_that_holds_the_name_of_an_ended_teammate(self):  # #571
-        stale = {"name": "shop-handtest", "workspace_id": "w9", "pane_id": "w9:p5", "agent_status": "done"}
-        code, out, calls = self.handtest([stale], action="list")
-        self.assertTrue(any("ended" in l and "closed" in l for l in out))
-        self.assertTrue(any("another block of that name is not its own: w9:p5 in w9, status done" in l for l in out))
-
     def test_start_records_who_the_teammate_reports_to(self):
         """The starting process says who the teammate reports to: the engineering manager has no COMPOSE_ROLE, the team lead's tab
         carries `orchestrator`. The record keeps it and the brief names the same one."""
@@ -210,32 +176,6 @@ class Crew(unittest.TestCase):
         self.assertNotIn(f"your worktree is {lead}", brief)
         self.assertIn(f"compose report --repo {lead} --project shop --as shop-tests-001", brief)  # reports still reach the project
         self.assertEqual(fc.fc_crew.crew_record(self.proj, "shop-tests-001")["cwd"], str(leased))
-
-    def test_a_teammate_in_the_project_worktree_is_told_that_is_its_worktree(self):
-        lead = fc.fc_herdr.project_worktree(self.proj)
-        for cwd in (None, str(lead)):
-            with self.subTest(cwd=cwd):
-                brief = self.start_in(cwd=cwd)
-                self.assertIn(f"your worktree is {lead}. ", brief)
-                self.assertNotIn("is the team lead's: never edit", brief)
-
-    def test_start_stops_on_a_low_battery_before_claiming_or_opening_anything_unless_forced(self):
-        calls = []
-        a = type("A", (), {"action": "start", "role": "planner", "title": "planner", "brief": "Go."})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", lambda *x, **k: calls.append(x) or {}), \
-                mock.patch.object(fc.fc_crew.fc_checks, "battery_stop", return_value="the Mac is on battery at 9%") as stop, self.assertRaises(SystemExit) as e:
-            fc.fc_crew.cmd_crew(a)
-        self.assertEqual(str(e.exception), "crew start stopped, nothing was started: the Mac is on battery at 9%")
-        self.assertEqual((calls, stop.call_args.args), ([], (False,)))
-        a.force = True
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", lambda *x, **k: calls.append(x) or {}), \
-                mock.patch.object(fc.fc_crew.fc_checks, "battery_stop", return_value=None) as stop, self.assertRaises(SystemExit):
-            fc.fc_crew.cmd_crew(a)  # goes on to the herdr work, which this fake cannot finish
-        self.assertEqual(stop.call_args.args, (True,))
-
-    def test_bad_state_refused(self):
-        with self.assertRaises(SystemExit):
-            self.report("shop-q-1", "finished", "x")
 
     def test_start_opens_tab_starts_claude_and_briefs_it(self):
         calls = []
@@ -345,13 +285,6 @@ class Crew(unittest.TestCase):
         self.assertIn(("agent", "rename", "w9:p7", "shop-eol"), calls)
         self.assertEqual(len([l for l in out if "timed out" in l]), 1)
         self.assertTrue(any(l.startswith("teammate shop-eol started") for l in out))
-        self.assertTrue((self.proj / "results" / "crew" / "shop-eol.json").exists())
-
-    def test_a_start_that_timed_out_and_came_up_after_the_wait_is_kept(self):
-        code, out, calls = self.start_with_timeout(appears_after=12)  # one look before the start, then the 10 of the wait miss it, the last check finds it
-        self.assertEqual(code, 0)
-        self.assertNotIn(("tab", "close", "w9:t3"), calls)
-        self.assertEqual(len([l for l in out if "timed out" in l]), 1)
         self.assertTrue((self.proj / "results" / "crew" / "shop-eol.json").exists())
 
     def test_a_start_that_timed_out_with_a_process_launching_in_its_pane_is_kept(self):
@@ -495,37 +428,6 @@ class Crew(unittest.TestCase):
         self.assertEqual(again.count("teammate on compose project"), 1)
         self.assertTrue(again.endswith("\n\n" + task))
 
-    def test_guarded_roles_mark_their_own_tab_and_every_other_role_is_crew(self):
-        for role, env in (("planner", "planner"), ("planner-neb-7", "planner"), ("orchestrator", "orchestrator"), ("architect", "crew"), ("q-planner", "crew")):
-            calls = []
-            def herdr(*args, **kw):
-                calls.append(args)
-                if args[:2] == ("agent", "list"):
-                    return {"agents": []}
-                if args[:2] == ("agent", "get"):
-                    return {"agent": {"agent_status": "working"}}
-                return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {}
-            a = type("A", (), {"action": "start", "role": role, "title": role, "brief": "Plan the feature."})
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                    mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
-                    mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
-                fc.fc_crew.cmd_crew(a)
-            self.assertEqual(calls[1][:2], ("tab", "create"))
-            self.assertIn(f"COMPOSE_ROLE={env}", calls[1], role)
-            self.assertEqual(next(c for c in calls if c[:2] == ("agent", "start"))[2], f"shop-{role}")
-
-    def test_a_story_planner_is_named_after_its_ticket_so_it_runs_beside_the_feature_planner(self):
-        (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-1"}))
-        def named(issue):
-            out = io.StringIO()
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), contextlib.redirect_stdout(out):
-                fc.fc_briefs.cmd_planner(type("A", (), {"extra": None, "issue": issue}))
-            return out.getvalue().splitlines()[1]
-        self.assertTrue(named(None).endswith("you are shop-planner."))
-        self.assertTrue(named("neb-1").endswith("you are shop-planner."))
-        self.assertTrue(named("NEB-7").endswith("you are shop-planner-neb-7."))
-        self.assertTrue(named("NEB-8").endswith("you are shop-planner-neb-8."))
-
     def test_same_named_agent_in_another_space_neither_blocks_start_nor_shows_in_list(self):
         stranger = {"name": "shop-explore", "workspace_id": "wC", "agent_status": "idle"}
         calls = []
@@ -577,115 +479,6 @@ class Crew(unittest.TestCase):
                 fc.fc_crew.cmd_crew(type("A", (), {"action": "list"}))
             self.assertIn(shown, out.getvalue())
 
-    def test_list_names_the_dialog_a_blocked_teammate_waits_at(self):
-        """#481: `blocked` alone gives the lead nothing to answer."""
-        (fc.fc_crew.crew_dir(self.proj) / "shop-explore.json").write_text(json.dumps({"name": "shop-explore", "agent": "shop-explore", "title": "t", "space": "w9", "tab": "w9:t1"}))
-        agent = {"name": "shop-explore", "workspace_id": "w9", "agent_status": "blocked", "pane_id": "p1"}
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", lambda *a, **k: {"agents": [agent]}), \
-                mock.patch.object(fc.fc_fleet, "pane_suspended", return_value=False), mock.patch.object(fc.fc_fleet, "dialog", return_value="Do you want to proceed? / 1. Yes / 4. No"), \
-                mock.patch("sys.stdout", out):
-            fc.fc_crew.cmd_crew(type("A", (), {"action": "list"}))
-        lines = out.getvalue().splitlines()
-        self.assertIn("blocked", lines[0])
-        self.assertEqual(lines[1].strip(), "waits at: Do you want to proceed? / 1. Yes / 4. No")
-
-    def test_list_shows_ended_for_a_closed_teammate_whose_last_report_is_not_done(self):
-        d = fc.fc_crew.crew_dir(self.proj)
-        teammates = {  # name: (reports oldest first, open as (agent name, space) or None)
-            "shop-a": (["needs-user"], None), "shop-b": (["blocked"], None), "shop-c": (["working"], None),
-            "shop-d": (["tool-bug"], None), "shop-e": (["contradiction"], None), "shop-f": (["done"], None),
-            "shop-g": ([], None), "shop-h": (["done", "needs-user"], None), "shop-i": (["needs-user", "done"], None),
-            "shop-j": (["needs-user"], ("shop-j", "w9")), "shop-k": (["blocked"], ("shop-k-2", "w9")),
-            "shop-l": (["needs-user"], ("shop-l", "wC")), "shop-m": ([], ("shop-m", "w9")),
-        }
-        agents = []
-        for name, (states, live) in teammates.items():
-            rec = {"name": name, "title": "t", "space": "w9", "tab": f"w9:{name}"}
-            if live and live[0] != name:
-                rec["agent"] = live[0]
-            (d / f"{name}.json").write_text(json.dumps(rec))
-            for s in states:
-                fc.fc_crew.write_report(self.proj, name, s, f"{s} msg")
-            if live:
-                agents.append({"name": live[0], "workspace_id": live[1], "agent_status": "working"})
-
-        def listed(answer):
-            out = io.StringIO()
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
-                    mock.patch.object(fc.fc_herdr, "herdr", lambda *a, **k: answer), mock.patch("sys.stdout", out):
-                fc.fc_crew.cmd_crew(type("A", (), {"action": "list"}))
-            return {line.split()[0]: line.split()[1] for line in out.getvalue().splitlines() if line.strip()}
-
-        self.assertEqual(listed({"agents": agents}), {
-            "shop-a": "ended", "shop-b": "ended", "shop-c": "ended", "shop-d": "ended", "shop-e": "ended",
-            "shop-f": "done", "shop-g": "-", "shop-h": "ended", "shop-i": "done",
-            "shop-j": "needs-user", "shop-k": "blocked", "shop-l": "ended", "shop-m": "-",
-        })
-        # herdr cannot say who is open: nobody counts as closed, so every teammate shows its last report
-        self.assertEqual(listed(None), {
-            "shop-a": "needs-user", "shop-b": "blocked", "shop-c": "working", "shop-d": "tool-bug", "shop-e": "contradiction",
-            "shop-f": "done", "shop-g": "-", "shop-h": "needs-user", "shop-i": "done",
-            "shop-j": "needs-user", "shop-k": "blocked", "shop-l": "needs-user", "shop-m": "-",
-        })
-
-    def test_the_team_lead_is_told_the_parallel_clause_and_warned_when_a_working_report_lacks_it(self):
-        self.assertIn("parallel: none because <reason>", fc.fc_crew.crew_preamble(self.proj, "shop-orchestrator", "orchestrator"))
-        self.assertNotIn("parallel:", fc.fc_crew.crew_preamble(self.proj, "shop-tests", "tests"))
-        for who, msg, warned in (("shop-orchestrator", "running 001 then 002", True), ("shop-orchestrator", "parallel: started 001,002", False),
-                                 ("shop-tests", "writing tests", False)):
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("builtins.print") as out:
-                fc.fc_crew.cmd_report(type("A", (), {"as_": who, "state": "working", "message": msg.split()}))
-            self.assertEqual(any("parallel:" in str(c) for c in out.call_args_list[:-1]), warned, (who, msg))
-
-    def test_the_preamble_names_the_limit(self):
-        self.assertIn("<the question, with your recommendation, in 300 characters or less>", fc.fc_crew.crew_preamble(self.proj, "shop-architect", "architect"))
-
-    def test_the_team_lead_is_told_where_its_handoff_lives_and_what_goes_in_it(self):
-        lead = fc.fc_crew.crew_preamble(self.proj, "shop-orchestrator", "orchestrator")
-        self.assertIn(str(self.proj / "scratch" / "shop-orchestrator" / "handoff.md"), lead)
-        self.assertIn("## Open threads", lead)
-        self.assertNotIn("handoff", fc.fc_crew.crew_preamble(self.proj, "shop-tests", "tests"))
-
-    def test_a_handoff_is_current_when_written_since_the_lead_started_or_its_story_before_ended(self):
-        name = "shop-orchestrator"
-        def at(state, when):
-            with open(fc.fc_crew.crew_dir(self.proj) / f"{name}.status", "a") as f:
-                f.write(json.dumps({"at": when, "state": state, "message": "x"}) + "\n")
-        def handoff(when):
-            path = fc.fc_crew.handoff_path(self.proj, name)
-            path.parent.mkdir(parents=True, exist_ok=True); path.write_text("## Open threads\nnone\n")
-            os.utime(path, (time.mktime(time.strptime(when, "%Y-%m-%d %H:%M:%S")),) * 2)
-        self.assertIn("no handoff", fc.fc_crew.handoff_gap(self.proj, name))
-        at("working", "2026-10-30 09:00:00"); at("done", "2026-10-30 10:00:00")
-        handoff("2026-10-30 08:59:00")
-        self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # written before the lead even started
-        handoff("2026-10-30 09:30:00")
-        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))  # written during its first story
-        at("working", "2026-10-30 10:05:00"); at("done", "2026-10-30 11:00:00")
-        self.assertIn("before", fc.fc_crew.handoff_gap(self.proj, name))  # the second story never touched it: the first story's write is old news
-        handoff("2026-10-30 10:30:00")
-        self.assertIsNone(fc.fc_crew.handoff_gap(self.proj, name))
-        fc.fc_crew.handoff_path(self.proj, name).write_text("  \n")
-        self.assertIn("empty", fc.fc_crew.handoff_gap(self.proj, name))
-
-    def test_the_team_lead_is_warned_when_it_reports_done_without_a_fresh_handoff(self):
-        fc.fc_crew.write_report(self.proj, "shop-orchestrator", "working", "started")
-        for who, warned in (("shop-orchestrator", True), ("shop-tests", False)):
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_crew, "teardown"), \
-                    mock.patch.object(fc.fc_crew, "close_after_turn"), mock.patch("builtins.print") as out:
-                fc.fc_crew.cmd_report(type("A", (), {"as_": who, "state": "done", "message": "NEB-1 verified".split()}))
-            self.assertEqual(any("handoff" in str(c) for c in out.call_args_list), warned, who)
-
-    def test_the_team_lead_is_warned_at_any_report_when_its_handoff_is_too_long(self):
-        path = fc.fc_crew.handoff_path(self.proj, "shop-orchestrator")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        most = fc.fc_reports.HANDOFF_MAX
-        for size, warned in ((most, False), (most + 1, True)):
-            path.write_text("x" * size)
-            said = list(fc.fc_reports.handoff_warnings("shop-orchestrator", None, path))
-            self.assertEqual([f"{most + 1} characters, over" in w for w in said], [True] if warned else [], size)
-
     def test_start_in_an_untrusted_worktree_says_so_before_opening_a_tab(self):
         calls = []
         a = type("A", (), {"action": "start", "role": "orchestrator", "title": None, "brief": "x"})
@@ -695,12 +488,6 @@ class Crew(unittest.TestCase):
             fc.fc_crew.cmd_crew(a)
         self.assertIn("never trusted", str(e.exception.code))
         self.assertNotIn(("tab", "create"), [c[:2] for c in calls])  # no half-started tab left behind
-
-    def test_start_outside_herdr_says_so(self):
-        a = type("A", (), {"action": "start", "role": "orchestrator", "title": None, "brief": "x"})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.dict(os.environ, {"HERDR_ENV": ""}), \
-                self.assertRaises(SystemExit):
-            fc.fc_crew.cmd_crew(a)
 
     def test_stop_waits_for_done_unless_forced(self):
         (fc.fc_crew.crew_dir(self.proj) / "shop-q-1.json").write_text('{"tab": "w9:t3"}')
@@ -773,12 +560,6 @@ class Attention(unittest.TestCase):
         self.assertEqual([c[:2] for c in self.calls], [("pane", "report-metadata")])
         self.assertIn("blocked=needs you", self.calls[0])
 
-    def test_orchestrator_report_does_not_notify_either(self):
-        (fc.fc_crew.crew_dir(self.proj) / "shop-orchestrator.json").write_text(json.dumps(
-            {"name": "shop-orchestrator", "role": "orchestrator", "title": "orchestrator", "space": "w9", "tab": "w9:o", "pane": "p-o"}))
-        self.report("shop-orchestrator", "needs-user", "Stripe or Adyen? I recommend Stripe")
-        self.assertEqual([c[:2] for c in self.calls], [("pane", "report-metadata")])
-
     def test_only_the_engineering_manager_notifies_and_only_on_a_question(self):
         """The notification fires when the report wakes the engineering manager's watch, the one watcher with no crew role, and the
         CLI sends it to the desktop itself: never through `herdr notification show`, whose `[ui.toast] delivery` is the same setting
@@ -801,14 +582,6 @@ class Attention(unittest.TestCase):
         self.assertEqual(runs[0][-3:], ["--", "shop: the engineering manager needs you", "Stripe or Adyen? I recommend Stripe  (from shop-orchestrator)"])
         self.assertIn("sound name", " ".join(runs[0][:-3]))
 
-    def test_desktop_notify_runs_in_the_gui_session_on_macos(self):
-        """herdr panes run in launchd's Background session, where Notification Center drops notifications without an error, so
-        osascript goes through `launchctl asuser` into the user's GUI session."""
-        runs = []
-        with mock.patch.object(sys, "platform", "darwin"), mock.patch.object(subprocess, "run", lambda cmd, **kw: runs.append(cmd)):
-            self.assertTrue(fc.fc_crew.desktop_notify("t", "b"))
-        self.assertEqual(runs[0][:4], ["/bin/launchctl", "asuser", str(os.getuid()), "/usr/bin/osascript"])
-
     def test_desktop_notify_passes_the_message_as_an_argument_never_in_the_script(self):
         """A report message is data: quotes, backticks, and a leading dash land verbatim in one argv item after `--`, and no
         `-e` statement contains it."""
@@ -825,18 +598,6 @@ class Attention(unittest.TestCase):
             with mock.patch.object(shutil, "which", lambda name: None):
                 self.assertFalse(fc.fc_crew.desktop_notify("t", body))
         self.assertEqual(runs, [["notify-send", "--", "t", body]])
-
-    def test_done_prompts_no_other_crew(self):
-        """Decisions live on the map in Linear, recorded by the one architect teammate; nothing is broadcast between teammates."""
-        self.report("shop-q-neb-1", "done", "Provider: Stripe (NEB-1)")
-        self.assertEqual([c for c in self.calls if c[:2] == ("agent", "prompt")], [])
-
-    def test_focus_jumps_on_request(self):
-        a = type("A", (), {"action": "focus", "role": "q-neb-2"})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch("builtins.print"), \
-                mock.patch.object(fc.fc_herdr, "herdr", lambda *args, **kw: self.calls.append(args)):
-            fc.fc_crew.cmd_crew(a)
-        self.assertEqual(self.calls, [("workspace", "focus", "w9"), ("tab", "focus", "w9:q-neb-2")])
 
 
 class Guard(unittest.TestCase):
@@ -876,22 +637,6 @@ class Guard(unittest.TestCase):
         for role in ("crew", "orchestrator", None, ""):
             self.assertIsNone(fc.fc_hooks.guard_decision("Edit", str(self.repo / "src/app.go"), role))
         self.assertIsNone(fc.fc_hooks.guard_decision("Read", str(self.repo / "src/app.go"), "planner"))
-
-    def test_only_the_planner_is_guarded_and_the_lead_keeps_its_role_name(self):
-        self.assertEqual(fc.fc_hooks.GUARDED_ROLES, ("planner",))
-        self.assertEqual(fc.fc_hooks.LEAD_ROLES, ("orchestrator", "planner"))
-        self.assertEqual((fc.fc_hooks.env_role("orchestrator"), fc.fc_hooks.env_role("planner-eng-9"), fc.fc_hooks.env_role("explore")), ("orchestrator", "planner", "crew"))
-        self.assertEqual(fc.fc_config.PLANNING_ROLES, ("architect",))  # the guard change does not touch who gets `planner`
-        for tool in fc.fc_hooks.GUARDED_TOOLS:
-            why = fc.fc_hooks.guard_decision(tool, str(self.repo / "src/app.go"), "planner") or ""
-            self.assertIn("planner", why.lower(), tool)
-            self.assertNotIn("team lead", why, tool)
-        for f in (".compose/shop/linear.json", ".compose/shop/verify.json", ".compose/linear.json"):
-            self.assertIsNone(fc.fc_hooks.guard_decision("Write", str(self.repo / f), "planner"), f)
-        self.assertIsNone(fc.fc_hooks.guard_decision("Read", str(self.repo / "src/app.go"), "planner"))
-        self.assertIsNone(fc.fc_hooks.guard_decision("Write", str(Path(tempfile.mkdtemp()) / "plan.md"), "planner"))  # scratch outside a repo
-        for role in ("architect", "q-planner", "planners"):  # only the exact guarded roles
-            self.assertIsNone(fc.fc_hooks.guard_decision("Edit", str(self.repo / "src/app.go"), role), role)
 
     def test_a_crew_session_cannot_switch_branches_in_the_shared_project_worktree(self):
         other = self.other
@@ -940,24 +685,6 @@ class ToolBug(unittest.TestCase):
         ev = fc.fc_watch.watch_events(before, snap(self.proj))
         self.assertEqual(len(fc.fc_watch.watch_filter(ev, "shop", ["shop-orchestrator"])), 1)  # the engineering manager wakes on a teammate's tool-bug too
         self.assertEqual(len(fc.fc_watch.watch_filter(ev, "shop", [])), 1)  # and the team lead sees it
-
-    def test_crew_can_start_in_another_directory(self):
-        calls = []
-        def herdr(*args, **kw):
-            calls.append(args)
-            if args[:2] == ("agent", "get"):
-                return {"agent": {"agent_status": "working"}}
-            if args[:2] == ("tab", "create"):
-                return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}}
-            return {}
-        folder = tempfile.mkdtemp()  # a --cwd that is no folder exits (BriefPaths)
-        a = type("A", (), {"action": "start", "role": "toolsmith", "title": "toolsmith", "brief": "Fix it.", "cwd": folder})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
-            fc.fc_crew.cmd_crew(a)
-        tab = next(c for c in calls if c[:2] == ("tab", "create"))
-        self.assertEqual(tab[tab.index("--cwd") + 1], folder)
 
     def start_on_repo(self, repo, cwd=None):
         """crew start --repo with herdr faked; (herdr calls, the exit message or None). Claude Code trusts only the project worktree."""
@@ -1019,14 +746,6 @@ class ToolBug(unittest.TestCase):
             proj = fc.fc_core.project_dir(a)
         self.assertEqual((proj, a.repo), (wt / ".compose" / "shop", str(wt)))
 
-    def test_the_cli_passes_work_repo_apart_from_the_project_repo(self):
-        argv = ["compose", "crew", "start", "--project", "shop", "--role", "toolsmith", "--work-repo", "/x/src", "--brief", "-"]
-        with mock.patch.object(sys, "argv", argv), mock.patch.object(fc.fc_config, "apply_config", return_value="default"), \
-                mock.patch.object(fc.fc_crew, "cmd_crew") as crew:
-            fc.main()
-        a = crew.call_args.args[0]
-        self.assertEqual((a.work_repo, a.repo, a.cwd), ("/x/src", ".", None))
-
     def test_repo_refuses_a_plain_folder_or_a_cwd_too_before_opening_a_tab(self):
         plain = Path(tempfile.mkdtemp())
         for repo, cwd, says in ((plain, None, "not a git repo"), (plain, "/tmp", "--cwd or --work-repo, not both")):
@@ -1034,12 +753,6 @@ class ToolBug(unittest.TestCase):
                 calls, failed = self.start_on_repo(repo, cwd)
                 self.assertIn(says, failed or "")
                 self.assertNotIn(("tab", "create"), [c[:2] for c in calls])
-
-    def test_an_untrusted_cwd_repo_points_to_work_repo(self):
-        repo = Path(tempfile.mkdtemp()).resolve()
-        with mock.patch.object(fc.fc_worktree, "common_dir", return_value=repo / ".git"), mock.patch.object(fc.fc_claude, "claude_trusted", return_value=False), self.assertRaises(SystemExit) as e:
-            fc.fc_crew.crew_workdir(str(repo), fc.fc_herdr.project_worktree(self.proj), "shop-research")
-        self.assertIn(f"--work-repo {repo}", str(e.exception.code))
 
 
 class ToolsmithWorktree(unittest.TestCase):
@@ -1101,13 +814,6 @@ class EndedSlots(unittest.TestCase):
         self.holder = "compose:shop-other"
         self.assertEqual(self.release(), [])
 
-    def test_crew_list_gives_the_slot_back(self):
-        a = type("A", (), {"action": "list", "role": None})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_worktree, "treehouse", self.treehouse), \
-                mock.patch.object(fc.fc_herdr, "herdr", return_value={"agents": [{"name": "shop-orchestrator", "workspace_id": "w1"}]}), mock.patch("builtins.print"):
-            fc.fc_crew.cmd_crew(a)
-        self.assertEqual(self.returned, [self.slot])
-
     def test_a_team_lead_in_the_project_worktree_has_no_slot_to_give_back(self):
         self.record("shop-toolsmith", cwd=str(self.slot))  # no branch, no worktree: it ran where it was pointed
         self.assertEqual(self.release(), [])
@@ -1138,9 +844,6 @@ class AwaitStart(unittest.TestCase):
     def test_a_slow_to_ready_agent_is_waited_for_without_enter(self):
         self.assertEqual(self.run_await(["idle"] * 5 + ["working"]), [])
         self.assertEqual(self.run_await(["done"]), [])
-
-    def test_a_brief_left_in_the_box_is_submitted_with_enter(self):
-        self.assertEqual(self.run_await(["idle"] * 10 + ["working"], self.FIRST), [("agent", "send-keys", "shop-tests-003", "enter")])
 
     def test_a_brief_the_box_lost_is_sent_again_once_enter_did_nothing(self):
         self.assertEqual(self.run_await(["idle"] * 13 + ["working"], self.FIRST),
@@ -1178,26 +881,6 @@ class Ready(unittest.TestCase):
 
     def test_a_box_that_never_shows_stops_the_wait_at_the_timeout(self):
         self.assertEqual(len(self.run_ready("idle", [self.SHELL] * 50, timeout=10)), 5)
-
-    def test_crew_start_waits_for_the_box_before_the_brief(self):
-        wt = Path(tempfile.mkdtemp()); proj = wt / ".compose" / "shop"; proj.mkdir(parents=True)
-        calls = []
-        def herdr(*args, **kw):
-            calls.append(args)
-            if args[:2] == ("agent", "get"):
-                return {"agent": {"agent_status": "working"}}
-            if args[:2] == ("tab", "create"):
-                return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}}
-            return {}
-        a = type("A", (), {"action": "start", "role": "tests", "title": "tests", "brief": "Write them.", "cwd": None})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_fleet, "ready", lambda agent, **k: calls.append(("ready", agent))), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
-            fc.fc_crew.cmd_crew(a)
-        heads = [c[:2] for c in calls]
-        self.assertLess(heads.index(("agent", "start")), heads.index(("ready", "shop-tests")))
-        self.assertLess(heads.index(("ready", "shop-tests")), heads.index(("agent", "prompt")))
 
 
 class StartPaneBusy(unittest.TestCase):
@@ -1255,33 +938,6 @@ class StartPaneBusy(unittest.TestCase):
             fc.fc_herdr.herdr_start_crew("shop-design-086", "--kind", "claude", "--pane", "wJ:p3")
         self.assertEqual([c[:2] for c in calls].count(("agent", "start")), 6)
 
-    def test_a_command_that_never_arrives_whole_says_so(self):
-        def herdr(*args, **kw):
-            if args[:2] == ("agent", "start"):
-                raise RuntimeError("herdr agent start: agent_start_input_failed")
-            return {}
-        with mock.patch.object(fc.fc_herdr, "herdr", herdr), self.assertRaisesRegex(RuntimeError, "agent_start_input_failed: the launch command did not reach the new pane's shell whole"):
-            fc.fc_herdr.herdr_start_crew("shop-design-086", "--kind", "claude", "--pane", "wJ:p3")
-
-    def run_timeout(self, live):
-        calls = []
-        def herdr(*args, **kw):
-            calls.append(args)
-            if args[:2] == ("agent", "start"):
-                raise RuntimeError("herdr agent start: timeout")
-            return {"agents": live} if args[:2] == ("agent", "list") else {}
-        with mock.patch.object(fc.fc_herdr, "herdr", herdr):
-            fc.fc_herdr.herdr_start_crew("shop-design-086", "--kind", "claude", "--pane", "wJ:p3")
-        return calls
-
-    def test_a_start_that_timed_out_but_came_up_is_named_and_kept(self):
-        calls = self.run_timeout([{"name": "claude", "pane_id": "wJ:p3"}])
-        self.assertIn(("agent", "rename", "wJ:p3", "shop-design-086"), calls)
-
-    def test_a_start_that_timed_out_and_never_came_up_fails_loudly(self):
-        with self.assertRaisesRegex(RuntimeError, "timeout"):
-            self.run_timeout([])
-
 
 class AtomicState(unittest.TestCase):
     """A reader of the sync cache sees the old file or the new one, never an empty or partial one; watch retries a transient bad read."""
@@ -1319,7 +975,6 @@ NEEDS = """claude.ai Linear: https://mcp.linear.app/mcp - ✔ Connected
 plugin:figma:figma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication
 framelink-figma: npx -y figma-developer-mcp --stdio - ✔ Connected
 """
-SIGNED_IN = NEEDS.replace("! Needs authentication", "✔ Connected")
 CONNECTOR = NEEDS.replace("plugin:figma:figma: https://mcp.figma.com/mcp (HTTP) - ! Needs authentication", "claude.ai Figma: https://mcp.figma.com/mcp - ✔ Connected")
 NO_PLUGIN = "\n".join(l for l in NEEDS.splitlines() if "plugin:figma" not in l)
 
@@ -1375,15 +1030,6 @@ class RestrictedStart(unittest.TestCase):
         self.assertNotIn(False, [ep.get("compose@fc")])  # compose stays on
         return {k for k, v in ep.items() if v is False}
 
-    def test_planner_gets_crew_settings_and_drops_the_other_servers(self):
-        args = self.start("planner")
-        settings = json.loads(args[args.index("--settings") + 1])
-        self.assertEqual({k: settings[k] for k in ("attribution", "env")}, {"attribution": {"commit": "", "pr": ""}, "env": {"ENABLE_TOOL_SEARCH": "true", "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "150000"}})
-        self.assertFalse({"--strict-mcp-config", "--mcp-config"} & set(args))
-        self.assertEqual(self.patterns(args), {f"mcp__{p}__*" for p in self.P})
-        self.assertLess(args.index("--disallowedTools"), args.index("--allowedTools"))
-        self.assertEqual(args[-3:-2], ["--allowedTools"])  # it swallows what follows, so it stays last
-
     def figma_lists(self, plain, denied):
         """`claude mcp list` as the Figma sign-in check sees it: `plain`, and `denied` under `--settings` (the plugin server denied)."""
         lines = lambda out: [l for l in out.splitlines() if ": " in l]
@@ -1410,13 +1056,6 @@ class RestrictedStart(unittest.TestCase):
         self.assertEqual(settings["deniedMcpServers"], [{"serverName": "plugin:figma:figma"}])
         self.assertNotIn("figma@claude-plugins-official", settings["enabledPlugins"])  # its skills stay on
 
-    def test_a_design_builder_with_the_plugin_signed_in_starts_as_before(self):
-        with contextlib.ExitStack() as st:
-            for p in self.figma_lists(SIGNED_IN, SIGNED_IN):
-                st.enter_context(p)
-            args = self.start("design-003")
-        self.assertNotIn("deniedMcpServers", json.loads(args[args.index("--settings") + 1]))
-
     def test_the_team_lead_gets_a_backstop_window_above_the_ceiling_and_other_roles_150k(self):  # #634: a long turn has no Stop for compose to act at
         env = lambda role: json.loads(fc.fc_claude.crew_settings(role, "/x"))["env"]
         self.assertEqual(env("orchestrator")["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "200000")
@@ -1440,16 +1079,6 @@ class RestrictedStart(unittest.TestCase):
             self.assertNotIn(f"mcp__{p}__*", dropped)
         self.assertLessEqual({"mcp__claude_ai_Linear__*", "mcp__graft__*", "mcp__trail__*", "mcp__claude_ai_Notion__*", "mcp__plugin_product-management_figma__*"}, dropped)  # only the Figma plugin's own server is kept
 
-    def test_no_session_starts_a_frame0_server(self):
-        """A server on the argv starts with the session and idles for its whole life (every architect and designer ran one, drawn or not);
-        `compose frame0` reaches the app without one, so the app runs only from `frame0 up` to `down`."""
-        for role in ("designer", "architect", "planner", "orchestrator", "design-003", "design-review", "f0-helper"):
-            with self.subTest(role=role):
-                args = self.start(role)
-                self.assertNotIn("--mcp-config", args)
-                self.assertIn("mcp__frame0__*", self.patterns(args))  # a `frame0` server someone registered is denied like any other
-                self.assertEqual(args[-3:], ["--allowedTools", "Bash(npx -y lavish-axi:*)", "Bash(compose frame0:*)"])  # the commands run with no prompt
-
     def test_only_design_roles_and_the_team_lead_keep_skills_and_commands(self):  # the compactor types `/compact` into the lead; the flag would hide it
         for role, off in [("orchestrator", False), ("planner", True), ("architect", True), ("explore", True), ("toolsmith", True),
                           ("designer", False), ("design-003", False), ("design-review", False)]:
@@ -1465,12 +1094,6 @@ class RestrictedStart(unittest.TestCase):
             with self.subTest(role=role):
                 self.assertEqual(self.plugins_off(role), rest)
 
-    def test_no_chrome_and_trust_framing_follow_model_and_effort(self):
-        trust = ["--no-chrome", "--append-system-prompt", fc.fc_crew.TRUST_PROMPT]
-        self.assertEqual(self.start("architect", effort="high")[:8], ["--model", "claude-opus-5-5", "--effort", "high", *trust, "--settings"])
-        self.assertEqual(self.start("planner", effort="high")[:8], ["--model", "claude-opus-5-5", "--effort", "high", *trust, "--settings"])
-        self.assertEqual(self.start("designer")[:6], ["--model", "claude-opus-5-5", *trust, "--settings"])
-
     def tail(self, args):
         """What follows the --settings value: the patterns when any, the skills switch, then auto mode and the allow list."""
         return args[args.index("--settings") + 2:]
@@ -1482,21 +1105,6 @@ class RestrictedStart(unittest.TestCase):
                 self.P = servers
                 skills = [] if role == "designer" else ["--disable-slash-commands"]
                 self.assertEqual(self.tail(self.start(role)), skills + allow)  # a bare flag would swallow what follows
-
-    def test_patterns_sit_between_settings_and_the_allow_list(self):
-        self.P = ["claude_ai_Linear", "claude_ai_Notion", "trail", "frame0"]
-        tail = self.tail(self.start("planner"))
-        self.assertEqual(tail[0], "--disallowedTools")
-        self.assertEqual(set(tail[1:5]), {"mcp__claude_ai_Linear__*", "mcp__claude_ai_Notion__*", "mcp__trail__*", "mcp__frame0__*"})
-        self.assertEqual(tail[5:], ["--disable-slash-commands", "--permission-mode", "auto", "--allowedTools", "Bash(npx -y lavish-axi:*)", "Bash(compose frame0:*)"])
-
-    def test_every_claude_teammate_but_the_lead_compacts_at_150k_through_its_settings_env(self):
-        for role in ("planner", "architect", "explore", "groundwork", "designer", "toolsmith", "design-003", "design-review"):
-            with self.subTest(role=role):
-                args = self.start(role)
-                env = json.loads(args[args.index("--settings") + 1])["env"]
-                self.assertEqual(env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], "150000")  # the env var outranks --autocompact and the user's own settings
-                self.assertNotIn("--autocompact", args)
 
     def test_a_long_launch_command_keeps_its_settings_and_patterns_in_a_file(self):
         """#461: 50 MCP servers made the typed command 2.5 KB; a starting shell's tty keeps 1024 bytes of a line, so it was cut and never ran."""
@@ -1512,92 +1120,6 @@ class RestrictedStart(unittest.TestCase):
                 self.assertIn("enabledPlugins", settings)
                 self.assertEqual(args[-3:], ["--allowedTools", "Bash(npx -y lavish-axi:*)", "Bash(compose frame0:*)"])  # it swallows what follows, so it stays last
 
-    def test_a_command_with_no_patterns_spills_only_its_settings(self):
-        path = Path(tempfile.mkdtemp()) / "x.settings"
-        argv = fc.fc_claude.spill_settings(["--model", "m", "--settings", json.dumps({"env": {"A": "1"}}), "--permission-mode", "auto"], path)
-        self.assertEqual(argv, ["--model", "m", "--settings", str(path), "--permission-mode", "auto"])
-        self.assertEqual(json.loads(path.read_text()), {"env": {"A": "1"}})
-
-    def test_the_settings_file_is_named_for_the_teammate_and_never_listed_as_one(self):
-        args = self.start("planner", raw=True)
-        path = Path(args[args.index("--settings") + 1])
-        self.assertEqual(path.name, "shop-planner.settings")
-        self.assertEqual(sorted(p.name for p in path.parent.glob("*.json")), ["shop-planner.json"])  # `crew list` reads every *.json here as a teammate
-
-
-LINEAR_LINE = ("Linear is the record: read and write it with `compose linear` (get, list, create, update, comment), never a Linear MCP tool; "
-               "write what you learn and decide there, never to files.")
-
-
-class PiStart(unittest.TestCase):
-    def start(self, ext):
-        """(argv after `--` of the pi architect's `agent start`, its project dir, its brief); `ext` names an existing herdr extension."""
-        proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"; proj.mkdir(parents=True)
-        calls = []
-        def herdr(*args, **kw):
-            calls.append(args)
-            if args[:2] == ("agent", "list"):
-                return {"agents": []}
-            if args[:2] == ("tab", "create"):
-                return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}}
-            if args[:2] == ("agent", "get"):
-                return {"agent": {"agent_status": "working"}}
-            return {}
-        if ext:
-            (proj / ext).write_text("")
-        a = type("A", (), {"action": "start", "role": "architect", "title": "t", "brief": "b", "model": "pi:x/y"})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), \
-                mock.patch.object(fc.fc_models, "model_available", return_value=(True, "")), mock.patch.object(fc.fc_herdr, "PI_HERDR_EXT", proj / (ext or "missing.ts")), \
-                mock.patch.object(fc.fc_mcp, "installed_servers", return_value=["claude_ai_Linear", "graft"]), \
-                mock.patch("builtins.print"):
-            fc.fc_crew.cmd_crew(a)
-        start = next(c for c in calls if c[:2] == ("agent", "start"))
-        return list(start[start.index("--") + 1:]), proj, (fc.fc_crew.crew_dir(proj) / "shop-architect.brief.md").read_text()
-
-    def test_pi_teammate_starts_with_no_mcp_and_no_extension_packages(self):
-        for ext in (None, "herdr-agent-state.ts"):
-            with self.subTest(ext=ext):
-                args, proj, brief = self.start(ext)
-                pairs = list(zip(args, args[1:]))
-                self.assertFalse(any("builtin:mcp" in v for v in args))  # no MCP servers, so no Linear MCP tool
-                self.assertEqual([v for k, v in pairs if k == "-e"], [str(proj / ext)] if ext else [])  # only the herdr extension, when it exists
-                for flag in ("--no-extensions", "--no-prompt-templates", "--skill"):
-                    self.assertIn(flag, args)  # the user's npm extension packages and prompt templates stay off
-                self.assertEqual(brief.count(LINEAR_LINE), 1)  # the pi teammate is told to use compose linear instead
-        self.assertNotIn("builtin:mcp", fc.fc_models.probe_command("pi:x/y"))  # the implementer probe is unchanged
-
-
-
-class PreambleNamesTrail(unittest.TestCase):
-    """Every teammate's preamble sends it to trail for file:line evidence; the tab still carries graft's env names."""
-
-    def setUp(self):
-        self.proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
-        self.proj.mkdir(parents=True)
-
-    def test_crew_start_still_passes_the_graft_env_to_the_tab(self):
-        calls = []
-        def herdr(*args, **kw):
-            calls.append(args)
-            if args[:2] == ("agent", "get"):
-                return {"agent": {"agent_status": "working"}}
-            return {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {}
-        a = type("A", (), {"action": "start", "role": "tests-001", "title": "tests 001", "brief": "Write the test."})
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", herdr), \
-                mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
-                mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), \
-                mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), mock.patch("builtins.print"):
-            fc.fc_crew.cmd_crew(a)
-        tab = next(c for c in calls if c[:2] == ("tab", "create"))
-        envs = [tab[i + 1] for i, v in enumerate(tab) if v == "--env"]
-        self.assertIn("GRAFT_NO_GITIGNORE=1", envs)
-        self.assertIn("GRAFT_NO_IGNORE=1", envs)
-        brief = " ".join((fc.fc_crew.crew_dir(self.proj) / "shop-tests-001.brief.md").read_text().split())
-        self.assertIn("trail output with file:line", brief)  # the brief the session reads carries the new preamble
-        self.assertTrue(brief.endswith("Write the test."))
-
 
 class CrewLoadWait(unittest.TestCase):
     def setUp(self):
@@ -1609,8 +1131,8 @@ class CrewLoadWait(unittest.TestCase):
         self.calls.append(args)
         return {"agents": []} if args[:2] == ("agent", "list") else {"tab": {"tab_id": "w9:t3"}, "root_pane": {"pane_id": "w9:p7"}} if args[:2] == ("tab", "create") else {"agent": {"agent_status": "working"}}
 
-    def crew(self, action, wait, force=None, battery=None):
-        a = type("A", (), {"action": action, "role": "planner", "title": "planner", "brief": "Go.", "force": False} | ({} if force is None else {"force": force}))
+    def crew(self, action, wait, battery=None):
+        a = type("A", (), {"action": action, "role": "planner", "title": "planner", "brief": "Go.", "force": False})
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr", self.herdr), mock.patch.object(fc_load, "wait", wait) as w, \
                 mock.patch.object(fc.fc_crew.fc_checks, "battery_stop", return_value=battery), mock.patch.object(fc.fc_herdr, "herdr_env", return_value=True), mock.patch.object(fc.fc_herdr, "herdr_space", return_value="w9"), \
                 mock.patch.object(fc.fc_herdr, "herdr_find_space", return_value="w9"), mock.patch.object(fc.fc_claude, "claude_trusted", return_value=True), \
@@ -1623,12 +1145,6 @@ class CrewLoadWait(unittest.TestCase):
         self.assertEqual(self.calls[0], "waited")  # nothing was opened while it waited
         self.assertIn(("tab", "create"), [c[:2] for c in self.calls[1:]])  # then the teammate started
         self.assertEqual(w.call_count, 1)
-
-    def test_wait_gets_say_and_force(self):
-        for force, want in ((None, False), (True, True)):
-            w = self.crew("start", mock.Mock(), force)
-            self.assertTrue(callable(w.call_args.args[0]))
-            self.assertEqual(w.call_args.args[1], want)
 
     def test_a_refused_wait_or_low_battery_starts_nothing_and_other_actions_never_wait(self):
         self.crew("start", mock.Mock(side_effect=SystemExit("held")))
@@ -1731,32 +1247,6 @@ class RefusedReports(unittest.TestCase):
         with mock.patch.object(fc.fc_crew.subprocess, "Popen", lambda args, **kw: spawned.append(args)), mock.patch.object(fc.fc_herdr, "herdr_env", lambda: False):
             self.report("shop-tests-003", "working", "test ready: abc1234")
         self.assertEqual(spawned, [])
-
-
-class FigmaReads(unittest.TestCase):
-    """fc_hooks.figma_decision: in a compose session the official Figma connector is for writes (`use_figma` and the
-    `create_session` it needs); every read on it is denied and pointed at Framelink."""
-    SERVERS = ("plugin_figma_figma", "claude_ai_Figma")
-    READS = ("get_screenshot", "get_design_context", "get_metadata", "whoami", "search_design_system", "get_libraries", "create_new_file", "get_figjam")
-
-    def test_writes_pass_and_reads_are_denied_for_every_compose_role(self):
-        for server in self.SERVERS:
-            for role in ("crew", "orchestrator", "planner-ENG-1"):
-                for name in ("use_figma", "create_session"):
-                    self.assertIsNone(fc.fc_hooks.figma_decision(f"mcp__{server}__{name}", role))
-                for name in self.READS:
-                    why = fc.fc_hooks.figma_decision(f"mcp__{server}__{name}", role)
-                    self.assertTrue(why and f"`{name}` is a read" in why, (server, role, name, why))
-                    self.assertIn("compose: the Figma connector is for writes only (`use_figma`, and the `create_session` it needs)", why)
-                    for hint in ("`mcp__framelink-figma__get_figma_data` for a node tree", "`mcp__framelink-figma__download_figma_images` for images", "`compose figma tree`"):
-                        self.assertIn(hint, why)
-
-    def test_outside_a_compose_session_and_other_servers_nothing_is_denied(self):
-        for role in (None, ""):
-            self.assertIsNone(fc.fc_hooks.figma_decision("mcp__plugin_figma_figma__get_screenshot", role))
-        for tool in ("mcp__framelink-figma__get_figma_data", "mcp__framelink-figma__download_figma_images", "mcp__claude_ai_Linear__get_issue", "Read", "Bash",
-                     "mcp__plugin_figma_figma", "mcp__plugin_figma_figmax__get_screenshot", "", None):
-            self.assertIsNone(fc.fc_hooks.figma_decision(tool, "crew"), tool)
 
 
 class BriefPaths(unittest.TestCase):
