@@ -315,51 +315,6 @@ class Groundwork(unittest.TestCase):
             fc.fc_briefs.cmd_testcrews(SimpleNamespace(repo=str(self.repo), project="p", contract=None, only=None, print_=True))
 
 
-class HandTest(unittest.TestCase):
-    """The hand test is two teammates on one browser: a driver that acts and a QA that watches the same port and run folder."""
-    setUp, patched = Groundwork.setUp, Groundwork.patched
-    def handtest(self, print_, extra=None):
-        (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
-        out, started = io.StringIO(), []
-        with self.patched()[0], self.patched()[1], mock.patch("sys.stdout", out), mock.patch.object(fc.fc_core, "free_port", return_value=9411), \
-                mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=started.append):
-            fc.fc_briefs.cmd_handtest(SimpleNamespace(repo=str(self.repo), project="p", extra=extra, print_=print_))
-        return out.getvalue(), started
-
-    def test_under_deny_without_a_browser_host_no_teammate_starts_and_with_one_they_do(self):
-        where = lambda **kw: fc.fc_briefs.fc_where.Where({"browser_host": None, "verify_host": None, "verify_e2e_on": "local", "local_runs": "deny", **kw}, {})
-        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where()), self.assertRaises(SystemExit) as c:
-            self.handtest(False)
-        self.assertIn("local_runs is deny and no browser_host is set", str(c.exception))
-        self.assertFalse((self.proj / "results" / "handtest").exists())
-        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where()):
-            self.assertEqual(self.handtest(True)[1], [])  # --print only prints
-        with mock.patch.object(fc.fc_briefs.fc_where, "resolve", return_value=where(browser_host="air")):
-            self.assertEqual(len(self.handtest(False)[1]), 2)
-
-    def test_print_shows_both_briefs_on_one_port_and_run_folder_and_starts_nothing(self):
-        out, started = self.handtest(True, extra="Sign in as demo@shop.test")
-        self.assertEqual(started, [])
-        self.assertFalse((self.proj / "results" / "handtest").exists())
-        driver, qa = out.split("===== handtest\n")[1], out.split("===== handtest-qa\n")[1].split("===== handtest\n")[0]
-        run = re.search(r"results/handtest/\d{8}-\d{6}", qa).group(0)
-        for brief in (driver, qa):
-            self.assertIn("BP_PORT=9411", brief)
-            self.assertIn(f"{run}/steps.md", brief)
-            self.assertIn("NEB-9", brief)
-            self.assertIn("Sign in as demo@shop.test", brief)
-        self.assertIn('bp record "" ', qa)
-        self.assertIn("compose crew prompt --project p --role handtest", qa)
-        self.assertIn("qa: finished", driver)
-
-    def test_start_opens_the_run_folder_and_starts_qa_before_the_driver(self):
-        out, started = self.handtest(False)
-        self.assertEqual([s.role for s in started], ["handtest-qa", "handtest"])
-        self.assertTrue(all(s.action == "start" and s.project == "p" and s.model is None for s in started))
-        self.assertEqual(len(list((self.proj / "results" / "handtest").iterdir())), 1)
-        self.assertIn("findings land in", out)
-
-
 class Triage(unittest.TestCase):
     def setUp(self):
         self.env = mock.patch.dict(os.environ, {**ENV, "TEXT_MODEL_API_KEY": "k"}); self.env.start(); self.addCleanup(self.env.stop)
