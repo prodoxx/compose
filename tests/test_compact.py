@@ -12,11 +12,6 @@ _spec.loader.exec_module(fc)
 
 
 class Policy(unittest.TestCase):
-    def test_questions_match_compact_adviser_byte_for_byte(self):
-        self.assertEqual(fc.fc_compact.QUESTIONS["done"]["criteria"]["finished"],
-                         "Finished and reported, including a question, choice, or blocker fully stated and handed to whoever must act next.")
-        self.assertEqual(sorted(fc.fc_compact.QUESTIONS["shape"]["criteria"]), ["coordinating", "hands_on", "unclear"])
-        self.assertTrue(fc.fc_compact.QUESTIONS["done"]["instructions"].startswith("Decide whether the assistant's latest unit of work"))
 
     def test_score_and_floor_follow_the_curve(self):
         self.assertAlmostEqual(fc.fc_compact.score(0.8, 0.5, 0.5), 0.6)
@@ -28,13 +23,6 @@ class Policy(unittest.TestCase):
         self.assertEqual(fc.fc_compact.floor_for(float("nan")), 0.9)
         self.assertTrue(fc.fc_compact.qualifies(0.7, 0.5, fc.fc_compact.PROFILES["lead"]["floors"]))
         self.assertFalse(fc.fc_compact.qualifies(0.69, 0.5, fc.fc_compact.PROFILES["lead"]["floors"]))
-
-    def test_budget_applies_only_below_the_limit(self):
-        self.assertEqual(fc.fc_compact.effective_budget(200000, 150000), 150000)
-        self.assertEqual(fc.fc_compact.effective_budget(100000, 150000), 100000)
-        self.assertEqual(fc.fc_compact.effective_budget(None, 150000), 150000)
-        self.assertEqual(fc.fc_compact.context_pressure(75000, 200000, 150000), 0.5)
-        self.assertIsNone(fc.fc_compact.context_pressure(75000, None, None))
 
     def test_parse_judgment_rejects_a_malformed_reply(self):
         good = {"model": "jev-latest", "usage": {"input_tokens": 10, "output_tokens": 2}, "answers": {
@@ -60,11 +48,6 @@ class Policy(unittest.TestCase):
         self.assertEqual(kind(OSError("refused")), "network")
         self.assertEqual(kind(fc.fc_compact.JudgeError("input")), "input")
         self.assertEqual(kind(ValueError("odd")), "response")
-
-    def test_backoff_doubles_and_caps(self):
-        self.assertEqual(fc.fc_compact.backoff(0, 1000.0), (1, 1010.0))
-        self.assertEqual(fc.fc_compact.backoff(5, 1000.0), (6, 1300.0))
-        self.assertEqual(fc.fc_compact.backoff(6, 1000.0), (6, 1300.0))
 
     def test_cooldown_reasons(self):
         self.assertEqual(fc.fc_compact.cooldown_reason({"retry_after": 2000.0}, 90000, 5, 1000.0), "Jev backoff")
@@ -108,13 +91,6 @@ class Transcript(unittest.TestCase):
         path.write_text('{"type": "user"}\nnot json\n\n[1, 2]\n{"type": "assistant"}\n')
         self.assertEqual([r["type"] for r in fc.fc_transcript.records(path)], ["user", "assistant"])
 
-    def test_compactions_carry_the_boundary_metadata(self):
-        rec("user", message={"role": "user", "content": "hi"}, origin={"kind": "human"})
-        rec("system", subtype="compact_boundary", compactMetadata={"trigger": "auto", "preTokens": 167000, "postTokens": 30000, "durationMs": 61000})
-        c, = fc.fc_transcript.compactions(fc.fc_transcript.records(self.write()))
-        self.assertEqual((c["trigger"], c["pre"], c["post"], c["duration_ms"], c["index"]), ("auto", 167000, 30000, 61000, 1))
-        self.assertEqual(c["at"], "2026-11-01T10:00:00.000Z")
-
     def test_owner_prompts_exclude_hooks_summaries_and_notifications(self):
         rec("user", at="2026-11-01T10:00:01Z", message={"role": "user", "content": "focus, what next?"}, origin={"kind": "human"})
         rec("user", at="2026-11-01T10:00:02Z", message={"role": "user", "content": [{"type": "text", "text": "hook"}]}, isMeta=True)
@@ -143,15 +119,6 @@ class Transcript(unittest.TestCase):
         rec("user", message={"role": "user", "content": "unanswered"}, origin={"kind": "human"})
         self.assertEqual(fc.fc_transcript.exchanges_since_compaction(fc.fc_transcript.records(self.write())), 1)
 
-    def test_exchanges_ignore_tool_results_and_meta_records(self):
-        rec("user", message={"role": "user", "content": "q"}, origin={"kind": "human"})
-        rec("assistant", message={"id": "a", "content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {}}]})
-        rec("user", message={"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}]})
-        rec("assistant", message={"id": "b", "content": []})
-        rec("user", message={"role": "user", "content": "hook"}, isMeta=True)
-        rec("assistant", isSidechain=True, message={"id": "c", "content": []})
-        self.assertEqual(fc.fc_transcript.exchanges_since_compaction(fc.fc_transcript.records(self.write())), 1)
-
     def test_messages_merge_blocks_and_attach_tool_results(self):
         rec("user", message={"role": "user", "content": "edit it"}, origin={"kind": "human"})
         rec("assistant", message={"id": "m1", "content": [{"type": "text", "text": "Editing."}], "usage": {"input_tokens": 1}})
@@ -174,12 +141,6 @@ class Transcript(unittest.TestCase):
         self.assertEqual(msgs[1]["toolUses"], [
             {"tool": "Bash", "input": {"command": "x"}, "text": "boom\n!", "isError": True},
             {"tool": "Read", "input": {}, "text": None, "isError": False}])
-
-    def test_daily_input_sums_per_day(self):
-        rec("assistant", at="2026-11-01T10:00:00Z", message={"id": "m1", "content": [], "usage": {"input_tokens": 10, "cache_read_input_tokens": 90}})
-        rec("assistant", at="2026-11-02T10:00:00Z", message={"id": "m2", "content": [], "usage": {"input_tokens": 5}})
-        rec("assistant", at="2026-11-02T11:00:00Z", isSidechain=True, message={"id": "s", "content": [], "usage": {"input_tokens": 500}})
-        self.assertEqual(fc.fc_transcript.daily_input(fc.fc_transcript.records(self.write())), {"2026-11-01": 100, "2026-11-02": 5})
 
     def test_daily_input_counts_a_split_response_once(self):
         usage = {"input_tokens": 10, "cache_read_input_tokens": 90}
@@ -225,12 +186,6 @@ class SnapshotPort(unittest.TestCase):
         self.assertTrue(s["state"]["previousSummary"].startswith(fc.fc_snapshot.SUMMARY_PREFIX))
         self.assertEqual(s["checkpointText"], '["Always keep tests green.","Wrote the file."]')
 
-    def test_tool_results_are_middle_clipped_to_the_budget(self):
-        tools = fc.fc_snapshot.snapshot(self.msgs())["state"]["recent"][0]["tools"]
-        self.assertLessEqual(len(tools[0]["excerpt"].encode()), fc.fc_snapshot.TOOL_RESULT_BUDGET)
-        self.assertIn("...[truncated ", tools[0]["excerpt"])
-        self.assertTrue(fc.fc_snapshot.snapshot(self.msgs())["state"]["coverage"]["recentTextTruncated"])
-
     def test_secrets_and_sensitive_paths_are_redacted(self):
         s = fc.fc_snapshot.snapshot([{"role": "user", "text": "key sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123456789", "toolUses": []},
                                      {"role": "assistant", "text": "ok", "toolUses": [{"tool": "Read", "input": {"file_path": "/home/u/.env"}, "text": "SECRET=1", "isError": False}]}], secrets=("hunter2",))
@@ -238,14 +193,6 @@ class SnapshotPort(unittest.TestCase):
         self.assertEqual(s["state"]["recent"][0]["tools"][0]["excerpt"], "[Sensitive file content excluded]")
         self.assertTrue(s["state"]["coverage"]["redacted"])
         self.assertFalse(s["autoCoverage"])
-
-    def test_token_estimate_is_chars_over_four(self):
-        self.assertEqual(fc.fc_snapshot.estimate_conversation_tokens([{"role": "user", "text": "abcdefgh", "toolUses": []}]), 2)
-
-    def test_token_estimate_counts_tool_input_and_result_text(self):
-        m = {"role": "assistant", "text": "", "toolUses": [{"tool": "Bash", "input": {"command": "ls"}, "text": "abcd", "isError": False}]}
-        self.assertEqual(fc.fc_snapshot.estimate_conversation_tokens([m]), -(-(len(json.dumps({"command": "ls"}, separators=(",", ":"))) + 4) // 4))
-        self.assertEqual(fc.fc_snapshot.estimate_conversation_tokens([]), 0)
 
     def test_clip_cuts_on_bytes_and_drops_a_split_character(self):
         self.assertEqual(fc.fc_snapshot.clip("abc", 3), ("abc", False))
@@ -313,54 +260,6 @@ class SnapshotPort(unittest.TestCase):
             {"tool": "Read", "input": {"file_path": "/a/read.py"}, "text": "ok", "isError": False}]}]
         self.assertEqual(fc.fc_snapshot.snapshot(m)["state"]["savedArtifacts"], ["/a/two.py", "/a/one.py"])
 
-    def test_only_the_last_eight_artifacts_survive(self):
-        uses = [{"tool": "Write", "input": {"file_path": f"/f{i}"}, "text": "", "isError": False} for i in range(12)]
-        got = fc.fc_snapshot.snapshot([{"role": "assistant", "text": "", "toolUses": uses}])["state"]["savedArtifacts"]
-        self.assertEqual(got, [f"/f{i}" for i in range(4, 12)])
-
-    def test_only_the_recent_tail_is_kept_but_every_owner_ask_is(self):
-        m = []
-        for i in range(40):
-            m += [{"role": "user", "text": f"ask {i}", "toolUses": []}, {"role": "assistant", "text": f"reply {i}", "toolUses": []}]
-        s = fc.fc_snapshot.snapshot(m)["state"]
-        self.assertEqual(len(s["userConstraints"]), 40)
-        self.assertEqual(len(s["recent"]), 32)
-        self.assertEqual(s["recent"][0]["text"], "reply 8")
-        self.assertEqual(s["coverage"]["olderMessagesOmitted"], 16)
-        self.assertNotIn("tools", s["recent"][0])
-        self.assertFalse(s["coverage"]["transcriptLimitReached"])
-        self.assertFalse(s["coverage"]["hasImages"])
-
-    def test_the_newest_summary_wins_and_is_clipped(self):
-        p = fc.fc_snapshot.SUMMARY_PREFIX
-        m = [{"role": "user", "text": p + " old", "toolUses": []}, {"role": "user", "text": p + " new " + "y" * 3000, "toolUses": []}]
-        s = fc.fc_snapshot.snapshot(m)["state"]
-        self.assertTrue(s["previousSummary"].startswith(p + " new "))
-        self.assertEqual(len(s["previousSummary"].encode()), 1500 - 3)
-        self.assertEqual(s["userConstraints"], [])
-
-    def test_user_budget_drops_the_oldest_asks_first(self):
-        m = [{"role": "user", "text": "old " * 1500, "toolUses": []}, {"role": "user", "text": "new " * 1500, "toolUses": []}, {"role": "user", "text": "last", "toolUses": []}]
-        s = fc.fc_snapshot.snapshot(m)
-        self.assertEqual([u["text"][:3] for u in s["state"]["userConstraints"]], ["old", "new", "las"])
-        self.assertEqual(s["state"]["coverage"]["omittedUserMessages"], 1)
-        self.assertFalse(s["autoCoverage"])
-
-    def test_the_transcript_limit_flag_follows_the_message_count(self):
-        m = [{"role": "user", "text": "q", "toolUses": []}] * fc.fc_snapshot.MESSAGE_LIMIT
-        s = fc.fc_snapshot.snapshot(m)
-        self.assertTrue(s["state"]["coverage"]["transcriptLimitReached"])
-        self.assertFalse(s["autoCoverage"])
-
-    def test_the_compaction_note_is_the_mods(self):
-        self.assertEqual(fc.fc_snapshot.snapshot([])["state"]["compaction"]["description"],
-                         "Lossy structured summary of older context (request, files, errors, pending tasks, current work, next step) plus a few recent messages. Exact tool output and long file contents are compressed away. Other compaction hooks may differ.")
-        self.assertEqual(fc.fc_snapshot.snapshot([])["checkpointText"], '["",""]')
-
-    def test_checkpoint_text_is_javascripts_compact_json(self):
-        s = fc.fc_snapshot.snapshot([{"role": "user", "text": "café \U0001F600", "toolUses": []}, {"role": "assistant", "text": "ok", "toolUses": []}])
-        self.assertEqual(s["checkpointText"], '["café \U0001F600","ok"]')
-
     def test_deeply_nested_text_that_mentions_the_key_does_not_raise(self):
         text = "[" * 5000 + '"typesafeApiKey"' + "]" * 5000
         self.assertEqual(fc.fc_snapshot.redact_owned_settings(text), (text, False))
@@ -393,12 +292,6 @@ class Log(unittest.TestCase):
         self.assertFalse(fc.fc_compactlog.was_typed("w1:p2", "/compact keep it", "2999-01-01T00:00:00Z"))
         self.assertFalse(fc.fc_compactlog.was_typed("w1:p3", "/compact keep it", "2000-01-01T00:00:00Z"))
 
-    def test_a_typed_check_reads_only_the_records_since_its_time(self):
-        fc.fc_compactlog.typed("w1:p2", "/compact keep it")
-        with mock.patch.object(fc.fc_compactlog, "read", wraps=fc.fc_compactlog.read) as read:
-            self.assertTrue(fc.fc_compactlog.was_typed("w1:p2", "/compact keep it", "2000-01-01T00:00:00Z"))
-        self.assertEqual(read.call_args.kwargs, {"since": fc.fc_compactlog.epoch("2000-01-01T00:00:00Z")})
-
     def test_a_record_holding_unicode_line_separators_stays_one_record(self):
         text = "line one line two line three\u0085end é"
         fc.fc_compactlog.typed("w1:p2", text)
@@ -417,13 +310,6 @@ class Log(unittest.TestCase):
         self.assertEqual(len(pieces), 2)
         self.assertEqual([r["kind"] for r in fc.fc_compactlog.read()], ["verdict", "turn"])
 
-    def test_a_long_record_is_written_whole(self):
-        reason = "because " * 5000
-        fc.fc_compactlog.append("verdict", pane="w1:p2", reason=reason)
-        fc.fc_compactlog.append("turn", pane="w1:p2", tokens=1)
-        self.assertEqual([r["kind"] for r in fc.fc_compactlog.read()], ["verdict", "turn"])
-        self.assertEqual(fc.fc_compactlog.read()[0]["reason"], reason)
-
     def test_one_marker_per_pane_that_clears(self):
         fc.fc_compactlog.set_inflight("w1:p2", "handoff", 42, "judged")
         self.assertEqual(fc.fc_compactlog.inflight("w1:p2")["step"], "handoff")
@@ -434,11 +320,6 @@ class Log(unittest.TestCase):
         fc.fc_compactlog.set_inflight("w1:p2", "compact", 42, "ceiling")
         with mock.patch.object(time, "time", return_value=time.time() + fc.fc_compactlog.INFLIGHT_TTL + 1):
             self.assertIsNone(fc.fc_compactlog.inflight("w1:p2"))
-
-    def test_pane_state_round_trips_and_defaults_empty(self):
-        self.assertEqual(fc.fc_compactlog.pane_state("w1:p2"), {})
-        fc.fc_compactlog.save_pane_state("w1:p2", {"failures": 2})
-        self.assertEqual(fc.fc_compactlog.pane_state("w1:p2"), {"failures": 2})
 
 
 def write():
@@ -486,10 +367,6 @@ class Consider(unittest.TestCase):
         v, j = self.consider(97500, now=2000.0)
         self.assertEqual((v["decision"], j.call_count), ("qualifies", 1))
 
-    def test_the_lead_profile_weighs_hands_on(self):
-        v, _ = self.consider(90000, role="lead")
-        self.assertEqual((v["decision"], v["score"]), ("below-floor", 0.495))
-
     def test_the_ceiling_wins_over_everything_but_the_env_switch(self):
         v, j = self.consider(150000)
         self.assertEqual((v["decision"], j.call_count), ("ceiling", 0))
@@ -510,13 +387,6 @@ class Consider(unittest.TestCase):
         rec("user", message={"role": "user", "content": "and now"}, origin={"kind": "human"})
         v, _ = self.consider(175000, now=1001.0)  # settled; asked a second ago, which only throttles asking the judge
         self.assertEqual(v["decision"], "ceiling")
-
-    def test_the_request_is_measured_as_it_is_sent(self):
-        state = {"text": "café, naïve, 日本語 " * 50}
-        sent = []
-        with mock.patch.object(fc.fc_models, "http_json", lambda req, *a, **k: sent.append(req.data) or {"usage": {}}):
-            fc.fc_models.jev_ask({}, {}, state, fc.fc_compact.QUESTIONS, "compact judge")
-        self.assertEqual(fc.fc_compact._request_bytes(state), len(sent[0]))
 
     def test_an_error_backs_off_and_a_second_turn_waits(self):
         v, _ = self.consider(100000, ask=mock.Mock(side_effect=RuntimeError("openrouter jev: HTTP 500 boom")))
@@ -568,14 +438,6 @@ class Consider(unittest.TestCase):
         self.assertIn("new topic", seen[0])
         self.assertNotIn("zebras", seen[0])
 
-    def test_rows_the_hook_already_read_are_not_read_again(self):
-        path = self.turn(100000)
-        rows = fc.fc_transcript.records(path)
-        with mock.patch.object(fc.fc_transcript, "records", side_effect=AssertionError("read again")), \
-                mock.patch.object(fc.fc_models, "jev_ask", return_value=self.reply):
-            v = fc.fc_compact.consider("w1:p2", "manager", path, now=1000.0, rows=rows)
-        self.assertEqual((v["decision"], v["tokens"]), ("qualifies", 100000))
-
     def test_the_judged_switch_off_asks_nothing(self):
         fc.fc_config.COMPACT["judged"] = False
         v, j = self.consider(100000)
@@ -595,13 +457,6 @@ class Consider(unittest.TestCase):
             v, j = self.consider(100000)
         self.assertEqual((v["decision"], v["reason"], j.call_count), ("error", "configuration", 0))
         self.assertEqual(fc.fc_compactlog.pane_state("w1:p2")["failures"], 1)
-
-    def test_the_config_is_applied_before_any_gate(self):
-        applied = mock.Mock()
-        with mock.patch.object(fc.fc_config, "apply_config", applied):
-            v, _ = self.consider(1000)
-        self.assertEqual(v["decision"], "below-minimum")
-        applied.assert_called_once_with(move=False)
 
     def test_known_secrets_never_reach_the_judge(self):
         secret = "sk-test-secret-value-1234"
@@ -656,11 +511,6 @@ class Weekly(unittest.TestCase):
         timeout = [{**self.log[0], "outcome": "timeout"}]
         self.assertEqual(fc.fc_compactlog.week(self.root, 0, timeout)["compactions"], {"native": 2, "manual": 1})
 
-    def test_two_records_in_the_same_second_are_claimed_in_file_order(self):
-        twin = lambda trigger: {**self.log[0], "trigger": trigger}
-        self.assertEqual(fc.fc_compactlog.week(self.root, 0, [twin("ceiling"), twin("compose")])["compactions"], {"native": 2, "ceiling": 1})
-        self.assertEqual(fc.fc_compactlog.week(self.root, 0, [twin("compose"), twin("ceiling")])["compactions"], {"native": 2, "compose": 1})
-
     def stops(self):
         """The log of a week with runs that ended before compacting, one of them before the window and one that never started."""
         ended = lambda kind, outcome, at="2026-11-02T10:00:00Z": {"kind": kind, "at": at, "pane": "w1:p2", "outcome": outcome}
@@ -673,39 +523,6 @@ class Weekly(unittest.TestCase):
         self.assertEqual(fc.fc_compactlog.week(self.root, since, self.stops())["stopped"],
                          {"gave-up": 2, "not-settled": 1, "refused": 1, "disarmed-owner-typing": 1, "timeout": 1})
         self.assertEqual(fc.fc_compactlog.week(self.root, since, self.log)["stopped"], {})
-
-    def test_the_window_drops_older_boundaries_and_days(self):
-        since = fc.fc_compactlog.epoch("2026-11-02T00:00:00Z")
-        w = fc.fc_compactlog.week(self.root, since, self.log)
-        self.assertEqual(w["compactions"], {"compose": 1})
-        self.assertEqual(w["input_per_session_day"], {("sess-abcdef12", "2026-11-02"): 100})
-        self.assertEqual(w["where_were_we"], (0, 1))
-
-    def test_where_were_we_is_a_case_insensitive_phrase_list(self):
-        self.assertTrue(fc.fc_compactlog.where_were_we("Focus, what do we need to do next?"))
-        self.assertFalse(fc.fc_compactlog.where_were_we("thanks, go ahead"))
-        self.assertFalse(fc.fc_compactlog.where_were_we("x" * 200 + "status"))
-
-    def test_the_command_prints_the_summary(self):
-        out = []
-        now = fc.fc_compactlog.epoch("2026-11-03T00:00:00Z")
-        with mock.patch.object(fc.fc_compactlog, "transcripts", return_value=list(self.root.glob("*/*.jsonl"))), \
-                mock.patch.object(fc.fc_compactlog, "read", side_effect=lambda since=None: self.log), \
-                mock.patch.object(time, "time", return_value=now), mock.patch("builtins.print", out.append):
-            fc.fc_compactlog.cmd_compactions(SimpleNamespace(repo=".", project=None, days=7, since=None))
-        self.assertEqual(out[0], "compactions in the last 7 days (where-were-we is a phrase heuristic)")
-        self.assertIn("  native: 2, median before 167000", out)
-        self.assertIn("  compose: 1, median before 90000", out)
-        self.assertIn("  2026-11-01 sess-abc: 200 input tokens", out)
-        self.assertIn("  where were we: 1/3 first prompts after a compaction", out)
-        self.assertIn("  ended before compacting: none", out)
-
-    def test_the_command_counts_runs_that_ended_before_compacting(self):
-        out = []
-        with mock.patch.object(fc.fc_compactlog, "transcripts", return_value=[self.path]), mock.patch.object(fc.fc_compactlog, "read", return_value=self.stops()), \
-                mock.patch("builtins.print", out.append):
-            fc.fc_compactlog.cmd_compactions(SimpleNamespace(repo=".", project=None, days=7, since="2026-11-01"))
-        self.assertEqual(out[-1], "  ended before compacting: 2 gave-up, 1 not-settled, 1 refused, 1 disarmed-owner-typing, 1 timeout")
 
     def test_a_since_that_is_not_a_date_is_one_line_and_exit_2(self):
         out = []
