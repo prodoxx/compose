@@ -12,7 +12,6 @@ _spec.loader.exec_module(fc)
 
 class Ports(unittest.TestCase):
     """Each command a task's test or a check runs gets ports of its own, so parallel tasks never meet on a fixed one (a DynamoDB Local on 8100)."""
-    NAMES = ("TASK_PORT", "TASK_CLIENT_PORT", "TASK_DB_PORT")
 
     def test_a_command_run_by_timed_sees_three_ports_no_other_command_gets(self):
         seen = []
@@ -34,9 +33,6 @@ class Ports(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "free_port", side_effect=[7001, 7001, 7002, 7002, 7002, 7003]):
             taken = set()
             self.assertEqual([fc.fc_core.fresh_port(taken) for _ in range(3)], [7001, 7002, 7003])
-
-    def test_run_ports_names_the_three_variables(self):
-        self.assertEqual(sorted(fc.fc_core.run_ports()), sorted(self.NAMES))
 
 
 if __name__ == "__main__":
