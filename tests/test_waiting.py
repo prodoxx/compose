@@ -146,6 +146,12 @@ class Store(unittest.TestCase):
         with mock.patch.object(fc_waiting, "_locked", locked):
             self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q2"], open_on), ["WAIT1"])
 
+    def test_an_ask_of_another_issue_that_names_nothing_settled_is_not_read(self):
+        self.story_ask(["Q5"], issue="NEB-9")
+        read = []
+        self.assertEqual(fc_waiting.settle_asks(self.proj, "NEB-1", ["Q1"], lambda issue: read.append(issue) or set()), [])
+        self.assertEqual((read, self.ids()), ([], {"report:a:t1": ["Q5"]}))
+
     def test_an_unreadable_file_reads_as_empty_and_the_next_write_replaces_it(self):
         self.file.parent.mkdir(parents=True)
         self.file.write_text("{")
@@ -484,6 +490,19 @@ class Commands(unittest.TestCase):
 
     def open(self, proj, kind, key, line="a line", rec=""):
         return fc_waiting.open_item(proj, kind, key, line, rec)
+
+    def test_the_list_is_at_most_seven_lines(self):
+        for n in range(9):
+            self.open(self.hw, "confirm", f"decision:NEB-1:D{n}", f"D{n}: a thing")
+        items = fc_waiting.gather(".")
+        self.assertEqual(len(items), 9)
+        lines = fc_waiting.listing(items)
+        self.assertEqual(len(lines), 7)
+        self.assertEqual(lines[-1], "+3 more: compose waiting --all")
+        self.assertEqual(len(fc_waiting.listing(items, cap=None)), 9)
+        self.assertEqual(fc_waiting.listing([]), ["nothing waits on you"])
+        self.assertEqual(self.run_cmd(fc.fc_waiting.cmd_waiting)[-1], "+3 more: compose waiting --all")
+        self.assertEqual(len(self.run_cmd(fc.fc_waiting.cmd_waiting, all=True)), 9)
 
     def test_the_footer_never_cuts_a_command_the_cli_wrote(self):
         slug = "a-project-slug-well-over-twenty-seven"
