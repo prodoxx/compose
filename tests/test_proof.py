@@ -29,7 +29,7 @@ class Unproven(unittest.TestCase):
 
     def git(self, argv, cwd, check=True):
         """What git answers: one branch, the project's, at TOP; a diff of two commits by `self.changed`."""
-        if "diff" in argv:
+        if "--quiet" in argv:
             a, b, _, *paths = argv[argv.index("--quiet") + 1:]
             hit = a != b and (self.changed & set(paths) if paths else self.changed)
             return subprocess.CompletedProcess(argv, int(bool(hit)) if {a, b} <= {SEEN, TOP} else 128, "", "")
@@ -208,9 +208,10 @@ class Unproven(unittest.TestCase):
         built = lambda *top: (self.proj / "layer-heads.json").write_text(json.dumps({"low": {"tasks": ["000"]}, "top": {"tasks": top}}))
         built("001")
         prs = {}  # each layer's pull request state, as GitHub answers it
-        info = lambda b, wt: {"number": 1, "state": prs[b], "headRefOid": ""} if b in prs else None
+        heads, during = {}, {}  # each PR's head when it is not the local tip, and the heads that change while the checks run
+        info = lambda b, wt: {"number": 1, "state": prs[b], "headRefOid": heads.get(b, "")} if b in prs else None
         def gate(checks=""):
-            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: ran.append(set(a[6])) or checks), \
+            with mock.patch.object(ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(ship.fc_layergate, "layer_checks", side_effect=lambda *a: heads.update(during) or ran.append(set(a[6])) or checks), \
                     mock.patch.object(ship.fc_sidetrees, "release"), mock.patch.object(ship.fc_stack, "layers_on", return_value="main"), mock.patch.object(ship, "pr_info", side_effect=info):
                 return ship.layer_gate(SimpleNamespace(update=True), self.repo, self.proj, layers, "main", self.repo)
         prs.update(low="OPEN", top="OPEN")
@@ -232,6 +233,11 @@ class Unproven(unittest.TestCase):
         self.assertEqual(ran, [{"low", "top"}] * 2)  # the layers a fix round does not check below the top
         built("001", "002")
         self.assertEqual((gate(), ran[-1]), ("", set()))  # the checks stand, and new work has every layer checked
+        built("001")
+        during["low"] = "9" * 40  # someone commits on the lower PR while a fix round's checks run
+        with mock.patch.object(ship.fc_drift, "foreign_push", side_effect=lambda repo, proj, b, head, *a: f"({b}): GitHub holds {head[:9]}; someone pushed it"), \
+                mock.patch.object(ship, "lease_push", side_effect=AssertionError("pushed")):
+            self.assertIn("layer 1 (low): GitHub holds 999999999; someone pushed it", gate())
 
     def test_an_unproven_hand_criterion_dismissed_with_a_reason_no_longer_refuses_the_submit(self):
         self.checks()

@@ -61,12 +61,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     holds another head than its tip stops the submit; with --update it is pushed with a lease on that head, bottom up, and the first push refused stops it. "" when the submit may go on.
     On a fix round (`fix_round`) the pass of the layer gate stands for the checks at the top: the first refusal leaves them out, and every criterion is judged again after the pass.
     On any other submit only a verify stands them, so no pull request opens before one."""
-    infos = {}
-    def info_of(b):
-        """The layer's pull request, read from GitHub once; one that was not found is asked for again."""
-        infos[b] = infos.get(b) or pr_info(b, wt)
-        return infos[b]
-    cfg, fixing = fc_core.project_config(proj), fix_round(proj, lambda b: (info_of(b) or {}).get("state") == "OPEN")
+    cfg, fixing = fc_core.project_config(proj), fix_round(proj, lambda b: (pr_info(b, wt) or {}).get("state") == "OPEN")
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
     if why := refusal(repo, proj, top, gated=not fixing):
         return why
@@ -85,7 +80,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     bottom = below
     for i, l in enumerate(layers, 1):  # every layer is judged before the first is pushed, so a stop leaves the PRs as they were
         b = l["branch"]
-        info = info_of(b)
+        info = pr_info(b, wt)  # read after the checks, which take minutes: `gh stack submit` would push over a commit someone added meanwhile
         tip = fc_core.sh(["git", "rev-parse", b], repo).stdout.strip()
         prev, below = below, b
         if not layer_changed(info, tip):
