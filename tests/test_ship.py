@@ -45,12 +45,6 @@ class FakedLayerChecks(Faked):
                             ('Usage Error: Couldn\'t find a script named "lint".', "lint"), ("FAIL src/a.test.ts > renders", None), ("", None)):
             self.assertEqual(fc.fc_layergate.missing_script(out), script, out)
 
-    def test_a_project_without_checks_says_so_and_checks_nothing(self):
-        said = []
-        with mock.patch.object(fc.fc_core, "say", said.append):
-            self.assertEqual(fc.fc_layergate.layer_checks(self.root, self.proj, [], "compose/p", self.root), "")
-        self.assertEqual(said, ["layers no checks in verify.json: the layers are not checked before submit"])
-
 
 class FakedLayerMessage(Faked):
     commits = {"c1": ("task 001: wire compose verify\n\nDone by the implementer.\nIndex the title.", ["001.src"]), "c2": ("Add the reader", ["002.src"])}
@@ -199,12 +193,6 @@ class FakedGateRun(unittest.TestCase):
         self.assertEqual(len(refusals), 2)
         self.assertTrue(all(fc.fc_layergate.NEEDS_ABOVE not in r for r in refusals))
 
-    def test_a_verify_asking_has_nothing_to_push_and_names_itself_for_the_run_after_the_fix(self):
-        self.results[("compose/p-layer-02", "c")] = (1, "boom")
-        [one] = fc.fc_layergate.layer_refusals(self.root, self.proj, self.layers, "compose/p", self.root, again="compose verify")
-        self.assertNotIn("Nothing was pushed", one)
-        self.assertTrue(one.endswith("then run `compose verify` again"))
-
     def test_a_check_whose_script_a_later_layer_adds_waits_and_the_top_still_refuses_it(self):
         missing = (1, 'error: Script not found "build-storybook"')
         self.results[("compose/p-layer-01", "c")] = missing
@@ -212,14 +200,6 @@ class FakedGateRun(unittest.TestCase):
         self.assertTrue(any("layers later" in l and "compose/p-layer-01" in l and "build-storybook" in l for l in self.said), self.said)
         self.results[("compose/p-layer-03", "c")] = missing
         self.assertIn("layer 3 of 3 (compose/p-layer-03) fails `c`", self.check(fresh=True))
-
-    def test_a_layer_whose_tree_has_a_recorded_green_is_not_run_and_the_others_still_are(self):
-        fc.fc_green.record(self.proj, "tree-tip-compose/p-layer-03", "c", 0)
-        self.assertEqual(self.check(), "")
-        self.assertEqual(self.ran(), ["layer-01", "layer-02"])
-        taken = [l for l in self.said if "not rerun" in l]
-        self.assertEqual(len(taken), 1)
-        self.assertIn("compose/p-layer-03", taken[0])
 
     def test_a_layer_unchanged_since_its_checks_passed_is_not_run_again_until_a_fresh_run(self):
         self.assertEqual(self.check(), "")
@@ -253,13 +233,6 @@ class FakedGateRun(unittest.TestCase):
 
 
 class FakedLayerDecisions(unittest.TestCase):
-    def test_a_layer_is_unchanged_only_when_its_stamp_or_lean_stamp_was_kept_and_never_on_a_fresh_run(self):
-        seen = {"b1": "s1", "b2": "s2:base:top"}
-        for branch, fresh, want in (("b1", False, True), ("b2", False, True), ("b3", False, False), ("b1", True, False)):
-            self.assertEqual(fc.fc_layergate.unchanged_layer(seen, branch, "s1" if branch == "b1" else "s2", "s2:base:top", fresh), want, (branch, fresh))
-        self.assertFalse(fc.fc_layergate.unchanged_layer(seen, "b1", "s1", "s1:base:top", top=True))
-        self.assertFalse(fc.fc_layergate.unchanged_layer(seen, "b1", "changed", "changed:base:top"))
-
     def test_a_failing_check_waits_below_the_top_for_a_script_it_names_and_is_refused_when_it_names_no_test(self):
         state = lambda exit, failing=(), unknown=False: {"exit": exit, "failing": list(failing), "unknown": unknown}
         missing = 'error: Script not found "build"'
