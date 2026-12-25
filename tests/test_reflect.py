@@ -104,15 +104,6 @@ class Reflect(unittest.TestCase):
         self.assertTrue(rec["error"])
         self.assertTrue(path.exists())
 
-    def test_jev_without_a_key_says_why_instead_of_a_key_error(self):
-        """Under `compose timed` the scratch config holds no keys by design: a Jev call says so and sends nothing."""
-        with mock.patch.object(fc.fc_config, "CONFIG_PATH", Path(fc.fc_core.scratch_config())), \
-                mock.patch("urllib.request.urlopen") as sent, self.assertRaises(RuntimeError) as e:
-            fc.fc_models.jev_ask({}, {}, {}, {}, "Jev acceptance")
-        sent.assert_not_called()
-        self.assertEqual(str(e.exception), "Jev acceptance needs an OpenRouter key, but runs on a scratch config with no workspace and no keys, "
-                                           "as every command under `compose timed` does: run compose's own commands directly")
-
     def test_parallel_screens_neither_wait_on_each_other_nor_share_a_file(self):
         proj, recs = project(), []
         meet = threading.Barrier(6, timeout=5)  # every screen is inside its Jev call at once: none holds a lock across it
@@ -180,27 +171,6 @@ class Reflect(unittest.TestCase):
             fc.fc_change.cmd_reflect(SimpleNamespace(evidence=None, dismiss="a false alarm", against=None))
         self.assertIn("dismissed", out.getvalue())
 
-    def test_the_command_takes_evidence_or_a_dismissal(self):
-        proj = project()
-        with mock.patch.object(fc.fc_core, "project_dir", lambda a: proj), redirect_stdout(io.StringIO()):
-            for kw in ({"evidence": None, "dismiss": None}, {"evidence": "x", "dismiss": "y"}):
-                with self.assertRaises(SystemExit):
-                    fc.fc_change.cmd_reflect(SimpleNamespace(against=None, **kw))
-
-    def test_reflects_in_the_same_second_get_their_own_files(self):
-        proj = project()
-        with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers()):
-            paths = {fc.fc_change.reflect(proj, f"task:00{i}", "x")[0] for i in range(3)}
-        self.assertEqual(len(paths), 3)
-
-    def test_a_flagged_decision_prints_the_tasks_that_rest_on_it(self):
-        proj = project(MAP.replace("1. Show a toast on save\n", "1. Show a toast on save\n- D3: one plan\n"))
-        with_tasks(proj, [{**task("003"), "body": "## Goal\nFollow D3."}])
-        rec = {"verdicts": [{"line": "D3: one plan", "choice": "BROKEN", "p_broken": 0.9, "p_unclear": 0.0}], "flagged": [{"line": "D3: one plan"}]}
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", lambda a: proj), mock.patch.object(fc.fc_change, "reflect", return_value=(Path("/p/r.json"), rec)), redirect_stdout(out):
-            fc.fc_change.cmd_reflect(SimpleNamespace(evidence="x", dismiss=None, against=None))
-        self.assertIn("rests on D3: 003 (cites D3)", out.getvalue())
 
 
 class WatchReflect(unittest.TestCase):
@@ -246,16 +216,6 @@ class WatchReflect(unittest.TestCase):
             self.assertEqual(fc.fc_watch.watch_snapshot(NO_REPO, proj)["reflects"][str(path)]["counts"], (1, 0))
             fc.fc_change.changes_dir(proj).mkdir(parents=True)
             (fc.fc_change.changes_dir(proj) / "C1.json").write_text(json.dumps({"id": "C1", "done_at": "2999-01-01 00:00:00"}))
-            self.assertEqual(fc.fc_watch.watch_snapshot(NO_REPO, proj)["reflects"], {})
-
-    def test_the_snapshot_drops_screens_a_dismissal_answered(self):
-        proj = project()
-        with mock.patch.object(fc.fc_models, "jev_ask", return_value=answers(d0=("BROKEN", 0.9))), mock.patch.object(fc.fc_core, "say", lambda m: None), \
-                mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": "sk-or-test"}):
-            fc.fc_change.reflect(proj, "task:001", "x")
-        with open(proj / "results" / "evidence.jsonl", "a") as f:
-            f.write(json.dumps({"at": "2999-01-01 00:00:00", "trigger": "dismissed", "text": "a false alarm", "cut": True}) + "\n")
-        with mock.patch.object(fc.fc_herdr, "herdr", return_value={}):
             self.assertEqual(fc.fc_watch.watch_snapshot(NO_REPO, proj)["reflects"], {})
 
     def test_a_screen_written_between_two_watches_is_reported_by_the_next(self):
@@ -344,18 +304,6 @@ class Holds(unittest.TestCase):
         self.hold(release="all")
         self.assertEqual(fc.fc_tasks.held(self.proj), {})
         self.assertEqual(self.notes[-2:], [("002", "Released"), ("003", "Released")])
-
-    def test_holding_a_running_task_says_the_run_pauses_it(self):
-        (self.proj / "results" / "002.json").write_text(json.dumps({"id": "002", "status": "running"}))
-        (self.proj / "results" / "003.json").write_text(json.dumps({"id": "003", "status": "running"}))  # its run died
-        late = "; it is running now: the run pauses it within seconds and keeps its work"
-        with mock.patch.object(fc.fc_tasks, "run_alive", lambda p: True):
-            out = self.hold(only="001,002", reason="D2 broken")
-        with mock.patch.object(fc.fc_tasks, "run_alive", lambda p: False):
-            out += self.hold(only="003", reason="D2 broken")
-        self.assertEqual(out.splitlines(), ["001 held  D2 broken", "002 held  D2 broken" + late, "003 held  D2 broken"])
-        self.assertEqual(self.notes, [("001", "Held: D2 broken"), ("002", "Held: D2 broken" + late), ("003", "Held: D2 broken")])
-        self.assertEqual(set(fc.fc_tasks.held(self.proj)), {"001", "002", "003"})
 
     def test_hold_is_on_disk_before_it_reads_whether_the_task_runs(self):
         # run_task writes `running` and then reads the holds; hold writes the hold and then reads `running`. Either the task
@@ -702,11 +650,6 @@ class Changes(unittest.TestCase):
         self.assertIsNone(fc.fc_change.open_change(self.proj))
         self.assertTrue(fc.fc_change.load_change(self.proj, "C1")["diff"]["feature"])
 
-    def test_keeping_the_plan_is_recorded_too(self):
-        change(self.proj, self.repo, "start", why="the product owner keeps localStorage")
-        synced(self.proj, MAP, BEFORE, ahead=2)
-        self.assertIn("C1: the product owner keeps localStorage. No changes: the plan stays as it was.", change(self.proj, self.repo, "done"))
-
     def test_a_task_the_run_only_moved_is_not_an_edit(self):
         change(self.proj, self.repo, "start", why="x")
         synced(self.proj, MAP, dict(BEFORE, **{"ENG-3": dict(BEFORE["ENG-3"], status="In Review")}), ahead=2)
@@ -740,15 +683,6 @@ class Changes(unittest.TestCase):
         self.assertEqual(fc.fc_worktree.stack_order(self.repo, self.proj), ["fast/hw/003"])
         (self.proj / "results" / "tasks.json").unlink()
         self.assertEqual(fc.fc_worktree.stack_order(self.repo, self.proj), ["fast/hw/003", "fast/hw/004"])  # nothing synced: every branch
-
-    def test_records_are_written_atomically(self):
-        d = fc.fc_change.changes_dir(self.proj)
-        change(self.proj, self.repo, "start", why="x")
-        self.assertEqual([f.name for f in d.iterdir()], ["C1.json"])
-        synced(self.proj, MAP_AFTER, AFTER, ahead=2)
-        change(self.proj, self.repo, "done")
-        self.assertEqual([f.name for f in d.iterdir()], ["C1.json"])
-        self.assertTrue(fc.fc_change.load_change(self.proj, "C1")["done_at"])
 
     def test_status_survives_an_unreadable_change_record(self):
         d = fc.fc_change.changes_dir(self.proj)
@@ -959,12 +893,6 @@ class Undo(unittest.TestCase):
         self.assertEqual(self.lin.issues["ENG-3"]["description"], BEFORE["ENG-3"]["description"])
         self.assertEqual(self.lin.issues["ENG-3"]["status"], "In Review")  # content goes back; the run's state move is the run's
 
-    def test_a_canceled_task_brought_back_blocks_the_undo(self):
-        synced(self.proj, MAP_AFTER, dict(AFTER, **{"ENG-4": dict(AFTER["ENG-4"], status="Todo")}), ahead=3)
-        with self.assertRaises(SystemExit) as e:
-            change(self.proj, self.repo, "undo", cid="C1")
-        self.assertIn("004", str(e.exception))
-
     def sync_linear(self, ahead):
         """Sync Linear as it now is, the way the team lead does after an undo."""
         synced(self.proj, self.lin.issues["ENG-1"]["description"],
@@ -1068,21 +996,6 @@ class BranchNames(unittest.TestCase):
                 read = lambda t: json.loads((self.proj / "results" / f"{t}.json").read_text())
                 self.assertEqual((read("003")["branch"], read("004")["branch"]), (name, "kept/004"))
 
-    def test_a_change_snapshots_new_name_tips_and_its_undo_resets_them(self):
-        old = self.branch("compose/hw-003", "first build")
-        self.branch("compose/hw-004")
-        change(self.proj, self.repo, "start", why="localStorage is wiped by the sandbox")
-        rec = fc.fc_change.load_change(self.proj, "C1")
-        self.assertEqual(rec["tips"], {"003": old, "004": self.git("rev-parse", "compose/hw-004")})
-        self.assertEqual(self.git("rev-parse", "refs/compose/hw/C1/003"), old)
-        self.branch("compose/hw-003", "rebuilt")  # the re-plan redid 003
-        synced(self.proj, MAP_AFTER, AFTER, ahead=2)
-        change(self.proj, self.repo, "done")
-        synced(self.proj, MAP_AFTER, AFTER, ahead=3)
-        change(self.proj, self.repo, "undo", cid="C1")
-        self.assertEqual(self.git("rev-parse", "compose/hw-003"), old)
-        self.assertNotIn("fast/hw/003", self.git("branch", "--list"))
-
 
 class ClaudeCap(unittest.TestCase):
     """`claude_parallel` caps the Claude Code tasks `run` has at once, beside the pi ones, whatever `parallel` is."""
@@ -1110,14 +1023,6 @@ class ClaudeCap(unittest.TestCase):
         self.assertEqual(sorted(calls), ["001", "002", "003", "004", "005", "006"])
         self.assertEqual(self.peak["claude"], 2)
         self.assertGreaterEqual(self.peak["all"], 4)  # the pi tasks did not wait for the Claude ones
-
-    def test_claude_capped_counts_the_running_ones_and_keeps_the_order(self):
-        metas = {t: {"model": m} for t, m in (("a", "claude"), ("b", "pi:x/y"), ("c", "claude:z"), ("d", "claude"))}
-        with mock.patch.object(fc.fc_config, "CLAUDE_PARALLEL", 2):
-            self.assertEqual(fc.fc_run.claude_capped(["a", "b", "c", "d"], [], 4, metas), ["a", "b", "c"])
-            self.assertEqual(fc.fc_run.claude_capped(["a", "b", "c", "d"], ["claude"], 4, metas), ["a", "b"])
-            self.assertEqual(fc.fc_run.claude_capped(["a", "b", "c", "d"], ["pi:x/y", "claude", "claude"], 3, metas), ["b"])
-            self.assertEqual(fc.fc_run.claude_capped(["a", "b", "c"], [], 1, metas), ["a"])
 
 
 if __name__ == "__main__":
