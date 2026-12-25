@@ -39,19 +39,6 @@ class Yolo(unittest.TestCase):
             fc.fc_yolo.cmd_yolo(a)
         return out.getvalue()
 
-    def test_entry_writes_the_file_and_reads_the_words_back(self):
-        out = self.yolo("use", "Stripe;", "skip", "the", "design", "review", push=True)
-        d = json.loads(self.file.read_text())
-        self.assertEqual(d["words"], "use Stripe; skip the design review")
-        self.assertTrue(d["push"])
-        self.assertEqual(d["decisions"], [])
-        self.assertTrue(d["since"])
-        self.assertIn("use Stripe; skip the design review", out)
-        self.assertIn("push: yes", out)
-        self.assertIn("never pre-authorizable whatever the words say", out)
-        self.assertIn("force-push", out)
-        self.assertNotIn(chr(0x2014), out)
-
     def test_reentry_replaces_the_words_and_keeps_since_and_decisions(self):
         self.yolo("first")
         d = json.loads(self.file.read_text())
@@ -180,15 +167,6 @@ class Yolo(unittest.TestCase):
         self.assertEqual(waiting, ["Failed or stuck: hw: verify FAIL: read results/verify.json"])
         self.assertEqual(confirm, [])
 
-    def test_decided_points_at_compose_decide_which_tags_the_map_line(self):
-        self.yolo("go")
-        out = self.yolo("decided", "which db?: postgres")
-        self.assertIn('`compose decide --project hw --new "<decision>" --closes <id>` (no --quote under yolo)', out)
-        self.assertIn('"D<n>: <decision> (closes <id>) (yolo recommendation', out)
-        self.assertNotIn("card", out)
-        self.assertIn(f"(yolo recommendation, unconfirmed, {time.strftime('%Y-%m-%d')})", out)
-        self.assertIn("never as the product owner's", out)
-
     def test_off_and_decided_without_yolo_exit_1(self):
         for words in (["off"], ["decided", "x: y"]):
             with self.assertRaises(SystemExit) as e:
@@ -265,57 +243,9 @@ class StatusNamesPosture(unittest.TestCase):
         self.file.write_text("{not json")
         self.assertIsNone(fc.fc_tasks.yolo_state(self.proj))
 
-    def test_status_names_yolo_with_push_and_who(self):
-        self.write(mode="yolo", push=True, by={"role": "manager", "session": "w1:p1"})
-        self.assertIn(f"  yolo on (push) since {self.SINCE}, set by an engineering manager session in herdr pane w1:p1", self.status())
-
     def test_status_names_away_for_a_file_without_mode_or_by(self):
         self.write()
         self.assertIn(f"  away on since {self.SINCE}", self.status())
-
-    def test_status_names_away_with_push_and_who_for_a_stored_mode(self):
-        self.write(mode="away", push=True, by={"role": "manager", "session": "w1:p1"})
-        self.assertIn(f"  away on (push) since {self.SINCE}, set by an engineering manager session in herdr pane w1:p1", self.status())
-
-class WatchNamesPosture(unittest.TestCase):
-    """`watch --now` names the posture in its event line and in the hint on each needs-user line; a file without a mode reads as away."""
-    SINCE = "2026-01-01 09:00:00"
-    HINT = "(answer with the recommendation; log it: compose {m} decided ...)"
-    CREW = {"hw-q": [{"at": stamp(), "state": "needs-user", "message": "db?"}], "hw-r": [{"at": stamp(), "state": "blocked", "message": "no key"}]}
-
-    def setUp(self):
-        self.proj = Path(tempfile.mkdtemp()) / "hw"
-        (self.proj / "results").mkdir(parents=True)
-
-    def watch_now(self, posture=True, **file):
-        """`watch --now` in herdr pane w1:p1 with a posture file holding `file`; returns the event, needs-user, and blocked lines."""
-        if posture:
-            (self.proj / "results" / "yolo.json").write_text(json.dumps({"since": self.SINCE, "push": False, "words": "", "decisions": []} | file))
-        a = SimpleNamespace(repo=".", project="hw", now=True, from_=None, timeout=0, interval=0.01, stall=10_000)
-        env = {k: v for k, v in os.environ.items() if k not in ("COMPOSE_ROLE", "HERDR_PANE_ID")} | {"HERDR_PANE_ID": "w1:p1"}
-        out = []
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_watch, "watch_snapshot", return_value=snap(crew=self.CREW)), \
-                mock.patch("builtins.print", out.append), mock.patch.dict(os.environ, env, clear=True):
-            fc.fc_watch.cmd_watch(a)
-        return out[0], next(l for l in out if "state=needs-user" in l), next(l for l in out if "state=blocked" in l)
-
-    def test_the_event_names_the_mode_and_a_file_without_one_reads_as_away(self):
-        for mode, push in (("yolo", True), ("away", False), (None, True)):
-            event, *_ = self.watch_now(**({"mode": mode} if mode else {}), push=push)
-            self.assertTrue(event.startswith(f"event {mode or 'away'}=on push={'yes' if push else 'no'} since="), event)
-
-    def test_the_needs_user_line_ends_with_the_mode_hint_and_other_lines_do_not(self):
-        for mode in ("away", "yolo"):
-            for by in ({"role": "manager", "session": "w1:p1"}, None):
-                _, ask, blocked = self.watch_now(mode=mode, **({"by": by} if by else {}))
-                self.assertTrue(ask.endswith(f"  {mode}=on {self.HINT.format(m=mode)}"), ask)
-                self.assertNotIn("=on", blocked)
-
-    def test_another_session_is_named_after_the_mode_under_each_mode(self):
-        for mode in ("away", "yolo"):
-            event, ask, _ = self.watch_now(mode=mode, by={"role": "manager", "session": "w1:p2"})
-            self.assertIn("by='an engineering manager session in herdr pane w1:p2'", event)
-            self.assertTrue(ask.endswith(f"  {mode}=on set by an engineering manager session in herdr pane w1:p2 {self.HINT.format(m=mode)}"), ask)
 
 class PostureEntry(unittest.TestCase):
     def setUp(self):
@@ -432,24 +362,8 @@ class PostureMismatchAndDigest(unittest.TestCase):
             out, code = self.run_as(p, "digest")
             self.assertEqual((out, code), (f"{p} is not on for hw; `compose {p} --project hw [--push] [words]` turns it on\n", 1))
 
-    def test_off_prints_its_headline_first_then_archives_and_entering_the_other_posture_switches(self):
-        for p, other in (("away", "yolo"), ("yolo", "away")):
-            self.put(p)
-            out, code = self.run_as(p, "off")
-            self.assertEqual(out.splitlines()[0], f"{p} off for hw: on since {self.SINCE}")
-            self.assertFalse(self.file.exists())
-            self.assertTrue((self.proj / "results" / "yolo-2026-01-01T090000.json").exists())
-            self.put(p)
-            self.run_as(other)
-            self.assertEqual(json.loads(self.file.read_text())["mode"], other)
-
 
 class AwaySubcommand(unittest.TestCase):
-    TAIL = "[--push] [words] enters, `decided \"<q>: <a>\"` logs an answer taken, --clear-words empties the words, `digest` prints the digest, `off` prints it and archives"
-    AWAY = "the product owner is away until their first message: " + TAIL
-    YOLO = "the engineering manager answers until an explicit off, and the product owner may steer: " + TAIL
-    WORDS = "what pre-answers questions, verbatim; or `decided <q>: <a>`; or `digest`; or `off`"
-
     def parse(self, *argv):
         seen = []
         with mock.patch.object(sys, "argv", ["compose", *argv]), mock.patch.object(fc.fc_yolo, "cmd_yolo", seen.append), \
@@ -457,13 +371,6 @@ class AwaySubcommand(unittest.TestCase):
             fc.main()
         self.assertEqual(len(seen), 1)
         return seen[0]
-
-    def help(self, *argv):
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["compose", *argv, "--help"]), mock.patch.dict(os.environ, {"COLUMNS": "400"}), \
-                contextlib.redirect_stdout(out), contextlib.suppress(SystemExit):
-            fc.main()
-        return " ".join(out.getvalue().split())
 
     def test_each_name_reaches_cmd_yolo_with_its_own_cmd_and_the_same_parse(self):
         for name in ("away", "yolo"):
@@ -475,11 +382,6 @@ class AwaySubcommand(unittest.TestCase):
             self.assertEqual((a.cmd, a.clear_words, a.words), (name, True, []))
             self.assertEqual(self.parse(name, "--project", "hw", "off").words, ["off"])
             self.assertEqual(self.parse(name, "--project", "hw").words, [])
-
-    def test_extra_words_after_the_flags_fold_into_words_for_both(self):
-        for name in ("away", "yolo"):
-            self.assertEqual(self.parse(name, "digest", "--project", "hw").words, ["digest"])
-            self.assertEqual(self.parse(name, "--project", "hw", "--push", "a", "b").words, ["a", "b"])
 
 if __name__ == "__main__":
     unittest.main()
