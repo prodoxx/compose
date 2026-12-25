@@ -104,6 +104,16 @@ class Stalls(unittest.TestCase):
         self.assertEqual(len(ev), 1, ev)
         self.assertIn("stall=quiet agent=hw-orchestrator", ev[0])
 
+    def test_a_team_lead_needs_user_with_no_parallel_clause_is_a_serial_stall(self):
+        for message in ("NEB-4: force-push the rebased stack? recommendation yes", "NEB-4: force-push? parallel: none"):
+            with self.subTest(message=message):
+                self.setUp()
+                s = self.snap(crew={ORCH: ("needs-user", 30)}, last_ago=30)
+                s["crew"][ORCH][0]["message"] = message
+                ev = self.stalls(s)
+                self.assertEqual(len(ev), 1, ev)
+                self.assertIn("stall=serial agent=hw-orchestrator its needs-user report", ev[0])
+
     def test_a_teammate_waiting_on_the_product_owner_does_not_silence_a_team_lead_with_work_pending(self):
         s = self.snap(crew={ORCH: ("working", 900), "hw-planner": ("needs-user", 900)}, last_ago=900)
         self.assertTrue(any("stall=quiet" in e for e in self.stalls(s)))
@@ -473,6 +483,42 @@ class Rewake(unittest.TestCase):
         self.assertEqual(handoff, fc.fc_manager.manager_handoff(repo.resolve(), "w1:p9"))
         self.assertEqual(started_repo, str(repo.resolve()))
 
+    def park_as_manager(self, queues, factory=None, hold_factory=False):
+        """The Stop hook of an engineering manager holding the projects named in `queues` (their snapshot sequences; the last one repeats),
+        with the real fork. stderr is a real file, since a forked watch writes where the parent can read it. Returns the exit code, stderr and how many jobs were parked
+        (a forked job cannot fail a test: its asserts are made on what the parent sees)."""
+        repo = self.state.parent.resolve()
+        projs = {n: repo / ".compose" / n for n in queues}
+        for p in projs.values():
+            (p / "results").mkdir(parents=True)
+        def snapshot(wt, proj, agents=None):
+            q = queues[proj.name]  # each forked watch owns a copy of the queues
+            return q.pop(0) if len(q) > 1 else q[0]
+        out = self.state.parent / "stderr.txt"
+        env = {"HERDR_PANE_ID": "w1:p9", "CLAUDE_CODE_ENTRYPOINT": "cli"}
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(fc.fc_manager, "is_manager", return_value=True), \
+                mock.patch.object(fc.fc_manager, "manager_projects", return_value=list(projs.values())), mock.patch.object(fc.fc_manager, "claim"), \
+                mock.patch.object(fc.fc_manager, "holds_factory", return_value=hold_factory), mock.patch.object(fc.fc_manager, "owner_lines", return_value=[]), \
+                mock.patch.object(fc.fc_core, "all_projects", return_value={n: (repo / "wt" / n, p) for n, p in projs.items()}), \
+                mock.patch.object(fc.fc_core, "project_dir", side_effect=lambda a: projs[a.project]), \
+                mock.patch.object(fc.fc_watch, "watch_snapshot", snapshot), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
+                mock.patch.object(fc.fc_proc, "keep_awake"), mock.patch.object(fc.fc_compactor, "start", return_value=4242), \
+                mock.patch.object(fc.fc_factory, "verb_watch", factory or mock.Mock()), mock.patch.object(fc.fc_rewake, "park", wraps=fc.fc_rewake.park) as park, \
+                mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))), open(out, "w") as err, \
+                mock.patch.object(sys, "stderr", err):
+            try:
+                fc.fc_rewake.cmd_rewake(SimpleNamespace()); code = 0
+            except SystemExit as e:
+                code = e.code
+        return code, out.read_text(), len(park.call_args.args[0]) if park.called else 0
+
+    def test_a_manager_with_only_the_factory_parks_it_in_process(self):
+        factory = mock.Mock(side_effect=SystemExit(2))
+        code, _, jobs = self.park_as_manager({}, factory=factory, hold_factory=True)
+        self.assertEqual((code, jobs), (2, 1))
+        a, repo = factory.call_args.args
+        self.assertEqual((a.timeout, repo, factory.call_args.kwargs), (None, self.state.parent.resolve(), {"rewake": True}))
+
     def test_manager_targets_name_each_project_by_its_worktree(self):
         repo, wt = Path("/r"), Path("/r/wt/alpha")
         with mock.patch.object(fc.fc_manager, "manager_projects", return_value=[repo / ".compose" / "alpha", repo / ".compose" / "beta"]), \
@@ -537,6 +583,12 @@ class Reenter(unittest.TestCase):
                 contextlib.redirect_stdout(out):
             fc.fc_watch.cmd_reenter(SimpleNamespace())
         return out.getvalue(), pd
+
+    def test_a_team_lead_reads_its_handoff_and_its_brief_only_if_the_summary_lost_it(self):
+        out, _ = self.reenter({**self.env, "COMPOSE_ROLE": "orchestrator"})
+        self.assertIn("Read your handoff", out)
+        self.assertIn("only if the summary lost what you were asked", out)
+        self.assertNotIn("Re-read your brief", out)
 
     def test_a_plain_session_prints_nothing(self):
         out, _ = self.reenter({"CLAUDE_CODE_ENTRYPOINT": "cli"})  # no pane: the real is_manager answers False at once
@@ -1321,6 +1373,28 @@ class RestoredTeammate(unittest.TestCase):
         self.assertIn("never edit code", guard("w10:pP"))
         self.assertEqual((guard(self.PANE), guard("w10:pT"), guard("w1Z:p1")), ("", "", ""))  # the team lead, a crew teammate and the engineering manager
 
+    def test_a_restored_team_lead_gets_its_watch_at_a_turn_end_and_other_panes_get_none(self):
+        repo = self.proj.parent
+        (repo / ".compose").mkdir()
+        self.proj = self.proj.rename(repo / ".compose" / "hw")
+        (self.proj / "verify.json").write_text("{}")
+        def rewake(pane, snaps):
+            err = io.StringIO()
+            with mock.patch.dict(os.environ, {"HERDR_PANE_ID": pane, "CLAUDE_CODE_ENTRYPOINT": "cli", "COMPOSE_NO_AWAKE": "1", "COMPOSE_NO_LOAD": "1"}, clear=True), \
+                    mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), \
+                    mock.patch.object(fc.fc_watch, "watch_snapshot", side_effect=snaps), mock.patch.object(fc.fc_watch, "WATCH_INTERVAL", 0.01), mock.patch.object(fc.fc_watch, "WATCH_SETTLE", 0), \
+                    mock.patch.object(sys, "stdin", io.StringIO(json.dumps({"session_id": "s1", "cwd": str(repo)}))), contextlib.redirect_stderr(err):
+                try:
+                    fc.fc_rewake.cmd_rewake(SimpleNamespace())
+                    code = 0
+                except SystemExit as e:
+                    code = e.code
+            return code, err.getvalue()
+        code, err = rewake(self.PANE, [wsnap("running"), wsnap("running"), wsnap("passed")])
+        self.assertEqual(code, 2)
+        self.assertIn("event task=001 state=passed", err)
+        self.assertEqual((rewake("w10:pT", []), rewake("w1Z:p1", [])), ((0, ""), (0, "")))  # a crew teammate and the engineering manager
+
 
 class Park(unittest.TestCase):
     """The manager's Stop hook parks several watches under one parent: the first event wakes the session once."""
@@ -1354,6 +1428,12 @@ class Park(unittest.TestCase):
         def later(): time.sleep(0.2); print("b woke", file=sys.stderr); raise SystemExit(2)
         self.assertEqual(self.park([yields, later]), (2, "b woke\n"))
         self.assertEqual(self.park([yields, yields]), (0, ""))
+
+    def test_a_job_that_fails_ends_quietly_and_does_not_end_the_others(self):
+        def broken(): raise RuntimeError("boom")
+        def later(): time.sleep(0.2); print("b woke", file=sys.stderr); raise SystemExit(2)
+        self.assertEqual(self.park([broken, later]), (2, "b woke\n"))
+        self.assertEqual(self.park([broken, broken]), (0, ""))
 
     def test_the_one_job_path_swallows_what_a_forked_job_would(self):
         def claimed(): raise SystemExit("another engineering manager session holds this project")
