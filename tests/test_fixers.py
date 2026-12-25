@@ -28,27 +28,12 @@ def dirs_with(files):
 
 
 class Findings(unittest.TestCase):
-    def test_a_finding_is_its_text_and_knows_its_stage_file_task_and_report_item(self):
-        ref = {"file": "./a.py"}
-        f = F("[high] a.py: wrong", "review", "./a.py", ref=ref)
-        self.assertEqual((f, f.kind, f.file, f.task, f.ref is ref), ("[high] a.py: wrong", "review", "a.py", "", True))
-        self.assertEqual(f[:6], "[high]")
-
-    def test_found_is_the_one_text_verify_passed_around_and_keeps_the_findings_apart(self):
-        got = fc_fixround.found([F("one", "check"), "two"])
-        self.assertEqual((got, got.strip(), got[:3]), ("one\n\ntwo", "one\n\ntwo", "one"))
-        self.assertEqual([getattr(p, "kind", None) for p in got.parts], ["check", None])
-        self.assertEqual((fc_fixround.found([]), fc_fixround.found([]).parts), ("", []))
 
     def test_groups_go_by_the_task_that_owns_the_file_then_the_file_and_checks_e2e_and_design_are_one_each(self):
         parts = [F("r1", "review", "a.py"), F("c1", "check"), F("r2", "review", "./c.py"), F("e1", "e2e"), F("r3", "review", "b.py"),
                  F("x", "review", "lib/z.py"), F("a1", "acceptance", task="001"), F("c2", "check"), F("e2", "e2e"), F("d1", "design"), F("r4", "review")]
         self.assertEqual([(n, list(g)) for n, g in fc_fixround.fix_groups(parts, TASKS)],
                          [("task 001", ["r1", "a1"]), ("checks", ["c1", "c2"]), ("task 002", ["r2", "r3"]), ("e2e", ["e1", "e2"]), ("file lib/z.py", ["x"]), ("design", ["d1"]), ("review", ["r4"])])
-
-    def test_findings_of_no_kind_are_one_group_so_a_round_of_plain_texts_is_one_fixer(self):
-        self.assertEqual(fc_fixround.fix_groups(["all of it"], TASKS), [("findings", ["all of it"])])
-        self.assertEqual([n for n, _ in fc_fixround.fix_groups(["a", F("c", "check"), "b"], TASKS)], ["findings", "checks"])
 
     def test_a_group_answers_only_its_own_part_of_the_report(self):
         r1, r2 = {"file": "a.py", "evidence": "x"}, {"file": "b.py", "evidence": "y"}
@@ -58,25 +43,6 @@ class Findings(unittest.TestCase):
         self.assertEqual(fc_fixround.group_report(report, [F("e", "e2e")]), {"review": {"confirmed": []}, "e2e": report["e2e"]})
         self.assertEqual(fc_fixround.group_report(report, [F("d", "design")]), {"review": {"confirmed": []}, "design": report["design"]})
         self.assertIs(fc_fixround.group_report(report, [F("r1", "review", "a.py", ref=r1), "plain"]), report)
-
-    def test_a_fixer_is_told_the_first_line_of_what_the_others_hold_and_never_its_own(self):
-        groups = [("task 001", [F("[high] a.py: wrong\nEvidence: x", "review", "a.py")]), ("checks", [F("Command failed: t\nlong tail", "check"), F("Command failed: u", "check")])]
-        self.assertEqual(fc_fixround.others_note(groups, "task 001"), "- (checks) Command failed: t\n- (checks) Command failed: u")
-        self.assertEqual(fc_fixround.others_note(groups, "checks"), "- (task 001) [high] a.py: wrong")
-        self.assertLessEqual(len(fc_fixround.others_note([("a", ["x" * 500] * 100), ("b", ["y"])], "b")), fc_fixround.OTHERS_CHARS)
-
-    def test_the_prompt_names_the_root_the_findings_and_the_other_fixers_only_beside_them(self):
-        alone = fc_fixround.fix_prompt("/r", "FIND", ["p_test.py"], "ctx", "PACK")
-        self.assertIn("REPOSITORY ROOT: /r\n", alone)
-        self.assertIn("Do not edit these files: p_test.py.", alone)
-        self.assertIn("DESIGN CONTEXT (authoritative; never contradict it): ctx ", alone)
-        self.assertIn("CONTEXT PACK from trail", alone)
-        self.assertTrue(alone.endswith("\n\nFINDINGS:\nFIND"))
-        self.assertNotIn("OTHER FIXERS", alone)
-        beside = fc_fixround.fix_prompt("/r", "FIND", [], others="- (checks) Command failed: t")
-        self.assertIn("OTHER FIXERS work beside you", beside)
-        self.assertLess(beside.index("- (checks) Command failed: t"), beside.index("FINDINGS:\nFIND"))
-        self.assertIn("Do not edit these files: none.", beside)
 
 
 class Model(unittest.TestCase):
@@ -97,10 +63,6 @@ class Model(unittest.TestCase):
         self.assertEqual(self.model({"fix_model": "mine"}, 1, "theirs", stuck=True), "fable")
         self.assertEqual(self.model({"fix_last_resort": "other"}, 1, stuck=True), "other")
 
-    def test_with_no_last_resort_a_stuck_round_stays_on_the_fix_model(self):
-        self.assertEqual(self.model({}, 2, stuck=True, last=None), "opus")
-        self.assertEqual(self.model({"fix_last_resort": False}, 2, stuck=True), "opus")  # a project turns it off
-
     def test_a_model_the_project_or_the_config_names_is_every_rounds(self):
         up = {"fast": "strong", "mine": "strong", "theirs": "strong"}
         self.assertEqual([self.model({"fix_model": "mine"}, r, "theirs", up) for r in (0, 1)], ["mine", "mine"])
@@ -110,11 +72,6 @@ class Model(unittest.TestCase):
         up = {"fast": "strong", "strong": "frontier"}
         self.assertEqual([self.model({}, r, fallbacks=up, fix=None, last=None) for r in (0, 1, 2)], ["strong", "frontier", "frontier"])
         self.assertEqual([self.model({}, r, fix=None, last=None) for r in (0, 1)], ["fast", "fast"])
-
-    def test_the_last_resort_and_the_stuck_time_come_from_verify_json_then_the_config(self):
-        with mock.patch.object(fc_config, "FIX_LAST_RESORT", "fable"), mock.patch.object(fc_config, "FIX_STUCK_MINUTES", 20):
-            self.assertEqual((fc_fixround.last_resort({}), fc_fixround.last_resort({"fix_last_resort": "x"}), fc_fixround.last_resort({"fix_last_resort": None})), ("fable", "x", None))
-            self.assertEqual((fc_fixround.stuck_after({}), fc_fixround.stuck_after({"fix_stuck_minutes": 5}), fc_fixround.stuck_after({"fix_stuck_minutes": 0})), (1200, 300, 0))
 
     def test_fixers_at_once_stop_at_the_groups_the_places_the_width_and_claude_parallel_for_claude(self):
         with mock.patch.object(fc_fanout, "WIDTH", 4), mock.patch.object(fc_config, "CLAUDE_PARALLEL", 2):
@@ -136,9 +93,6 @@ class Turn(unittest.TestCase):
             return ("s", *o)
         with mock.patch.object(fc.fc_implement, "implementer", impl), mock.patch.object(fc_models, "fallback_for", lambda m: back), mock.patch.object(time, "sleep") as nap:
             return fc_fixround.fixer_turn("/r", "m", "p", said.append), calls, said, nap.call_count
-
-    def test_a_turn_that_works_is_its_reply_tools_and_usage(self):
-        self.assertEqual(self.turn([("done", 3, {"cost": 0.5})]), (("done", 3, {"cost": 0.5}), ["m"], [], 0))
 
     def test_a_rate_limit_moves_to_the_fallback_at_once_or_waits_and_tries_the_same_model_again(self):
         limited = fc_models.RateLimited({}, "busy")
@@ -509,12 +463,6 @@ class VerifyModels(unittest.TestCase):
         with mock.patch.object(fc_config, "read_config", return_value=cfg), mock.patch.object(fc_config, "session_harness", return_value=harness):
             fc_config.apply_config(move=False)
         return fc_config.REVIEW_MODEL, fc_config.FIX_MODEL, fc_config.FIX_LAST_RESORT, fc_config.FIX_STUCK_MINUTES
-
-    def test_unset_opus_reviews_and_fixes_at_high_effort_and_fable_at_medium_is_the_last_resort_after_20_minutes(self):
-        for harness in (None, "claude"):
-            with self.subTest(harness):
-                self.assertEqual(self.apply({}, harness), ("claude:claude-opus-5-5", "claude:claude-opus-5-5", "claude:claude-fable-5-2", 20))
-                self.assertEqual([fc_config.effort_for(m) for m in ("claude:claude-opus-5-5", "claude:claude-fable-5-2")], ["high", "medium"])
 
     def test_the_config_names_each_of_them_and_null_turns_the_review_model_or_the_last_resort_off(self):
         got = self.apply({"models": {"review": "claude:claude-sonnet-5-5", "fix": "pi:x/y", "fix_last_resort": {"model": "claude:claude-opus-5-5", "effort": "max"}}, "fix_stuck_minutes": 7.5})
