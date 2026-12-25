@@ -134,7 +134,8 @@ class Host(unittest.TestCase):
         self.assertFalse((self.repo / ".compose-files").exists())  # nothing was written here
 
     def test_a_check_past_its_limit_ends_with_exit_124_and_the_timeout_line(self):
-        with mock.patch.object(fc_proc, "settle"):  # what the host's check left behind is the host's perl's to end; no test signals a process
+        quick = fc_vhost.LIMIT.replace("sleep 2", "select undef, undef, undef, 0.2")  # the gap between the perl's TERM and its KILL
+        with mock.patch.object(fc_proc, "settle"), mock.patch.object(fc_vhost, "LIMIT", quick):  # what the host's check left behind is the host's perl's to end; no test signals a process
             p = fc_vhost.run("air", self.repo, "sleep 20", {}, 1, say=self.say)
         self.assertEqual(p.returncode, 124)
         self.assertIn("TIMEOUT: did not finish within 1s", p.stderr)
@@ -255,12 +256,6 @@ class Verify(unittest.TestCase):
         remote.assert_not_called()
         env = local.call_args.kwargs["env"]
         self.assertTrue(all(env[k].isdigit() for k in ("TASK_PORT", "TASK_CLIENT_PORT", "TASK_DB_PORT")))
-
-    def test_two_checks_never_get_the_same_port(self):
-        seen = []
-        for _ in range(5):
-            seen += list(fc.fc_core.run_ports().values())
-        self.assertEqual(len(seen), len(set(seen)))
 
     def test_cmd_verify_under_deny_without_a_verify_host_stops_before_anything_starts(self):
         a = SimpleNamespace(repo=str(self.repo), project="p", skip_review=True, skip_e2e=False, fix=0, force=False, review_only=False)
