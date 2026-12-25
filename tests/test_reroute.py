@@ -545,7 +545,7 @@ class LedgerVerdicts(unittest.TestCase):
         failed, unmet = ["failed tests"], ["unmet requirements"]
         for row, want in [(("verify", "checks", "fail"), failed), (("verify", "scoped", "fail"), failed), (("verify", "e2e", "fail"), failed), (("verify", "checks", "pass"), []), (("run", "checks", "fail"), []),
                           (("run", "red", "fail"), []), (("run", "attempt", "fail"), []), (("run", "final", "fail"), []), (("verify", "review", "fail"), []),
-                          (("verify", "acceptance", "fail"), unmet), (("verify", "acceptance", "unclear"), unmet),
+                          (("verify", "acceptance", "fail"), unmet),
                           (("verify", "acceptance", "pass"), []), (("verify", "acceptance", "error"), []), (("verify", "sufficiency", "unproven"), []), (("verify", "sufficiency", "contradicted"), [])]:
             with self.subTest(row=row):
                 self.assertEqual(self.triggers(row), want)
@@ -553,7 +553,7 @@ class LedgerVerdicts(unittest.TestCase):
     def test_a_row_counted_drops_fires_nothing_and_only_the_kept_rows_fire(self):
         rows = [("verify", "checks", "fail"), ("verify", "acceptance", "fail")]
         self.assertEqual(self.triggers(*rows, kept=[]), [])
-        kept = [{"source": "verify", "phase": "acceptance", "result": "unclear"}]
+        kept = [{"source": "verify", "phase": "acceptance", "result": "fail"}]
         self.assertEqual(self.triggers(*rows, kept=kept), ["unmet requirements"])
 
 

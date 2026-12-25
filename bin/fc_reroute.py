@@ -245,7 +245,7 @@ def ledger_triggers(repo, proj, meta, rows):
     fired = (
         any(r["source"] == "verify" and r["phase"] in ("checks", "scoped", "e2e") and r["result"] == "fail" for r in c),
         voided or any(not r["task_ids"] or meta["id"] in r["task_ids"] for r in fc_ledger.unsaved()),
-        any(r["phase"] == "acceptance" and r["result"] in ("fail", "unclear") for r in c),
+        any(r["phase"] == "acceptance" and r["result"] == "fail" for r in c),  # an UNCLEAR is only a warning: it raises no route
     )
     return [t for t, on in zip(LEDGER, fired) if on]
 
