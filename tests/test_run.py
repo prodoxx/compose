@@ -78,21 +78,6 @@ class RunStartsOnTier(unittest.TestCase):
     def task(self, tid, linear, model=OTHER, auto=True):
         return {"id": tid, "linear": linear, "model": model, **({"model_auto": True} if auto else {})}
 
-    def test_a_deep_auto_task_reaches_preflight_on_standard(self):
-        t = self.task("001", "NEB-1")
-        self.assertIn(STANDARD, self.run_tasks(t))
-        self.assertEqual(t["model"], STANDARD)
-
-    def test_a_fast_auto_task_reaches_preflight_on_the_default_implementer(self):
-        t = self.task("001", "NEB-2")
-        self.assertIn(fc.fc_config.DEFAULT_MODEL, self.run_tasks(t))
-        self.assertEqual(t["model"], fc.fc_config.DEFAULT_MODEL)
-
-    def test_a_task_with_its_own_model_keeps_it_whatever_the_route(self):
-        t = self.task("001", "NEB-1", model="pi:a/b", auto=False)
-        self.assertIn("pi:a/b", self.run_tasks(t))
-        self.assertEqual(t["model"], "pi:a/b")
-
     def test_every_task_gets_its_own_start_model(self):
         deep, fast, own = self.task("001", "NEB-1"), self.task("002", "NEB-2"), self.task("003", "NEB-1", model="pi:a/b", auto=False)
         seen = self.run_tasks(deep, fast, own)
