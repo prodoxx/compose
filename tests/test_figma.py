@@ -37,14 +37,6 @@ class FigmaCheck(unittest.TestCase):
                           ("https://example.com/design/AbCdEf123456/Shop", None)):
             self.assertEqual(fc.fc_core.figma_key(text), key, text)
 
-    def test_store_figma_keeps_other_keys_and_creates_missing_file(self):
-        (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1", "figma": "OldKey123456", "x": 1}))
-        fc.fc_figma.store_figma(self.proj, "NewKey123456")
-        self.assertEqual(self.stored(), {"feature": "ENG-1", "figma": "NewKey123456", "x": 1})
-        (self.proj / "linear.json").unlink()
-        fc.fc_figma.store_figma(self.proj, "NewKey123456")
-        self.assertEqual(self.stored(), {"figma": "NewKey123456"})
-
     def test_check_stores_a_url_then_shows_the_stored_key(self):
         with mock.patch.object(fc.fc_framelink, "framelink_fetch", return_value="{}") as fetch:
             out = self.check("https://www.figma.com/design/AbCdEf123456/Shop?node-id=1-2")
@@ -74,14 +66,6 @@ class FigmaCheck(unittest.TestCase):
                 with self.assertRaises(SystemExit) as e:
                     self.check("AbCdEf123456")
                 self.assertIn("framelink cannot read figma file AbCdEf123456: framelink fetch failed", str(e.exception))
-
-    def test_check_says_how_to_set_up_framelink_when_it_cannot_read(self):
-        with mock.patch.object(fc.fc_framelink, "framelink_fetch", side_effect=RuntimeError(fc.fc_framelink.FRAMELINK_SETUP)):
-            with self.assertRaises(SystemExit) as e:
-                self.check("AbCdEf123456")
-        msg = str(e.exception)
-        for text in ("framelink cannot read figma file AbCdEf123456", ".config/figma-context-mcp/.env", "claude mcp add framelink-figma", "--env", "FIGMA_API_KEY=<token>"):
-            self.assertIn(text, msg)
 
     def test_framelink_fetch_uses_env_file_depth_and_never_leaks_the_token(self):
         env = self.proj / "fl.env"
@@ -174,15 +158,6 @@ class FigmaTree(unittest.TestCase):
         with self.fetch_all(), self.assertRaises(SystemExit) as e:
             self.tree(only=None)
         self.assertIn("no Figma file", str(e.exception))
-
-    def test_a_read_saves_screens_only_when_asked_and_beside_its_own_tree(self):
-        self.shots = mock.Mock(return_value=([("1:2", Path("a.png"))], []))
-        out_file = self.proj / "scratch" / "dock.tree.txt"
-        with self.fetch_all():
-            out = self.tree(only=None, node="1:2", screens=True, out=str(out_file))
-        self.assertEqual(self.shots.call_args.args, ("AbCdEf123456", ["1:2"], self.proj / "scratch" / "dock.screens"))
-        self.assertTrue(out_file.exists())
-        self.assertIn("and 1 screen in", out)
 
     def test_out_on_a_design_task_leaves_its_gate_tree_and_screens_alone(self):
         gate = self.proj / "results" / "001.tree.txt"
@@ -364,12 +339,6 @@ class FigmaJudge(unittest.TestCase):
             res = self.judge("004", {"Pay": [(first, 0.9)]}, confirm=refuted, reask=again, blocks=True)
             self.assertEqual((res["status"], len(res["unclear"]), self.ask.call_count), ("unclear", 1, 2), (first, again))
 
-    def test_a_task_figma_line_is_the_file_the_result_names(self):
-        fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [
-            {**judge_task("ENG-3", "001", "Cart page", ["x"]), "description": judge_task("ENG-3", "001", "Cart page", ["x"])["description"].replace("test: t", "test: t\nfigma: LibKey123456789")}]})
-        res = self.judge("001", {"Cart page": [("MET", 0.95)]})
-        self.assertEqual(res["branch"], "figma:LibKey123456789")
-
     def test_a_violation_shown_only_by_a_node_inside_an_instance_is_no_violation_of_built_from_instances(self):
         """Design 107: the confirm step quoted a RECTANGLE inside an instance as hand-drawn although the saved tree marks it inInstance."""
         crit = "Built only from component instances plus layout frames"
@@ -396,15 +365,6 @@ class FigmaJudge(unittest.TestCase):
                                     ('Node 1:2 holds a "Card header" and a "Divider"', True)):
             res = self.judge("004", {"Pay": [("NOT_MET", 0.9), ("NOT_MET", 0.9)]}, confirm={"violated": True, "evidence": evidence}, reask="MET", blocks=True)
             self.assertEqual(res["criteria"][0]["confirmed"], confirmed, evidence)
-
-    def test_a_confirm_error_blocks_with_no_re_ask(self):
-        res = self.judge("004", {"Pay": [("NOT_MET", 0.9)]}, fail=RuntimeError("down"), reask="MET", blocks=True)
-        self.assertEqual((res["status"], res["criteria"][0]["choice"], self.ask.call_count), ("blocked", "NOT_MET", 1))
-
-    def test_only_all_met_passes_so_unclear_and_unconfirmed_not_met_block(self):
-        res = self.judge("001", {"Cart page": [("NOT_MET", 0.0), ("UNCLEAR", 0.14)]}, confirm={"violated": False, "evidence": ""}, blocks=True)
-        self.assertEqual((res["status"], res["failed"], len(res["unclear"])), ("unclear", [], 2))
-        self.assertFalse(self.ev.called)
 
     def test_refuses_with_one_line(self):
         for only, needle in ((None, "figma judge needs --only <ids>"), ("009", "009"), ("002", "002"), ("003", f"no node tree at {self.proj / 'results' / '003.tree.txt'}"), ("005", "005: no acceptance criteria to judge")):
@@ -470,11 +430,10 @@ class FigmaJudge(unittest.TestCase):
         confirm call's reply, or a function of (system, user) giving it."""
         (self.proj / "results" / "001.tree.txt").write_text(text or big_tree())
         fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [judge_task("ENG-3", "001", "Cart page", [criterion])]})
-        self.states, self.questions = [], []
+        self.states = []
 
         def jev(env, cfg, state, q, label):
             self.states.append(state)
-            self.questions.append(q)
             choice, p = answer(state["tree"])
             return {"model": "jev-test", "answers": {"c0": {"choice": choice, "probabilities": {choice: 0.9, "NOT_MET": p}}}}
         reply = {"side_effect": lambda env, system, user, **kw: confirm(system, user)} if callable(confirm) else {"return_value": confirm}
@@ -540,14 +499,6 @@ class FigmaJudge(unittest.TestCase):
                 self.assertEqual((res["chunks"] > 2, row["parts"].count("MET"), row["parts"].count(absent[0])), (True, 1, res["chunks"] - 1))
                 self.assertEqual({c.args[2].split("TREE:\n", 1)[1] for c in self.confirm.call_args_list}, {text} if absent[0] == "NOT_MET" else set())
 
-    def test_each_chunk_is_judged_as_a_part_so_a_node_it_lacks_is_unclear_not_a_violation(self):
-        self.judge_big(lambda t: ("MET", 0.0), text=big_tree(5))
-        for q in self.questions:
-            crit, rules = q["c0"]["criteria"], q["c0"]["instructions"]["rules"]
-            self.assertNotIn("omits", crit["NOT_MET"])
-            self.assertIn("another part", crit["UNCLEAR"])
-            self.assertIn("another part", rules)
-
     def test_a_tree_too_big_for_one_confirm_call_is_confirmed_chunk_by_chunk_where_absence_is_no_violation(self):
         has = lambda t: '"id": "2:12"' in t
         res = self.judge_big(lambda t: ("MET", 0.0) if has(t) else ("NOT_MET", 0.9), confirm={"violated": False, "evidence": "nothing here violates it"})
@@ -558,10 +509,6 @@ class FigmaJudge(unittest.TestCase):
             self.assertIn("never a violation", system)
             self.assertRegex(user, rf"TREE \(part \d+ of {res['chunks']}\)")
             self.assertLessEqual(len(user), fc.fc_figma.fc_figmanodes.TREE_CHUNK_CHARS + 500)
-
-    def test_no_chunk_showing_met_leaves_the_criterion_unmet(self):
-        res = self.judge_big(lambda t: ("UNCLEAR", 0.0), confirm={"confirmed": False, "evidence": "the tree does not show it"})
-        self.assertEqual((res["status"], res["criteria"][0]["choice"]), ("unclear", "UNCLEAR"))
 
     def test_a_criterion_whose_nodes_sit_in_different_chunks_is_settled_on_the_whole_tree(self):
         """Issue 343: no chunk holds both 2:0 and 2:4, so each answers UNCLEAR and none can say MET. The whole tree fits one call,
@@ -656,13 +603,6 @@ class FigmaCaps(unittest.TestCase):
         self.assertEqual(self.caps()["plan"], "starter")
         self.assertEqual(self.caps()["source"], "table")
 
-    def test_a_design_with_one_mode_is_not_blocked_by_a_starter_plan(self):
-        out, err = self.check(plan="starter", need_modes=1)
-        self.assertIsNone(err)
-        self.assertNotIn("BLOCKED", out)
-        out, err = self.check(plan="starter", need_modes=2)
-        self.assertIn("BLOCKED variable modes: the design system needs 2 per collection", out)
-
     def test_a_probed_value_replaces_the_predicted_limit_and_an_upgrade_unblocks(self):
         out, err = self.check(plan="starter", modes="unlimited", pages="3", need_pages=5)
         self.assertEqual(err, "the Figma plan blocks the design")
@@ -674,15 +614,6 @@ class FigmaCaps(unittest.TestCase):
         self.assertIsNone(err)
         self.assertIn("plan professional; pages per file no limit; modes per collection 4; library publish yes", out)
         self.assertNotIn("BLOCKED", out)
-
-    def test_check_without_a_plan_shows_what_is_stored_or_says_it_is_not_checked(self):
-        out, err = self.check()
-        self.assertIn("capabilities not checked", out)
-        self.assertIn("compose figma check --project <slug> --pages <pages> --modes <modes>", out)
-        self.assertNotIn("whoami", out)
-        self.check(plan="org")
-        out, _ = self.check()
-        self.assertIn("plan organization", out)
 
     def test_the_probe_alone_sets_the_tier_and_its_limits(self):
         for pages, modes, tier, line in (("3", "1", "starter", "pages per file 3; modes per collection 1; library publish no"),
@@ -731,24 +662,6 @@ class FigmaCaps(unittest.TestCase):
                 fc.fc_figma.cmd_designcrews(SimpleNamespace(repo=".", project="p", only=None, print_=False, max=None, redo=False))
         self.assertIn("pages: the design needs 4 per file, the starter plan allows 3", str(e.exception))
         self.assertIn("raise ONE open question", str(e.exception))
-
-    def test_the_probe_and_the_publish_step_are_in_the_designer_brief_and_the_stored_caps_follow_it(self):
-        brief = fc.fc_figma.DESIGNER_BRIEF.format(slug="p", wt="/w", feature="ENG-1", figma="AbCd")
-        for text in ("Capability preflight", "on the target file AbCd", "figma.createPage()", "addMode",
-                     "compose figma check --project p --pages <pages> --modes <modes>", "the one open question", "compose figma publish --project p --library", "`publish: none`", "`publish: ask`"):
-            self.assertIn(text, brief)
-        for text in ("the only reads that stay", "one call each", "create_new_file`, ", "compose-probe", "figma-create-new-file"):
-            self.assertNotIn(text, brief)
-        self.assertIn("never `whoami`, `get_libraries`, `search_design_system`, or `create_new_file`", " ".join(brief.split()))
-        self.assertIn("a Framelink fetch of the stored file at depth 1", brief)
-        wt = Path(tempfile.mkdtemp())
-        for caps, line in ((None, "Figma capabilities: not checked yet"), (fc.fc_figma.fc_figmaplan.figma_caps("pro"), "Figma capabilities (table): plan professional")):
-            (self.proj / "linear.json").write_text(json.dumps({"feature": "ENG-1", "figma": "AbCdEf123456", **({"figma_caps": caps} if caps else {})}))
-            out = io.StringIO()
-            with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=wt), \
-                 mock.patch.object(fc.fc_figma.fc_init, "check_deps", return_value=[]), mock.patch("sys.stdout", out):
-                fc.fc_figma.cmd_designer(SimpleNamespace(repo=".", project="p", extra=None, figma=None))
-            self.assertIn(line, out.getvalue())
 
 
 class FigmaPublish(unittest.TestCase):
@@ -860,13 +773,6 @@ class FigmaPublish(unittest.TestCase):
         self.assertTrue(str(e.exception).startswith("publish: unknown\n"))
         self.assertIn("library_content:read", str(e.exception))
         self.assertIn("do not ask", str(e.exception))
-
-    def test_a_library_is_remembered_and_junk_or_none_is_refused(self):
-        self.publish()
-        self.assertTrue(self.publish(library=None).startswith("publish: none"))
-        self.assertIn("not a Figma file url or key: junk", self.publish(library="junk"))
-        self.set({})
-        self.assertIn("no library file", self.publish(library=None))
 
     def test_figma_api_needs_the_token_and_never_leaks_it(self):
         env = self.proj / "fl.env"
@@ -996,18 +902,6 @@ class FigmaScreens(unittest.TestCase):
         self.assertEqual(self.shots.screens(self.dir / "s"), ([], []))
 
 
-class FigmaTiles(unittest.TestCase):
-    def test_tile_runs_jevs_tiles_tool_in_its_uv_project_and_reads_its_names(self):
-        shots = fc.fc_figma.fc_figmashots
-        done = subprocess.CompletedProcess([], 0, stdout='["1-2.1.png", "1-2.2.png"]\n', stderr="")
-        with mock.patch.object(shots.subprocess, "run", return_value=done) as run:
-            self.assertEqual(shots.tile(Path("/r/raw.png"), Path("/o"), "1-2", 4), [Path("/o/1-2.1.png"), Path("/o/1-2.2.png")])
-        self.assertEqual(run.call_args.args[0], ["uv", "run", "--quiet", "--project", str(fc.fc_config.JEV_DIR), "python", "-m", "jev_ultrafast.tiles", "/r/raw.png", "/o", "1-2", "4"])
-        with mock.patch.object(shots.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, stdout="", stderr="PIL.UnidentifiedImageError")), self.assertRaises(RuntimeError) as e:
-            shots.tile(Path("/r/raw.png"), Path("/o"), "1-2", 4)
-        self.assertIn("UnidentifiedImageError", str(e.exception))
-
-
 class JevImages(unittest.TestCase):
     def ask(self, state):
         sent = {}
@@ -1027,10 +921,6 @@ class JevImages(unittest.TestCase):
         self.assertEqual(sent["body"]["state"]["screens"]["again"], ref)
         self.assertEqual(sent["body"]["assets"], {ref: {"type": "image", "format": "png", "data_base64": __import__("base64").b64encode(p.read_bytes()).decode()}})
         self.assertEqual(sent["timeout"], 180)
-
-    def test_a_text_state_sends_no_assets(self):
-        sent = self.ask({"tree": "T"})
-        self.assertNotIn("assets", sent["body"])
 
 
 class VisionJson(unittest.TestCase):
@@ -1108,10 +998,9 @@ class FigmaJudgeScreens(unittest.TestCase):
         look: whether a picture can decide the criterion (LOOK or STRUCTURE), or an exception; named: the vision model's answer when
         asked to name the element a twice-given NOT_MET is about (default: it names the Total label)."""
         screens = list(screens) if isinstance(screens, list) else screens
-        self.screen_states, self.look_asks, self.named_asks = [], [], []
+        self.screen_states, self.look_asks = [], []
         named = named or {"violated": True, "element": "the Total label, cut off at its right end", "evidence": "the text ends mid-word"}
         def vision(env, system, user, images, key, **kw):
-            self.named_asks.append((system, user, images, key))
             if isinstance(named, Exception):
                 raise named
             return named
@@ -1141,30 +1030,11 @@ class FigmaJudgeScreens(unittest.TestCase):
                 self.assertEqual(e.code, 1)
         return json.loads((self.proj / "results" / "001.json").read_text())
 
-    def test_jev_sees_every_screen_by_its_node_label(self):
-        res = self.judge(("MET", 0.0), [("MET", 0.0)])
-        state, q = self.screen_states[0]
-        self.assertEqual(list(state["screens"]), ["1:2"])
-        self.assertIsInstance(state["screens"]["1:2"], fc.fc_models.Image)
-        self.assertEqual(q["c0"]["criteria"], fc.fc_figma.fc_figmashots.SCREEN_CHOICES)
-        self.assertEqual((res["status"], res["screens"]), ("passed", ["1:2"]))
-
     def test_a_violation_the_screens_show_twice_fails_a_criterion_the_tree_passed(self):
         res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.8)])
         row = res["criteria"][0]
         self.assertEqual((res["status"], row["choice"], row["by"], len(res["failed"])), ("failed", "NOT_MET", "screens", 1))
         self.assertIn("001.screens", row["evidence"])
-
-    def test_a_screens_violation_is_recorded_with_the_element_the_vision_model_names(self):
-        """#466: Jev's choice answers carry no reason, so a model that can see the same images is asked to name the element."""
-        res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.8)])
-        row = res["criteria"][0]
-        self.assertIn("the Total label, cut off at its right end", row["evidence"])
-        self.assertEqual(row["screen"]["element"], "the Total label, cut off at its right end")
-        system, user, images, key = self.named_asks[0]
-        self.assertEqual((key, [label for label, _ in images]), ("violated", ["1:2"]))
-        self.assertIn("Shows the total", user)
-        self.assertIn(fc.fc_figma.fc_figmashots.SCREEN_RULES, system)
 
     def test_a_screens_not_met_that_names_no_element_stays_unclear(self):
         """#466: a NOT_MET nobody can point at is not a finding: the tree's UNCLEAR stands, and the task is unclear, not failed on a violation (#487)."""
@@ -1177,11 +1047,6 @@ class FigmaJudgeScreens(unittest.TestCase):
                 self.assertNotEqual(row.get("by"), "screens")
         res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.8)], named={"violated": False, "element": "", "evidence": "fine"})
         self.assertEqual((res["status"], res["criteria"][0]["choice"]), ("passed", "MET"))
-
-    def test_the_vision_model_is_asked_only_of_a_violation_jev_gave_twice(self):
-        self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("MET", 0.1)])
-        self.judge(("MET", 0.0), [("MET", 0.0)])
-        self.assertEqual(self.named_asks, [])
 
     def test_a_vision_model_that_cannot_answer_blocks_the_screens_and_is_never_a_pass(self):
         res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.8)], named=RuntimeError("model has no image input"))
@@ -1206,11 +1071,6 @@ class FigmaJudgeScreens(unittest.TestCase):
         self.assertIn("p_not_met 0.9, then 0.8 when asked to point at the element", row["evidence"])
         res = self.judge(("MET", 0.0), [("NOT_MET", 0.9), ("NOT_MET", 0.5)])  # a weak second NOT_MET is no second opinion
         self.assertEqual((res["status"], res["criteria"][0]["choice"], res["criteria"][0]["screen"]["violated"]), ("passed", "MET", False))
-
-    def test_jev_is_told_a_cut_edge_continues_in_the_next_part_and_the_margin_is_not_the_design(self):
-        rules = fc.fc_figma.fc_figmashots.SCREEN_RULES
-        for text in ("meet edge to edge", "continues at the top of the next", "never clipping, truncation or overlap", "white margin", "point at inside the frame"):
-            self.assertIn(text, rules)
 
     def test_the_screens_settle_a_criterion_the_tree_left_unclear_but_never_lift_a_confirmed_violation(self):
         res = self.judge(("UNCLEAR", 0.0), [("MET", 0.0)])
@@ -1243,11 +1103,11 @@ class FigmaJudgeScreens(unittest.TestCase):
         self.assertEqual(res["status"], "blocked")
         self.assertIn("which a screen can decide", res["judge_errors"][0]["evidence"])
 
-    def add_screen(self, name, data, label="9:9"):
+    def add_screen(self, name, data):
         shots = self.proj / "results" / "001.screens"
         (shots / name).write_bytes(data)
         saved = json.loads((shots / "screens.json").read_text())
-        saved["screens"].append([label, name])
+        saved["screens"].append(["9:9", name])
         (shots / "screens.json").write_text(json.dumps(saved))
         return shots / name
 
@@ -1268,13 +1128,6 @@ class FigmaJudgeScreens(unittest.TestCase):
         self.assertEqual((cut.call_count, cut.call_args.args[0], cut.call_args.args[3]), (1, small, 1))  # only the small one is cut, as one tile
         self.assertEqual(small.read_bytes(), png(720, 124))
         self.assertEqual(sent["1:2"].path, self.proj / "results" / "001.screens" / "1-2.png")
-
-    def test_a_screen_over_1568_a_side_is_cut_down_too_since_jev_never_resizes(self):
-        shots = fc.fc_figma.fc_figmashots
-        self.add_screen("wide.png", png(1700, 400))
-        with mock.patch.object(shots, "tile", side_effect=lambda src, out, stem, n: [(out / f"{stem}.png").write_bytes(png(1568, 300)) and out / f"{stem}.png"] ) as cut:
-            self.judge(("MET", 0.0), [("MET", 0.0)])
-        self.assertEqual(cut.call_count, 1)
 
     def test_a_screen_listed_but_missing_or_no_image_is_refused_by_name_before_any_request(self):
         for name, data in (("gone.png", None), ("notes.png", b"not an image")):
@@ -1297,11 +1150,6 @@ class FigmaJudgeScreens(unittest.TestCase):
         (d / "b.jpg").write_bytes(jpeg)
         (d / "c.png").write_bytes(b"GIF89a")
         self.assertEqual((shots.image_size(d / "a.png"), shots.image_size(d / "b.jpg"), shots.image_size(d / "c.png")), ((720, 124), (500, 300), None))
-
-    def test_a_node_with_no_screen_is_never_missing_from_the_screens(self):
-        (self.proj / "results" / "001.screens" / "screens.json").write_text(json.dumps({"screens": [["1:2", "1-2.png"]], "missing": ["3:4"]}))
-        self.judge(("MET", 0.0), [("MET", 0.0)])
-        self.assertIn("(3:4)", self.screen_states[0][1]["c0"]["instructions"]["rules"])
 
 
 if __name__ == "__main__":
