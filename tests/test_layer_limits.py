@@ -112,6 +112,10 @@ class FailingIds(unittest.TestCase):
                "FAILED tests/x.py::test_y - AssertionError\nnot ok 1 - name\n--- FAIL: TestX (0.00s)\n")
         self.assertEqual(self.ids(out), ["test_x (mod.Class.test_x)", "test_z (mod.Class.test_z)", "tests/x.py::test_y - AssertionError", "name", "TestX"])
 
+    def test_the_same_failing_ids_under_a_different_summary_are_no_regression(self):
+        state = lambda summary: {"c": {"exit": 1, "failing": sorted(set(self.ids(f"FAIL: test_a (m.C.test_a)\n{summary}\n")))}}
+        self.assertEqual(fc.fc_gate.regressions(state("FAILED (errors=3)"), state("FAILED (failures=3)")), ([], []))
+
 
 class UnknownBaseline(unittest.TestCase):
     def run_of(self, script, limit=1):
