@@ -75,28 +75,14 @@ class Pusher(unittest.TestCase):
             time.sleep(0.01)
         self.fail(f"submit was not called {n} times")
 
-    def test_reviews_start_once_after_the_first_push_that_went_through(self):
+    def test_a_crash_in_the_stop_report_leaves_the_worker_pushing(self):
         self.config(early_push=True)
-        reviews = mock.Mock()
-        with mock.patch.object(fc_earlypush.fc_ship, "submit_quietly", side_effect=["stopped", "", ""]) as m, \
-                mock.patch.object(fc_earlypush, "fc_reviews", reviews):
-            p = self.pusher()
-            for n in (1, 2, 3): self.passes(p, m, n)
-            p.close()
-        reviews.start.assert_called_once_with(Path("/r"), self.proj)
-
-    def test_a_crash_in_the_stop_report_or_in_reviews_start_leaves_the_worker_pushing(self):
-        self.config(early_push=True)
-        reviews = mock.Mock()
-        reviews.start.side_effect = [RuntimeError("boom"), None]
         self.report_stop.side_effect = RuntimeError("report broke")
-        with mock.patch.object(fc_earlypush.fc_ship, "submit_quietly", side_effect=["stopped", "", "", ""]) as m, \
-                mock.patch.object(fc_earlypush, "fc_reviews", reviews):
+        with mock.patch.object(fc_earlypush.fc_ship, "submit_quietly", side_effect=["stopped", ""]) as m:
             p = self.pusher()
-            for n in (1, 2, 3, 4): self.passes(p, m, n)
+            for n in (1, 2): self.passes(p, m, n)
             p.close()
-        self.assertEqual(m.call_count, 4)
-        self.assertEqual(reviews.start.call_count, 2)  # the one that raised is tried again, the one that worked is not
+        self.assertEqual(m.call_count, 2)
         self.assertTrue(any("early push crashed" in l for l in self.said))
 
     def test_a_submit_that_raises_is_reported_and_the_worker_survives(self):

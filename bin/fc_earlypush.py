@@ -1,7 +1,7 @@
 """Early push: a project with verify.json `early_push: true` pushes its finished layers as ready PRs while `compose run` still builds the rest."""
 import threading
 from types import SimpleNamespace
-import fc_core, fc_reviews, fc_ship, fc_tasks
+import fc_core, fc_ship, fc_tasks
 
 def on(proj):
     """verify.json `early_push` is exactly true."""
@@ -14,7 +14,7 @@ class Pusher:
     def __init__(self, repo, proj, trunk):
         self.repo, self.proj, self.trunk = repo, proj, trunk
         self.cond = threading.Condition()
-        self.wanted = self.closing = self.told = self.reviewing = self.pushing = False
+        self.wanted = self.closing = self.told = self.pushing = False
         self.thread = None
 
     def passed(self):
@@ -67,8 +67,5 @@ class Pusher:
                 pass  # the stack's STOP line said it, and a criterion that waits for its proof is no stop to wake the team lead for at each task
             elif why:
                 fc_ship.report_stop(self.proj, "early push", "layers not pushed", why)
-            elif not self.reviewing:
-                fc_reviews.start(self.repo, self.proj)
-                self.reviewing = True
         except Exception as e:
             fc_core.say(f"early push crashed: {type(e).__name__}: {e}")

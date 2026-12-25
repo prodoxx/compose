@@ -96,8 +96,8 @@ def read_dismissed(proj):
     return [d for d in found if isinstance(d, dict) and d.get("id") and d.get("reason")] if isinstance(found, list) else []
 
 def keep_dismissal(proj, finding, reason):
-    """Keep the dismissal of `finding` with its reason (a second one for the same id replaces the first); returns the record."""
-    record = {"id": finding_id(finding), "file": finding.get("file"), "line": finding.get("line"), "note": finding.get("note"), "severity": finding.get("severity"),
+    """Keep the dismissal of `finding` with its reason, under its own `criterion` id when it is a story criterion (a second one for the same id replaces the first); returns the record."""
+    record = {"id": finding.get("criterion") or finding_id(finding), "file": finding.get("file"), "line": finding.get("line"), "note": finding.get("note"), "severity": finding.get("severity"),
               "reason": " ".join(reason.split()), "at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **({"node": finding["node"]} if finding.get("node") else {})}
     fc_core.atomic_write(dismissed_file(proj), json.dumps([d for d in read_dismissed(proj) if d["id"] != record["id"]] + [record], indent=2))
     return record

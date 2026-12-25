@@ -71,7 +71,8 @@ def watch_snapshot(repo, proj, agents=None):
             snap["submit"] = fc_tasks.submit_record(vd)  # what the verify itself decided and did about the push
         except (json.JSONDecodeError, OSError):
             pass
-    snap["unproven"] = sum(map(len, (fc_ac.read(proj / "results" / fc_ac.PROOF).get("stories") or {}).values()))
+    proof = fc_ac.read(proj / "results" / fc_ac.PROOF)
+    snap["unproven"], snap["holds_push"] = sum(map(len, (proof.get("stories") or {}).values())), proof.get("holds_push")
     # The newest sign of life anywhere in the project, and when the last run ended: the stall rules read these.
     marks = [(fc_core.report_time(r[-1]["at"]), f"teammate {n} reported {r[-1]['state']}") for n, r in snap["crew"].items() if r]
     marks += [(f.stat().st_mtime, f"result {f.name}") for f in (proj / "results").glob("*.json") if not f.name.startswith("watch") and f.name not in ("manager.json", "waiting.json")]  # compose's own rewrite of the list is no sign of life
@@ -340,8 +341,9 @@ def owner_lines(slug, before, after, push=None):
     submit = after.get("submit") or ""
     if v and v != was:
         why = after.get("verify_why")
-        waits = f"verify passed - {n} criteria wait for their proof, nothing is pushed until they have it" if (n := after.get("unproven")) else ""
-        out.append(waits or "verify passed - the feature is In Review" + fc_status.verified_push(submit, push) if v[1] else f"verify failed{': ' + why if why else ''}")
+        stands = f"{n} criteria wait for their proof" if (n := after.get("unproven")) else "the feature is In Review"
+        pushes = ", nothing is pushed until they have it" if after.get("holds_push") else fc_status.verified_push(submit, push)
+        out.append(f"verify passed - {stands}{pushes}" if v[1] else f"verify failed{': ' + why if why else ''}")
     elif v and v[1] and before.get("submit") == "running" and submit != "running":  # the push the last tell promised ended
         out.append(fc_status.push_ended(submit))
     if before.get("run") and not after.get("run"):

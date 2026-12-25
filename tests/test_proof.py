@@ -1,6 +1,7 @@
 import hermetic  # first: no test sees the real home
 import importlib.machinery, importlib.util, json, os, subprocess, sys, tempfile, unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
 
@@ -42,7 +43,7 @@ class Unproven(unittest.TestCase):
         tasks = [task("JOB-2", "001", "form.py", "AC1, AC2"), task("JOB-3", "002", "other.py", other)]
         tasks[1]["status"] = state
         story = {"title": "s", "status": "In Progress", "description": f"## Acceptance criteria\n* {save}\n* {API}{proof}"}
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks[:1 + here]],
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [fc_tasks.task_from_issue(t) for t in tasks[:1 + here]], "elsewhere": [] if here else [{"id": "002"}],
                                                                       "issues": {"JOB-1": story, **{t["id"]: t for t in tasks}}}))
 
     def result(self, tid, status):
@@ -157,7 +158,7 @@ class Unproven(unittest.TestCase):
     def test_a_story_with_no_labels_is_counted_and_only_a_confirmed_not_met_holds_it(self):
         self.sync(proof="")
         self.assertEqual(fc_proof.refresh(self.repo, self.proj), [])
-        self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text()), {"commit": TOP, "stories": {}, "unlabelled": 1})
+        self.assertEqual(json.loads((self.proj / "results" / "proof.json").read_text()), {"commit": TOP, "stories": {}, "holds_push": 0, "unlabelled": 1})
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [])
         self.accept(confirmed=True, evidence="never stored")
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {2}), [("AC2", "not met at the verified tip 2222222 (never stored)")])
@@ -181,6 +182,37 @@ class Unproven(unittest.TestCase):
         (self.proj / "dismissed.json").write_text(json.dumps([{"id": i, "reason": "seen by the owner"} for i in ids]))
         self.check()
 
+    def refusal(self):
+        """What the submit gate says before it looks at a layer, "" when it goes on to them."""
+        with mock.patch.object(fc.fc_ship.fc_layers, "stack_top", return_value=TOP), mock.patch.object(fc.fc_ship.fc_layergate, "layer_checks", return_value="reached the layers"), \
+                mock.patch.object(fc.fc_ship.fc_sidetrees, "release"):
+            why = fc.fc_ship.layer_gate(SimpleNamespace(update=False), self.repo, self.proj, [], "main", self.repo)
+        return "" if why == "reached the layers" else why
+
+    def test_a_criterion_only_another_repos_task_holds_does_not_refuse_the_submit(self):
+        self.checks()
+        self.hand("pass")
+        self.sync(other="AC1, AC2", state="In Progress", here=False)
+        self.assertEqual(self.refusal(), "")
+        self.check(("AC1", "hand", "task 002 has not passed its check"), ("AC2", "auto", "task 002 has not passed its check"))  # the roll-up still waits for it
+        self.hand("fail")
+        self.assertIn("submit refused: 1 criterion unproven", self.refusal())
+        self.hand("pass")
+        self.sync(other="AC1, AC2")  # the same task, of this repo and not built
+        self.assertIn("submit refused: 2 criteria unproven", self.refusal())
+
+    def test_an_unproven_hand_criterion_dismissed_with_a_reason_no_longer_refuses_the_submit(self):
+        self.checks()
+        self.assertTrue(self.refusal().splitlines()[-1].endswith('compose review --project feat --dismiss JOB-1:AC1 --reason "<why it counts as met>"'))
+        a = SimpleNamespace(repo=str(self.repo), project="feat", only=None, range=None, dismiss="JOB-1:AC1", reason=" ")
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_ship.fc_layers, "stack_top", return_value=TOP), mock.patch("builtins.print"):
+            with self.assertRaisesRegex(SystemExit, "needs --reason"):
+                fc.fc_taskreview.cmd_review(a)
+            self.assertIn("submit refused", self.refusal())
+            a.reason = "the owner saw it: the browser host is down"
+            fc.fc_taskreview.cmd_review(a)
+        self.assertEqual(self.refusal(), "")
+
     def test_a_confirmed_not_met_holds_an_auto_criterion(self):
         self.checks()
         self.hand("pass")
@@ -190,8 +222,8 @@ class Unproven(unittest.TestCase):
         self.check(("AC2", "auto", "not met at the verified tip"))
 
     def test_a_landed_story_is_judged_at_the_stack_top_it_was_verified_at_and_reaches_done(self):
-        from cleanup_kit import FakeLinear
         """After a merge the trunk stands on a commit no verify and no hand test ever saw."""
+        from cleanup_kit import FakeLinear
         landed = lambda argv, cwd, check=True: subprocess.CompletedProcess(argv, 0, "3" * 40 + "\n", "") if argv[-1].removesuffix("^{commit}") in ("HEAD", "compose/feat") else self.git(argv, cwd, check)
         self.hand("pass")
         self.checks()

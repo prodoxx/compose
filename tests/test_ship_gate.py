@@ -151,7 +151,7 @@ class FakedLayerGate(unittest.TestCase):
         self.assertEqual(self.pushes, [])
 
     def test_a_submit_is_refused_while_a_criterion_is_unproven(self):
-        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest"}]
+        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest", "elsewhere": False}]
         with mock.patch.object(fc.fc_ship.fc_proof, "refresh", return_value=rows) as refresh, mock.patch.object(fc.fc_layergate, "layer_checks", side_effect=AssertionError):
             why = self.gate(update=True)
         self.assertIn("submit refused: 1 criterion unproven", why)
@@ -159,6 +159,17 @@ class FakedLayerGate(unittest.TestCase):
         self.assertIn("compose handtest --project", why)
         self.assertEqual(refresh.call_args.args[2], "topsha")  # the top verify stood on, never a review layer's commit
         self.assertEqual(self.pushes, [])
+
+    def test_a_submit_that_goes_through_with_early_push_on_starts_the_review_watcher_once(self):
+        proj = Path(tempfile.mkdtemp())
+        for cfg, goes, starts in (({}, True, 0), ({"early_push": True}, False, 0), ({"early_push": True}, True, 1)):
+            (proj / "verify.json").write_text(json.dumps(cfg))
+            with mock.patch.object(fc.fc_stack, "register_stack", return_value=[["x"]] if goes else []), mock.patch.object(fc.fc_update, "refuse_while_verifying"), \
+                    mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_ghevidence, "ready"), \
+                    mock.patch.object(fc.fc_ship, "start_reviews", side_effect=[OSError("no process"), None]) as start, mock.patch("builtins.print"):
+                for _ in range(1 + 2 * starts):  # the start that failed leaves the submit standing and is tried again, the one that worked is not
+                    fc.fc_ship.cmd_stack(SimpleNamespace(repo=".", project="p", trunk="compose/p", submit=True, update=False, fresh=False))
+            self.assertEqual(start.call_count, 2 * starts, (cfg, goes))
 
     def test_stack_submit_hands_register_stack_a_gate_that_knows_update(self):
         gates = []

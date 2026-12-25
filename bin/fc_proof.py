@@ -62,12 +62,12 @@ def hand_gap(repo, proj, sid, cid, files, top):
 
 
 def judge(repo, proj, top):
-    """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)} of every
-    story judged, how many stories have no labels) at the commit `top`."""
+    """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)
+    and whether it waits only for tasks of another repo (`elsewhere`)} of every story judged, how many stories have no labels) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
-    built = passed_tasks(proj, issues)
+    built, aside = passed_tasks(proj, issues), {t["id"] for t in fc_tasks.elsewhere(proj)}
     accepted, dismissed = fc_ac.acceptance(proj), fc_ac.dismissed(proj)
     checks, out, unlabelled = checks_gap(repo, proj, feature, top), {}, 0
     for sid, story, kids in fc_ac.stories(issues):
@@ -88,7 +88,8 @@ def judge(repo, proj, top):
             waived = verdict.get("criterion") == text and (verdict.get("dismissed") or verdict.get("id") in dismissed)
             if waived or cid in dismissed:
                 continue
-            why = [f"task {t} has not passed its check" for t in cover if t not in built]
+            unbuilt = [t for t in cover if t not in built]
+            why = [f"task {t} has not passed its check" for t in unbuilt if t not in aside]
             if label == "hand":
                 files = sorted({f for t in cover if t in metas for f in metas[t]["files"] + metas[t].get("delete", [])})
                 why.append(gap := hand_gap(repo, proj, sid, cid, files, top))
@@ -98,8 +99,10 @@ def judge(repo, proj, top):
                     why.append(f"not met at the verified tip {str(accepted.get('commit') or '')[:7]} ({str(verdict.get('evidence') or '')[:80].strip()})")
             else:
                 why.append("not labelled: compose route")
+            elsewhere = not any(why)
+            why += [f"task {t} has not passed its check" for t in unbuilt if t in aside]
             if why := "; ".join(filter(None, why)):
-                found.append({"story": sid, "ac": f"AC{n}", "label": label, "why": why, "text": text, "unseen": bool(gap)})
+                found.append({"story": sid, "ac": f"AC{n}", "id": cid, "label": label, "why": why, "text": text, "unseen": bool(gap), "elsewhere": elsewhere})
     return out, unlabelled
 
 
@@ -109,8 +112,8 @@ def listed(stories, *keys):
 
 
 def unproven(repo, proj, top=None):
-    """[{"story", "ac", "label", "why"}] of every criterion judged that has no proof at the stack top `top` (see commit_of)."""
-    return listed(judge(repo, proj, commit_of(repo, proj, top))[0], "story", "ac", "label", "why")
+    """[{"story", "ac", "id", "label", "why", "text"}] of every criterion judged that has no proof at the stack top `top` (see commit_of)."""
+    return listed(judge(repo, proj, commit_of(repo, proj, top))[0], "story", "ac", "id", "label", "why", "text")
 
 
 def hand_todo(repo, proj, top=None):
@@ -124,11 +127,16 @@ def lines(rows):
     return [f"  {r['story']} {r['ac']} ({r['label']}) {r['why']}" for r in rows]
 
 
+def dismiss_line(rows, name):
+    """The way out for a criterion nobody can prove, with the first of `rows` as its example; [] with none."""
+    return [f"  a criterion nobody can prove (no browser for the hand test, say) is dismissed with a reason: compose review --project {name} --dismiss {r['story']}:{r['ac']} --reason \"<why it counts as met>\"" for r in rows[:1]]
+
+
 def verify_lines(repo, proj, top):
     """What every verify says of the proof at the commit it stood on, judged now and kept: each unproven criterion, then what leaves the rule blind."""
     rows, cfg = refresh(repo, proj, top), fc_core.project_config(proj)
     bare = fc_ac.read(proj / "results" / fc_ac.PROOF).get("unlabelled")
-    return ([f"proof  {len(rows)} unproven" if rows else "proof  ok", *lines(rows)]
+    return ([f"proof  {len(rows)} unproven" if rows else "proof  ok", *lines(rows), *dismiss_line(rows, proj.name)]
             + ([f"{bare} stories unlabelled: compose route --recalculate labels them"] if bare else [])
             + (["verify WARN  the acceptance judge is off in verify.json"] if not cfg.get("jev_acceptance", True) else [])
             + (["verify WARN  verify.json has no checks"] if not cfg.get("checks") else []))
@@ -136,10 +144,11 @@ def verify_lines(repo, proj, top):
 
 def refresh(repo, proj, top=None):
     """`unproven`, also kept in results/proof.json for the readers that rank below this module or run no git: `stories` has an entry for each
-    story judged, empty when all of it is proven."""
+    story judged, empty when all of it is proven, and `holds_push` counts the criteria a submit waits for. A row whose `elsewhere` is true waits only
+    for tasks of another repo: those are Done once merged, so two repos' stacks would wait for each other if it held the push."""
     sha = commit_of(repo, proj, top)
     stories, unlabelled = judge(repo, proj, sha)
     (proj / "results").mkdir(parents=True, exist_ok=True)
     fc_core.atomic_write(proj / "results" / fc_ac.PROOF, json.dumps(
-        {"commit": sha, "stories": {sid: [[r["ac"], r["why"]] for r in rows] for sid, rows in stories.items()}, "unlabelled": unlabelled}, indent=2))
-    return listed(stories, "story", "ac", "label", "why")
+        {"commit": sha, "stories": {sid: [[r["ac"], r["why"]] for r in rows] for sid, rows in stories.items()}, "holds_push": sum(not r["elsewhere"] for rows in stories.values() for r in rows), "unlabelled": unlabelled}, indent=2))
+    return listed(stories, "story", "ac", "label", "why", "elsewhere")

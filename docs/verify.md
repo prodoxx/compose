@@ -96,7 +96,7 @@ A `verify.json` written by older compose code has no `submit`, so the line says 
 `early_push` (`true`; default off, and only the JSON value `true` turns it on) is the product owner's standing go to push each layer of the stack as a ready PR while `compose run` still builds the rest, and to force push it with `--force-with-lease` when a fix below it rewrote it.
 Each time a task passes, the layers of the tasks that have passed are submitted as ready PRs, after the layer checks and bottom up, so the stack on GitHub never has a gap; a layer that changes later is pushed again with a lease.
 It never covers `--overwrite`, a base ahead of its remote, a head compose did not push, a criterion without its proof ([Proof](#proof): a project whose stories are labelled pushes nothing before the verify that proves them), or `land`.
-The first push that goes through starts `compose reviews`, which handles the AI reviewers' comments on the project's PRs until every PR is merged or closed.
+The first submit that goes through, by `early_push`, by a verify or by `compose stack --submit`, starts `compose reviews`, which handles the AI reviewers' comments on the project's PRs until every PR is merged or closed.
 Without it `run` says once, when a task passes, that early push is off, and the layers go up at `compose stack --submit`; a `--no-stack` run pushes nothing and says nothing.
 `ai_reviewers` (a list of bot logins, such as `["copilot-pull-request-reviewer", "greptile-apps"]`) names the AI reviewers of this project, in place of the ones compose detects on the repo's recent PRs; a name that is not a known AI reviewer is dropped with a line, so a person's login never gets a reply or a fix.
 `evidence` (`"linear"` or `"github"`) is where this project's `## Evidence` tables are written, in place of `evidence` in the config (the workspace's, else Linear); any other value stops `run`, `resume`, `verify` and `stack` before they start ([Evidence on GitHub](#evidence-on-github)).
@@ -357,9 +357,12 @@ While a criterion is unproven:
 - `compose stack --submit` pushes nothing: `submit refused: 2 criteria unproven`, each criterion, and the hand test's command when it can prove one.
 - A verify that would submit pushes nothing: `verify passed: 2 criteria wait for their proof, nothing pushed`.
 
+A criterion that waits only for a task of another repo holds its story but not the push: that task is Done once it is merged, so the stacks of two repos would wait for each other.
 No flag overrides it.
 The watch says how many criteria wait for their proof in place of In Review.
 A hand test verdict, a passing verify, or a dismissal clears a criterion.
+`compose review --dismiss JOB-1:AC2 --reason "<why it counts as met>"` dismisses an unproven criterion by its story and number, a `hand` one too when no browser can be used.
+The dismissal is kept in `dismissed.json` under the id of the criterion's words, so an edited criterion needs its proof again.
 `compose status` shows `proof N unproven` with the first three, from `results/proof.json`.
 
 ### Evidence on GitHub

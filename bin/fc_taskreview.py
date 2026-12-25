@@ -2,7 +2,7 @@
 
 import json, re, sys, time
 from pathlib import Path
-import fc_core, fc_tasks, fc_worktree, fc_models, fc_ledger, fc_review, fc_verify, fc_designmatch
+import fc_core, fc_tasks, fc_worktree, fc_models, fc_layers, fc_ledger, fc_proof, fc_review, fc_verify, fc_designmatch
 
 
 def resolve(repo, ref):
@@ -56,12 +56,14 @@ def frames(a, proj):
 
 def cmd_dismiss(a, proj, repo):
     """`review --dismiss <id>[,<id>] --reason "<why>"`: the team lead's word that a confirmed finding is false, or that an acceptance
-    criterion verify left neither MET nor proven by a test (its row prints an id) is met. It is kept in the
+    criterion verify left neither MET nor proven by a test (its row prints an id) is met, or that the unproven story criterion
+    `<story>:AC<n>` counts as proven, kept by the id of its words as they are now, so an edit voids it. It is kept in the
     project's dismissed.json with its reason, written on the feature issue's evidence ledger, and left out of every later review and
     verify (fc_review.llm_review), so it stops failing the stack and no fix round chases it."""
     reason = " ".join((a.reason or "").split())
     if not reason:
-        sys.exit("review --dismiss needs --reason <why the finding is false>: the reason is kept with the dismissal, on the ledger and in the project's dismissed.json")
+        sys.exit("review --dismiss needs --reason <why the finding is false, or the criterion met>: the reason is kept with the dismissal, on the ledger and in the project's dismissed.json")
+    top = None  # the stack top, when a story criterion is dismissed
     if getattr(a, "dismiss_node", None):
         if a.dismiss:
             sys.exit("review takes --dismiss or --dismiss-node, not both")
@@ -70,11 +72,15 @@ def cmd_dismiss(a, proj, repo):
     else:
         known = fc_review.last_confirmed(proj)
         ids = [x.strip() for x in a.dismiss.split(",") if x.strip()]
-    found = {i: [k for k in known if k == i or (len(i) >= 4 and k.startswith(i))] for i in ids}
+        if any(":AC" in i for i in ids):
+            top = fc_layers.stack_top(repo, proj)
+            known.update({f"{r['story']}:{r['ac']}": {"file": f"{r['story']} {r['ac']}", "severity": "high", "note": r["text"], "phase": "acceptance", "criterion": r["id"]}
+                          for r in fc_proof.unproven(repo, proj, top)})
+    found = {i: [i] if i in known else [k for k in known if len(i) >= 4 and k.startswith(i) and ":AC" not in k] for i in ids}
     bad = [i for i, ks in found.items() if len(ks) != 1]
     if bad:
         listing = "\n".join(f"  {k} [{f.get('severity')}] {f.get('file')}: {' '.join(str(f.get('note', '')).split())[:100]}" for k, f in known.items())
-        sys.exit(f"review: {', '.join(bad)} names no one confirmed finding of the last verify or review of {proj.name}" + (f"; the confirmed ones are\n{listing}" if listing else "; there are none"))
+        sys.exit(f"review: {', '.join(bad)} names no one confirmed finding of the last verify or review, nor an unproven criterion, of {proj.name}" + (f"; the confirmed ones are\n{listing}" if listing else "; there are none"))
     path = proj / "linear.json"
     feature = json.loads(path.read_text()).get("feature") if path.exists() else None
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()
@@ -85,6 +91,8 @@ def cmd_dismiss(a, proj, repo):
         fc_core.say(f"review dismissed {record['id']} {finding.get('file')}{':' + str(finding['line']) if finding.get('line') else ''} [{finding.get('severity')}]: {reason}")
         task = [finding["task"]] if finding.get("task") else []  # an acceptance criterion's dismissal names its task
         events.append(fc_ledger.event("", sha, task, [], finding.get("phase") or ("acceptance" if task else "review"), "dismiss", "dismissed", None, f"{record['id']} {finding.get('file')}: {reason}"))
+    if top:
+        fc_proof.refresh(repo, proj, top)  # what status and the next roll-up read
     if feature and fc_ledger.record(proj, feature, events) is False:
         fc_core.say("review FAIL  the dismissal is kept in dismissed.json but not saved in the evidence ledger: " + ", ".join(e["event_id"] for e in events))
         sys.exit(1)

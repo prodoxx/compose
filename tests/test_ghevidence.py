@@ -269,7 +269,7 @@ class AfterVerify(unittest.TestCase):
         self.assertNotIn("draft", self.out.getvalue())
 
     def test_nothing_is_pushed_while_a_criterion_is_unproven(self):
-        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest"}]
+        rows = [{"story": "JOB-1", "ac": "AC2", "label": "hand", "why": "no hand test verdict: compose handtest", "elsewhere": False}]
         with mock.patch.object(fc.fc_ship.fc_proof, "refresh", return_value=rows):
             self.assertEqual(self.verify(), 0)
         self.assertEqual((self.stacks, self.calls), ([], []))

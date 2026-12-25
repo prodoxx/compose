@@ -208,7 +208,7 @@ class Told(unittest.TestCase):
 
     def test_the_line_says_how_many_criteria_wait_for_their_proof_in_place_of_in_review(self):
         before, after = self.snaps()
-        self.assertEqual(fc.fc_watch.owner_lines("hw", before, {**after, "unproven": 2}, "ask"), ["event tell='verify passed - 2 criteria wait for their proof, nothing is pushed until they have it'"])
+        self.assertEqual(fc.fc_watch.owner_lines("hw", before, {**after, "unproven": 2, "holds_push": 1}, "ask"), ["event tell='verify passed - 2 criteria wait for their proof, nothing is pushed until they have it'"])
 
     def test_the_line_says_what_the_verify_recorded_not_what_the_setting_says_now(self):
         self.assertIn("submitting the stack now", self.tell("auto", "running")[0])

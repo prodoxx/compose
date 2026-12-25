@@ -1,7 +1,7 @@
 """The review watcher: `compose reviews` polls a project's open PRs for threads the AI reviewers (fc_aireview.KNOWN) opened, judges each,
 answers the invalid ones, hands the valid ones to the task that wrote the line, and answers and resolves them once the fix is on GitHub.
 A human's thread is never touched."""
-import fcntl, hashlib, json, os, subprocess, sys, time
+import fcntl, hashlib, json, os, time
 from pathlib import Path
 import fc_core, fc_config, fc_models, fc_tasks, fc_worktree, fc_layerapply, fc_drift, fc_aireview, fc_reviewfix, fc_ghevidence, fc_review, fc_verify, fc_ship
 
@@ -252,21 +252,6 @@ def poll(repo, proj):
         keep()
         fc_aireview.request(repo, [n], proj)
     return True
-
-def start(repo, proj):
-    """Start `compose reviews` for the project in a session of its own, output to results/reviews.log, unless one already watches it."""
-    lock = Path(proj) / "results" / "reviews.lock"
-    lock.parent.mkdir(parents=True, exist_ok=True)
-    with open(lock, "a") as f:
-        try:
-            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return
-        fcntl.flock(f, fcntl.LOCK_UN)
-    cmd = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "reviews", "--project", Path(proj).name, "--repo", str(repo)]
-    with open(Path(proj) / "results" / "reviews.log", "ab") as log:
-        subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
-    fc_core.say("reviews  watcher started")
 
 def cmd_reviews(a):
     proj = fc_core.project_dir(a)

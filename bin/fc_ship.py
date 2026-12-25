@@ -1,5 +1,5 @@
 """Shipping a verified stack: check every layer before it is submitted, reword its commits, land it on the base."""
-import json, os, subprocess, sys, time
+import fcntl, json, os, subprocess, sys, time
 from pathlib import Path
 import fc_core, fc_fanout, fc_layerapply, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_sidetrees, fc_message, fc_layers, fc_drift, fc_stack, fc_adopt, fc_layergate, fc_verify, fc_update, fc_crew, fc_herdr, fc_evidence, fc_ghevidence, fc_trust, fc_proof
 from types import SimpleNamespace
@@ -30,10 +30,11 @@ def lease_push(b, head):
 REFUSED = "submit refused: "  # how the stop of a stack with unproven criteria starts
 
 def unproven(repo, proj):
-    """(the criteria without their proof at the stack top, judged now; the lines that list them, with the hand test's command when it can prove one)."""
-    rows = fc_proof.refresh(repo, proj, fc_layers.stack_top(repo, proj))
+    """(the criteria whose missing proof holds a push at the stack top, judged now; the lines that list them, with the hand test's command when it can
+    prove one, then the dismissal's). One that waits only for another repo's tasks holds its story, never the push."""
+    rows = [r for r in fc_proof.refresh(repo, proj, fc_layers.stack_top(repo, proj)) if not r["elsewhere"]]
     hand = [f"  the hand test proves the hand criteria: compose handtest --project {proj.name}"] if any(r["label"] == "hand" for r in rows) else []
-    return rows, fc_proof.lines(rows) + hand
+    return rows, fc_proof.lines(rows) + hand + fc_proof.dismiss_line(rows, proj.name)
 
 def layer_gate(a, repo, proj, layers, trunk, wt):
     """The gate of a submit, run once the layers stand and before anything is pushed: every criterion has its proof (`unproven`), fc_layergate.layer_checks, then every layer whose open PR
@@ -95,8 +96,31 @@ def cmd_stack(a):
             fc_ghevidence.ready(repo, proj)  # a PR compose opened as a draft before PRs opened ready is reviewed now
         if fc_standing.land_levels(proj):
             start_land_watch(repo, proj)
+        if fc_tasks.project_flag(proj, "early_push") and proj not in WATCHED:
+            try:
+                start_reviews(repo, proj)
+                WATCHED.add(proj)
+            except OSError as e:  # the stack is on GitHub: no watcher is no failed submit
+                fc_core.say(f"reviews  watcher not started ({e}): compose reviews --project {proj.name}")
         if fc_evidence.on_github(proj):
             fc_ghevidence.publish(repo, proj)
+
+WATCHED = set()  # the projects whose review watcher this process started: a run pushes many times
+
+def start_reviews(repo, proj):
+    """Start `compose reviews` for the project in a session of its own, output to results/reviews.log, unless one already watches it."""
+    lock = Path(proj) / "results" / "reviews.lock"
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock, "a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return
+        fcntl.flock(f, fcntl.LOCK_UN)
+    cmd = [sys.executable, str(Path(__file__).resolve().with_name("compose.py")), "reviews", "--project", Path(proj).name, "--repo", str(repo)]
+    with open(Path(proj) / "results" / "reviews.log", "ab") as log:
+        subprocess.Popen(cmd, start_new_session=True, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+    fc_core.say("reviews  watcher started")
 
 def start_land_watch(repo, proj):
     """Start `compose land --policy --wait` for the project in a session of its own, output to results/land-policy.log: it lands the stack once the
@@ -167,7 +191,12 @@ def report_stop(proj, who, what, why):
 
 def proof_wait(a, proj, passed):
     """Why the verify that just ended pushes nothing: criteria without their proof, said and listed. "" when every one has it."""
-    rows, listed = unproven(Path(a.repo).resolve(), proj)
+    try:
+        rows, listed = unproven(Path(a.repo).resolve(), proj)
+    except Exception as e:  # noqa: BLE001  verify has ended: its record must not stay at `running`
+        why = f"the proof could not be judged ({str(e)[:200]}), nothing pushed"
+        fc_core.say(f"verify {'passed' if passed else 'did not pass'}: {why}")
+        return why
     if not rows:
         return ""
     why = f"{len(rows)} criteria wait for their proof, nothing pushed"
