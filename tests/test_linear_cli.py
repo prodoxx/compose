@@ -468,6 +468,28 @@ class LinearErrors(unittest.TestCase):
         self.assertIn("read the issue before repeating it", str(e.exception))
 
 
+class LinearUrl(unittest.TestCase):
+    DEFAULT = "https://api.linear.app/graphql"
+
+    def setUp(self):
+        p = mock.patch.object(fc.fc_config, "LINEAR_KEY", KEY); p.start(); self.addCleanup(p.stop)
+
+    def url(self, **env):
+        r = mock.MagicMock(); r.__enter__.return_value = io.BytesIO(b'{"data": {}}')
+        with mock.patch.dict(os.environ, env), mock.patch("urllib.request.urlopen", return_value=r) as op:
+            fc.fc_linear.linear_gql("query { viewer { id } }", {})
+        return op.call_args.args[0].full_url
+
+    def test_the_variable_is_read_on_every_call_and_the_constant_stays(self):
+        with mock.patch.dict(os.environ, {"LINEAR_URL": "http://127.0.0.1:1/a"}):
+            self.assertEqual(self.url(), "http://127.0.0.1:1/a")
+            os.environ["LINEAR_URL"] = "http://127.0.0.1:2/b"
+            self.assertEqual(self.url(), "http://127.0.0.1:2/b")
+            del os.environ["LINEAR_URL"]
+            self.assertEqual(self.url(), self.DEFAULT)
+        self.assertEqual(fc.fc_linear.fc_linearapi.LINEAR_URL, self.DEFAULT)
+
+
 class LinearPace(unittest.TestCase):
     """The fleet pace of Linear calls (fc_linearapi.linear_pace, learned from the reply headers): full speed while over a tenth of
     the hour's requests and complexity remain, then the refill rate (Linear's bucket refills continuously, so the reset header
