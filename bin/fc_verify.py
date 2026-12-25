@@ -536,7 +536,7 @@ def verify_rounds(repo, proj, cfg, a, rounds, t0, left_out=()):
             if unrouted:
                 break
         else:
-            if note := fc_accept.no_change_note(report.get("acceptance"), proj.name) if cfg.get("acceptance_gate", True) else "":
+            if note := fc_accept.no_change_note({"failed": fc_accept.gated(cfg, proj, report)}, proj.name):  # a story's criteria too
                 fc_core.say(note)
             break
     sha = fc_core.sh(["git", "rev-parse", "HEAD"], repo, check=False).stdout.strip()  # the verified top, read before the layers are stood: that moves the worktree
