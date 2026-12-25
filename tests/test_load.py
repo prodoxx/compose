@@ -12,7 +12,7 @@ import fc_config, fc_core, fc_load
 class LoadState(unittest.TestCase):
     def setUp(self):
         saved = dict(vars(fc_config)); self.addCleanup(lambda: vars(fc_config).update(saved))  # apply_config sets module globals
-        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ)):
+        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ), mock.patch.object(fc_load, "memory_level", return_value=1)):
             p.start(); self.addCleanup(p.stop)
         os.environ.pop("COMPOSE_NO_LOAD", None)
 
@@ -154,7 +154,7 @@ class LoadWait(unittest.TestCase):
 
 class LoadWarn(unittest.TestCase):
     def setUp(self):
-        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ)):
+        for p in (mock.patch("os.cpu_count", return_value=8), mock.patch.dict(os.environ), mock.patch.object(fc_load, "memory_level", return_value=1)):
             p.start(); self.addCleanup(p.stop)  # warn is 10.0, low 8.0, high 12.0
         os.environ.pop("COMPOSE_NO_LOAD", None)
         self.file = Path.home() / ".compose" / "load.json"
