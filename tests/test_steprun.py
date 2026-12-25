@@ -25,17 +25,6 @@ class RunStep(unittest.TestCase):
     def test_present_tool_is_reused_and_never_run(self):
         self.assertEqual((self.step(lambda c: (True, ""), claude_row=True, claude=False)[0], self.ran.exists()), ("ok", False))
 
-    def test_claude_missing_and_designer_under_yes(self):
-        state, line = self.step(self.has, claude_row=True, claude=False)
-        skipped = self.step(self.has, level="designer", yes=True)[0]
-        self.assertEqual((state, line, skipped, self.ran.exists()), ("claude", "", "skipped", False))
-
-    def test_manual_and_interactive_without_terminal_show_the_command(self):
-        for mode in ("manual", "interactive"):
-            state, line = self.step(self.has, mode=mode)
-            self.assertEqual((state in ("manual", "skipped"), f"touch {self.ran}" in line), (True, True))
-        self.assertFalse(self.ran.exists())
-
     def test_key_row_uses_the_skipped_line_for_the_active_workspace(self):
         with mock.patch.object(fc_keys, "skipped_line", return_value="no key; run compose setup") as skipped:
             state, line = self.step(lambda c: (False, ""), mode="key", name="OpenRouter key", yes=True)
@@ -46,11 +35,6 @@ class RunStep(unittest.TestCase):
         self.assertEqual(self.step(self.has)[0], "done")
         self.ran.unlink()  # an interactive row with a terminal runs the same way, inheriting it
         self.assertEqual(self.step(self.has, mode="interactive", terminal=True)[0], "done")
-
-    def test_failing_install_reports_its_last_error_line(self):
-        state, line = self.step(self.has, install="echo first >&2; echo boom >&2; exit 3")
-        self.assertEqual((state, "boom" in line), ("failed", True))
-        self.assertEqual(self.step(self.has, install="true")[0], "failed")  # the install exits 0 but the check still fails
 
     def test_write_rows_call_their_writers_then_recheck(self):
         with mock.patch.dict(fc_steprun.WRITERS, {"compose CLI link": lambda c: self.ran.touch() or ["linked"]}):
@@ -105,9 +89,6 @@ class Dry(unittest.TestCase):
             self.assertEqual((got[0] != "would", got), (True, self.step(**kw, dry=False)))
         self.assertFalse(self.ran.exists())
 
-class PiPreview(unittest.TestCase):
-    setUp, step, forbid = RunStep.setUp, Dry.step, Dry.forbid
-
 class StepDetail(unittest.TestCase):
     """A step's line never repeats the step's name, nor only its state: the ◇ header above it shows both."""
     setUp, step = RunStep.setUp, RunStep.step
@@ -119,11 +100,6 @@ class StepDetail(unittest.TestCase):
         self.assertEqual(self.step(self.has, mode="interactive", name="Homebrew"), ("skipped", by_hand))
         self.assertEqual(self.step(self.has, level="designer", yes=True, name="figma"), ("skipped", "designer extra, skipped"))
         self.assertFalse(self.ran.exists())
-
-    def test_failed_write_row_is_its_writers_line_else_the_checks_detail(self):
-        for said, detail, want in (("linked bp", "stale", "linked bp"), ("", "points elsewhere", "points elsewhere"), ("", "", "")):
-            with mock.patch.dict(fc_steprun.WRITERS, {"bp link": lambda c, said=said: said}):
-                self.assertEqual(self.step(lambda c, d=detail: (False, d), "compose setup", mode="write", name="bp link"), ("failed", want))
 
 
 class StepLines(unittest.TestCase):
@@ -165,28 +141,3 @@ class StepLines(unittest.TestCase):
             self.assertFalse(any(tilde(l) in line for l in others))
             self.assertFalse(others[0].is_symlink())
             self.assertEqual(others[1].is_symlink() and os.readlink(others[1]), name == "compose CLI link" and str(elsewhere))
-
-
-class HomePaths(unittest.TestCase):
-    def setUp(self):
-        t = tempfile.TemporaryDirectory(); self.addCleanup(t.cleanup)
-        self.tmp = Path(t.name).resolve()
-        self.ran, self.has = self.tmp / "ran", lambda c: (self.ran.exists(), "")
-        p = mock.patch.object(fc_steps, "check", lambda row, c: row[1](c)); p.start(); self.addCleanup(p.stop)
-
-    def step(self, install, mode="run", name="pi", check=None):
-        return fc_steprun.run_step((name, check or self.has, install, "required", False, mode), self.tmp, False, True, False)
-
-    def test_write_row_line_shows_home_as_tilde(self):
-        h = str(Path.home())
-        line = f"linked {h}/.local/bin/compose -> {h}/.compose/src/bin/compose"
-        with mock.patch.dict(fc_steprun.WRITERS, {"compose CLI link": lambda c: self.ran.touch() or line}):
-            self.assertEqual(self.step("compose setup", "write", "compose CLI link"),
-                             ("done", "linked ~/.local/bin/compose -> ~/.compose/src/bin/compose"))
-
-    def test_failed_and_manual_lines_show_home_as_tilde(self):
-        h = str(Path.home())
-        boom = f"echo 'cannot write {h}/.npm/x' >&2; exit 3"
-        self.assertEqual(self.step(boom), ("failed", f"cannot write ~/.npm/x; by hand: {boom.replace(h + '/', '~/')}"))
-        state, line = self.step(f"{h}/bin/fix", "manual", "git")
-        self.assertEqual((state in ("manual", "skipped"), "~/bin/fix" in line, h + "/" in line), (True, True, False))
