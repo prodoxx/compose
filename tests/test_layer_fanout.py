@@ -26,6 +26,7 @@ class LayersSideBySide(unittest.TestCase):
         self.cmd = f"probe {self.wt}/x"  # the check as the CLI's worktree has it: what lines, refusals and records name
         self.layers = [{"branch": f"compose/p-layer-0{i}", "tested": []} for i in (1, 2, 3)]
         self.at, self.runs, self.results, self.said, self.leased, self.lock = {}, [], {}, [], [], threading.Lock()
+        self.pause = 0.3  # long enough that checks side by side overlap, and two layers reach the base together
         for target, name, fake in ((fc.fc_core, "sh", self.sh), (fc.fc_core, "say", self.said.append), (fc.fc_core, "main_checkout", lambda r: r),
                                    (fc.fc_stack, "layer_base", lambda *a: "main"), (fc.fc_layergate, "run_check", self.run_check), (fc.fc_layergate, "ready", lambda *a, **k: None),
                                    (fc.fc_layergate, "layer_commands", lambda proj, l, checks, top: list(checks)), (fc.fc_gate, "touches", lambda *a: lambda t: False),
@@ -48,7 +49,7 @@ class LayersSideBySide(unittest.TestCase):
 
     def run_check(self, wt, c):
         start, at = time.time(), self.at[str(wt)]
-        time.sleep(0.3)  # long enough that checks side by side overlap, and two layers reach the base together
+        time.sleep(self.pause)
         with self.lock:
             self.runs.append({"wt": Path(wt), "at": at, "cmd": c, "start": start, "end": time.time()})
         return self.results.get(at, (0, ""))
@@ -124,6 +125,7 @@ class LayersSideBySide(unittest.TestCase):
         self.assertEqual(self.layer_numbers(), sorted(self.layer_numbers()))
 
     def test_with_a_width_of_1_or_no_side_worktree_it_is_the_one_loop_in_the_clis_worktree(self):
+        self.pause = 0.05  # one after the other: nothing has to overlap
         for width, sides in ((1, self.sides), (3, [])):
             self.sides, self.runs[:], self.said[:] = sides, [], []
             self.assertEqual(self.gate(width, fresh=True), [])
