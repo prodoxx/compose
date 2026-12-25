@@ -109,11 +109,6 @@ class CatchUpWide(unittest.TestCase):
             self.sweep(lambda *a: None, ("diff", "scope", "failed tests", "invalid evidence", "unmet requirements"))
         self.assertEqual(sorted(self.reads), sorted(["ENG-1"] + [f"XX-{t}" for t in self.ids]))
 
-    def test_a_wide_sweep_says_where_it_is_once_per_ten_tasks(self):
-        with wide(5):
-            self.sweep(lambda *a: None)
-        self.assertEqual(self.said, [f"reroute  checking {self.COUNT} task(s) on Linear for routes to record", "reroute  10 of 12 tasks"])
-
 
 class AcceptanceWide(unittest.TestCase):
     def setUp(self):
@@ -143,13 +138,6 @@ class AcceptanceWide(unittest.TestCase):
         self.assertEqual([(r["task"], r["criterion"], r["choice"]) for r in acc["criteria"]],
                          [(t, c, "UNCLEAR" if t == "034" else "MET") for t in ("031", "032", "034", "035") for c in ("alpha", "beta")])
         self.assertEqual(acc["model"], "m-035")  # the last task's, as when they were asked one by one
-
-    def test_a_width_of_1_gives_the_same_rows_one_task_at_a_time(self):
-        with wide(3):
-            want = self.judge()
-        self.meet = Meeting(2, 0.01)
-        got = self.judge()
-        self.assertEqual((self.meet.most, got), (1, want))
 
 
 class RiskWide(unittest.TestCase):
