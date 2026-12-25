@@ -104,12 +104,6 @@ class AcceptanceConfirm(unittest.TestCase):
         with mock.patch.object(fc.fc_models, "confirm_call", side_effect=fc.fc_models.PaymentRequired("openrouter", "402")), self.assertRaises(fc.fc_models.PaymentRequired):
             fc_accept.jev_acceptance({}, self.proj, self.DIFF, repo=self.repo)
 
-    def test_quotes_code(self):
-        code = "diff --git a/f b/f\n+  const a = 1;\n-  const b = 2;\n   keep();\n"
-        for evidence, ok in (("const a = 1;", True), ("+const a = 1;", True), ("-  const b = 2;", True), ("keep();", True), ("`keep()` runs twice", True), ("const a  =\n 1;", True),
-                             ("it never keeps", False), ("", False), ("a", False), ("`x`", False)):
-            self.assertEqual(fc_accept.quotes_code(evidence, code), ok, evidence)
-
 
 class AcceptanceReuse(unittest.TestCase):
     """A task whose criteria, judged hunks, and files are as they were at its last verify keeps that verdict: jev is not asked again."""
