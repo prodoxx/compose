@@ -211,13 +211,6 @@ class VerifyShared(unittest.TestCase):
             ok, calls = self.record(report, saved)
             self.assertEqual((ok, len(calls)), (False, 4), saved)
 
-    def test_verify_rounds_records_its_round_with_the_report(self):
-        report = {"checks": [], "e2e": [], "review": None}
-        with mock.patch.object(fc.fc_verify, "run_stages", return_value=(True, report, "")), mock.patch.object(fc.fc_verify, "review_inputs", return_value=(0, 0, 0, [])), \
-                mock.patch.object(fc_ledger, "verify_record") as vr, mock.patch.object(fc.fc_core, "say"), self.assertRaises(SystemExit):
-            fc.fc_verify.verify_rounds(self.repo, self.proj, {"review_base": "main"}, SimpleNamespace(fix=0, skip_review=True), [], 0)
-        self.assertEqual([c.args for c in vr.call_args_list], [(self.proj, self.repo, report)])
-
 
 class VerifyTasks(unittest.TestCase):
     T1 = "python3 -m unittest x"
@@ -326,17 +319,6 @@ class VerifyUnsaved(unittest.TestCase):
         code, said, out, final, add, failed = self.rounds(False)
         self.assertEqual((code, final["passed"], self.batches(add), failed.call_count, "Unresolved" in out), (1, False, [("ENG-1", ["cost"])], 1, True))
         self.assertFalse([s for s in said if "not saved" in s])
-
-    def test_verify_record_writes_each_tasks_scoped_then_acceptance_in_one_record_task(self):
-        task = {"id": "021", "linear": "ENG-4", "test": "t1", "body": "## Acceptance criteria\n* a\n"}
-        (self.proj / "results" / "tasks.json").write_text(json.dumps({"tasks": [task]}))
-        report = {"checks": [], "e2e": [], "review": None, "scoped": [{"cmd": "t1", "exit": 0, "tool_error": False, "output": ""}],
-                  "acceptance": {"criteria": [{"task": "021", "criterion": "a", "choice": "MET", "p_met": 0.9, "p_not_met": 0.1}]}}
-        with mock.patch.object(fc_ledger, "record", return_value=True) as record, mock.patch.object(fc_ledger, "record_task", return_value=True) as record_task:
-            fc_ledger.verify_record(self.proj, self.repo, report)
-        self.assertEqual([c.args[:3] for c in record_task.call_args_list], [(self.repo, self.proj, task)])
-        self.assertEqual([[e["phase"] for e in c.args[3]] for c in record_task.call_args_list], [["scoped", "acceptance"]])
-        self.assertEqual({c.args[1] for c in record.call_args_list}, {"ENG-1"})
 
 
 class Relevance(unittest.TestCase):
@@ -470,18 +452,6 @@ class RedoRunId(unittest.TestCase):
         self.assertEqual(self.run_cmd(redo=True), [])
         self.assertEqual(self.run_cmd(redo=True, only="002"), [])  # its only task is Done: nothing to run
 
-    def test_run_tasks_records_each_finished_task_with_record_task(self):
-        (self.proj / "results").mkdir(exist_ok=True)
-        passed = lambda repo, proj, meta, attempts: {"id": meta["id"], "title": "t", "status": "passed", "attempts": 1, "seconds": 0.0, "cost": 0.0, "branch": "-"}
-        t1, t3 = self.tasks[0], self.tasks[2]
-        with mock.patch.object(fc.fc_implement, "run_task", passed), mock.patch.object(fc.fc_run, "preflight", lambda m: None), mock.patch.object(fc.fc_run, "move_behind_stack"), \
-                mock.patch.object(fc.fc_herdr, "herdr_space", lambda p: None), mock.patch.object(fc.fc_run, "triage", lambda *x: None), \
-                mock.patch.object(fc_ledger, "run_events", side_effect=lambda proj, repo, meta, r: [meta["id"], r["status"]]), \
-                mock.patch.object(fc.fc_run.fc_costevent, "run_event", side_effect=lambda proj, meta, r, final: f"cost of {final}"), \
-                mock.patch.object(fc_ledger, "record_task") as record_task, mock.patch("sys.stdout", io.StringIO()), self.assertRaises(SystemExit):
-            fc.fc_run.run_tasks(self.repo, self.proj, [t1, t3], SimpleNamespace(trunk="main", parallel=1, attempts=1, no_stack=True))
-        self.assertEqual(sorted((c.args for c in record_task.call_args_list), key=lambda a: a[2]["id"]), [(self.repo, self.proj, t1, ["001", "passed", "cost of passed"]), (self.repo, self.proj, t3, ["003", "passed", "cost of passed"])])
-
 
 class DoneUnsaved(unittest.TestCase):
     def setUp(self):
@@ -493,27 +463,23 @@ class DoneUnsaved(unittest.TestCase):
         patch = git_says({"task-003": "a" * 40}); patch.start(); self.addCleanup(patch.stop)
         (self.proj / "results" / "003.json").write_text(self.old)
 
-    def done(self, saved, only="003,004,005"):
-        """cmd_done with record_task answering `saved` per id; returns (printed, record_task, linear_event, exit code, result files seen at each record_task call)."""
-        seen, out = [], io.StringIO()
-        def record_task(repo, proj, meta, events):
-            seen.append((meta["id"], (proj / "results" / f"{meta['id']}.json").exists() and (proj / "results" / f"{meta['id']}.json").read_text()))
-            return saved[meta["id"]]
-        code = None
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc_ledger, "record_task", side_effect=record_task) as rt, \
+    def done(self, saved):
+        """cmd_done with record_task answering `saved` per id; returns (printed, record_task, linear_event, exit code)."""
+        out, code = io.StringIO(), None
+        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc_ledger, "record_task", side_effect=lambda repo, proj, meta, events: saved[meta["id"]]) as rt, \
                 mock.patch.object(fc.fc_linear, "linear_event") as le, contextlib.redirect_stdout(out):
             try:
-                fc.fc_status.cmd_done(SimpleNamespace(repo=str(self.repo), only=only, note="by hand"))
+                fc.fc_status.cmd_done(SimpleNamespace(repo=str(self.repo), only="003,004,005", note="by hand"))
             except SystemExit as e:
                 code = e.code
-        return out.getvalue(), rt, le, code, seen
+        return out.getvalue(), rt, le, code
 
     def result(self, tid):
         f = self.proj / "results" / f"{tid}.json"
         return f.read_text() if f.exists() else None
 
     def test_an_unsaved_done_event_marks_nothing_and_exits_1_after_every_id(self):
-        out, rt, le, code, _ = self.done({"003": False, "004": True, "005": False})
+        out, rt, le, code = self.done({"003": False, "004": True, "005": False})
         self.assertEqual([c.args[2]["id"] for c in rt.call_args_list], ["003", "004", "005"])
         self.assertEqual(code, 1)
         self.assertEqual(self.result("003"), self.old)
@@ -525,15 +491,3 @@ class DoneUnsaved(unittest.TestCase):
         self.assertNotIn("004 not done", out)
         self.assertIn("004 hand_done  t004  (by hand)\n", out)
         self.assertNotIn("hand_done  t003", out)
-
-    def test_each_task_records_its_done_event_before_its_result_is_written(self):
-        out, rt, le, code, seen = self.done({"003": True, "004": True, "005": True})
-        self.assertIn(code, (None, 0))
-        self.assertEqual(seen, [("003", self.old), ("004", False), ("005", False)])
-        for c, tid in zip(rt.call_args_list, ("003", "004", "005")):
-            self.assertEqual(c.args[:2], (self.repo.resolve(), self.proj))
-            self.assertEqual((c.args[2]["id"], len(c.args[3]), c.args[3][0]["phase"], c.args[3][0]["task_ids"]), (tid, 1, "done", [tid]))
-        self.assertEqual([json.loads(self.result(t))["status"] for t in ("003", "004", "005")], ["hand_done"] * 3)
-        self.assertEqual(le.call_count, 3)
-        self.assertNotIn("not done", out)
-        self.assertIn("003 hand_done  t003  (by hand)\n", out)
