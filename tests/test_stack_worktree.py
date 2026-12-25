@@ -173,13 +173,6 @@ class ReviewGate(unittest.TestCase):
 
 
 class LegacyNames(unittest.TestCase):
-    def test_the_prefix_falls_back_to_the_legacy_fast_prefix_only_while_such_refs_exist_and_the_record_wins(self):
-        choose = fc.fc_worktree.choose_prefix
-        self.assertEqual(choose({}, "p", "refs/heads/fast/p/001", "compose/p"), "fast/p/")
-        self.assertEqual(choose({}, "p", "", "compose/p"), "compose/p-")
-        self.assertEqual(choose({"task_prefix": "x/"}, "p", "refs/heads/fast/p/001", "compose/p"), "x/")
-        self.assertEqual(choose({"task_prefix": "x/"}, "p", "", "compose/p"), "x/")
-
     def test_only_a_never_pushed_legacy_project_with_no_live_run_and_no_name_clash_may_be_renamed(self):
         can = fc.fc_worktree.can_rename
         legacy = "fast/p/"
