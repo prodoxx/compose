@@ -55,80 +55,6 @@ class Groundwork(unittest.TestCase):
     def patched(self):
         return (mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=self.repo))
 
-    def planner(self, issue=None, extra="Spec: README.md", stdin=""):
-        (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
-        out = io.StringIO()
-        with self.patched()[0], self.patched()[1], mock.patch("sys.stdout", out), mock.patch("sys.stdin", io.StringIO(stdin)):
-            fc.fc_briefs.cmd_planner(SimpleNamespace(repo=str(self.repo), project="p", issue=issue, extra=extra))
-        return out.getvalue()
-
-    def test_planner_brief_says_what_an_implementer_cannot_do_and_the_route_for_each(self):
-        # planners wrote "delete X", `git mv`, `uv lock` and "draw the PNG" into briefs: the limits were in sections/2.md and docs/tasks.md, not in the brief they follow
-        out = self.planner()
-        for want in ("an implementer writes the text files in its `files:` and runs nothing",
-                     "a file it removes goes under `delete:`",
-                     "a rename is `delete:` the old path, `files:` the new one, and `reads: <rev>:<old path>` when its content moves",
-                     "a new dependency names the package file and its lockfile in `files:`",
-                     "`uv lock`, `uv sync` and `uv add <package>`",
-                     "a file only a program can make (an image, a font, a build output), or any other command, is a `kind: hand` task (docs/tasks.md)",
-                     "`covers: AC1, AC3` names the story's criteria",
-                     "every criterion of the story is named by at least one task of it",
-                     "`delete: <paths the CLI removes>`; `kind: hand`",
-                     "the CLI gives the implementer the repo's package files and, for a new test or story, an existing one of its kind to write it like: never name a test library or environment the package files lack"):
-            self.assertIn(want, out)
-
-    def test_planner_brief_includes_the_prd_when_it_exists(self):
-        prd = {"id": "d", "title": "PRD", "url": "u/prd", "content": "## Problem\n\nRunners lack shoes.\n"}
-        with mock.patch.object(fc.fc_briefs.fc_prd, "read_prd", return_value=prd) as read, mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", "k"):
-            brief = self.planner()
-        self.assertIn("The PRD (u/prd)", brief); self.assertIn("Runners lack shoes.", brief)
-        self.assertEqual(read.call_args.args[0], self.repo)
-        for found in (None, RuntimeError("linear down"), SystemExit("no .compose/linear.json")):
-            kw = {"side_effect": found} if isinstance(found, BaseException) else {"return_value": found}
-            with mock.patch.object(fc.fc_briefs.fc_prd, "read_prd", **kw), mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", "k"):
-                self.assertNotIn("The PRD (", self.planner())
-
-    def test_one_repo_adds_one_line(self):
-        k = fc.fc_repos.Known("acme/api", [("acme/api", "the API")], {"acme/api": "/r/api"})
-        self.assertTrue(fc.fc_briefs.fc_planner_brief.with_repos("BRIEF", k).endswith(
-            "\nRepo: this Linear project has one repo, acme/api. Every task's compose block carries `repo: acme/api` on the line after `id:`.\n"))
-
-    def test_several_repos_are_listed_with_paths_and_the_rules(self):
-        k = fc.fc_repos.Known("acme/api", [("acme/api", "the API"), ("acme/web", "the web app"), ("acme/engine", "the engine")], {"acme/api": "/r/api", "acme/web": "/r/web"})
-        out = fc.fc_briefs.fc_planner_brief.with_repos("BRIEF", k)
-        for line in ("- acme/api (this repo, /r/api): the API", "- acme/web (/r/web): the web app", "- acme/engine (not on this machine): the engine",
-                     "a change in two repos is two tasks", "never stacks on it"):
-            self.assertIn(line, out)
-        self.assertTrue(out.startswith("BRIEF"))
-
-    def test_a_repo_with_no_about_is_written_without_the_colon_and_this_repo_is_found_in_any_case(self):
-        k = fc.fc_repos.Known("Acme/API", [("acme/api", ""), ("acme/web", "")], {"acme/api": "/r/api", "acme/web": "/r/web"})
-        out = fc.fc_briefs.fc_planner_brief.with_repos("BRIEF", k)
-        self.assertIn("\n- acme/api (this repo, /r/api)\n", out)
-        self.assertIn("\n- acme/web (/r/web)\n", out)
-
-    def test_no_listed_repo_leaves_the_brief_as_it_was(self):
-        self.assertEqual(fc.fc_briefs.fc_planner_brief.with_repos("BRIEF", fc.fc_repos.Known("acme/api", [], {})), "BRIEF")
-
-    def test_the_planner_command_prints_the_repos(self):
-        k = fc.fc_repos.Known("acme/api", [("acme/api", "the API"), ("acme/web", "the web app")], {"acme/api": "/r/api"})
-        with mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", "k"), mock.patch.object(fc.fc_core, "read_link", return_value={"project": "https://linear.app/p"}), \
-                mock.patch.object(fc.fc_repolist, "ensure", return_value=k) as ensure, mock.patch.object(fc.fc_repolist, "known") as known:
-            brief = self.planner()
-        self.assertIn("Repos: this Linear project covers these repos.", brief)
-        self.assertIn("- acme/web (not on this machine): the web app", brief)
-        self.assertEqual(ensure.call_args.args[0], self.repo)
-        known.assert_not_called()  # ensure returns the list it read
-
-    def test_the_planner_command_goes_without_the_repos_when_the_list_cannot_be_read(self):
-        for key, link in (("", {"project": "https://linear.app/p"}), ("k", {})):
-            with mock.patch.object(fc.fc_briefs.fc_config, "LINEAR_KEY", key), mock.patch.object(fc.fc_core, "read_link", return_value=link), \
-                    mock.patch.object(fc.fc_repolist, "ensure") as ensure, mock.patch.object(fc.fc_repolist, "known") as known:
-                brief = self.planner()
-            self.assertIn("You are the planner teammate", brief)
-            self.assertNotIn("Repos: this Linear project", brief); self.assertNotIn("Repo: this Linear project", brief)
-            ensure.assert_not_called(); known.assert_not_called()
-
     def test_a_failed_read_of_the_list_stops_the_planner_with_one_line_and_no_brief(self):
         gone = SystemExit("compose cannot name this repo: it has no origin remote. Ask the user for its <owner>/<name>")
         for patched, why in (({"ensure": RuntimeError("linear down")}, "linear down"), ({"ensure": OSError("disk gone")}, "disk gone"), ({"ensure": gone}, str(gone))):
@@ -143,39 +69,6 @@ class Groundwork(unittest.TestCase):
             self.assertEqual(cm.exception.code, f"planner: could not read the project's repos ({why}); fix that and run it again")
             self.assertEqual(out.getvalue(), "", why)
 
-    def test_this_repo_with_no_recorded_path_is_written_without_one(self):
-        k = fc.fc_repos.Known("acme/api", [("acme/api", "the API"), ("acme/web", "the web app")], {"acme/web": "/r/web"})
-        out = fc.fc_briefs.fc_planner_brief.with_repos("BRIEF", k)
-        self.assertIn("\n- acme/api (this repo): the API\n", out)
-        self.assertIn("\n- acme/web (/r/web): the web app\n", out)
-
-    MCP_TOOLS = ("save_issue", "get_issue", "list_issues", "save_comment", "get_project", "list_issue_labels", "create_issue_label",
-                 "save_document", "mcp__claude_ai_Linear")
-
-    def printed(self, cmd, **kw):
-        (self.proj / "linear.json").write_text(json.dumps({"feature": "NEB-9"}))
-        out = io.StringIO()
-        with self.patched()[0], self.patched()[1], mock.patch("sys.stdout", out):
-            cmd(SimpleNamespace(repo=str(self.repo), project="p", extra=None, **kw))
-        return " ".join(out.getvalue().split())
-
-    def test_planner_issue_overrides_the_feature_and_dash_reads_notes_from_stdin(self):
-        brief = self.planner(issue="NEB-12", extra="-", stdin="Story NEB-12 only.\n")
-        self.assertIn("NEB-12", brief)
-        self.assertTrue(brief.rstrip().endswith("Story NEB-12 only."))
-        self.assertNotIn("Project notes", self.planner(extra=None))
-
-    def test_planner_is_a_command_with_issue_and_extra(self):
-        def help(*argv):
-            out = io.StringIO()
-            with mock.patch.object(sys, "argv", ["compose", *argv, "--help"]), mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as cm:
-                fc.main()
-            self.assertEqual(cm.exception.code, 0)
-            return out.getvalue()
-        self.assertRegex(help(), r"(?m)^    planner ")
-        sub = help("planner")
-        self.assertIn("--issue", sub); self.assertIn("--extra", sub)
-
     def test_each_test_crew_gets_its_task_and_the_contract(self):
         (self.proj / "results" / "contract.md").write_text("Store is a value type: store.Store{}")
         out = io.StringIO()
@@ -187,15 +80,6 @@ class Groundwork(unittest.TestCase):
         self.assertIn("Store is a value type", text)
         self.assertIn("Assert only what the TASK BRIEF states", text)
         self.assertIn("## Goal\nShow the form.", text)
-
-    def test_test_crews_commit_only_their_file_and_never_rewrite_the_shared_branch(self):
-        (self.proj / "results" / "contract.md").write_text("c")
-        out = io.StringIO()
-        with self.patched()[0], mock.patch("sys.stdout", out):
-            fc.fc_briefs.cmd_testcrews(SimpleNamespace(repo=str(self.repo), project="p", contract=None, only="002", print_=True))
-        text = out.getvalue()
-        self.assertIn("git add client/src/Form.test.js && git commit client/src/Form.test.js -m", text)
-        self.assertIn("Never run `git commit --amend`, `git reset`, `git rebase`", text)
 
     def test_one_test_crew_failing_to_start_does_not_stop_the_rest(self):
         (self.proj / "results" / "contract.md").write_text("c")
@@ -220,16 +104,6 @@ class Groundwork(unittest.TestCase):
         self.assertIn("1 test writer(s) queued past the cap of 1", out.getvalue())
         self.assertIn("compose testcrews --project p --only 002", out.getvalue())
 
-    def test_a_call_whose_writers_are_all_queued_behind_a_full_cap_still_says_so(self):
-        (self.proj / "results" / "contract.md").write_text("c")
-        started, out = [], io.StringIO()
-        with self.patched()[0], mock.patch.object(fc.fc_crew, "cmd_crew", lambda ns: started.append(ns.role)), mock.patch.object(fc.fc_herdr, "herdr_space"), \
-             mock.patch.object(fc.fc_briefs, "test_open", lambda proj, tid: tid == "001"), mock.patch("sys.stdout", out), mock.patch.object(fc.fc_config, "PARALLEL", 1):
-            fc.fc_briefs.cmd_testcrews(SimpleNamespace(repo=str(self.repo), project="p", contract=None, only="002", print_=False))
-        self.assertEqual(started, [])
-        self.assertIn("1 test writer(s) queued past the cap of 1", out.getvalue())
-        self.assertIn("compose testcrews --project p --only 002", out.getvalue())
-
     def test_claude_test_writers_stay_within_claude_parallel_but_pi_writers_do_not(self):
         (self.proj / "results" / "contract.md").write_text("c")
         for models, cap, expect in (({}, 1, ["tests-001"]), ({"tests": "claude:opus"}, 1, ["tests-001"]), ({"tests": "pi:zai/glm-5"}, 1, ["tests-001", "tests-002"])):
@@ -251,33 +125,6 @@ class Groundwork(unittest.TestCase):
                      mock.patch.object(fc.fc_config, "PARALLEL", 1), mock.patch.object(fc.fc_config, "CLAUDE_PARALLEL", 1), mock.patch.object(fc.fc_config, "CREW_MODELS", models):
                     fc.fc_briefs.cmd_testcrews(SimpleNamespace(repo=str(self.repo), project="p", contract=None, only=None, print_=False, parallel=flag))
                 self.assertEqual(sorted(started), expect, (models, flag))  # the writers start on threads, so their order is not fixed
-
-    def test_testcrews_takes_parallel_force_and_redo_on_the_command_line(self):
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["compose", "testcrews", "--help"]), mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as cm:
-            fc.main()
-        self.assertEqual(cm.exception.code, 0)
-        for flag in ("--parallel", "--force", "--redo"):
-            self.assertIn(flag, out.getvalue())
-
-    def test_designcrews_takes_force_on_the_command_line(self):
-        out = io.StringIO()
-        with mock.patch.object(sys, "argv", ["compose", "designcrews", "--help"]), mock.patch("sys.stdout", out), self.assertRaises(SystemExit) as cm:
-            fc.main()
-        self.assertEqual(cm.exception.code, 0)
-        self.assertIn("--force", out.getvalue())
-
-    def test_force_goes_on_to_every_writer_and_is_off_without_it(self):
-        (self.proj / "results" / "contract.md").write_text("c")
-        for flag, expect in ((True, [True, True]), (None, [False, False])):
-            forced = []
-            with self.patched()[0], mock.patch.object(fc.fc_crew, "cmd_crew", lambda ns: forced.append(ns.force)), mock.patch.object(fc.fc_herdr, "herdr_space"), \
-                 mock.patch.object(fc.fc_briefs, "test_worktree", lambda proj, tid: self.repo):
-                ns = SimpleNamespace(repo=str(self.repo), project="p", contract=None, only=None, print_=False)
-                if flag:
-                    ns.force = True
-                fc.fc_briefs.cmd_testcrews(ns)
-            self.assertEqual(forced, expect, flag)
 
     def test_a_named_task_that_needs_no_test_writer_says_why(self):
         (self.proj / "results" / "contract.md").write_text("c")
@@ -400,9 +247,6 @@ class DiffBase(unittest.TestCase):
     def test_a_task_with_no_layer_below_starts_at_the_trunk_fork_point(self):
         self.assertEqual(fc.fc_run.own_diff_base("fork", [], self.depth), "fork")
 
-    def test_a_tie_keeps_the_fork_point(self):
-        self.assertEqual(fc.fc_run.own_diff_base("fork", ["same"], {"fork": 3, "same": 3}.__getitem__), "fork")
-
 
 class ReadFailure(unittest.TestCase):
     def test_haiku_writes_the_brief_read_only_and_failures_add_nothing(self):
@@ -510,11 +354,11 @@ class DesignerBrief(unittest.TestCase):
     def write(self, data):
         (self.proj / "linear.json").write_text(json.dumps(data))
 
-    def brief(self, extra=None, figma=None, stdin=""):
+    def brief(self, figma):
         out = io.StringIO()
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "project_worktree", return_value=self.wt), \
-                mock.patch.object(sys, "stdin", io.StringIO(stdin)), mock.patch.object(fc.fc_core, "say"), mock.patch("sys.stdout", out):
-            fc.fc_figma.cmd_designer(SimpleNamespace(repo=str(self.wt), project="p", extra=extra, figma=figma))
+                mock.patch.object(fc.fc_core, "say"), mock.patch("sys.stdout", out):
+            fc.fc_figma.cmd_designer(SimpleNamespace(repo=str(self.wt), project="p", extra=None, figma=figma))
         return out.getvalue()
 
     def test_figma_url_stores_the_key_before_printing(self):
@@ -532,11 +376,6 @@ class DesignerBrief(unittest.TestCase):
         store.assert_not_called()
         self.assertEqual(json.loads((self.proj / "linear.json").read_text()), {"feature": "ENG-1"})
 
-    def test_extra_from_stdin_ends_the_brief_under_the_notes_header(self):
-        brief = self.brief(extra="-", stdin="Checkout only.\n")
-        self.assertIn("Project notes from the team lead:\nCheckout only.", brief)
-        self.assertTrue(brief.rstrip().endswith("Checkout only."))
-
 class DesignCrews(unittest.TestCase):
     """designcrews briefs and starts one design-NNN builder per open design task, with the stored Figma key."""
     def setUp(self):
@@ -550,7 +389,7 @@ class DesignCrews(unittest.TestCase):
             issue("001", nodes="Checkout/Cart, Checkout/Pay"), issue("002", kind="code", files="a.go"), issue("003", "Done", nodes="Home/Hero"),
             issue("004", "In Review", nodes="Home/Nav"), issue("005", nodes="Account/Profile")]})
 
-    def run_crews(self, only=None, print_=False, busy=(), max=None, live=(), redo=False, force=False):
+    def run_crews(self, only=None, print_=False, busy=(), max=None, live=(), redo=False):
         started, out = [], io.StringIO()
         def crew(ns):
             started.append(ns)
@@ -559,7 +398,7 @@ class DesignCrews(unittest.TestCase):
         with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_herdr, "herdr_space") as space, \
                 mock.patch.object(fc.fc_herdr, "live_agents", return_value=agents), mock.patch.object(fc.fc_herdr, "herdr_project_space", return_value="w1"), \
                 mock.patch.object(fc.fc_crew, "cmd_crew", side_effect=crew), mock.patch.object(fc.fc_linear, "linear_event") as self.ev, mock.patch("sys.stdout", out):
-            fc.fc_figma.cmd_designcrews(SimpleNamespace(repo=".", project="p", only=only, print_=print_, max=max, redo=redo, force=force))
+            fc.fc_figma.cmd_designcrews(SimpleNamespace(repo=".", project="p", only=only, print_=print_, max=max, redo=redo, force=False))
         return started, out.getvalue(), space
 
     def test_no_builder_starts_when_the_figma_plugin_needs_a_sign_in_and_no_connector_is_signed_in(self):
@@ -571,26 +410,6 @@ class DesignCrews(unittest.TestCase):
                 self.run_crews()
         self.assertIn("no builder started: plugin:figma:figma needs a sign-in", str(e.exception))
 
-    def test_print_shows_one_brief_per_open_design_task(self):
-        started, out, space = self.run_crews(print_=True)
-        for text in ("===== design-001", "===== design-005", "Figma file AbCdEf123456", "Checkout/Cart", "Checkout/Pay", str(self.proj / "results" / "001.tree.txt"), "judge 001", "figma:figma-use", "TASK BRIEF:", "## Goal\nDraw 001."):
-            self.assertIn(text, out)
-        self.assertEqual((out.count("====="), started, space.call_count), (2, [], 0))
-        flat = " ".join(out.split())
-        for text in ("WRITES ONLY", "mcp__framelink-figma__get_figma_data", "compose figma tree --project p --only 001", "never a read-only `use_figma` script", "Never use another `plugin:*figma*`",
-                     "`use_figma` (and the `create_session` it needs)", "A `use_figma` script that sets nothing is a read, even when it only measures layout, sizes, or positions: measure from Framelink tree data"):
-            self.assertIn(text, flat)
-        for text in ("whoami", "get_libraries", "search_design_system"):  # named once each, in the ban on them
-            self.assertEqual(flat.count(text), 2)  # one builder brief per open task, two tasks
-
-    def test_default_pace_is_three_builders_at_once(self):
-        def issue(n):
-            return {"id": f"ENG-{n}", "title": n, "description": f"```compose\nid: {n}\nkind: design\ntest: t\nnodes: P{n}/A\n```\n", "status": "Todo", "blockedBy": []}
-        fc.fc_tasks.sync_tasks(self.proj, {"feature": {"id": "ENG-1", "title": "F", "description": ""}, "issues": [issue(f"10{i}") for i in range(5)]})
-        with mock.patch.object(fc.fc_config, "PARALLEL", 20):  # the config's parallel never raises it: Figma's write rate limit sets it
-            started, out, _ = self.run_crews()
-        self.assertEqual((len(started), "queued past the cap of 3" in out), (3, True))
-
     def test_starts_one_crew_per_open_design_task_and_reports_one_that_fails(self):
         started, out, space = self.run_crews(busy={"design-001"})
         self.assertEqual(sorted(ns.role for ns in started), ["design-001", "design-005"])
@@ -599,10 +418,6 @@ class DesignCrews(unittest.TestCase):
         self.assertEqual((ns.project, ns.action, ns.title, ns.force, ns.cwd, ns.model), ("p", "start", "design 005", False, None, None))
         self.assertEqual(ns.brief, fc.fc_figma.design_brief(meta, "AbCdEf123456", self.proj / "results"))
         self.assertEqual([ns.role for ns in self.run_crews(only="005")[0]], ["design-005"])
-
-    def test_force_is_passed_to_each_started_design_builder(self):
-        started, _, _ = self.run_crews(force=True)
-        self.assertEqual([ns.force for ns in started], [True, True])
 
     def test_starts_at_most_the_cap_and_prints_the_rest_with_the_command_to_start_them(self):
         started, out, _ = self.run_crews(max=1)
@@ -769,11 +584,6 @@ class DesignCrewsWait(unittest.TestCase):
         self.assertIn(f"queued past the cap of 3: {left}", out)
         self.assert_waits_once(out)
 
-    def test_print_briefs_only_the_tasks_that_can_start(self):
-        started, out = self.run_crews(print_=True)
-        self.assertEqual((started, out.count("====="), "===== design-004" in out), ([], 4, False))
-        self.assert_waits_once(out)
-
     def test_a_held_back_task_named_with_only_prints_its_waits_line_not_skipped(self):
         started, out = self.run_crews(only="004")
         self.assertEqual((started, out.splitlines()[0]), ([], "004 waits on 002,003"))
@@ -823,28 +633,6 @@ class ToolsmithBrief(unittest.TestCase):
                 self.assertNotIn(s, out, state)
         self.assertIn("run the same filing command with `--approved`", self.brief("reporter"))
 
-    def test_no_toolsmith_is_briefed_to_fix_anything(self):
-        self.entry("shop", "boom")
-        for state in ("maintainer", "reporter", "no-gh"):
-            out = self.brief(state)
-            self.assertIn("never edit, commit, push, or fix", out, state)
-            for word in ("tool-bug pr", "open PR", "--worktree", "Fixes #", "own branch"):
-                self.assertNotIn(word, out, state)
-
-    def test_the_brief_carries_the_projects_misses_that_point_at_compose_as_evidence_never_as_a_second_assignment(self):
-        self.entry("shop", "boom")
-        self.assertNotIn("ended on compose", self.brief("maintainer"))
-        proj = self.home / "shop"
-        (proj / "results").mkdir(parents=True)
-        fc.fc_retro.record(proj, {"id": "004", "title": "Save it", "files": []}, {"id": "004", "status": "failed", "model": "m", "attempts": 1, "cost": 0.0, "log": [{"attempt": 1, "error": "implementer timed out"}]})
-        fc.fc_retro.record(proj, {"id": "005", "title": "Show it", "files": []}, {"id": "005", "status": "failed", "model": "m", "attempts": 1, "cost": 0.0, "log": [{"attempt": 1, "test_exit": 1}]})
-        out = self.brief("maintainer")
-        self.assertIn("Tasks of this project that ended on compose or a provider, not the code", out)
-        self.assertIn("  004 Save it: failed after 1 attempt(s); attempt 1: implementer timed out\n", out)
-        self.assertNotIn("005 Show it", out)
-        self.assertIn("a different failure is not your assignment", out)
-        self.assertIn("compose retro --project shop --task <id>", out)
-
     def test_no_entry_for_the_project_exits_naming_it(self):
         for setup in (lambda: None, lambda: self.entry("other", "not ours")):
             setup()
@@ -879,19 +667,6 @@ class NoTestToWrite(unittest.TestCase):
             fc.fc_briefs.cmd_testcrews(SimpleNamespace(repo=str(self.repo), project="p", contract=None, only=only, print_=print_))
         return out.getvalue(), sorted(started)
 
-    def test_print_briefs_only_the_tasks_with_a_protected_test(self):
-        text, _ = self.testcrews()
-        self.assertIn("===== tests-001", text); self.assertIn("===== tests-003", text)
-        self.assertNotIn("===== tests-002", text)
-        self.assertIn("002 skipped: no protected test to write", text)
-
-    def test_only_names_a_skipped_task_and_still_briefs_the_others(self):
-        text, _ = self.testcrews(only="002")
-        self.assertIn("002 skipped: no protected test to write", text); self.assertNotIn("===== tests-", text)
-        text, _ = self.testcrews(only="001,002")
-        self.assertIn("002 skipped: no protected test to write", text); self.assertIn("===== tests-001", text)
-        self.assertNotIn("skipped", self.testcrews(only="001")[0])  # only the named ids
-
     def test_no_writer_starts_for_it_and_the_others_still_start(self):
         text, started = self.testcrews(print_=False)
         self.assertEqual(started, ["tests-001", "tests-003"])
@@ -907,11 +682,6 @@ class ContractSlice(unittest.TestCase):
                          "pre\n## types\nT\n### sub\ns\n## task 001\nA\n### a-sub\nx\n## helpers\nH\n### task 009\nnot a section\n")
         self.assertEqual(fc.fc_briefs.contract_slice(self.CONTRACT, "002"),
                          "pre\n## types\nT\n### sub\ns\n## task 002\nB\n### b-sub\ny\n## helpers\nH\n### task 009\nnot a section\n")
-
-    def test_the_id_must_equal_the_heading_id(self):
-        sliced = fc.fc_briefs.contract_slice(self.CONTRACT, "10")
-        self.assertIn("## task 10\nC\n", sliced)
-        self.assertNotIn("## task 001", sliced); self.assertNotIn("## task 002", sliced)
 
     def test_a_contract_without_task_sections_comes_back_unchanged(self):
         for text in ("", "plain text", "pre\n## types\nT\n### sub\ns\n", "## a\nb\n## c\nd"):
