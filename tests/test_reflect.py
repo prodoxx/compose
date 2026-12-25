@@ -171,6 +171,13 @@ class Reflect(unittest.TestCase):
             fc.fc_change.cmd_reflect(SimpleNamespace(evidence=None, dismiss="a false alarm", against=None))
         self.assertIn("dismissed", out.getvalue())
 
+    def test_the_command_takes_evidence_or_a_dismissal(self):
+        proj = project()
+        with mock.patch.object(fc.fc_core, "project_dir", lambda a: proj), redirect_stdout(io.StringIO()):
+            for kw in ({"evidence": None, "dismiss": None}, {"evidence": "x", "dismiss": "y"}):
+                with self.assertRaises(SystemExit):
+                    fc.fc_change.cmd_reflect(SimpleNamespace(against=None, **kw))
+
 
 
 class WatchReflect(unittest.TestCase):
