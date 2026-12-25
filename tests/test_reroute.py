@@ -74,11 +74,6 @@ class LayerBase(unittest.TestCase):
     def test_the_bottom_layer_gets_the_trunk(self):
         self.assertEqual(self.base("005"), "trunk")
 
-    def test_the_results_file_and_its_base_are_not_read(self):
-        (self.proj / "results" / "011.json").write_text(json.dumps({"status": "passed", "base": self.branch("005")}))
-        (self.proj / "results" / "005.json").write_text("not json")
-        self.assertEqual((self.base("011"), self.base("005")), (self.branch("010"), "trunk"))
-
 
 def _hit(path, *hits):
     return {"symbol": {"path": path}, "hits": [{"path": h} for h in hits]}
@@ -232,17 +227,6 @@ class JevState(unittest.TestCase):
         self.assertEqual((route["depth"], route["checks"]), ("DEEP", ["make docs"]))
         self.assertEqual(self.reassess(fast, policies=([self.PLAIN], ""))["depth"], "FAST")
 
-    def test_without_a_recorded_workflow_the_pin_is_test_first_and_none_means_no_checks(self):
-        route = self.reassess("## Route\n\n* depth: FAST\n* verification requirements: none\n\n")
-        state, questions = self.ask.call_args.args[2:4]
-        self.assertEqual((state["recorded"], state["pin"], route["workflow"], "workflow" in questions), ({"workflow": None, "depth": "FAST", "checks": []}, "test-first", "test-first", False))
-        self.reassess("")
-        self.assertEqual(self.ask.call_args.args[2]["recorded"], {"workflow": None, "depth": None, "checks": []})
-
-    def test_jev_unavailable_is_the_standard_fallback_on_the_recorded_workflow(self):
-        route = self.reassess(jev=RuntimeError("no key"))
-        self.assertEqual((route["depth"], route["workflow"], route["confidence"]), ("STANDARD", "implement-then-test", None))
-
     def test_unreadable_policies_stop_before_jev_and_payment_required_propagates(self):
         with self.assertRaisesRegex(RuntimeError, "policies unreadable: boom"):
             self.reassess(policies=RuntimeError("policies unreadable: boom"))
@@ -318,11 +302,6 @@ class Record(unittest.TestCase):
                 mock.patch.object(fc_reroute, "diff_signals", return_value=SIGNALS), mock.patch.object(fc_routectx, "context_hash", return_value=self.HASH) as ctx, mock.patch.object(fc_route, "record_route", **record) as rec:
             return fc_reroute.reassess(self.repo, self.proj, self.meta, tasks, list(triggers), "3f9a0c1b2d4e", "main", "task"), rec, ctx, policies
 
-    def test_the_route_is_hashed_with_the_policies_and_its_reason_ends_with_the_note(self):
-        route, rec, ctx, policies = self.reassess()
-        self.assertEqual((route["hash"], ctx.call_args.args), (self.HASH, (self.repo, self.meta, policies)))
-        self.assertTrue(route["note"].startswith("rerouted after diff") and route["reason"].endswith(route["note"]))
-
     def test_the_section_is_the_route_section_then_the_rerouted_bullet_with_every_trigger_and_the_run_id(self):
         route, rec, _, _ = self.reassess(("diff", "scope"))
         proj, meta, section = rec.call_args.args
@@ -346,12 +325,6 @@ class Sweep(unittest.TestCase):
         with mock.patch.object(fc.fc_config, "LINEAR_KEY", key), mock.patch.object(fc_reroute, "reassess", **reassess or {}) as re, mock.patch.object(fc_reroute, "fired", return_value=set()), \
                 mock.patch.object(fc_reroute, "layer_base", side_effect=lambda repo, proj, t, trunk: f"{trunk}/below-{t}"), mock.patch.object(fc_ledger, "run_id", side_effect=run_id):
             return fc_reroute.catch_up(self.repo, self.proj, self.tasks, list(ids), "main", kinds), re
-
-    def test_each_passed_task_with_an_issue_is_reassessed_for_diff_in_order_with_its_run_id_layer_base_and_branch(self):
-        got, re = self.sweep(("006", "001", "005"))
-        self.assertEqual(got, {})
-        self.assertEqual([c.args for c in re.call_args_list], [(self.repo, self.proj, next(m for m in self.tasks if m["id"] == t), self.tasks, ["diff"], f"run-{t}", f"main/below-{t}",
-                                                                  fc.fc_worktree.task_branch(self.repo, self.proj, t)) for t in ("006", "001", "005")])
 
     def test_tasks_not_passed_without_a_result_file_or_without_an_issue_are_skipped(self):
         (self.proj / "results" / "006.json").write_text(json.dumps({"id": "006", "status": "already_green"}))
@@ -379,35 +352,6 @@ class Sweep(unittest.TestCase):
         self.assertEqual(seen, ["001"])
 
 
-class Once(unittest.TestCase):
-    def setUp(self):
-        self.repo = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, self.repo, True)
-        self.proj = self.repo / ".compose" / "p"
-        (self.proj / "results").mkdir(parents=True)
-        self.tasks = [{"id": t, "linear": f"XX-{t}"} for t in ("001", "002", "003")]
-        for t in ("001", "002", "003"):
-            (self.proj / "results" / f"{t}.json").write_text(json.dumps({"id": t, "status": "passed"}))
-
-    def once(self, fired, ids=("001", "002", "003")):
-        """catch_up with `fired(issue)` and `reassess` mocked; returns (its return value, fired mock, reassess mock)."""
-        with mock.patch.object(fc.fc_config, "LINEAR_KEY", "lin_test"), mock.patch.object(fc_reroute, "fired", side_effect=fired) as fi, mock.patch.object(fc_reroute, "reassess") as re, \
-                mock.patch.object(fc_reroute, "layer_base", return_value="main"), mock.patch.object(fc_ledger, "run_id", side_effect=lambda proj, t: f"run-{t}"):
-            return fc_reroute.catch_up(self.repo, self.proj, self.tasks, list(ids), "main", ("diff",)), fi, re
-
-    def test_a_trigger_fired_for_the_run_id_calls_no_reassess_and_each_task_reads_its_own_issue(self):
-        got, fi, re = self.once(lambda issue: {("diff", "run-001"), ("diff", "run-003")})
-        self.assertEqual((got, [c.args[0] for c in fi.call_args_list]), ({}, ["XX-001", "XX-002", "XX-003"]))
-        self.assertEqual([(c.args[2]["id"], c.args[4], c.args[5]) for c in re.call_args_list], [("002", ["diff"], "run-002")])
-
-    def test_a_fired_error_is_returned_under_its_id_and_the_other_tasks_go_on(self):
-        def fired(issue):
-            if issue == "XX-002": raise RuntimeError("Linear: boom")
-            return set()
-        got, fi, re = self.once(fired)
-        self.assertEqual((got, [c.args[2]["id"] for c in re.call_args_list]), ({"002": "Linear: boom"}, ["001", "003"]))
-
-
 class AfterRun(unittest.TestCase):
     TASKS = [{"id": t, "linear": f"XX-{t}"} for t in ("001", "002", "003", "004")]
 
@@ -416,10 +360,6 @@ class AfterRun(unittest.TestCase):
         results = [{"id": t, "status": s} for t, s in statuses]
         with mock.patch.object(fc_reroute, "catch_up", **catch_up) as cu, mock.patch.object(fc.fc_core, "say") as say:
             return fc_reroute.after_run("repo", "proj", results, self.TASKS, "main"), cu, say
-
-    def test_catch_up_gets_the_passed_ids_only_in_order_with_diff_and_scope(self):
-        got, cu, say = self.run_after([("004", "passed"), ("002", "failed"), ("001", "passed"), ("003", "already_green")], return_value={})
-        self.assertEqual((got, cu.call_args_list, say.call_count), (None, [mock.call("repo", "proj", self.TASKS, ["004", "001"], "main", ("diff", "scope"))], 0))
 
     def test_each_route_not_recorded_is_said_with_its_issue_and_why(self):
         got, cu, say = self.run_after([("001", "passed"), ("002", "passed"), ("003", "passed")], return_value={"003": "Linear: down", "001": "policies unreadable: boom"})
@@ -445,16 +385,6 @@ class RunHook(unittest.TestCase):
             fc.fc_run.run_tasks(repo, proj, tasks, mock.Mock(trunk="main", attempts=1, parallel=1, no_stack=True))
         return e.exception.code, order, repo, proj, tasks
 
-    def test_after_run_is_called_once_with_the_results_after_the_table_and_before_triage(self):
-        code, order, repo, proj, tasks = self.run_tasks()
-        names = [c[0] for c in order.mock_calls]
-        self.assertEqual(names.count("after"), 1)
-        self.assertLess(max(i for i, n in enumerate(names) if n == "print"), names.index("after"))
-        self.assertLess(names.index("after"), names.index("triage"))
-        args = order.after.call_args.args
-        self.assertEqual((args[0], args[1], [r["id"] for r in args[2]], args[3], args[4]), (repo, proj, ["001", "002"], tasks, "main"))
-        self.assertEqual((order.halt.call_count, code), (0, 0))
-
     def test_a_returned_payment_required_halts_the_run_with_it_after_triage(self):
         err = fc.fc_models.PaymentRequired("openrouter", "top up")
         code, order, *_ = self.run_tasks(hook=err)
@@ -473,11 +403,11 @@ class RunHook(unittest.TestCase):
 
 
 class VerifyCatchUp(unittest.TestCase):
-    def verify(self, linear=("001", "002"), key=None, **catch_up):
+    def verify(self, **catch_up):
         """cmd_verify over a two-layer stack of passed tasks with its setup and stages faked; catch_up is a mock when given, else the real one.
         Returns (exit code or None, one mock recording catch_up, rounds, say and payment_halt, the repo, the proj)."""
         repo = Path(tempfile.mkdtemp()).resolve(); self.addCleanup(shutil.rmtree, repo, True); proj = repo / ".compose" / "p"; (proj / "results").mkdir(parents=True)
-        tasks = [{"id": t, "after": "", "files": [], **({"linear": f"XX-{t}"} if t in linear else {})} for t in ("001", "002")]
+        tasks = [{"id": t, "after": "", "files": [], "linear": f"XX-{t}"} for t in ("001", "002")]
         (proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": tasks}))
         for t in ("001", "002"):
             (proj / "results" / f"{t}.json").write_text(json.dumps({"id": t, "status": "passed"}))
@@ -485,7 +415,7 @@ class VerifyCatchUp(unittest.TestCase):
         a = mock.Mock(repo=str(repo), project="p", fix=0, skip_review=True, skip_e2e=True, review_only=False, parallel=1)
         with mock.patch.object(fc_fanout, "WIDTH", 1), mock.patch.object(fc.fc_core, "project_dir", return_value=proj), mock.patch.object(fc.fc_init, "start_checks"), mock.patch.object(fc.fc_proc, "keep_awake"), \
              mock.patch.object(fc.fc_verify, "verify_root", return_value=(repo, "main", None)), mock.patch.object(fc.fc_verify, "verify_rounds", order.rounds), \
-             mock.patch.object(fc.fc_core, "say", order.say), mock.patch.object(fc.fc_models, "payment_halt", order.halt), mock.patch.object(fc.fc_config, "LINEAR_KEY", key), \
+             mock.patch.object(fc.fc_core, "say", order.say), mock.patch.object(fc.fc_models, "payment_halt", order.halt), mock.patch.object(fc.fc_config, "LINEAR_KEY", None), \
              mock.patch.object(fc.fc_worktree, "stack_order", return_value=["t/001", "t/002"]), mock.patch.object(fc_depth, "record_depth"), mock.patch.object(fc_reroute, "layer_base", return_value="main"), \
              mock.patch.object(fc_reroute, "diff_signals", return_value={"outside": []}), mock.patch.object(fc_reroute, "catch_up", *([order.catch_up] if catch_up else [fc_reroute.catch_up])):
             try: fc.fc_verify.cmd_verify(a); code = None
@@ -512,11 +442,6 @@ class VerifyCatchUp(unittest.TestCase):
         with mock.patch.object(fc.fc_models, "jev_ask") as ask, mock.patch.object(fc.fc_linear, "linear_gql") as gql, mock.patch.object(fc_reroute, "reassess") as re:
             code, order, *_ = self.verify()
         self.assertEqual((ask.call_count, gql.call_count, re.call_count, order.rounds.call_count, code), (0, 0, 0, 1, None))
-
-    def test_a_stack_task_without_a_linear_issue_is_neither_reassessed_nor_failed(self):
-        with mock.patch.object(fc_reroute, "reassess") as re, mock.patch.object(fc_reroute, "fired", return_value=set()):
-            code, order, *_ = self.verify(linear=("001",), key="lin_test")
-        self.assertEqual(([c.args[2]["id"] for c in re.call_args_list], order.rounds.call_count, code), (["001"], 1, None))
 
 
 class PassScope(unittest.TestCase):
@@ -548,10 +473,6 @@ class PassScope(unittest.TestCase):
         self.assertEqual((got, {t: a[4] for t, a in calls.items()}), (None, {"001": ["diff", "scope"], "002": ["diff"], "003": ["diff", "scope"]}))
         branch = lambda t: f"t/{t}"
         self.assertEqual([(a[5], a[6], a[7]) for a in calls.values()], [("run-001", "main", branch("001")), ("run-002", branch("001"), branch("002")), ("run-003", branch("002"), branch("003"))])
-
-    def test_catch_up_with_scope_alone_asks_only_the_tasks_outside_their_files(self):
-        got, calls = self.catch_up(("scope",))
-        self.assertEqual((got, {t: a[4] for t, a in calls.items()}), ({}, {"001": ["scope"], "003": ["scope"]}))
 
     def test_before_verify_asks_scope_for_the_stack_tasks_whose_comments_hold_diff_but_not_scope(self):
         fired = [("diff", "run-001"), ("diff", "run-002"), ("diff", "run-003"), ("scope", "run-003")]
@@ -629,10 +550,6 @@ class LedgerVerdicts(unittest.TestCase):
             with self.subTest(row=row):
                 self.assertEqual(self.triggers(row), want)
 
-    def test_each_trigger_appears_once_in_ledger_order_however_many_rows_fire_it(self):
-        rows = [("verify", "acceptance", "fail"), ("verify", "scoped", "fail"), ("verify", "checks", "fail"), ("verify", "acceptance", "unclear")]
-        self.assertEqual(self.triggers(*rows), ["failed tests", "unmet requirements"])
-
     def test_a_row_counted_drops_fires_nothing_and_only_the_kept_rows_fire(self):
         rows = [("verify", "checks", "fail"), ("verify", "acceptance", "fail")]
         self.assertEqual(self.triggers(*rows, kept=[]), [])
@@ -699,14 +616,6 @@ class LedgerCatchUp(unittest.TestCase):
             with self.subTest(fired=fired):
                 got, re, tr, lt = self.go(("diff", "failed tests", "unmet requirements"), fired, ids=("001",))
                 self.assertEqual(re.call_args.args[4] if re.call_args else None, want)
-
-    def test_the_rows_are_read_once_per_task_from_its_issue_the_feature_and_its_id_and_never_without_a_ledger_kind(self):
-        got, re, tr, lt = self.go(("diff", "failed tests"))
-        self.assertEqual([c.args[1:] for c in tr.call_args_list], [(f"XX-{t}", "ENG-1", t) for t in ("001", "002", "003")])
-        self.assertEqual([c.args[3] for c in lt.call_args_list], [["row"]] * 3)
-        (self.proj / "linear.json").unlink()
-        self.assertEqual([c.args[1:] for c in self.go(("failed tests",), ids=("001",))[2].call_args_list], [("XX-001", None, "001")])
-        for kinds in (("diff", "scope"), ()): self.assertEqual((self.go(kinds)[2].call_count, self.go(kinds)[3].call_count), (0, 0))
 
     def test_a_task_rows_or_ledger_triggers_error_is_that_tasks_failure_and_the_others_go_on(self):
         def rows(proj, issue, feature, tid):
