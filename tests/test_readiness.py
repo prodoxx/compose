@@ -223,6 +223,14 @@ class Judge(unittest.TestCase):
 
 
 class ClaudeJson(unittest.TestCase):
+    def test_claude_json_passes_effort(self):
+        for effort, want in (("high", True), (None, False)):
+            with mock.patch.object(fc_claude.fc_proc, "run", return_value=mock.Mock(stdout='{"result": "{}"}', stderr="", returncode=0)) as run:
+                fc_claude.claude_json("s", "u", "claude:claude-opus-5-5", effort=effort)
+            cmd = run.call_args.args[0]
+            self.assertEqual("--effort" in cmd, want)
+            if want:
+                self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
 
 
     def test_a_call_on_the_subscription_puts_its_list_price_in_the_ledger_beside_its_zero_cost(self):
@@ -439,6 +447,19 @@ class Cli(unittest.TestCase):
             self.cli("ENG-7")
         self.assertIn("readiness", str(e.exception.code))
 
+    def test_a_task_id_is_one_refusal_line_and_json_prints_the_results(self):
+        def sr(repo, s, refresh, write):
+            if s == "ENG-9":
+                raise fc_readiness.NotAStory("ENG-9 is a task: the planner's task lint judges tasks")
+            return READY
+        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr), self.assertRaises(SystemExit) as e:
+            self.cli("ENG-9")
+        self.assertEqual(e.exception.code, 1)
+        self.assertEqual(self.out.strip(), "ENG-9 refused: ENG-9 is a task: the planner's task lint judges tasks")
+        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr):
+            self.cli("ENG-7", json=True)
+        self.assertEqual(json.loads(self.out)[0]["id"], "ENG-7")
+
     def test_json_lists_a_refused_story_and_an_errored_story_and_keeps_judging(self):
         def sr(repo, s, refresh, write):
             if s == "ENG-9":
@@ -464,6 +485,17 @@ class Cli(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
         got = json.loads(self.out)
         self.assertEqual((got[0]["id"], got[0]["error"], got[1]["id"]), ("ENG-6", "connection reset", "ENG-7"))
+
+    def test_an_errored_story_is_a_line_and_the_next_story_is_still_judged(self):
+        def sr(repo, s, refresh, write):
+            if s == "ENG-6":
+                raise RuntimeError("the judge failed")
+            return READY
+        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr), self.assertRaises(SystemExit) as e:
+            self.cli("ENG-6", "ENG-7")
+        self.assertEqual(e.exception.code, 1)
+        self.assertEqual(self.out.splitlines(), ["ENG-6 not judged: the judge failed", "ENG-7 ready"])
+        self.assertLessEqual(self.out.splitlines()[0].count("readiness:"), 1, "no doubled readiness: prefix")
 
 if __name__ == "__main__":
     unittest.main()
