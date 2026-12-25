@@ -68,7 +68,7 @@ def judge(repo, proj, top):
     """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)
     and whether it waits only for tasks of another repo (`elsewhere`) or, of this repo, only for the checks to run at `top` (`not_run`)} of every story judged,
     what the rule does not judge: how many stories are `unlabelled`, how many labelled ones are `uncovered`, their tasks naming no criteria, and each criterion
-    `dismissed`, as [story, AC, the reason]) at the commit `top`."""
+    `dismissed`, as [story, AC, the reason], of any story of the project, a Done or an unjudged one too) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
@@ -77,23 +77,28 @@ def judge(repo, proj, top):
     off = "" if fc_core.project_config(proj).get("jev_acceptance", True) else JUDGE_OFF
     checks, out, blind = checks_gap(repo, proj, feature, top), {}, {"unlabelled": 0, "uncovered": 0, "dismissed": []}
     for sid, story, kids in fc_ac.stories(issues):
-        if story.get("status") == "Done":
-            continue
         labels = fc_routerec.story_proofs(story["description"])
         acs, tasks = fc_ac.trace(story["description"], kids)
+        verdicts = {r["ac"]: r for r in ((accepted.get("stories") or {}).get(sid) or {}).get("rows") or []}
+        waived = set()  # counts as proven, and stays in sight: of every story, also one the rule does not judge
+        for n, text in acs:
+            verdict = verdicts.get(n, {})
+            by_row = verdict.get("criterion") == text and (verdict.get("dismissed") or dismissed.get(verdict.get("id")))
+            if reason := by_row or dismissed.get(fc_ledger.story_criterion_id(sid, n, text)):
+                waived.add(n)
+                blind["dismissed"].append([sid, f"AC{n}", str(reason)])
+        if story.get("status") == "Done":
+            continue
         if labels is None or not fc_ac.checked(tasks):  # no `covers:` at all: nothing says which criteria are built
             blind["unlabelled" if labels is None else "uncovered"] += 1
             continue
-        verdicts = {r["ac"]: r for r in ((accepted.get("stories") or {}).get(sid) or {}).get("rows") or []}
         for n, text in acs:
             cover = sorted(t for t, v in tasks.items() if n in (v or ()))
             if not built & set(cover):
                 continue
             found, gap = out.setdefault(sid, []), ""
             cid, verdict, label = fc_ledger.story_criterion_id(sid, n, text), verdicts.get(n, {}), labels.get(n, "?")
-            waived = verdict.get("criterion") == text and (verdict.get("dismissed") or dismissed.get(verdict.get("id")))
-            if reason := waived or dismissed.get(cid):  # counts as proven, and stays in sight
-                blind["dismissed"].append([sid, f"AC{n}", str(reason)])
+            if n in waived:
                 continue
             unbuilt = [t for t in cover if t not in built]
             why = [f"task {t} has not passed its check" for t in unbuilt if t not in aside]

@@ -197,6 +197,8 @@ class Unproven(unittest.TestCase):
         self.check()
         self.assertEqual(fc_proof.verify_lines(self.repo, self.proj, TOP), ["proof  ok", "2 criteria dismissed:", "  JOB-1 AC1 seen by the owner 1", "  JOB-1 AC2 seen by the owner 2"])
         self.assertEqual(fc.fc_status.proof_lines(self.proj), ["  2 criteria dismissed:", "    JOB-1 AC1 seen by the owner 1", "    JOB-1 AC2 seen by the owner 2"])
+        self.sync(proof="")  # a story with no labels: its NOT_MET fails verify, and the dismissal that answers it stays in sight too
+        self.assertEqual(fc_proof.verify_lines(self.repo, self.proj, TOP)[2:], ["2 criteria dismissed:", "  JOB-1 AC1 seen by the owner 1", "  JOB-1 AC2 seen by the owner 2"])
 
     def refusal(self):
         """What the submit gate says before it looks at a layer, "" when it goes on to them."""
