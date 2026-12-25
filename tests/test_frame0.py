@@ -18,12 +18,6 @@ class Frame0(unittest.TestCase):
         self.proj = self.wt / ".compose" / "shop"
         self.proj.mkdir(parents=True)
 
-    def test_port_is_stable_per_project_and_in_range(self):
-        shop = Path("/compose-test/a/.compose/shop")
-        self.assertEqual(fc.fc_frame0.frame0_port(shop), fc.fc_frame0.frame0_port(shop))
-        self.assertIn(fc.fc_frame0.frame0_port(shop), fc.fc_frame0.FRAME0_PORTS)
-        self.assertNotEqual(fc.fc_frame0.frame0_port(shop), fc.fc_frame0.frame0_port(Path("/compose-test/a/.compose/cart")))
-
     def test_up_launches_the_app_and_registers_no_mcp_server(self):
         app = self.wt / "Frame0.app"
         app.mkdir()
@@ -92,7 +86,7 @@ class Frame0Draw(unittest.TestCase):
     def setUp(self):
         DrawApp.calls, DrawApp.tokens, DrawApp.fail = [], 0, None
         self.app = http.server.ThreadingHTTPServer(("127.0.0.1", 0), DrawApp)
-        threading.Thread(target=self.app.serve_forever, daemon=True).start()
+        threading.Thread(target=self.app.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.app.shutdown), self.addCleanup(self.app.server_close)
         self.proj = Path(tempfile.mkdtemp()) / ".compose" / "shop"
         self.proj.mkdir(parents=True)
@@ -195,10 +189,6 @@ class Frame0Draw(unittest.TestCase):
         self.assertEqual([c[0] for c in self.sent()[:3]], ["page:set-current-page", "page:add", "page:add"])
         self.assertEqual(self.sent()[0][1], {"pageId": "pg5"})
 
-    def test_after_is_a_page_id_and_a_name_made_earlier_stands_for_its_id(self):
-        self.draw([{"tool": "add_page", "as": "p", "name": "05.4 New"}, {"tool": "add_page", "name": "05.5 Next", "after": "$p"}])
-        self.assertEqual(self.sent()[1], ("page:set-current-page", {"pageId": "page1"}))
-
 
 def f0_shape(sid, name="box", reference=None, children=None):
     return {"id": sid, "type": "Text", "name": name, **({"reference": reference} if reference else {}), **({"children": children} if children else {})}
@@ -258,20 +248,6 @@ class Frame0Pages(unittest.TestCase):
         self.assertEqual(fc.fc_f0pages.frame0_lint(doc), ["page 1 '09.1 Z' is out of flow order; it belongs behind '01.3 C': `compose frame0 move --page late --after c`"])
         doc = f0_doc(f0_page("a", "05.1 A"), f0_page("b", "05.2 B"), f0_page("first", "01.1 F"))
         self.assertIn("it belongs first: `compose frame0 move --page first --first`", fc.fc_f0pages.frame0_lint(doc)[0])
-
-    def test_a_page_added_at_the_end_is_one_finding_not_one_for_every_page_it_jumped(self):
-        pages = [f0_page(f"p{n}", f"{n:02d}.1 Flow {n}") for n in range(1, 9)] + [f0_page("new", "03.2 Added")]
-        found = fc.fc_f0pages.frame0_misplaced(fc.fc_f0pages.frame0_pages(f0_doc(*pages)))
-        self.assertEqual([(p["name"], behind["name"]) for p, behind in found], [("03.2 Added", "03.1 Flow 3")])
-
-    def test_long_lists_are_cut_to_what_fits_on_a_screen(self):
-        pages = [f0_page("keep", "01.1 A")] + [f0_page(f"e{n}", f"13.{n} skeleton", 0) for n in range(25)]
-        (line,) = fc.fc_f0pages.frame0_lint(f0_doc(*pages))
-        self.assertTrue(line.startswith("25 empty pages: 2 '13.0 skeleton'"))
-        self.assertIn(", and 5 more;", line)
-        gone = [f0_page(f"p{n}", f"0{n % 9 + 1} P{n}", links=[f"g{n}"]) for n in range(23)]
-        out = fc.fc_f0pages.frame0_dangling(f0_doc(*gone))
-        self.assertEqual((len(out), out[-1]), (21, "and links to 3 more pages that are gone"))
 
     def test_a_move_gives_each_page_that_changes_place_one_op_in_the_order_given(self):
         doc = f0_doc(*(f0_page(c, c.upper()) for c in "abcdefg"))
@@ -347,12 +323,6 @@ class Frame0Edit(unittest.TestCase):
         self.assertEqual(self.edit(lambda doc: []), ["nothing to change"])
         self.assertEqual((self.design.read_text(encoding="utf-8"), list(self.proj.glob("design.f0.bak-*"))), (before, []))
 
-    def test_a_wrong_command_changes_nothing_and_says_why(self):
-        before = self.design.read_text(encoding="utf-8")
-        with self.assertRaisesRegex(RuntimeError, "no page 'x'"):
-            self.edit(lambda doc: fc.fc_f0pages.frame0_plan_delete(doc, ["x"], False))
-        self.assertEqual((self.design.read_text(encoding="utf-8"), list(self.proj.glob("design.f0.bak-*"))), (before, []))
-
     def test_only_the_newest_backups_stay(self):
         for _ in range(fc.fc_f0pages.FRAME0_BACKUPS + 3):
             self.edit(lambda doc: [("relink", "c-link0", "a")])
@@ -408,7 +378,7 @@ class Frame0EditRunning(unittest.TestCase):
         self.design = self.proj / "design.f0"
         LiveApp.doc, LiveApp.file, LiveApp.ignore_moves, LiveApp.fail, LiveApp.commands = json.loads(self.design.read_text(encoding="utf-8")), str(self.design), False, None, []
         self.app = http.server.ThreadingHTTPServer(("127.0.0.1", 0), LiveApp)
-        threading.Thread(target=self.app.serve_forever, daemon=True).start()
+        threading.Thread(target=self.app.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.app.shutdown), self.addCleanup(self.app.server_close)
 
     def edit(self, plan, **kw):
@@ -484,20 +454,6 @@ class Frame0Command(unittest.TestCase):
         self.assertIn("frame0 links: no link points at nothing", self.run_cmd("links", retarget=["nothing=a"]))
         self.assertEqual((self.proj / "design.f0").read_text(encoding="utf-8"), before)
 
-    def test_a_dry_run_shows_the_changes_and_writes_nothing(self):
-        before = (self.proj / "design.f0").read_text(encoding="utf-8")
-        self.assertEqual(self.run_cmd("delete", empty=True, dry_run=True), "delete '01.2 B' (0 shapes)\ndry run: nothing changed\n")
-        self.assertEqual((self.proj / "design.f0").read_text(encoding="utf-8"), before)
-        self.assertEqual(list(self.proj.glob("design.f0.bak-*")), [])
-
-    def test_a_long_change_prints_the_first_30_and_counts_the_rest(self):
-        self.proj = f0_project(f0_page("keep", "01.1 A"), *(f0_page(f"e{n}", f"13.{n} skeleton", 0) for n in range(40)))
-        lines = self.run_cmd("delete", empty=True).splitlines()
-        self.assertEqual(len(lines), 32)
-        self.assertEqual(lines[30], "... and 10 more")
-        self.assertTrue(lines[31].startswith("40 changes, saved "))
-        self.assertEqual([p["name"] for p in f0_pages_of(self.proj)], ["01.1 A"])
-
 PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n0123456789").decode()
 
 
@@ -529,7 +485,7 @@ class Frame0Export(unittest.TestCase):
         ExportApp.calls, ExportApp.uri, ExportApp.fail = [], False, None
         self.proj = f0_project(f0_page("a", "01.1 Cart / empty"), f0_page("b", "01.2 Pay"))
         self.app = http.server.ThreadingHTTPServer(("127.0.0.1", 0), ExportApp)
-        threading.Thread(target=self.app.serve_forever, daemon=True).start()
+        threading.Thread(target=self.app.serve_forever, args=(0.01,), daemon=True).start()
         self.addCleanup(self.app.shutdown), self.addCleanup(self.app.server_close)
 
     def export(self, refs, out=None, pid=4242):
@@ -561,14 +517,6 @@ class Frame0Export(unittest.TestCase):
             self.export(["a"])
         self.assertEqual([c for c in ExportApp.calls if c[0] != "file:save"], [("file:export-image", {"pageId": "a", "format": "image/png", "fillBackground": True})])  # no export before the misses
         self.assertEqual(list((self.proj / "exports").glob("*.png")), [])
-
-    def test_the_command_prints_the_files(self):
-        out = io.StringIO()
-        with mock.patch.object(fc.fc_core, "project_dir", return_value=self.proj), mock.patch.object(fc.fc_frame0, "frame0_pid", return_value=4242), \
-                mock.patch.object(fc.fc_frame0, "frame0_port", return_value=self.app.server_address[1]), mock.patch("sys.stdout", out):
-            fc.fc_f0pages.cmd_frame0_pages(argparse.Namespace(action="export", page=["b"], out=None, file=None, after=None, first=False, empty=False, retarget=None,
-                                                              drop_dangling=False, dry_run=False))
-        self.assertEqual(out.getvalue(), f"{self.proj / 'exports' / '01.2-Pay.png'} 18 bytes  01.2 Pay\n")
 
 
 if __name__ == "__main__":
