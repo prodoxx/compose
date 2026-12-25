@@ -53,6 +53,17 @@ class KeySave(unittest.TestCase):
         self.assertEqual((self.calls, self.env.read_text()), ([], "FIGMA_API_KEY=fig-old\n"))
         self.assertFalse(self.auth.exists())
 
+    def test_skipped_lines(self):
+        fix = "pbpaste | compose workspace key acme"
+        for kind, words in [("openrouter", ["run", "verify", "jev", fix]),
+                            ("linear", ["compose linear", "sync", fix + " --linear"]),
+                            ("figma", ["designer", "compose setup"])]:
+            line = fc_keys.skipped_line(kind, "acme")
+            for word in words: self.assertIn(word, line if " " in word else line.lower())
+        self.assertNotIn("--linear", fc_keys.skipped_line("openrouter", "acme"))
+        for word in ("connector", "claude.ai", "--from-linear"): self.assertNotIn(word, fc_keys.skipped_line("linear", "acme"))
+        self.assertNotIn("workspace key", fc_keys.skipped_line("figma", "acme"))
+
 
 class AskKeys(unittest.TestCase):
     """Each key asked with hidden input: its line, Enter keeps a set key or skips an unset one, a typed key saved, no value shown."""
