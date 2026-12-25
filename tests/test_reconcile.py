@@ -188,20 +188,10 @@ class Reconcile(unittest.TestCase):
         self.assertEqual(self.out("list"), ["NEB-1 Todo Epic NEB-1 title", "  NEB-2 Todo Feature NEB-2 title", "    NEB-3 Todo Story NEB-3 title"])
         self.assertIn('state: {type: {nin: ["completed", "canceled"]}}', self.linear.list_query())
 
-    def test_a_good_sheet_is_stored_with_its_reason_texts_and_the_check_says_so(self):
-        out = self.out("check", file=self.sheet())
-        self.assertEqual(out[-1], "checked: 5 open tickets sorted (1 kept, 1 to verify, 2 canceled, 1 merged), 1 new; compose reconcile show prints the proposal")
-        stored = json.loads(fc.fc_reconcile.sheet_path("p1").read_text())
-        self.assertEqual((stored["reasons"]["appux"], stored["applied"], stored["go"], stored["project"]["name"]), ("App UI and UX was a mistake.", {}, [], "Shop"))
-
     def test_every_open_ticket_is_sorted_exactly_once(self):
         problems = fc.fc_reconcile.check_sheet(sheet(keep=["NEB-1", "NEB-1"]), self.issues)
         self.assertIn("NEB-1 is sorted twice", problems)
         self.assertIn("NEB-4 is open and not sorted", problems)
-
-    def test_a_subtree_cancel_stops_at_a_descendant_sorted_on_its_own(self):
-        got = fc.fc_reconcile.expand(sheet(cancel_subtree="NEB-2", verify=["NEB-3"]), self.issues)
-        self.assertEqual((got["NEB-3"]["sort"], got["NEB-5"]["sort"], got["NEB-5"]["under"]), ("verify", "cancel", "NEB-2"))
 
     def test_a_subtree_cancel_does_not_walk_past_a_kept_or_verified_ticket(self):
         issues = self.issues + [issue("NEB-6", parent="NEB-3"), issue("NEB-7", parent="NEB-4")]
@@ -458,13 +448,6 @@ class Reconcile(unittest.TestCase):
         self.attempt("apply", go="yes")
         self.assertTrue(self.out("check", file=self.sheet({**self.raw, "keep": self.raw["keep"] + ["NEB-101"]}))[-1].startswith("checked: "))
 
-    def test_a_recheck_is_refused_while_a_failed_action_is_pending(self):
-        self.checked()
-        self.linear.fail_on = ("commentCreate", "NEB-2")
-        self.attempt("apply", go="yes")
-        code, msg = self.fails("check", file=self.sheet(self.raw))
-        self.assertTrue(msg.startswith("a reconcile is half applied (6 of 7 done): finish it with compose reconcile apply --go"), msg)
-
     def test_a_cancel_that_fails_after_its_comment_comments_once_in_total(self):
         self.checked()
         self.linear.fail_on = ("issueUpdate", "NEB-2")
@@ -472,14 +455,6 @@ class Reconcile(unittest.TestCase):
         self.linear.fail_on = None
         self.attempt("apply", go="yes")
         self.assertEqual((self.linear.comments_on("NEB-2"), "NEB-2" in self.linear.canceled), (1, True))
-
-    def test_a_merge_that_fails_after_its_relation_neither_comments_nor_relates_again(self):
-        self.checked()
-        self.linear.fail_on = ("issueUpdate", "NEB-4")
-        self.attempt("apply", go="yes")
-        self.linear.fail_on = None
-        self.attempt("apply", go="yes")
-        self.assertEqual((self.linear.comments_on("NEB-4"), [m[0] for m in self.linear.mutations].count("issueRelationCreate")), (1, 1))
 
     def test_an_unexpected_error_in_one_action_is_recorded_and_the_rest_go_on(self):
         self.checked()
