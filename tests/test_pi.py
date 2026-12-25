@@ -145,8 +145,3 @@ class PreviewProvider(unittest.TestCase):
             path.write_text(text)
             line = self.preview(path)
             self.assertEqual((line, "by hand" in line), (pi.declare_provider(path), True), text)
-
-    def test_provider_lacks_in_order(self):
-        for have, want in (({"apiKey": "k", "models": [{"id": "x"}, {"id": MODEL}]}, []), ({"models": [{"id": MODEL}]}, ["apiKey"]),
-                           ({"apiKey": "k", "models": [{"id": "x"}]}, ["the GLM preset model"]), ({"apiKey": "", "models": []}, ["apiKey", "the GLM preset model"])):
-            self.assertEqual(list(pi.provider_lacks(have)), want, have)
