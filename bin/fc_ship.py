@@ -65,7 +65,7 @@ def layer_gate(a, repo, proj, layers, trunk, wt):
     top = gate_top(repo, proj, layers) if fixing else fc_layers.stack_top(repo, proj)
     if why := refusal(repo, proj, top, gated=not fixing):
         return why
-    for line in fc_proof.left_out(proj):  # a submit that goes on says it too: these criteria hold nothing
+    for line in fc_proof.left_out(proj):  # a submit that goes on says it too: these criteria hold nothing, and a dismissed one stays in sight
         fc_core.say(line)
     fc_fanout.widen(cfg, getattr(a, "parallel", None))  # the layers are checked side by side, as wide as a verify works
     try:

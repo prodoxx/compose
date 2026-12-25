@@ -1,6 +1,6 @@
 import json, os, sys, time
 from pathlib import Path
-import fc_ac, fc_cost, fc_core, fc_load, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
+import fc_ac, fc_cost, fc_core, fc_load, fc_proof, fc_standing, fc_tasks, fc_stackhold, fc_worktree, fc_layers, fc_blockers, fc_budget, fc_change, fc_linear, fc_ledger, fc_tierpin, fc_tierspend, fc_update, fc_routecost, fc_shed, fc_history, fc_herdr, fc_fleet, fc_manager, fc_crew, fc_waiting, fc_reviews, fc_wake, fc_repos, fc_where
 
 
 def project_head(repo, proj):
@@ -249,9 +249,9 @@ def submit_line(proj):
     return line
 
 def proof_lines(proj):
-    """How many criteria had no proof when they were last judged, and the first three (results/proof.json)."""
+    """How many criteria had no proof when they were last judged, and the first three, then every criterion dismissed, with its reason (results/proof.json)."""
     rows = [f"    {sid} {ac} {why}" for sid, found in (fc_ac.read(proj / "results" / fc_ac.PROOF).get("stories") or {}).items() for ac, why in found]
-    return [f"  proof {len(rows)} unproven", *rows[:3]] if rows else []
+    return ([f"  proof {len(rows)} unproven", *rows[:3]] if rows else []) + ["  " + l for l in fc_proof.dismissed_lines(proj)]
 
 def short(seconds):
     """A span as the status lines print it: 45s, 12m, 1h05m."""

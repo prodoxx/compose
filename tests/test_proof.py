@@ -189,12 +189,14 @@ class Unproven(unittest.TestCase):
         self.accept(confirmed=None, choice=None)  # a judged story with every criterion proven reads its empty entry, not the judge's file
         self.assertEqual(fc_ac.unproven(self.proj, "JOB-1", {1, 2}), [])
 
-    def test_a_dismissed_criterion_is_proven(self):
+    def test_a_dismissed_criterion_is_proven_and_stays_listed_with_its_reason(self):
         self.checks()
         self.accept(id="abc", confirmed=True)
         ids = [fc_ledger.story_criterion_id("JOB-1", 1, SAVE), "abc"]  # AC1 by its own id, AC2 by the id verify printed for its NOT_MET
-        (self.proj / "dismissed.json").write_text(json.dumps([{"id": i, "reason": "seen by the owner"} for i in ids]))
+        (self.proj / "dismissed.json").write_text(json.dumps([{"id": i, "reason": f"seen by the owner {n}"} for n, i in enumerate(ids, 1)]))
         self.check()
+        self.assertEqual(fc_proof.verify_lines(self.repo, self.proj, TOP), ["proof  ok", "2 criteria dismissed:", "  JOB-1 AC1 seen by the owner 1", "  JOB-1 AC2 seen by the owner 2"])
+        self.assertEqual(fc.fc_status.proof_lines(self.proj), ["  2 criteria dismissed:", "    JOB-1 AC1 seen by the owner 1", "    JOB-1 AC2 seen by the owner 2"])
 
     def refusal(self):
         """What the submit gate says before it looks at a layer, "" when it goes on to them."""
@@ -263,7 +265,9 @@ class Unproven(unittest.TestCase):
             self.assertIn("submit refused", self.refusal())
             a.reason = "the owner saw it: the browser host is down"
             fc.fc_taskreview.cmd_review(a)
-        self.assertEqual(self.refusal(), "")
+        with mock.patch.object(fc.fc_core, "say") as say:
+            self.assertEqual(self.refusal(), "")
+        self.assertEqual([c.args[0] for c in say.call_args_list], ["1 criterion dismissed:", "  JOB-1 AC1 the owner saw it: the browser host is down"])  # the submit goes on, and still shows it
 
     def test_a_confirmed_not_met_holds_an_auto_criterion(self):
         self.checks()

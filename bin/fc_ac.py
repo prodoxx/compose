@@ -51,11 +51,11 @@ def acceptance(proj):
     return read(proj / "results" / STORE)
 
 def dismissed(proj):
-    """The ids the team lead dismissed (fc_review.dismissed_file, which ranks above this module), also after the last verify."""
+    """{id: reason} of what the team lead dismissed (fc_review.dismissed_file, which ranks above this module), also after the last verify."""
     try:
-        return {d["id"] for d in json.loads((proj / "dismissed.json").read_text()) if d.get("reason")}
+        return {d["id"]: d["reason"] for d in json.loads((proj / "dismissed.json").read_text()) if d.get("reason")}
     except (OSError, ValueError, TypeError, KeyError):
-        return set()
+        return {}
 
 def unproven(proj, sid, named):
     """[(AC label, why)] for story `sid`: its rows in results/proof.json when fc_proof judged it, trusted as they are (the file is refreshed before

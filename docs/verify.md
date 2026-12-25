@@ -376,7 +376,9 @@ The watch says how many criteria wait for their proof in place of In Review.
 A hand test verdict, a passing verify, or a dismissal clears a criterion.
 `compose review --dismiss JOB-1:AC2 --reason "<why it counts as met>"` dismisses an unproven criterion by its story and number, a `hand` one too when no browser can be used.
 The dismissal is kept in `dismissed.json` under the id of the criterion's words, so an edited criterion needs its proof again.
-`compose status` shows `proof N unproven` with the first three, from `results/proof.json`.
+Dismissing a `hand` criterion is the product owner's decision: an agent asks first and puts their words in `--reason`.
+A dismissed criterion stays visible: every verify's proof lines, `compose status` and the submit print `N criteria dismissed:` with one line each (story, criterion, reason).
+`compose status` shows `proof N unproven` with the first three, then the dismissed ones, from `results/proof.json`.
 
 ### Evidence on GitHub
 

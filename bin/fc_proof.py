@@ -67,14 +67,15 @@ def hand_gap(repo, proj, sid, cid, files, top):
 def judge(repo, proj, top):
     """({story: its unproven criteria, each with its `text` and whether a hand test has to see it (`unseen`)
     and whether it waits only for tasks of another repo (`elsewhere`) or, of this repo, only for the checks to run at `top` (`not_run`)} of every story judged,
-    what the rule cannot judge: how many stories are `unlabelled`, and how many labelled ones are `uncovered`, their tasks naming no criteria) at the commit `top`."""
+    what the rule does not judge: how many stories are `unlabelled`, how many labelled ones are `uncovered`, their tasks naming no criteria, and each criterion
+    `dismissed`, as [story, AC, the reason]) at the commit `top`."""
     link = proj / "linear.json"
     feature = json.loads(link.read_text()).get("feature") if link.exists() else None
     issues, metas = fc_tasks.linear_cache(proj).get("issues") or {}, {m["id"]: m for m in fc_tasks.load_tasks(proj)}
     built, aside = passed_tasks(proj, issues), {t["id"] for t in fc_tasks.elsewhere(proj)}
     accepted, dismissed = fc_ac.acceptance(proj), fc_ac.dismissed(proj)
     off = "" if fc_core.project_config(proj).get("jev_acceptance", True) else JUDGE_OFF
-    checks, out, blind = checks_gap(repo, proj, feature, top), {}, {"unlabelled": 0, "uncovered": 0}
+    checks, out, blind = checks_gap(repo, proj, feature, top), {}, {"unlabelled": 0, "uncovered": 0, "dismissed": []}
     for sid, story, kids in fc_ac.stories(issues):
         if story.get("status") == "Done":
             continue
@@ -90,8 +91,9 @@ def judge(repo, proj, top):
                 continue
             found, gap = out.setdefault(sid, []), ""
             cid, verdict, label = fc_ledger.story_criterion_id(sid, n, text), verdicts.get(n, {}), labels.get(n, "?")
-            waived = verdict.get("criterion") == text and (verdict.get("dismissed") or verdict.get("id") in dismissed)
-            if waived or cid in dismissed:
+            waived = verdict.get("criterion") == text and (verdict.get("dismissed") or dismissed.get(verdict.get("id")))
+            if reason := waived or dismissed.get(cid):  # counts as proven, and stays in sight
+                blind["dismissed"].append([sid, f"AC{n}", str(reason)])
                 continue
             unbuilt = [t for t in cover if t not in built]
             why = [f"task {t} has not passed its check" for t in unbuilt if t not in aside]
@@ -144,9 +146,15 @@ def blind_lines(unlabelled, uncovered):
         [f"{uncovered} stories have tasks without covers: their criteria cannot be judged; add covers: to the task blocks"] if uncovered else [])
 
 
+def dismissed_lines(proj):
+    """`N criteria dismissed:` and a line each with its reason, as the last judging (results/proof.json) found them; [] with none, and for a file written before the key."""
+    rows = fc_ac.read(proj / "results" / fc_ac.PROOF).get("dismissed") or []
+    return [f"{len(rows)} criteri{'on' if len(rows) == 1 else 'a'} dismissed:", *(f"  {sid} {ac} {why}" for sid, ac, why in rows)] if rows else []
+
+
 def left_out(proj):
-    """What a submit says of the criteria the last judging (results/proof.json) left out of its gate: the stories whose tasks have no `covers:`."""
-    return blind_lines(0, fc_ac.read(proj / "results" / fc_ac.PROOF).get("uncovered"))
+    """What a submit says of the criteria the last judging (results/proof.json) left out of its gate: the stories whose tasks have no `covers:`, then the criteria dismissed."""
+    return blind_lines(0, fc_ac.read(proj / "results" / fc_ac.PROOF).get("uncovered")) + dismissed_lines(proj)
 
 
 def verify_lines(repo, proj, top):
@@ -154,7 +162,7 @@ def verify_lines(repo, proj, top):
     rows, cfg = refresh(repo, proj, top), fc_core.project_config(proj)
     kept = fc_ac.read(proj / "results" / fc_ac.PROOF)
     return ([f"proof  {len(rows)} unproven" if rows else "proof  ok", *lines(rows), *dismiss_line(rows, proj.name)]
-            + blind_lines(kept.get("unlabelled"), kept.get("uncovered"))
+            + blind_lines(kept.get("unlabelled"), kept.get("uncovered")) + dismissed_lines(proj)
             + (["verify WARN  the acceptance judge is off in verify.json"] if not cfg.get("jev_acceptance", True) else [])
             + (["verify WARN  verify.json has no checks"] if not cfg.get("checks") else []))
 
@@ -163,7 +171,7 @@ def refresh(repo, proj, top=None):
     """`unproven`, also kept in results/proof.json for the readers that rank below this module or run no git: `stories` has an entry for each
     story judged, empty when all of it is proven, and `holds_push` counts the criteria a submit waits for. A row whose `elsewhere` is true waits only
     for tasks of another repo: those are Done once merged, so two repos' stacks would wait for each other if it held the push. `unlabelled` and
-    `uncovered` count the stories the rule cannot judge (`judge`); a file written before a key existed lacks it."""
+    `uncovered` count the stories the rule cannot judge and `dismissed` lists the criteria dismissed (`judge`); a file written before a key existed lacks it."""
     sha = commit_of(repo, proj, top)
     stories, blind = judge(repo, proj, sha)
     (proj / "results").mkdir(parents=True, exist_ok=True)
