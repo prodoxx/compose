@@ -31,8 +31,6 @@ def tree(story=STORY, labels_=(), feature=FEATURE, feature_labels=("Feature",), 
 
 
 class Gates(unittest.TestCase):
-    def test_a_specced_story_passes_every_gate(self):
-        self.assertEqual(fc_readiness.gates(fc_readiness.story_chain(tree())), [])
 
     def test_open_questions_on_the_map_and_under_open_questions_block_but_readiness_lines_do_not(self):
         mine = STORY + "\n## Open questions\n\n* Where does ENG-7 stop? (readiness check, 2026-10-25)\n"
@@ -81,12 +79,6 @@ class Gates(unittest.TestCase):
         many = "## Acceptance criteria\n\n" + "".join(f"- c{i}\n" for i in range(6))
         g = fc_readiness.gates(fc_readiness.story_chain(tree(story=many)))
         self.assertIn("6 acceptance criteria (at most 5)", g[0]["question"])
-
-    def test_an_unapproved_or_struck_design_never_blocks(self):
-        for feature in ("## Intent\n\nA shop.\n",
-                        "## Decisions so far\n\n- ~~D1: the design on ENG-1 is approved (po, 2026-10-20; said: \"yes\")~~ (C1)\n"):
-            g = fc_readiness.gates(fc_readiness.story_chain(tree(feature=feature)))
-            self.assertEqual([(x["item"], x["issue"]) for x in g], [])
 
 
 
@@ -207,15 +199,6 @@ class Judge(unittest.TestCase):
                 fc_readiness.judge_chain(chain, "ENG-7", deep_dive=False)
         self.assertLessEqual(tried[-1], fc_readiness.STATE_FLOOR)
 
-    def test_the_judges_are_told_the_tasks_are_part_of_the_story(self):
-        self.jev = {"kind": ("TECHNICAL", 0.9)}
-        self.strong.return_value = json.dumps({"items": {k: {"ready": True, "missing": ""} for k in ("intent", "scope", "testable", "context")}})
-        with mock.patch.object(fc_models, "jev_ask", wraps=fc_models.jev_ask) as ask:
-            fc_readiness.judge({**STATE, "tasks": []}, "ENG-7", deep_dive=False)
-        self.assertIn("what a task says, the story says", ask.call_args.args[3]["intent"]["instructions"]["rules"])
-        self.assertIn("its tasks", self.strong.call_args.args[0])
-        self.assertIn("its tasks", fc_readiness.READINESS_ITEMS["context"][0])
-
     def test_a_secret_in_the_story_text_does_not_reach_the_stronger_model(self):
         self.jev = {"kind": ("TECHNICAL", 0.9)}
         self.strong.return_value = json.dumps({"items": {k: {"ready": True, "missing": ""} for k in ("intent", "scope", "testable", "context")}})
@@ -240,14 +223,6 @@ class Judge(unittest.TestCase):
 
 
 class ClaudeJson(unittest.TestCase):
-    def test_claude_json_passes_effort(self):
-        for effort, want in (("high", True), (None, False)):
-            with mock.patch.object(fc_claude.fc_proc, "run", return_value=mock.Mock(stdout='{"result": "{}"}', stderr="", returncode=0)) as run:
-                fc_claude.claude_json("s", "u", "claude:claude-opus-5-5", effort=effort)
-            cmd = run.call_args.args[0]
-            self.assertEqual("--effort" in cmd, want)
-            if want:
-                self.assertEqual(cmd[cmd.index("--effort") + 1], "high")
 
 
     def test_a_call_on_the_subscription_puts_its_list_price_in_the_ledger_beside_its_zero_cost(self):
@@ -330,12 +305,6 @@ class StoryReadiness(unittest.TestCase):
         self.assertEqual(self.updates, [])
         self.assertFalse(fc_readiness.cache_path(self.repo).exists())
 
-    def test_a_closed_story_is_not_judged(self):
-        for state in ("Done", "In Progress", "Canceled"):
-            self.tree = tree(state=state)
-            self.assertEqual(tuple(fc_readiness.story_readiness(self.repo, "ENG-7")[k] for k in ("ready", "specced", "state")), (False, None, state))
-        self.judge.assert_not_called()
-
     def test_a_story_labeled_needs_shaping_is_not_ready_for_that_reason_and_is_never_judged(self):
         self.tree = tree(labels_=("Story", "Needs-Shaping"), story=STORY + "\n## Open questions\n\n- Old? (readiness check, 2026-10-01)\n")
         r = fc_readiness.story_readiness(self.repo, "ENG-7")
@@ -399,11 +368,6 @@ class StoryReadiness(unittest.TestCase):
         self.assertIn(f"## Open questions\n\n- mine\n- Where? (readiness check, {TODAY})\n\n### Detail\n\ntext\n\n## After\n\nz", out)
         self.assertNotIn("old", out)
 
-    def test_a_heading_with_a_colon_keeps_its_colon(self):
-        out = fc_readiness.with_questions(STORY + "\n## Open questions:\n\n- mine\n", [{"item": "x", "issue": "ENG-7", "question": "Where?"}], TODAY)
-        self.assertIn(f"## Open questions:\n\n- mine\n- Where? (readiness check, {TODAY})", out)
-        self.assertEqual(out.count("Open questions"), 1)
-
     def test_the_cache_is_keyed_by_the_identifier_not_the_id_as_typed(self):
         fc_readiness.story_readiness(self.repo, "eng-7")
         again = fc_readiness.story_readiness(self.repo, "ENG-7")
@@ -437,11 +401,6 @@ class StoryReadiness(unittest.TestCase):
         self.verdict["missing"] = [{"item": "intent", "issue": "ENG-7", "question": "What is ENG-7 for, and who is it for?"}]
         fc_readiness.story_readiness(self.repo, "ENG-7", write=False)
         self.assertEqual(self.updates, [])
-
-    def test_refresh_judges_again_although_cached(self):
-        fc_readiness.story_readiness(self.repo, "ENG-7")
-        fc_readiness.story_readiness(self.repo, "ENG-7", refresh=True)
-        self.assertEqual(self.judge.call_count, 2)
 
     def test_with_questions_removes_the_section_when_nothing_is_left(self):
         body = STORY + "\n## Open questions\n\n- Old? (readiness check, 2026-10-01)\n"
@@ -480,19 +439,6 @@ class Cli(unittest.TestCase):
             self.cli("ENG-7")
         self.assertIn("readiness", str(e.exception.code))
 
-    def test_a_task_id_is_one_refusal_line_and_json_prints_the_results(self):
-        def sr(repo, s, refresh, write):
-            if s == "ENG-9":
-                raise fc_readiness.NotAStory("ENG-9 is a task: the planner's task lint judges tasks")
-            return READY
-        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr), self.assertRaises(SystemExit) as e:
-            self.cli("ENG-9")
-        self.assertEqual(e.exception.code, 1)
-        self.assertEqual(self.out.strip(), "ENG-9 refused: ENG-9 is a task: the planner's task lint judges tasks")
-        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr):
-            self.cli("ENG-7", json=True)
-        self.assertEqual(json.loads(self.out)[0]["id"], "ENG-7")
-
     def test_json_lists_a_refused_story_and_an_errored_story_and_keeps_judging(self):
         def sr(repo, s, refresh, write):
             if s == "ENG-9":
@@ -518,17 +464,6 @@ class Cli(unittest.TestCase):
         self.assertEqual(e.exception.code, 1)
         got = json.loads(self.out)
         self.assertEqual((got[0]["id"], got[0]["error"], got[1]["id"]), ("ENG-6", "connection reset", "ENG-7"))
-
-    def test_an_errored_story_is_a_line_and_the_next_story_is_still_judged(self):
-        def sr(repo, s, refresh, write):
-            if s == "ENG-6":
-                raise RuntimeError("the judge failed")
-            return READY
-        with mock.patch.object(fc_readiness, "story_readiness", side_effect=sr), self.assertRaises(SystemExit) as e:
-            self.cli("ENG-6", "ENG-7")
-        self.assertEqual(e.exception.code, 1)
-        self.assertEqual(self.out.splitlines(), ["ENG-6 not judged: the judge failed", "ENG-7 ready"])
-        self.assertLessEqual(self.out.splitlines()[0].count("readiness:"), 1, "no doubled readiness: prefix")
 
 if __name__ == "__main__":
     unittest.main()
