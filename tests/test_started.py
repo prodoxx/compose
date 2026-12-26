@@ -35,6 +35,8 @@ class Started(unittest.TestCase):
             with mock.patch("time.time", return_value=at):
                 fc_started.record(pid, "k", "p")
         (self.dir() / "40.json").write_text("{not json")
+        (self.dir() / "50.json").write_text('{"pid": 50}')  # no `at` to sort by
+        (self.dir() / "60.json").write_text('{"pid": 60, "at": null}')
         self.assertEqual([e["pid"] for e in fc_started.entries()], [10, 20, 30])
 
     def test_alive_follows_the_process(self):

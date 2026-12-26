@@ -8,7 +8,8 @@ GitHub (open, draft, merged, closed, and its review decision), one GraphQL call 
 stands, as `status --digest` says it in words: tasks built, the run, the last verify, what waits on the product owner, each story's
 progress and what the project cost, and what the Mac app draws (fc_appview): the stage, the team, the product. `--workspaces`
 instead prints every workspace with the repositories recorded under it and which one is active, so a panel can show one
-workspace's projects alone; it holds no key and needs no repository.
+workspace's projects alone; it holds no key and needs no repository. `--machines` instead prints how this Mac and the browser and
+verify hosts are doing (fc_machines): the only mode that logs in to another machine, over ssh, and never to one Tailscale says is offline.
 `--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
 sits: the one place where the terminal host is asked."""
 import contextlib, functools, json, re, signal, subprocess, sys

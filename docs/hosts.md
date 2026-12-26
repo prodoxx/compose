@@ -128,6 +128,9 @@ Folders of one repository print its projects once: `asked` is the first of them 
 Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
 Its `cores`, `load` and `memory` are `null` when they were not read.
 `marks`, `guard` and `busiest` are this Mac's alone, since compose guards the load nowhere else.
+`guard` is also `null` for this Mac when compose's own load files cannot be read, and `busiest` when there is no such program or it could not be read within a few seconds.
+A name from `~/.ssh/config` and a `.local` name are matched to their Tailscale machine too, so an offline one is not contacted under any of its names.
+The command takes at most about 13 seconds, however slow a machine or this Mac is.
 Every call logs in to each host that is not offline, so poll it once a minute at most.
 
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.

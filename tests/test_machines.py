@@ -30,6 +30,8 @@ PEERS = {"Self": {"DNSName": "here.tail.ts.net.", "TailscaleIPs": ["100.64.0.1",
     "b": {"DNSName": "mini.tail.ts.net.", "OS": "macOS", "Online": False, "LastSeen": SEEN, "TailscaleIPs": ["100.64.0.2", "fd7a::2"]},
     "c": {"DNSName": "box.tail.ts.net.", "OS": "linux", "Online": False, "LastSeen": "0001-01-01T00:00:00Z", "TailscaleIPs": ["100.64.0.4"]}}}
 
+ALIASES = {"me@desk": "100.64.0.2", "work": "mini.tail.ts.net", "self": "100.64.0.1"}  # what ~/.ssh/config makes of a name
+
 
 class Facts(unittest.TestCase):
     def test_a_macs_answer_is_read_and_what_is_missing_is_none(self):
@@ -47,7 +49,7 @@ class Facts(unittest.TestCase):
 
 class Machines(unittest.TestCase):
     def setUp(self):
-        self.asked, self.level = [], 1
+        self.asked, self.looked_up, self.level = [], [], 1
         rows = [(os.getpid(), 1, 400.0, "me"), (50, 1, 300.0, "claude"), (51, 50, 250.0, "node"), (60, 1, 210.0, APP), (61, 1, 5.0, "x")]
         for p in (mock.patch.object(fc_machines, "ask", self.ask), mock.patch.object(fc_shed, "table", return_value=rows),
                   mock.patch.object(fc_shed, "largest", return_value=(61, 9.26, "x")), mock.patch.object(fc_started, "entries", return_value=[{"pid": 50}]),
@@ -56,15 +58,19 @@ class Machines(unittest.TestCase):
                   mock.patch.object(fc_browser, "tailscale_status", return_value=PEERS)):
             p.start(); self.addCleanup(p.stop)
 
-    def ask(self, argv):
+    def ask(self, argv, limit=None):
         if argv[0] == "ps":
             return subprocess.CompletedProcess(argv, 0, {"60": APP, "61": "/usr/bin/x"}[argv[-1]] + "\n", "")
         if argv[0] == "sh":
             return subprocess.CompletedProcess(argv, 0, MAC, "")
-        self.asked.append(argv[-2])
+        (self.looked_up if "-G" in argv else self.asked).append(argv[-1] if "-G" in argv else argv[-2])
         if "raises" in argv:
             raise OSError("no ssh")
-        return subprocess.CompletedProcess(argv, 124 if "hangs" in argv else 0, MAC, "")
+        if "hangs" in argv:
+            raise subprocess.TimeoutExpired(argv, 6)
+        if "-G" in argv:
+            return subprocess.CompletedProcess(argv, 0, f"host {argv[-1]}\nhostname {ALIASES.get(argv[-1], argv[-1])}\nport 22\n", "")
+        return subprocess.CompletedProcess(argv, 0, MAC, "")
 
     def read(self, **config):
         fc_config.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -96,17 +102,32 @@ class Machines(unittest.TestCase):
     def test_an_offline_host_is_never_contacted_and_this_mac_is_not_listed_twice(self):
         mini = lambda name: [(name, "offline", SEEN)]
         for browser, verify, want in (("Mini", "here", mini("Mini")), ("me@100.64.0.2", "mini", mini("100.64.0.2")), ("FD7A:0::2", "100.64.0.1", mini("FD7A:0::2")),
-                                      ("mini.tail.ts.net", "here.tail.ts.net", mini("mini.tail.ts.net")), ("box", None, [("box", "offline", None)])):
+                                      ("mini.tail.ts.net", "here.tail.ts.net", mini("mini.tail.ts.net")), ("box", None, [("box", "offline", None)]),
+                                      ("Mini.local", "here.local", mini("Mini.local")), ("me@desk", "work", mini("desk")), ("self", "work", mini("work"))):
             with self.subTest(browser):
                 self.assertEqual([(m["id"], m["state"], m["last_seen"]) for m in self.read(browser_host=browser, verify_host=verify)[1:]], want)
                 self.assertEqual(self.asked, [])
         self.read(browser_host="mini.other.ts.net", verify_host="here.other.ts.net")  # a full name is that machine alone
         self.assertEqual(sorted(self.asked), ["here.other.ts.net", "mini.other.ts.net"])
+        self.asked.clear(); self.looked_up.clear(); fc_browser.tailscale_status.return_value = {}  # no answer: nothing to match, so the login just goes
+        self.read(browser_host="work")
+        self.assertEqual((self.asked, self.looked_up), (["work"], []))
 
     def test_a_host_that_fails_is_silent_and_the_rest_still_print(self):
         here, *others = self.read(browser_host="hangs", verify_host="raises")
         self.assertEqual([(m["id"], m["state"], m["model"], m["cores"], m["load"], m["memory"]) for m in others], [(h, "silent", None, None, None, None) for h in ("hangs", "raises")])
         self.assertEqual((here["state"], here["cores"]), ("online", 16))
+
+    def test_trouble_on_this_mac_costs_its_own_fields_alone(self):
+        def slow(timeout=None):
+            raise subprocess.TimeoutExpired("ps", timeout) if timeout else AssertionError("ps has no limit")
+        home, fine = Path.home() / ".compose", '{"paused": []}'; home.mkdir(exist_ok=True)
+        for load, shed in (("null", fine), ('{"held": tr', fine), ("{}", ""), ("{}", "{}"), ("{}", '{"paused": null}'), ("{}", '{"paused": [{}]}')):
+            with self.subTest(load=load, shed=shed), mock.patch.object(fc_shed, "table", slow):
+                for name, text in (("load.json", load), ("shed.json", shed)):
+                    (home / name).write_text(text); self.addCleanup((home / name).unlink, missing_ok=True)
+                here, air = self.read(browser_host="air")
+                self.assertEqual((here["guard"], here["busiest"], here["load"], here["memory"]["level"], air["state"]), (None, None, 4.2, 1, "online"))
 
     def test_a_host_ssh_would_misread_leaves_this_mac_alone(self):
         self.assertEqual([m["id"] for m in self.read(browser_host="-oProxyCommand=x")], ["here"])

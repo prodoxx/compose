@@ -2,12 +2,14 @@
 
 This Mac comes with what compose decides about it: the load marks, whether it holds new work now, the sessions the shed keeps paused, and
 the busiest program compose did not start. The browser host and the verify host are read over ssh, with one short limit, and never when
-Tailscale says they are offline; compose keeps no guard there, so those fields are null. Writes no file and moves no hold (fc_load.look)."""
-import ipaddress, os, re, subprocess
+Tailscale says they are offline; compose keeps no guard there, so those fields are null. Every step has a limit and trouble on one machine,
+this one included, costs only what could not be read. Writes no file and moves no hold (fc_load.look)."""
+import ipaddress, json, os, re, subprocess
 from concurrent.futures import ThreadPoolExecutor
 import fc_browser, fc_load, fc_shed, fc_started, fc_vhost, fc_where
 
 LIMIT = 6  # seconds for one machine's answer, the kill included
+QUICK = 2  # seconds for a command that only looks at this Mac: one `ps`, one `ssh -G`
 SCRIPT = ("/usr/sbin/sysctl -n hw.ncpu hw.memsize vm.loadavg kern.memorystatus_vm_pressure_level; "
           "/usr/sbin/ioreg -p IODeviceTree -r -n product -d1; /usr/bin/vm_stat")
 USED = (("Anonymous pages", 1), ("Pages purgeable", -1), ("Pages wired down", 1), ("Pages occupied by compressor", 1))  # Activity Monitor's sum
@@ -37,10 +39,10 @@ def program(path):
     return app[1] if app else os.path.basename(path)
 
 
-def ask(argv):
-    """Run `argv` for at most LIMIT seconds. Not fc_proc.run_limited, which gives a command up to 5 s more to end and then waits for whatever
+def ask(argv, limit=LIMIT):
+    """Run `argv` for at most `limit` seconds. Not fc_proc.run_limited, which gives a command up to 5 s more to end and then waits for whatever
     still holds its output: here the kill is at once."""
-    return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LIMIT)
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=limit)
 
 
 def read(argv):
@@ -53,33 +55,48 @@ def read(argv):
 
 
 def busiest(memory):
-    """The program compose did not start that uses the most CPU, or the most memory when `memory` holds; None when there is none."""
-    rows = fc_shed.table()
-    ours = {p for pid in [os.getpid(), *(e["pid"] for e in fc_started.entries())] for p in fc_shed.tree(pid, rows)}
-    row = fc_shed.largest(ours) if memory else fc_shed.hottest(rows, ours)
-    path = ask(["ps", "-o", "comm=", "-p", str(row[0])]).stdout.strip() if row else ""
+    """The program compose did not start that uses the most CPU, or the most memory when `memory` holds; None when there is none or
+    it cannot be read."""
+    try:
+        rows = fc_shed.table(timeout=QUICK)
+        ours = {p for pid in [os.getpid(), *(e["pid"] for e in fc_started.entries())] for p in fc_shed.tree(pid, rows)}
+        row = fc_shed.largest(ours, timeout=QUICK) if memory else fc_shed.hottest(rows, ours)
+        path = ask(["ps", "-o", "comm=", "-p", str(row[0])], QUICK).stdout.strip() if row else ""
+    except Exception:  # a slow `ps`, or one that prints what fc_shed cannot read
+        return None
     if not path:  # none, or it ended meanwhile
         return None
     return {"name": program(path), "cores": None if memory else round(row[2] / 100, 1), "gb": round(row[1], 1) if memory else None}
 
 
+def guard(avg):
+    """What the load guard decides now at the load `avg`, None when load.json or shed.json cannot be read. shed.json is read here because
+    fc_shed.state() takes a damaged one for nothing paused."""
+    try:
+        look, shed = fc_load.look(avg), fc_shed.home() / "shed.json"
+        paused = json.loads(shed.read_text())["paused"] if shed.exists() else []
+        return {"state": "held" if look["held"] else "warned" if look["warn"] else "free", "why": look["why"],
+                "paused": sum(fc_shed.alive(e["pid"]) for e in paused)}
+    except Exception:
+        return None
+
+
 def this_mac():
-    got, look = read(["sh", "-c", SCRIPT]) or facts(""), fc_load.look()
+    got, avg, level = read(["sh", "-c", SCRIPT]) or facts(""), os.getloadavg()[0], fc_load.memory_level()
     marks = fc_load.limits()
     del marks["cores"]
     if got["memory"]:
-        got["memory"]["level"] = look["memory"]  # the level the guard judged
+        got["memory"]["level"] = level  # the level the guard judged
     return {"id": "here", "here": True, "name": got["model"] or "This Mac", "state": "online", "last_seen": None, "uses": [], **got,
-            "load": round(look["avg"], 1), "marks": marks,
-            "guard": {"state": "held" if look["held"] else "warned" if look["warn"] else "free", "why": look["why"],
-                      "paused": sum(fc_shed.alive(e["pid"]) for e in fc_shed.state()["paused"])},
-            "busiest": busiest(look["why"] == "memory")}
+            "load": round(avg, 1), "marks": marks, "guard": guard(avg), "busiest": busiest((level or 0) >= 2)}
 
 
 def tailnet_entry(host, status):
-    """The entry of Tailscale's `status` that `host` (a name, a full DNS name or an address, with or without user@) means, this Mac's
-    included, or None. A short name is a machine of this Mac's own tailnet before one shared from another."""
+    """The entry of Tailscale's `status` that `host` (a name, a full DNS name, a .local name or an address, with or without user@) means,
+    this Mac's included, or None. A short name, the first label of a .local one too, is a machine of this Mac's own tailnet before one shared from another."""
     name = host.rsplit("@", 1)[-1].lower().rstrip(".")
+    if name.endswith(".local"):
+        name = name.split(".")[0]
     me = status.get("Self") or {}
     dns = lambda e: (e.get("DNSName") or "").lower().rstrip(".")
     entries = sorted([me, *(status.get("Peer") or {}).values()], key=lambda e: dns(e).partition(".")[2] != dns(me).partition(".")[2])
@@ -88,6 +105,19 @@ def tailnet_entry(host, status):
     except ValueError:
         return next((e for e in entries if dns(e) and name == (dns(e) if "." in name else dns(e).split(".")[0])), None)
     return next((e for e in entries if address in (e.get("TailscaleIPs") or [])), None)
+
+
+def machine_of(host, status):
+    """The entry of Tailscale's `status` that `host` means, by its own name or else by the one ~/.ssh/config gives it, or None. `ssh -G`
+    prints the settings of a login and connects to nothing; without an answer from Tailscale there is nothing to match, so it is not asked."""
+    entry = tailnet_entry(host, status)
+    if entry is None and status:
+        try:
+            found = re.search(r"^hostname (\S+)$", ask([fc_vhost.ssh_argv(host, "")[0], "-G", host], QUICK).stdout, re.M)
+            entry = tailnet_entry(found[1], status) if found else None
+        except (OSError, ValueError, subprocess.SubprocessError):  # still unknown, so it is tried
+            pass
+    return entry
 
 
 def hosts():
@@ -100,8 +130,9 @@ def hosts():
     if not named:
         return []
     status, found = fc_browser.tailscale_status(), {}
-    for host, use in named:
-        entry = tailnet_entry(host, status)
+    with ThreadPoolExecutor() as pool:
+        entries = list(pool.map(lambda n: machine_of(n[0], status), named))
+    for (host, use), entry in zip(named, entries):
         if entry is None or entry is not status.get("Self"):
             found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], (host, [], entry))[1].append(use)
     return list(found.values())
@@ -117,6 +148,6 @@ def other(machine):
 
 
 def machines():
-    with ThreadPoolExecutor() as pool:  # all at once: two dead hosts cost one limit
-        others = pool.map(other, hosts())
-        return {"machines": [this_mac(), *others]}
+    with ThreadPoolExecutor() as pool:  # all at once, this Mac too: the slowest one is what the command takes
+        here, others = pool.submit(this_mac), pool.map(other, hosts())
+        return {"machines": [here.result(), *others]}

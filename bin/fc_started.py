@@ -29,7 +29,7 @@ def entries():
     for f in _dir().glob("*.json"):
         try:
             e = json.loads(f.read_text())
-            e["alive"] = _alive(e["pid"])
+            e["alive"], e["at"] = _alive(e["pid"]), float(e["at"])  # `at` here, so a record the sort below cannot place is skipped too
         except (OSError, ValueError, KeyError, TypeError):
             continue
         out.append(e)

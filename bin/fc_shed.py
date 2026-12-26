@@ -15,8 +15,8 @@ def state():
     except (OSError, ValueError):
         return {**EMPTY, "freed": [], "paused": []}
 
-def table():
-    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pcpu=,command="], capture_output=True, text=True).stdout
+def table(timeout=None):
+    out = subprocess.run(["ps", "-A", "-o", "pid=,ppid=,pcpu=,command="], capture_output=True, text=True, timeout=timeout).stdout
     rows = []
     for line in out.splitlines():
         p = line.split(None, 3)
@@ -35,9 +35,9 @@ def hottest(table, ours):
     rows = [r for r in table if r[0] not in ours]
     return max(rows, key=lambda r: r[2]) if rows else None
 
-def largest(ours):
+def largest(ours, timeout=None):
     """(pid, GB, name) of the process outside `ours` that holds the most memory, else None: what to quit when memory pressure holds."""
-    out = subprocess.run(["ps", "-A", "-o", "pid=,rss=,comm="], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-A", "-o", "pid=,rss=,comm="], capture_output=True, text=True, timeout=timeout).stdout
     rows = [(int(p[0]), int(p[1]) / 1048576, os.path.basename(p[2])) for p in (line.split(None, 2) for line in out.splitlines())
             if len(p) == 3 and int(p[0]) not in ours]
     return max(rows, key=lambda r: r[1]) if rows else None
@@ -91,6 +91,8 @@ def stopped_in(proj):
     try:
         pids = {e["pid"] for e in state()["paused"]}
     except (KeyError, TypeError):
+        return []
+    if not pids:
         return []
     here = Path(proj).resolve()
     return [r for r in fc_started.entries() if r["alive"] and r["pid"] in pids and r["project"] and Path(r["project"]).resolve() == here]
