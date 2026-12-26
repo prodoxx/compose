@@ -331,6 +331,8 @@ class VerifyStages(unittest.TestCase):
         (self.proj / "verify.json").unlink()
         self.assertEqual(self.stages({"acceptance": {"pass": False, "criteria": [{}], "failed": []}}), [("criteria", "unsure", 0, 1)])
         self.assertEqual(self.stages({"acceptance": {"pass": False, "criteria": [], "failed": [], "error": "no key"}}), [("criteria", "unsure", 0, 0)])
+        nothing = {"pass": False, "criteria": [], "failed": [], "unclear": [], "note": "no acceptance criteria to judge"}
+        self.assertEqual(self.stages({"acceptance": nothing, "story_acceptance": nothing}), [])
         self.assertEqual(self.stages({"acceptance": {"pass": True, "criteria": [], "failed": []}}), [])
 
     def test_the_gate_the_round_recorded_beats_the_projects_file(self):
@@ -349,6 +351,12 @@ class VerifyStages(unittest.TestCase):
         for sid, text, want in (("JOB-1", "AC2: it stores", ("failed", 1)), ("JOB-2", "AC1: it shows", ("failed", 1)), ("JOB-1", "AC1: it shows", ("unsure", 0))):
             missed = {"task": f"story-{sid}", "criterion": text}
             self.assertEqual(self.stages({"story_acceptance": {"pass": False, "criteria": [missed], "failed": [missed]}}), [("criteria", *want, 1)], (sid, text))
+
+    def test_a_verify_that_passed_shows_no_criteria_failed(self):
+        missed = {"task": "story-JOB-2", "criterion": "it shows"}  # it would gate, by the labels as they are now
+        judged = {"story_acceptance": {"pass": False, "criteria": [missed], "failed": [missed]}}
+        self.assertEqual(self.stages(judged), [("criteria", "failed", 1, 1)])
+        self.assertEqual(self.stages(judged, passed=True), [("criteria", "unsure", 0, 1)])
 
     def test_a_failed_layer_check_is_a_stage_of_its_own(self):
         self.assertEqual(self.stages({"checks": [{"exit": 0}]}, layers=["layer 1: lint", "layer 2: lint"]),
@@ -404,6 +412,11 @@ class OnStories(unittest.TestCase):
 
     def test_an_item_that_does_not_stop_makes_nothing_wait(self):
         self.assertEqual([s["waits"] for s in self.on(items=[{"issue": "JOB-10", "stops": False}])], [False, False])
+
+    def test_an_issue_that_is_no_string_marks_nothing_and_costs_nobody_their_team(self):
+        got = self.on([self.task("11", "JOB-11", "running")], items=[{"issue": ["JOB-20"], "stops": True}, {"issue": "JOB-10", "stops": True}])
+        self.assertEqual(self.doing(got), [[("builder", "working", "1 building", 1)], []])
+        self.assertEqual([s["waits"] for s in got], [True, False])
 
 
 class InFleet(unittest.TestCase):

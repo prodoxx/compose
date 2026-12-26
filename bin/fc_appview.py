@@ -55,8 +55,9 @@ def stage(rows, run, verify, waiting, stories, team, in_flight=()):
 
 def verify_stages(proj, vd):
     """Each stage the last round of verify.json ran, in the order the app draws them: `passed`, `failed`, or `unsure` for criteria
-    judged doubtful that fail no verify. An empty list or None is a stage that did not run; a judge that errored has no criteria
-    and did run. The layer check follows the rounds, so it is read from `vd`."""
+    judged doubtful that fail no verify, and so all of them in a verify that passed. An empty list or None is a stage that did not
+    run, and so is a judge with no criteria to judge; one that errored has no criteria and did run. The layer check follows the
+    rounds, so it is read from `vd`."""
     rounds = vd.get("rounds") or []
     last, out = rounds[-1] if rounds else {}, []
     def add(name, failed, bad=0, total=0, doubt=False):
@@ -68,10 +69,12 @@ def verify_stages(proj, vd):
     if review := last.get("review"):
         add("review", not review.get("pass"), len(review.get("confirmed") or []))
     reports = [r for r in (last.get("acceptance"), last.get("story_acceptance")) if r]
-    total, doubt = sum(len(r.get("criteria") or []) for r in reports), any(not r.get("pass") for r in reports)
+    total, doubt = sum(len(r.get("criteria") or []) for r in reports), any(not r.get("pass") and bool(r.get("criteria") or r.get("error")) for r in reports)
     if total or doubt:
-        cfg = {"acceptance_gate": last["acceptance_gate"]} if "acceptance_gate" in last else fc_core.project_config(proj)  # a round of an older compose records none
-        bad = len(fc_accept.gated(cfg, proj, last))
+        bad = 0  # a verify that passed was failed by nothing, whatever the stories' `hand` and `auto` labels say now
+        if vd.get("passed") is not True:
+            cfg = {"acceptance_gate": last["acceptance_gate"]} if "acceptance_gate" in last else fc_core.project_config(proj)  # a round of an older compose records none
+            bad = len(fc_accept.gated(cfg, proj, last))
         add("criteria", bad, bad, total, doubt)
     if design := last.get("design"):
         add("design", not design.get("pass"), len(design.get("failed") or []))
@@ -126,7 +129,7 @@ def on_stories(proj, stories, rows, team, items, parents):
     work is about it or one of its tasks. Only what compose records places anyone: an implementer by the parent of its row's issue,
     a test writer by the task its name ends in. A lead, a planner or a designer is on no story, for their status line is free text;
     an item about the feature marks none. `items` are the open ones as stored, `parents` is {issue id: parent's id}."""
-    asked, out = [i.get("issue") for i in items if i.get("stops")], []
+    asked, out = [i["issue"] for i in items if i.get("stops") and isinstance(i.get("issue"), str)], []
     for story in stories:
         mine = [r for r in rows if parents.get(r["linear"]) == story["id"]]
         writers = {fc_host.agent_name(proj.name, f"tests-{r['id']}") for r in mine}
