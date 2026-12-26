@@ -276,20 +276,29 @@ def cmd_browser(a):
             print(f"but the {other[1]} sets browser_host {other[0]!r}, which wins over the top level there: change it in {fc_config.CONFIG_PATH}")
 
 
-def doctor_line():
-    """The doctor's line about the browser host, never a problem: 'browser host: none (optional)', 'browser host: air ok', or
-    'browser host: air <reason> - optional', or '<value> invalid' for a stored name ssh would misread. bp host gets 4 seconds of its own
-    (BP_HOST_TIMEOUT and BP_SSH_TIMEOUT), is killed after 5 as a backstop, and leaves no approval connection waiting."""
+def browser_state():
+    """(machine, state) of the browser host: state is `none` (machine None), `ok`, `invalid` for a stored name ssh would misread,
+    `unknown` (machine None, the config cannot be read), or why bp host failed. bp host gets 4 seconds of its own (BP_HOST_TIMEOUT
+    and BP_SSH_TIMEOUT), is killed after 5 as a backstop, and leaves no approval connection waiting."""
     try:
         host = fc_where.raw(fc_config.read_config(), "browser_host")[0]
     except (Exception, SystemExit):
-        return "browser host: unknown (optional)"
+        return None, "unknown"
     if not host:
-        return "browser host: none (optional)"
+        return None, "none"
     if not fc_config.browser_host_ok(host):  # a hand-edited value ssh would read as an option or two words: never passed to bp
-        return f"browser host: {host} invalid - optional"
+        return str(host), "invalid"
     try:
         code, reason, _ = host_state(host, timeout=5, knobs={"BP_APPROVAL_WAIT": "0", "BP_SSH_TIMEOUT": "4000", "BP_HOST_TIMEOUT": "4000"})
     except Exception:
         code, reason = 1, "error"
-    return f"browser host: {host} ok" if code == 0 else f"browser host: {host} {reason or 'error'} - optional"
+    return host, "ok" if code == 0 else reason or "error"
+
+
+def doctor_line():
+    """The doctor's line about the browser host (browser_state), never a problem: 'browser host: none (optional)',
+    'browser host: air ok', or 'browser host: air <reason> - optional'."""
+    host, state = browser_state()
+    if host is None:
+        return f"browser host: {state} (optional)"
+    return f"browser host: {host} ok" if state == "ok" else f"browser host: {host} {state} - optional"

@@ -43,6 +43,12 @@ def cmd_trail(a):
 
 TRAIL_INSTALL = "npm i -g @trailhq/trail-code"
 
+def step_rows():
+    """Every row check_deps walks: the setup steps, herdr's config, the shell startup files, and the local providers last."""
+    return (*fc_steps.STEPS, ("herdr config", lambda co: herdr_loud(), "compose setup", "default", False, "run"),
+            ("shell startup", lambda co: fc_herdr.shell_startup_check(Path.home()), "in that file use zstyle ':omz:update' mode reminder (or disabled)", "default", False, "manual"),
+            *fc_providers.doctor_rows())
+
 def check_deps(role=None):
     """Print one `MISSING: <name>[: <detail>] (install: <command>)` line per setup step that is not ok; the setup steps make
     no network call, but each local provider row pings its server once (a 5 s GET). a key row names the key and its fix,
@@ -57,8 +63,7 @@ def check_deps(role=None):
     checkout = Path(__file__).resolve().parents[1]
     claude = bool(shutil.which("claude"))
     other = fc_steps.other_harness(checkout)
-    for row in (*fc_steps.STEPS, ("herdr config", lambda co: herdr_loud(), "compose setup", "default", False, "run"),
-                ("shell startup", lambda co: fc_herdr.shell_startup_check(Path.home()), "in that file use zstyle ':omz:update' mode reminder (or disabled)", "default", False, "manual"), *fc_providers.doctor_rows()):
+    for row in step_rows():
         name, _, install, needed, needs_claude, mode = row
         if role and needed != role:
             continue
@@ -111,13 +116,10 @@ def herdr_loud():
             if cfg.get(key, default) != quiet]
     return (False, ", ".join(f"{k}={v}" for k, v in loud)) if loud else (True, "")
 
-def key_problems():
-    """(problems, warnings) for the workspace's OpenRouter and Linear keys, found with a call that costs nothing: OpenRouter's
-    key-info endpoint and Linear's `viewer` query. A key its service turns away (or an OpenRouter key whose credit is used up)
-    is a problem with its fix; a key that is not set is the setup row's business, and a service that does not answer is a
-    warning, never a verdict. COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
-    if os.environ.get("COMPOSE_NO_PREFLIGHT"):
-        return [], []
+def key_states():
+    """{"openrouter": (state, HTTP status or None), "linear": ...} for the workspace's keys, found with a call that costs nothing:
+    OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none set), `ok`, `rejected`, `no_credit`, or
+    `unchecked` (no answer, another status, or COMPOSE_NO_PREFLIGHT=1, which makes no call)."""
     def ask(req):
         """(HTTP status or None, parsed JSON or {}) of one request; None when nothing answered."""
         try:
@@ -128,24 +130,38 @@ def key_problems():
             return e.code, {}
         except (OSError, ValueError):  # no network, a timeout, a body that is not JSON
             return None, {}
-    swap = lambda where, flag="": f"get a new key at {where}, then: pbpaste | compose workspace key {fc_config.WORKSPACE}{flag}"
-    checks = []
-    if fc_config.OPENROUTER_KEY:
-        checks.append(("OpenRouter", urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + fc_config.OPENROUTER_KEY}),
-                       swap("openrouter.ai/keys")))
-    if fc_config.LINEAR_KEY:
-        checks.append(("Linear", urllib.request.Request("https://api.linear.app/graphql", data=b'{"query": "{ viewer { id } }"}',
-                       headers={"Content-Type": "application/json", "Authorization": fc_config.LINEAR_KEY}),
-                       swap("linear.app/settings/api", " --linear")))
-    problems, warnings = [], []
-    for name, req, fix in checks:
+    requests = {
+        "openrouter": fc_config.OPENROUTER_KEY and urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + fc_config.OPENROUTER_KEY}),
+        "linear": fc_config.LINEAR_KEY and urllib.request.Request("https://api.linear.app/graphql", data=b'{"query": "{ viewer { id } }"}',
+                                                                  headers={"Content-Type": "application/json", "Authorization": fc_config.LINEAR_KEY})}
+    states = {}
+    for kind, req in requests.items():
+        if not req or os.environ.get("COMPOSE_NO_PREFLIGHT"):
+            states[kind] = ("unchecked" if req else "missing", None)
+            continue
         status, out = ask(req)
-        left = ((out.get("data") or {}).get("limit_remaining") if isinstance(out, dict) else None) if name == "OpenRouter" else None
-        if status in (400, 401, 403):
+        left = ((out.get("data") or {}).get("limit_remaining") if isinstance(out, dict) else None) if kind == "openrouter" else None
+        state = ("rejected" if status in (400, 401, 403) else "unchecked" if status != 200
+                 else "no_credit" if left is not None and left <= 0 else "ok")
+        states[kind] = (state, status)
+    return states
+
+def key_problems():
+    """(problems, warnings) for the workspace's OpenRouter and Linear keys (key_states). A key its service turns away (or an
+    OpenRouter key whose credit is used up) is a problem with its fix; a key that is not set is the setup row's business, and a
+    service that does not answer is a warning, never a verdict. COMPOSE_NO_PREFLIGHT=1 makes no call (offline work)."""
+    if os.environ.get("COMPOSE_NO_PREFLIGHT"):
+        return [], []
+    swap = lambda where, flag="": f"get a new key at {where}, then: pbpaste | compose workspace key {fc_config.WORKSPACE}{flag}"
+    named = {"openrouter": ("OpenRouter", swap("openrouter.ai/keys")), "linear": ("Linear", swap("linear.app/settings/api", " --linear"))}
+    problems, warnings = [], []
+    for kind, (state, status) in key_states().items():
+        name, fix = named[kind]
+        if state == "rejected":
             problems.append(f"the {name} key is rejected (HTTP {status}): {fix}")
-        elif status == 200 and left is not None and left <= 0:
+        elif state == "no_credit":
             problems.append(f"the {name} key has no credit left: raise its limit or add credit at openrouter.ai/settings/credits")
-        elif status != 200:
+        elif state == "unchecked":
             warnings.append(f"WARNING: could not check the {name} key ({'no answer' if status is None else 'HTTP ' + str(status)}): the work may stop later if it is bad")
     return problems, warnings
 

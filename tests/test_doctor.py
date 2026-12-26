@@ -506,5 +506,57 @@ class Preflight(unittest.TestCase):
             self.assertEqual(self.doctor(None), (0, [Doctor.BROWSER, Doctor.RUNS, Doctor.COMPACTION, "every step compose needs is ready"]))
 
 
+class Json(unittest.TestCase):
+    """`doctor --json`: the facts the app's setup screen reads."""
+    setUp, fake, herdr_config, serve = Preflight.setUp, Doctor.fake, Doctor.herdr_config, Preflight.serve
+
+    def cli(self):
+        """(the real command's parsed stdout, its raw stdout): its own process, so apply_config and main() are the real ones."""
+        env = {**os.environ, "COMPOSE_CONFIG": str(self.home / ".compose" / "config.json"), "COMPOSE_NO_PREFLIGHT": "1"}
+        r = subprocess.run([sys.executable, CLI, "doctor", "--json"], capture_output=True, text=True, env=env, cwd=self.repo)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return json.loads(r.stdout), r.stdout
+
+    def test_json_has_a_row_per_step_and_exits_0_with_a_required_one_missing(self):
+        def hangs(co): raise subprocess.TimeoutExpired("x", 20)
+        rows = (("git", "no-such-git", "xcode-select --install", "required", False, "manual"), ("slow", hangs, "x", "default", False, "run"),
+                ("OpenRouter key", lambda co: (False, "no openrouter key"), "y", "designer", False, "key"))
+        with mock.patch.object(fc_steps, "STEPS", rows), mock.patch.object(fc.fc_config, "PROVIDERS", {"here": {"base_url": "http://localhost:1"}}), \
+                self.serve(openrouter=Answer({}), linear=Answer({})), mock.patch("sys.stdout", io.StringIO()) as out:
+            fc.fc_ready.cmd_doctor(type("A", (), {"json": True}))
+        steps = {r["name"]: (r["level"], r["ok"], r["detail"], r["by"]) for r in json.loads(out.getvalue())["steps"]}
+        self.assertEqual(list(steps), ["git", "slow", "OpenRouter key", "herdr config", "shell startup"])  # no local provider
+        self.assertEqual([steps[n] for n in list(steps)[:3]], [("required", False, "", "you"), ("optional", False, "did not answer", "setup"),
+                                                               ("designer", False, "", "setup")])
+
+    def test_json_says_ok_rejected_no_credit_missing_and_unchecked_keys_apart(self):
+        def states(**answers):
+            with self.serve(**answers):
+                return {k: v[0] for k, v in fc.fc_init.key_states().items()}
+        self.assertEqual(states(openrouter=Answer({}), linear=401), {"openrouter": "ok", "linear": "rejected"})
+        self.assertEqual(states(openrouter=Answer({"data": {"limit_remaining": 0}}), linear=urllib.error.URLError("offline")),
+                         {"openrouter": "no_credit", "linear": "unchecked"})
+        with mock.patch.object(fc.fc_config, "OPENROUTER_KEY", None), mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
+            self.assertEqual(states(), {"openrouter": "missing", "linear": "unchecked"})
+
+    def test_json_is_the_only_output_and_names_no_account(self):
+        self.fake("codex", "Logged in as someone@example.com")
+        self.fake("claude", '{"loggedIn": true, "email": "someone@example.com"}')
+        out, raw = self.cli()
+        self.assertNotIn("someone@example.com", raw)
+        self.assertEqual([(a["id"], a["installed"], a["signed_in"]) for a in out["agents"]],
+                         [("claude", True, True), ("codex", True, True), ("pi", True, False)])
+
+    def test_json_writes_nothing(self):
+        compose = self.home / ".compose"
+        compose.mkdir()
+        (compose / "config.json").write_text(json.dumps({"openrouter_api_key": "sk-or-old-key"}))  # plain doctor moves it
+        (compose / "repos.json").write_text(json.dumps({"default": {"acme/web": str(self.home / "gone")}}))  # and drops this
+        files = lambda: {str(f): f.read_bytes() for f in self.home.rglob("*") if f.is_file()}
+        before = files()
+        self.cli()
+        self.assertEqual(files(), before)
+
+
 if __name__ == "__main__":
     unittest.main()
