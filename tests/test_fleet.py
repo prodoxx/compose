@@ -184,13 +184,30 @@ class TheManagersHerdrSession(unittest.TestCase):
         self.assertEqual(self.claim(self.HERDR), {"from": None})
         self.assertEqual((self.record()["session"], self.record()["herdr"]), ("w1:p1", "personal"))
 
-    def test_a_first_claim_elsewhere_or_with_no_session_name_leaves_the_key_out(self):
-        rex = {"COMPOSE_HOST": "rex", "REX_BLOCK": "block:9", "HERDR_SESSION": "personal"}  # Rex started from a herdr pane inherits the variable
-        for env, session in ((rex, "block:9"), ({**self.HERDR, "HERDR_SESSION": ""}, "w1:p1"), ({k: v for k, v in self.HERDR.items() if k != "HERDR_SESSION"}, "w1:p1")):
-            with self.subTest(env):
+    def test_a_first_claim_outside_herdr_leaves_the_key_out(self):
+        for more in ({"HERDR_SESSION": "personal"}, {}):  # Rex started from a herdr pane inherits the variable
+            with self.subTest(more):
                 self.file.unlink(missing_ok=True)
-                self.claim(env)
-                self.assertEqual((self.record()["session"], set(self.record())), (session, {"session", "since"}))
+                self.claim({"COMPOSE_HOST": "rex", "REX_BLOCK": "block:9", **more})
+                self.assertEqual((self.record()["session"], set(self.record())), ("block:9", {"session", "since"}))
+
+    def test_herdrs_unnamed_session_is_recorded_as_default(self):
+        unset = {k: v for k, v in self.HERDR.items() if k != "HERDR_SESSION"}
+        for env in (unset, {**unset, "HERDR_SESSION": ""}):
+            for had in (None, {"session": "w1:p1", "since": "10:00"}):  # a first claim, and the owner's record without a name
+                with self.subTest(env=env, had=had):
+                    self.file.unlink(missing_ok=True)
+                    if had:
+                        self.file.write_text(json.dumps(had))
+                    self.claim(env)
+                    self.assertEqual((self.record()["session"], self.record()["herdr"]), ("w1:p1", "default"))
+
+    def test_a_backfill_leaves_a_takeover_that_landed_after_the_claim_read_the_record(self):
+        taken = {"session": "w1:p2", "since": "10:05", "herdr": "personal", "from": {"session": "w1:p1", "since": "10:00"}}
+        self.file.write_text(json.dumps(taken))
+        with mock.patch.object(fc_fleet, "manager_record", return_value={"session": "w1:p1", "since": "10:00"}):  # what the claim read before it
+            self.assertIsNone(self.claim(self.HERDR))
+        self.assertEqual(self.record(), taken)
 
     def test_the_owner_claiming_again_fills_in_a_missing_or_different_name_and_keeps_the_rest(self):
         old = {"session": "w1:p1", "since": "10:00", "from": {"session": "w1:p2", "since": "09:00"}}
@@ -201,7 +218,7 @@ class TheManagersHerdrSession(unittest.TestCase):
                 self.assertEqual(self.record(), {**old, "herdr": "personal"})
 
     def test_the_owner_claiming_again_writes_nothing_when_nothing_would_change(self):
-        for rec, env in (({"herdr": "personal"}, self.HERDR), ({"herdr": "personal"}, {**self.HERDR, "HERDR_SESSION": ""}), ({}, {**self.HERDR, "HERDR_SESSION": ""})):
+        for rec, env in (({"herdr": "personal"}, self.HERDR), ({"herdr": "default"}, {**self.HERDR, "HERDR_SESSION": ""})):
             with self.subTest(rec=rec, env=env), mock.patch.object(fc_core, "atomic_write") as write:
                 self.file.write_text(json.dumps({"session": "w1:p1", "since": "10:00", **rec}))
                 self.assertIsNone(self.claim(env))

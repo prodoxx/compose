@@ -261,12 +261,17 @@ def herdr_manager_record(proj):
     except (OSError, json.JSONDecodeError):
         return {}
 
-def herdr_manager_write(proj, rec):
+def herdr_manager_write(proj, rec, backfill=False):
     """Write `rec` to results/manager.json, and nothing when the file already says it. In herdr it also names the herdr session this pane
-    is in (`herdr`): every herdr session numbers its panes from w1:p1, so the pane id alone can name another session's agent."""
-    if herdr_env() and (name := os.environ.get("HERDR_SESSION")):
-        rec = {**rec, "herdr": name}
-    if rec != herdr_manager_record(proj):
+    is in (`herdr`): every herdr session numbers its panes from w1:p1, so the pane id alone can name another session's agent.
+    herdr's unnamed session is `default`, as `herdr session list` calls it. A `backfill` only adds that name to the record its owner
+    read, so it writes nothing once a takeover has moved the project."""
+    if herdr_env():
+        rec = {**rec, "herdr": os.environ.get("HERDR_SESSION") or "default"}
+    disk = herdr_manager_record(proj)
+    if backfill and disk.get("session") != rec["session"]:
+        return
+    if rec != disk:
         (Path(proj) / "results").mkdir(parents=True, exist_ok=True)
         fc_core.atomic_write(Path(proj) / "results" / "manager.json", json.dumps(rec))
 

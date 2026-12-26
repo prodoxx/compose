@@ -560,7 +560,7 @@ def manager_claim(proj, takeover=False):
     rec = manager_record(proj)
     owner = rec.get("session")
     if owner == mine:
-        fc_herdr.herdr_manager_write(proj, rec)  # a record made before it named the herdr session gets the name
+        fc_herdr.herdr_manager_write(proj, rec, backfill=True)  # a record made before it named the herdr session gets the name
         return None
     taken = None
     if owner and manager_live(owner):
