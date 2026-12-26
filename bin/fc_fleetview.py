@@ -244,15 +244,44 @@ def workspaces():
     return {"active": fc_config.WORKSPACE,
             "workspaces": [{"name": n, "repos": {r: p for r, p in sorted(held.get(n, {}).items()) if Path(p).is_dir()}} for n in names]}
 
+def views(a, projects, asked):
+    """The projects of one repository as `fleet` prints them, only those the --manager sessions drive when given. `asked` is the --repo
+    arguments that led to it: the first is each project's `asked`, the others its `asked_too`."""
+    if managers := getattr(a, "manager", None):  # before any project is read: a project left out costs its manager.json and nothing more
+        projects = {slug: at for slug, at in projects.items() if fc_fleet.manager_record(at[1]).get("session") in managers}
+    return [{**project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)), "asked": asked[0], "asked_too": asked[1:]}
+            for _, (wt, proj) in sorted(projects.items())]
+
+def several(a):
+    """The projects of every --repo, in the order given, a repository named by several folders once. A folder in no repository adds
+    nothing, and a repository that cannot be read is named on stderr: neither blanks the others."""
+    by_repo, out = {}, []
+    for r in a.repos:
+        try:
+            c = fc_core.checkout(r)
+        except OSError:  # a folder this process may not look into
+            c = None
+        if c:
+            by_repo.setdefault(c.common, []).append(r)
+    for asked in by_repo.values():
+        try:
+            out += views(a, fc_core.all_projects(Path(asked[0]).resolve()), asked)
+        except Exception as e:  # whatever a damaged record raises
+            print(f"fleet: {asked[0]} left out: {type(e).__name__}: {e}", file=sys.stderr)
+    return out
+
 def cmd_fleet(a):
-    """Print the projects of the repository (or --project's alone, or those the --manager sessions drive): the feature, task
-    progress, and the stack's PRs with risk.
+    """Print the projects of the repository, or of several (or --project's alone, or those the --manager sessions drive): the
+    feature, task progress, and the stack's PRs with risk.
     With --workspaces, print the workspaces and their repositories instead; with --show-manager, take the person to --project's
     engineering manager and print what happened (exit 1 when it could not be shown)."""
     if getattr(a, "workspaces", False):
         print(json.dumps(workspaces(), indent=2))
         return
-    projects = fc_core.all_projects(Path(a.repo).resolve())
+    many = len(getattr(a, "repos", ())) > 1
+    if many and a.project:
+        sys.exit("fleet --project takes one --repo")
+    projects = {} if many else fc_core.all_projects(Path(a.repo).resolve())
     if a.project:
         if a.project not in projects:
             sys.exit(f"no project {a.project!r}; known: {sorted(projects)}")
@@ -263,15 +292,13 @@ def cmd_fleet(a):
         got = show_manager(projects[a.project][1])
         print(json.dumps(got, indent=2))
         sys.exit(0 if got["shown"] else 1)
-    if managers := getattr(a, "manager", None):  # before any project is read: a project left out costs its manager.json and nothing more
-        projects = {slug: at for slug, at in projects.items() if fc_fleet.manager_record(at[1]).get("session") in managers}
-    views = [project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)) for _, (wt, proj) in sorted(projects.items())]
+    found = several(a) if many else views(a, projects, [a.repo])
     if a.json:
-        print(json.dumps({"projects": views}, indent=2))
+        print(json.dumps({"projects": found}, indent=2))
         return
-    if not views:
-        print("no compose projects in this repository" + (" driven by that manager session" if managers else ""))
-    for v in views:
+    if not found:
+        print(f"no compose projects in {'these repositories' if many else 'this repository'}" + (" driven by that manager session" if getattr(a, "manager", None) else ""))
+    for v in found:
         f = v["feature"]
         print(f"{v['project']}  [{f['id']}]: {f['title']}  {v['tasks']['done']}/{v['tasks']['total']} tasks done  {f['url']}".rstrip())
         for p in v["prs"]:

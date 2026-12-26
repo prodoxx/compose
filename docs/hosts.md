@@ -107,6 +107,10 @@ A `go` item's options are `Go` and `Not yet`, and a `confirm` item's is `Confirm
 `compose fleet --manager <session>` prints only the projects that engineering manager session drives, and the flag repeats for more sessions.
 The other projects are not read, so a panel that shows a few managers polls it cheaply in a repo with many projects.
 A project with no manager record never matches.
+`--repo` repeats too, so one call reads every repository a panel shows, and each may be any folder in a checkout or a worktree, such as an agent's working folder.
+A folder in no repository adds nothing, a repository that cannot be read is named on stderr and left out, and `--project` is refused with several.
+Each project says in `asked` which `--repo` led to it, exactly as it was given.
+Folders of one repository print its projects once: `asked` is the first of them and `asked_too` lists the others.
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
 They open on the active workspace.

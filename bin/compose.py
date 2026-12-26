@@ -161,7 +161,10 @@ def main():
                             ("workspace", fc_config.cmd_workspace, f"show workspaces, or switch: `workspace personal` (config: {fc_config.CONFIG_PATH})"),
                             ("browser", fc_browser.cmd_browser, "show, list, set up or turn off the Mac that shows hand-test browsers: `browser list`, `browser <machine>`, `browser off`")):
         s = sub.add_parser(name, help=help_)
-        s.add_argument("--repo", default=".")
+        if name == "fleet":
+            s.add_argument("--repo", action="append", help="a folder in the repository to read; repeat it to read several repositories in one call")
+        else:
+            s.add_argument("--repo", default=".")
         s.add_argument("--project", required=(name == "init"))
         s.set_defaults(fn=fn)
         if name == "init":
@@ -518,6 +521,9 @@ def main():
         ap.print_help(sys.stderr)
         sys.exit(2)
     a, extra = ap.parse_known_args()
+    if a.cmd == "fleet":  # everything below reads one repo from `a.repo`
+        a.repos = list(dict.fromkeys(a.repo or ["."]))
+        a.repo = a.repos[0]
     if a.cmd == "verify" and (a.prove or a.prototype):  # their own flows, with their own reports
         a.fn = fc_prove.cmd_prove if a.prove else fc_prove.cmd_prototype
     if extra and a.cmd in ("away", "yolo"):
