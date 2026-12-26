@@ -296,6 +296,52 @@ class Asks(unittest.TestCase):
         self.assertIsNone(self.product({}))
         self.assertIsNone(self.product({"team": "Engineering"}))
 
+class VerifyStages(unittest.TestCase):
+    """`verify_stages`: the last round of verify.json, one entry per stage that ran."""
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.proj = Path(tmp.name)
+
+    def stages(self, *rounds, **vd):
+        return [(s["name"], s["result"], s["bad"], s["total"]) for s in fc_appview.verify_stages(self.proj, {"rounds": list(rounds), **vd})]
+
+    def test_each_stage_that_ran_is_listed_in_order(self):
+        ran = {"design": {"pass": False, "failed": [{}]}, "acceptance": {"pass": True, "criteria": [{}, {}], "failed": []},
+               "story_acceptance": {"pass": True, "criteria": [{}], "failed": []}, "review": {"pass": False, "confirmed": [{}, {}]},
+               "e2e": [{"exit": 0}], "checks": [{"exit": 1}, {"exit": 0}, {"exit": 0}], "scoped": []}
+        self.assertEqual(self.stages(ran), [("checks", "failed", 1, 3), ("browser", "passed", 0, 1), ("review", "failed", 2, 0),
+                                            ("criteria", "passed", 0, 3), ("design", "failed", 1, 0)])
+        self.assertEqual(self.stages({"checks": [], "scoped": [], "e2e": [], "review": None, "acceptance": None}), [])
+        self.assertEqual(self.stages(), [])
+
+    def test_a_dismissed_failure_is_a_pass(self):
+        self.assertEqual(self.stages({"e2e": [{"exit": 1, "dismissed": "flaky"}]}), [("browser", "passed", 0, 1)])
+
+    def test_a_fix_rounds_scoped_checks_stand_in_for_the_full_ones(self):
+        self.assertEqual(self.stages({"checks": [], "scoped": [{"exit": 1}]}), [("checks", "failed", 1, 1)])
+        self.assertEqual(self.stages({"checks": [{"exit": 0}, {"exit": 0}], "scoped": [{"exit": 0}]}), [("checks", "passed", 0, 2)])
+
+    def test_criteria_that_fail_nothing_are_unsure(self):
+        missed = {"task": "T1", "criterion": "it saves", "p_not_met": 0.9}
+        judged = {"acceptance": {"pass": False, "criteria": [missed], "failed": [missed]}}
+        self.assertEqual(self.stages(judged), [("criteria", "failed", 1, 1)])
+        (self.proj / "verify.json").write_text(json.dumps({"acceptance_gate": False}))
+        self.assertEqual(self.stages(judged), [("criteria", "unsure", 0, 1)])
+        (self.proj / "verify.json").unlink()
+        self.assertEqual(self.stages({"acceptance": {"pass": False, "criteria": [{}], "failed": []}}), [("criteria", "unsure", 0, 1)])
+        self.assertEqual(self.stages({"acceptance": {"pass": False, "criteria": [], "failed": [], "error": "no key"}}), [("criteria", "unsure", 0, 0)])
+        self.assertEqual(self.stages({"acceptance": {"pass": True, "criteria": [], "failed": []}}), [])
+
+    def test_a_failed_layer_check_is_a_stage_of_its_own(self):
+        self.assertEqual(self.stages({"checks": [{"exit": 0}]}, layers=["layer 1: lint", "layer 2: lint"]),
+                         [("checks", "passed", 0, 1), ("layers", "failed", 2, 0)])
+
+    def test_only_the_last_round_counts(self):
+        self.assertEqual(self.stages({"checks": [{"exit": 1}], "review": {"pass": False, "confirmed": [{}]}}, {"checks": [{"exit": 0}]}),
+                         [("checks", "passed", 0, 1)])
+
+
 class InFleet(unittest.TestCase):
     """The four fields on a project of `compose fleet --json --state`, read from its own files."""
     URL = "https://linear.app/acme/project/autofill-1a2b3c4d5e6f"
@@ -339,6 +385,12 @@ class InFleet(unittest.TestCase):
         self.assertEqual(v["product"], {"name": "Autofill", "url": self.URL})
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
+
+    def test_a_damaged_verify_keeps_the_state(self):
+        for passed in (True, False):
+            (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": passed, "rounds": 7}))
+            v = self.view()["verify"]
+            self.assertEqual((v["passed"], v["why"], v["stages"]), (passed, "", []))
 
     def test_a_running_verify_reaches_the_stage_the_team_and_in_flight_from_one_read(self):
         with mock.patch.object(fc_fleetview.fc_status, "in_flight", return_value=in_flight("verify")) as read:

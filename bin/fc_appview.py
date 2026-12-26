@@ -1,6 +1,6 @@
 """What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
 import re, urllib.parse
-import fc_core, fc_status, fc_waiting
+import fc_accept, fc_core, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
 ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
@@ -51,6 +51,32 @@ def stage(rows, run, verify, waiting, stories, team, in_flight=()):
     else:
         step, note = "verify", "Verify failed"
     return {"step": step, "index": STEPS.index(step), "note": note, "waits": any(i.get("stops") for i in waiting)}
+
+
+def verify_stages(proj, vd):
+    """Each stage the last round of verify.json ran, in the order the app draws them: `passed`, `failed`, or `unsure` for criteria
+    judged doubtful that fail no verify. An empty list or None is a stage that did not run; a judge that errored has no criteria
+    and did run. The layer check follows the rounds, so it is read from `vd`."""
+    rounds = vd.get("rounds") or []
+    last, out = rounds[-1] if rounds else {}, []
+    def add(name, failed, bad=0, total=0, doubt=False):
+        out.append({"name": name, "result": "failed" if failed else "unsure" if doubt else "passed", "bad": bad, "total": total})
+    for name, rows in (("checks", last.get("checks") or last.get("scoped")), ("browser", last.get("e2e"))):  # a fix round runs only `scoped`
+        if rows:
+            bad = sum(bool(r.get("exit") and not r.get("dismissed")) for r in rows)  # as fc_status.verify_why counts
+            add(name, bad, bad, len(rows))
+    if review := last.get("review"):
+        add("review", not review.get("pass"), len(review.get("confirmed") or []))
+    reports = [r for r in (last.get("acceptance"), last.get("story_acceptance")) if r]
+    total, doubt = sum(len(r.get("criteria") or []) for r in reports), any(not r.get("pass") for r in reports)
+    if total or doubt:
+        bad = len(fc_accept.gated(fc_core.project_config(proj), proj, last))
+        add("criteria", bad, bad, total, doubt)
+    if design := last.get("design"):
+        add("design", not design.get("pass"), len(design.get("failed") or []))
+    if layers := vd.get("layers"):
+        add("layers", True, len(layers))
+    return out
 
 
 def team(proj, rows, in_flight=()):

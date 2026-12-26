@@ -176,7 +176,15 @@ def state(repo, proj, cache, feature, base):
     m = fc_tasks.run_marker(proj)
     v, verify = proj / "results" / "verify.json", None
     if isinstance(vd := read(v, None), dict):
-        verify = {"passed": bool(vd.get("passed")), "at": int(v.stat().st_mtime), "why": "" if vd.get("passed") else fc_status.verify_why(vd)}
+        verify = {"passed": bool(vd.get("passed")), "at": int(v.stat().st_mtime), "why": "", "stages": []}
+        try:
+            verify["why"] = "" if verify["passed"] else fc_status.verify_why(vd)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+        try:
+            verify["stages"] = fc_appview.verify_stages(proj, vd)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            pass
     in_flight = [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)]
     questions = map_questions(cache)
     try:
