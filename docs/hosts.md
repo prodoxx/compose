@@ -105,7 +105,7 @@ Each story also has a `team`, with entries shaped as the project's, and `waits`.
 An implementer is on the story that is the parent of its task's issue, grouped per story as `team` groups the whole board.
 A test writer is on the story of the task it writes for, unless it is `done` or `idle`.
 Nobody else is on a story: compose records none for a team lead, a planner or a designer.
-`waits` is true when an open item that stops work is on the story or on an issue under it; an item on the feature marks no story.
+`waits` is true when an open question that stops work is on the story or on an issue under it; a question on the feature marks no story.
 When this cannot be worked out, `team` is empty and `waits` is false.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 `verify` also lists the `stages` its last round ran, each with a `name` (`checks`, `browser`, `review`, `criteria`, `design` or `layers`, in that order), a `result` (`passed`, `failed` or `unsure`), and how many were `bad` of its `total`.

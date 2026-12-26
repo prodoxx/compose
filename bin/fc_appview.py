@@ -105,8 +105,12 @@ def team(proj, rows, in_flight=()):
     if _verify_runs(in_flight) and not any(t["role"] == "verify" for t in out):
         out.append(_member("verify", "", "working", "Verifying"))
     out += _builders(rows)
-    return sorted(out, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"])))
+    return sorted(out, key=_rank)
 
+
+def _rank(member):
+    """Where a team entry stands: those who need the product owner first, then by role."""
+    return STATUSES.index(member["status"]), ROLES.index(member["role"])
 
 def _builders(rows):
     """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board and each story group them alike."""
@@ -127,7 +131,7 @@ def on_stories(proj, stories, rows, team, items, parents):
         mine = [r for r in rows if parents.get(r["linear"]) == story["id"]]
         writers = {fc_host.agent_name(proj.name, f"tests-{r['id']}") for r in mine}
         on = _builders(mine) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
-        out.append({**story, "team": sorted(on, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"]))),
+        out.append({**story, "team": sorted(on, key=_rank),
                     "waits": any(i == story["id"] or parents.get(i) == story["id"] for i in asked)})
     return out
 

@@ -489,6 +489,16 @@ class InFleet(unittest.TestCase):
                 self.assertEqual([(s["id"], s["team"], s["waits"]) for s in v["stories"]], [("JOB-2", [], False)])
                 self.assertEqual((len(v["team"]), len(v["waiting"])), (2, 1))
 
+    def test_a_story_says_who_is_on_it_and_that_a_question_about_its_task_makes_it_wait(self):
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "JOB-1"}, "tasks": [], "issues": {
+            "JOB-2": {"title": "S", "labels": ["Story"], "parentId": "JOB-1"}, "JOB-3": {"title": "T", "parentId": "JOB-2"}}}))
+        (self.proj / "results" / "waiting.json").write_text(json.dumps({"next": 2, "items": [
+            {"id": "WAIT1", "key": "report:shop-orchestrator:x", "kind": "answer", "line": "JOB-3: which?", "recommendation": "", "ids": [], "issue": "JOB-3",
+             "stops": True, "opened": "2026-12-25 10:37:00", "seen": None, "closed": None}]}))
+        fc_fleetview.fc_status.board.return_value = {"rows": [{**row("running", 1), "id": "T2", "linear": "JOB-3", "cost": 0, "reference_cost": 0}]}
+        story = self.view()["stories"][0]
+        self.assertEqual(([(t["role"], t["status"], t["doing"]) for t in story["team"]], story["waits"]), ([("builder", "working", "1 building")], True))
+
     def test_a_bad_waiting_item_still_shows_and_drops_no_other(self):
         store = self.proj / "results" / "waiting.json"
         good = json.loads(store.read_text())["items"][0]
