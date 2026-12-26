@@ -120,9 +120,15 @@ def local_bin_on_path():
 
 def gh_authed():
     """True when `gh auth status` exits 0; False when it does not, hangs past 20 s, or gh is absent. Under a report's deadline
-    (fc_core.DEADLINE) a hang raises instead: the report says `did not answer`, not that gh is logged out."""
+    (fc_core.DEADLINE) a hang raises instead, and so does a failure with GitHub not reached (offline, gh calls the token invalid):
+    the report says `did not answer`, not that gh is logged out."""
     try:
-        return fc_core.sh(["gh", "auth", "status"], Path.home(), check=False, timeout=20).returncode == 0
+        ok = fc_core.sh(["gh", "auth", "status"], Path.home(), check=False, timeout=20).returncode == 0
+        if not ok and fc_core.DEADLINE is not None:
+            p = fc_core.sh(["gh", "api", "rate_limit", "--silent"], Path.home(), check=False, timeout=20)
+            if p.returncode not in (0, 4) and "HTTP 401" not in p.stderr:  # 4: nobody is signed in
+                raise RuntimeError("GitHub did not answer")
+        return ok
     except FileNotFoundError:
         return False
     except subprocess.TimeoutExpired:

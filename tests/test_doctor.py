@@ -559,6 +559,11 @@ class Json(unittest.TestCase):
         for body, signed_in in (('echo "Not logged in" >&2; exit 1', False), ('echo "error: unrecognized subcommand" >&2; exit 2', None)):
             self.fake("codex", "", body=body)
             self.assertIs(fc.fc_ready.codex_signed_in(), signed_in)
+        with mock.patch.object(fc_checks.fc_core, "DEADLINE", time.monotonic() + 30):  # gh auth status calls an unchecked token invalid
+            self.fake("gh", "", body='[ "$1" = api ] && echo "gh: Bad credentials (HTTP 401)" >&2; exit 1')
+            self.assertFalse(fc_checks.gh_authed())
+            self.fake("gh", "", body='[ "$1" = api ] && echo "error connecting to api.github.com" >&2; exit 1')
+            self.assertRaises(RuntimeError, fc_checks.gh_authed)
 
     def test_json_ends_in_time_with_a_check_stuck_and_a_command_hung(self):
         self.fake("gh", "", body='[ "$1" = warm ] && exit 0; echo $$ > "$HOME/pid"; exec /bin/sleep 20')
