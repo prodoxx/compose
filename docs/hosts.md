@@ -103,6 +103,7 @@ A running `compose verify` is a `verify` entry with no name, unless a verify tea
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 Each waiting item also says `by`, the role that raised it (or `""`), and its `options`, the recommended one first (empty when it has none).
+A `go` item's options are `Go` and `Not yet`, and a `confirm` item's is `Confirm` alone: a change to a decision is typed.
 `compose fleet --manager <session>` prints only the projects that engineering manager session drives, and the flag repeats for more sessions.
 The other projects are not read, so a panel that shows a few managers polls it cheaply in a repo with many projects.
 A project with no manager record never matches.

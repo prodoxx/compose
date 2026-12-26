@@ -118,6 +118,8 @@ def options(item, questions):
     `fc_ask.open_questions` returns it; only an old card has lettered options, so most asks offer just their recommendation."""
     if item.get("kind") == "go":
         return ["Go", "Not yet"]
+    if item.get("kind") == "confirm":  # a decision made for them: confirming takes no words, changing it is typed
+        return ["Confirm"]
     recommendation = item.get("recommendation") or ""
     q = next((questions[i] for i in item.get("ids") or [] if i in questions), None)
     if q and q["options"]:

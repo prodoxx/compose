@@ -257,6 +257,11 @@ class Asks(unittest.TestCase):
             self.assertEqual(fc_appview.options(item, questions), ["The last one"])
         self.assertEqual(fc_appview.options({"recommendation": ""}, {}), [])
 
+    def test_a_confirm_can_be_confirmed_in_one_pick(self):
+        # a confirm item is a decision made for the product owner: confirming it takes no words, changing it does
+        item = {"kind": "confirm", "line": "D4: Fill attaches the newest resume", "recommendation": "", "ids": []}
+        self.assertEqual(fc_appview.options(item, {}), ["Confirm"])
+
     def test_a_go_is_go_or_not_yet_whatever_else_it_holds(self):
         questions = fc_ask.questions_in("Q3. Which?\nA. x\nB. y")
         item = {"kind": "go", "ids": ["Q3"], "recommendation": "compose submit"}
