@@ -1,6 +1,5 @@
 """`compose doctor --json`: what compose finds on this Mac, for the app's setup screen. It changes no file, prints no key and no
 account detail, and makes no paid call."""
-from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
 import fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_steps
@@ -57,7 +56,11 @@ def claude_signed_in():
 
 def codex_signed_in():
     p = ask(["codex", "login", "status"], {**os.environ, "CODEX_HOME": str(fc_harness.home_dir("codex"))})
-    return None if p is None else p.returncode == 0
+    if p is None:
+        return None
+    if p.returncode == 0:
+        return True
+    return False if "not logged in" in (p.stdout + p.stderr).lower() else None  # any other failure says nothing about the sign-in
 
 def pi_signed_in():
     """pi's auth.json has an entry per provider; only whether there is one is read."""
