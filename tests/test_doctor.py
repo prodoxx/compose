@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, re, stat, subprocess, sys, tempfile, unittest, urllib.error, urllib.parse
+import http.client, io, json, os, re, stat, subprocess, sys, tempfile, time, unittest, urllib.error, urllib.parse
 from pathlib import Path
 from unittest import mock
 os.environ["HERDR_ENV"] = ""
@@ -539,9 +539,44 @@ class Json(unittest.TestCase):
         with mock.patch.object(fc.fc_config, "OPENROUTER_KEY", None), mock.patch.dict(os.environ, {"COMPOSE_NO_PREFLIGHT": "1"}):
             self.assertEqual(states(), {"openrouter": "missing", "linear": "unchecked"})
 
+    def test_a_reply_cut_off_or_of_another_shape_is_unchecked(self):
+        for reply in (http.client.IncompleteRead(b"{"), Answer({"data": [1]}), Answer({"data": {"limit_remaining": "0"}})):
+            with self.serve(openrouter=reply, linear=Answer([])):
+                self.assertEqual({v[0] for v in fc.fc_init.key_states().values()}, {"unchecked"})
+
+    def test_json_names_the_tailnet_and_browser_host_and_an_agent_that_does_not_answer(self):
+        self.fake("tailscale", "")  # on PATH; its answer is stood in for, as bp host's is
+        status = {"BackendState": "Running", "Peer": {"k": {"OS": "macOS", "DNSName": "studio.net.", "Online": True}}}
+        self.fake("codex", "", body="exec /bin/sleep 5")
+        self.fake("claude", "Usage: claude [options] [prompt]", body='[ "$*" = "auth --help" ] || echo paid >> "$HOME/paid"')  # no `auth`
+        with mock.patch.object(fc.fc_config, "read_config", return_value={"browser_host": "air"}), mock.patch.object(fc.fc_ready, "SIGN_IN_LIMIT", 2), \
+                mock.patch.object(fc.fc_browser, "tailscale_status", return_value=status), mock.patch.object(fc.fc_browser, "host_state", return_value=(0, "", "")), \
+                mock.patch.object(fc_steps, "STEPS", ()), self.serve(openrouter=Answer({}), linear=Answer({})):
+            out = fc.fc_ready.report()
+        self.assertEqual((out["tailscale"], out["browser_host"]), ({"state": "on", "macs": [{"name": "studio", "online": True}]}, {"machine": "air", "state": "ok"}))
+        self.assertEqual([a["signed_in"] for a in out["agents"]], [None, None, False])
+        self.assertFalse((self.home / "paid").exists())
+
+    def test_json_ends_in_time_with_a_check_stuck_and_a_command_hung(self):
+        self.fake("gh", "", body='[ "$1" = warm ] && exit 0; echo $$ > "$HOME/pid"; exec /bin/sleep 20')
+        subprocess.run([str(self.bin / "gh"), "warm"])  # macOS scans a new executable on its first run, which can outlast the limit
+        code = f"""import sys, threading; sys.path.insert(0, {str(Path(CLI).parent)!r}); sys.argv = ["compose", "doctor", "--json"]
+import compose, fc_ready, fc_steps
+fc_ready.LIMIT = 2
+fc_steps.STEPS = (("stuck", lambda co: threading.Event().wait(), "x", "required", False, "run"),
+                  ("gh auth", lambda co: (fc_steps.fc_checks.gh_authed(), ""), "y", "required", False, "run"))
+compose.main()"""
+        began = time.monotonic()
+        r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=15, cwd=self.repo,
+                           env={**os.environ, "COMPOSE_NO_PREFLIGHT": "1"})
+        self.assertLess(time.monotonic() - began, 10, r.stderr)
+        self.assertEqual([(s["ok"], s["detail"]) for s in json.loads(r.stdout)["steps"][:2]], [(False, "did not answer")] * 2)
+        with self.assertRaises(ProcessLookupError):  # signal 0 only asks: the hung command did not outlive the report
+            os.kill(int((self.home / "pid").read_text()), 0)
+
     def test_json_is_the_only_output_and_names_no_account(self):
         self.fake("codex", "Logged in as someone@example.com")
-        self.fake("claude", '{"loggedIn": true, "email": "someone@example.com"}')
+        self.fake("claude", '{"loggedIn": true, "email": "someone@example.com"}', body='[ "$*" = "auth --help" ] && { echo "Usage: claude auth [options]"; exit 0; }')
         out, raw = self.cli()
         self.assertNotIn("someone@example.com", raw)
         self.assertEqual([(a["id"], a["installed"], a["signed_in"]) for a in out["agents"]],

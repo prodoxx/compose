@@ -119,10 +119,15 @@ def local_bin_on_path():
     return str(Path.home() / ".local/bin") in os.environ.get("PATH", "").split(os.pathsep)
 
 def gh_authed():
-    """True when `gh auth status` exits 0; False when it does not, hangs past 20 s, or gh is absent."""
+    """True when `gh auth status` exits 0; False when it does not, hangs past 20 s, or gh is absent. Under a report's deadline
+    (fc_core.DEADLINE) a hang raises instead: the report says `did not answer`, not that gh is logged out."""
     try:
         return fc_core.sh(["gh", "auth", "status"], Path.home(), check=False, timeout=20).returncode == 0
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except FileNotFoundError:
+        return False
+    except subprocess.TimeoutExpired:
+        if fc_core.DEADLINE is not None:
+            raise
         return False
 
 def rerere_set():

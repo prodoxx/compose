@@ -558,12 +558,13 @@ def main():
         fc_update.hold(a.cmd, proj.name, ns.repo)
         fc_pin.pin(proj, ns.repo)
     if a.fn not in (fc_config.cmd_workspace, fc_hooks.cmd_guard, fc_rewake.cmd_rewake, fc_hooks.cmd_skillcheck):  # the hooks run in every session: no config, no output
-        read_only = getattr(a, "dry_run", False) or (a.cmd == "doctor" and a.json)
+        read_only = getattr(a, "dry_run", False) or (a.cmd == "doctor" and a.json)  # the latter for the app's setup screen
         ws = fc_config.apply_config(move=not read_only, harness=getattr(a, "harness", None))  # "default" when no workspace is chosen
         sys.stdout, sys.stderr = fc_core.Scrubbed(sys.stdout), fc_core.Scrubbed(sys.stderr)
         if a.cmd in ("run", "verify", "review", "bench", "resume"):  # the commands that spend; `watch` output stays one line
             fc_core.say(f"workspace {ws}")
-    if fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager
+    report_only = a.cmd == "doctor" and a.json  # no crew env to restore, and finding it asks git with no time limit
+    if not report_only and fc_core.session_id() and not os.environ.get("COMPOSE_ROLE") and hasattr(a, "repo"):  # a restored teammate pane has lost its env: no role looks like an engineering manager
         try:
             fc_hooks.restore_crew_env(fc_core.project_dir(argparse.Namespace(repo=a.repo, project=getattr(a, "project", None))))
         except SystemExit:  # no such project, or none named: this is no teammate's command

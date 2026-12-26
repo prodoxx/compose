@@ -1,4 +1,4 @@
-import json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
+import http.client, json, os, re, shutil, subprocess, sys, urllib.error, urllib.request
 from pathlib import Path
 import fc_auth, fc_browser, fc_checks, fc_config, fc_core, fc_harness, fc_models, fc_textmodel, fc_steps, fc_tasks, fc_linear, fc_providers, fc_herdr, fc_fleet, fc_worktree, fc_layers, fc_crew, fc_pin, fc_repos, fc_where
 
@@ -116,10 +116,10 @@ def herdr_loud():
             if cfg.get(key, default) != quiet]
     return (False, ", ".join(f"{k}={v}" for k, v in loud)) if loud else (True, "")
 
-def key_states():
-    """{"openrouter": (state, HTTP status or None), "linear": ...} for the workspace's keys, found with a call that costs nothing:
+def key_states(kinds=("openrouter", "linear")):
+    """{"openrouter": (state, HTTP status or None), "linear": ...} for the workspace's keys named in `kinds`, found with a call that costs nothing:
     OpenRouter's key-info endpoint and Linear's `viewer` query. state: `missing` (none set), `ok`, `rejected`, `no_credit`, or
-    `unchecked` (no answer, another status, or COMPOSE_NO_PREFLIGHT=1, which makes no call)."""
+    `unchecked` (no answer, another status, a body of another shape, or COMPOSE_NO_PREFLIGHT=1, which makes no call)."""
     def ask(req):
         """(HTTP status or None, parsed JSON or {}) of one request; None when nothing answered."""
         try:
@@ -128,20 +128,25 @@ def key_states():
         except urllib.error.HTTPError as e:
             e.close()
             return e.code, {}
-        except (OSError, ValueError):  # no network, a timeout, a body that is not JSON
+        except (OSError, ValueError, http.client.HTTPException):  # no network, a timeout, a body cut off or not JSON
             return None, {}
     requests = {
         "openrouter": fc_config.OPENROUTER_KEY and urllib.request.Request("https://openrouter.ai/api/v1/auth/key", headers={"Authorization": "Bearer " + fc_config.OPENROUTER_KEY}),
         "linear": fc_config.LINEAR_KEY and urllib.request.Request("https://api.linear.app/graphql", data=b'{"query": "{ viewer { id } }"}',
                                                                   headers={"Content-Type": "application/json", "Authorization": fc_config.LINEAR_KEY})}
     states = {}
-    for kind, req in requests.items():
+    for kind in kinds:
+        req = requests[kind]
         if not req or os.environ.get("COMPOSE_NO_PREFLIGHT"):
             states[kind] = ("unchecked" if req else "missing", None)
             continue
         status, out = ask(req)
-        left = ((out.get("data") or {}).get("limit_remaining") if isinstance(out, dict) else None) if kind == "openrouter" else None
-        state = ("rejected" if status in (400, 401, 403) else "unchecked" if status != 200
+        left, odd = None, not isinstance(out, dict)
+        if kind == "openrouter" and not odd:
+            data = out.get("data") or {}
+            left = data.get("limit_remaining") if isinstance(data, dict) else None
+            odd = not isinstance(data, dict) or not isinstance(left, (int, float, type(None)))
+        state = ("rejected" if status in (400, 401, 403) else "unchecked" if status != 200 or odd
                  else "no_credit" if left is not None and left <= 0 else "ok")
         states[kind] = (state, status)
     return states

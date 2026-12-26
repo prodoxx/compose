@@ -69,7 +69,12 @@ LEDGER = Ledger()
 
 GIT = ["git", "-c", "maintenance.autoDetach=false"]  # git's own upkeep ends before the command returns: detached, it holds MERGE_RR.lock while the next command needs it (#590)
 
+DEADLINE = None  # time.monotonic() by which every command must have ended; set only while `doctor --json` builds its report
+
 def sh(cmd, cwd, timeout=None, check=True, env=None):
+    if DEADLINE is not None:
+        left = max(0.1, DEADLINE - time.monotonic())
+        timeout = min(timeout or left, left)
     p = subprocess.run([*GIT, *cmd[1:]] if cmd[:1] == ["git"] else cmd, cwd=cwd, shell=isinstance(cmd, str), capture_output=True, text=True,
                        timeout=timeout, stdin=subprocess.DEVNULL, env=env)
     if check and p.returncode:
