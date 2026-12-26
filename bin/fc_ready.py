@@ -3,7 +3,7 @@ account detail, and makes no paid call."""
 from __future__ import annotations  # the X | None annotations on /usr/bin/python3 3.9
 import json, os, re, shutil, subprocess, threading, time
 from pathlib import Path
-import fc_auth, fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_keys, fc_pi, fc_steps
+import fc_browser, fc_config, fc_core, fc_harness, fc_init, fc_pi, fc_steps
 
 SIGN_IN_LIMIT = 10  # seconds a program gets to say whether it is signed in
 LIMIT = 30  # seconds for the whole report: the app gives up at 45
@@ -75,10 +75,6 @@ def tailscale():
         return {"state": "off", "macs": []}
     return {"state": "on", "macs": [{"name": m["name"], "online": m["online"]} for m in fc_browser.tailnet_macs(status)]}
 
-def figma():
-    return {"server": "framelink-figma" in fc_steps.user_mcp_servers(),
-            "token": fc_keys.key_status(fc_auth.read_auth(fc_config.AUTH_PATH), fc_config.WORKSPACE, fc_steps.FRAMELINK_ENV)["figma"]}
-
 def report():
     """The JSON object, within LIMIT seconds. The checks run side by side, and each has a fallback for when it fails or is late."""
     fc_core.DEADLINE = time.monotonic() + LIMIT
@@ -92,14 +88,12 @@ def report():
         for key, name, signed_in in (("claude", "Claude Code", claude_signed_in), ("codex", "Codex", codex_signed_in), ("pi", "pi", pi_signed_in)):
             installed = bool(shutil.which(key))
             agents.append((key, name, installed, begin(None, signed_in) if installed else lambda: None))
-        found = begin({"server": False, "token": False}, figma)
         tail = begin({"state": "off", "macs": []}, tailscale)
         host = begin((None, "error"), fc_browser.browser_state)
         return {"workspace": fc_config.WORKSPACE,
                 "steps": [get() for get in steps],
                 "keys": {k: get()[k][0] for k, get in keys.items()},
                 "agents": [{"id": key, "name": name, "installed": installed, "signed_in": get()} for key, name, installed, get in agents],
-                "figma": found(),
                 "tailscale": tail(),
                 "browser_host": dict(zip(("machine", "state"), host()))}
     finally:
