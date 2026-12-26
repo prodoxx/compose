@@ -80,6 +80,9 @@ class Stage(unittest.TestCase):
         self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("running"), row()])
         self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("interrupted"), row()])
 
+    def test_a_paused_designer_keeps_the_stage(self):
+        self.check(("design", 2, "Designing"), rows=[row()], team=[{"role": "designer", "status": "paused"}])
+
     def test_a_paused_first_turn_has_started(self):
         self.check(("build", 3, "Building · 0 of 2 tasks"), rows=[row("paused"), row()])
 
@@ -158,6 +161,19 @@ class Team(unittest.TestCase):
     def test_paused_rows_are_one_paused_group(self):
         self.assertEqual(self.team(row("paused", 1), row("paused")), [{"role": "builder", "name": "", "count": 2, "status": "paused",
                                                                        "doing": "2 paused", "since": None, "session": None}])
+
+    def test_what_the_shed_stopped_reads_paused(self):
+        self.crew("d", "designer", "working", pane="w1:p1")
+        self.crew("p", "planner", "needs-user", pane="w1:p2")
+        self.crew("o", "other", "working")  # no pane: a stopped implementer's record has none either
+        rows = [{**row(state), "id": tid} for tid, state in (("001", "running"), ("002", "running"), ("003", "running"), ("004", "paused"))]
+        stopped = [{"kind": "teammate", "pane": "w1:p1"}, {"kind": "teammate", "pane": "w1:p2"},
+                   *({"kind": "implementer", "cwd": f"/p/worktrees/{tid}"} for tid in ("001", "004"))]  # 004 reads paused already
+        with mock.patch.object(fc_appview.fc_shed, "stopped_in", return_value=stopped):
+            got = [(t["name"], t["status"], t["count"]) for t in self.team(*rows)]
+        self.assertEqual(got, [("p", "needs_you", 1), ("", "working", 2), ("o", "working", 1), ("d", "paused", 1), ("", "paused", 2)])
+        with mock.patch.object(fc_appview.fc_shed, "stopped_in", return_value=stopped):
+            self.assertEqual([t["doing"] for t in self.team(rows[0]) if t["role"] == "builder"], ["1 paused"])  # no "0 building"
 
     def test_a_paused_first_turn_is_on_the_team(self):
         self.assertEqual([(t["status"], t["doing"]) for t in self.team(row("paused"))], [("paused", "1 paused")])

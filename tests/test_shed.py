@@ -9,6 +9,18 @@ fc = importlib.util.module_from_spec(_spec)
 for _m in [m for m in sys.modules if m.startswith("fc_") and m not in ("fc_cost", "fc_mcp", "fc_sessions")]: del sys.modules[_m]
 _spec.loader.exec_module(fc)
 import fc_config, fc_crew, fc_load, fc_shed, fc_started, fc_worktree
+class StoppedIn(unittest.TestCase):
+    def test_only_live_paused_pids_recorded_for_this_project_directory(self):
+        """Joined by pid: shed.json keeps only the slug, and slugs repeat across repos."""
+        root = Path(tempfile.mkdtemp())
+        (root / "link").symlink_to(root)
+        rec = lambda pid, project, alive=True: {"pid": pid, "project": project and str(root / project), "alive": alive}
+        recs = [rec(1, "link/a/shop"), rec(2, "b/shop"), rec(3, "a/shop", False), rec(4, "a/shop"), rec(5, None)]
+        with mock.patch.object(fc_started, "entries", return_value=recs):
+            for state, want in (({"paused": [{"pid": p} for p in (1, 2, 3, 5, 6)]}, [1]), ({}, []), ([], [])):  # 4 is not paused, 6 has no record
+                with self.subTest(state), mock.patch.object(fc_shed, "state", return_value=state):
+                    self.assertEqual([r["pid"] for r in fc_shed.stopped_in(root / "a" / "shop")], want)
+
 class ShedFree(unittest.TestCase):
     def setUp(self):
         p = subprocess.Popen([sys.executable, "-c", "pass"]); p.wait()

@@ -85,6 +85,16 @@ def quiet_from(slug, now):
     s = state()
     return now if any(e["project"] == slug for e in s["paused"]) else (s.get("resumed") or {}).get(slug, 0)
 
+def stopped_in(proj):
+    """The fc_started records of the live sessions of project directory `proj` that the shed holds stopped. Joined by pid: shed.json
+    keeps only the slug, and slugs repeat across repos. Reads only; a damaged shed.json is nothing stopped."""
+    try:
+        pids = {e["pid"] for e in state()["paused"]}
+    except (KeyError, TypeError):
+        return []
+    here = Path(proj).resolve()
+    return [r for r in fc_started.entries() if r["alive"] and r["pid"] in pids and r["project"] and Path(r["project"]).resolve() == here]
+
 def why_freeable(r):
     if r["waiter"] and not alive(r["waiter"]):
         return "waiter gone"

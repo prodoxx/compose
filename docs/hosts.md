@@ -99,6 +99,7 @@ The same state holds four fields for the Mac app.
 A feature is in `build` from the moment its first task runs, and in `verify` while a `compose verify` or a verify teammate works on it, even with tasks still unbuilt.
 `team` lists who is on the project, each with a `role` (`lead`, `planner`, `designer`, `tests`, `builder`, `verify` or `other`), a `name`, a `count`, a `status` (`needs_you`, `stuck`, `working`, `paused`, `done` or `idle`), what it is `doing`, `since` when, and its `session` (the last two `null` when it has none).
 The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
+A teammate or implementer compose stopped because the Mac is overloaded is `paused`, not `working`, and a `paused` designer or verify teammate still holds the `stage`.
 A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
 Each story also has a `team`, with entries shaped as the project's, and `waits`.

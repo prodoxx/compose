@@ -1,6 +1,7 @@
 """What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
 import re, urllib.parse
-import fc_accept, fc_core, fc_host, fc_status, fc_waiting
+from pathlib import Path
+import fc_accept, fc_core, fc_host, fc_shed, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
 ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
@@ -27,7 +28,7 @@ def stage(rows, run, verify, waiting, stories, team, in_flight=()):
     """Which step the feature is at, its index in STEPS, the line under it, and whether it stands still until the product owner
     answers. The first rule that matches wins. `rows` are the board's, `verify`, `waiting` and `stories` are what fleet's state
     builds, `in_flight` the runs and verifies alive now; `run` is part of the fleet view's call, and no rule reads it."""
-    working = {t["role"] for t in team if t["status"] == "working"}
+    working = {t["role"] for t in team if t["status"] in ("working", "paused")}  # a pause never moves the stage back
     started = any(map(_started, rows))
     tasks = f"{len(rows)} task" + ("" if len(rows) == 1 else "s")
     if not rows and not stories:
@@ -86,8 +87,12 @@ def verify_stages(proj, vd):
 def team(proj, rows, in_flight=()):
     """Who is on the project and what each is doing: one entry per teammate not closed, plus the implementers and a running
     verify, which have no crew record and so come from the board's `rows` and from `in_flight`. A task nobody works on is not
-    here. Those who need the product owner come first. A record that cannot be read is skipped."""
-    out = []
+    here. Those who need the product owner come first. A record that cannot be read is skipped. A session the shed holds stopped
+    is `paused`, not `working`."""
+    out, stopped = [], fc_shed.stopped_in(proj)
+    panes = {r["pane"] for r in stopped if r.get("pane")}
+    # an implementer's record names no task, only its clone: <proj>/worktrees/<task id> (fc_implement.run_task)
+    shed = {Path(r["cwd"]).name for r in stopped if r["kind"] == "implementer" and r.get("cwd")}
     for path in sorted((proj / "results" / "crew").glob("*.json")):  # not crew_dir: a read makes no folder
         try:
             record = fc_waiting._crew_record(proj, path.stem)
@@ -103,11 +108,13 @@ def team(proj, rows, in_flight=()):
             last = None
         role = _role(record)
         status = {"needs-user": "needs_you", "blocked": "needs_you", "done": "done"}.get(last.get("state"), "working") if last else "idle"
+        if status == "working" and record.get("pane") in panes:
+            status = "paused"
         last = last or {}
         out.append(_member(role, path.stem, status, str(last.get("message") or "")[:80], since=last.get("at"), session=record.get("pane")))
     if _verify_runs(in_flight) and not any(t["role"] == "verify" for t in out):
         out.append(_member("verify", "", "working", "Verifying"))
-    out += _builders(rows)
+    out += _builders(rows, shed)
     return sorted(out, key=_rank)
 
 
@@ -115,11 +122,18 @@ def _rank(member):
     """Where a team entry stands: those who need the product owner first, then by role."""
     return STATUSES.index(member["status"]), ROLES.index(member["role"])
 
-def _builders(rows):
-    """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board and each story group them alike."""
+def _shed(proj):
+    """The ids of the tasks whose implementer the shed holds stopped. An implementer's record names no task, only its clone:
+    <proj>/worktrees/<task id> (fc_implement.run_task)."""
+    return {Path(r["cwd"]).name for r in fc_shed.stopped_in(proj) if r["kind"] == "implementer" and r.get("cwd")}
+
+def _builders(rows, shed=frozenset()):
+    """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board
+    and each story group them alike. A running one whose task is in `shed` is paused."""
     out = []
+    builders = ["paused" if _builder(r) == "working" and r["id"] in shed else _builder(r) for r in rows]
     for status, doing in (("working", "building"), ("paused", "paused")):
-        if n := sum(_builder(r) == status for r in rows):
+        if n := builders.count(status):
             out.append(_member("builder", "", status, f"{n} {doing}", count=n))
     return out + [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}")
                   for r in rows if _builder(r) == "stuck"]
@@ -130,10 +144,11 @@ def on_stories(proj, stories, rows, team, items, parents):
     a test writer by the task its name ends in. A lead, a planner or a designer is on no story, for their status line is free text;
     an item about the feature marks none. `items` are the open ones as stored, `parents` is {issue id: parent's id}."""
     asked, out = [i["issue"] for i in items if i.get("stops") and isinstance(i.get("issue"), str)], []
+    shed = _shed(proj)
     for story in stories:
         mine = [r for r in rows if parents.get(r["linear"]) == story["id"]]
         writers = {fc_host.agent_name(proj.name, f"tests-{r['id']}") for r in mine}
-        on = _builders(mine) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
+        on = _builders(mine, shed) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
         out.append({**story, "team": sorted(on, key=_rank),
                     "waits": any(i == story["id"] or parents.get(i) == story["id"] for i in asked)})
     return out
