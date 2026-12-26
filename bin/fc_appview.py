@@ -70,7 +70,8 @@ def verify_stages(proj, vd):
     reports = [r for r in (last.get("acceptance"), last.get("story_acceptance")) if r]
     total, doubt = sum(len(r.get("criteria") or []) for r in reports), any(not r.get("pass") for r in reports)
     if total or doubt:
-        bad = len(fc_accept.gated(fc_core.project_config(proj), proj, last))
+        cfg = {"acceptance_gate": last["acceptance_gate"]} if "acceptance_gate" in last else fc_core.project_config(proj)  # a round of an older compose records none
+        bad = len(fc_accept.gated(cfg, proj, last))
         add("criteria", bad, bad, total, doubt)
     if design := last.get("design"):
         add("design", not design.get("pass"), len(design.get("failed") or []))

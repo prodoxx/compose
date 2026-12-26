@@ -333,6 +333,23 @@ class VerifyStages(unittest.TestCase):
         self.assertEqual(self.stages({"acceptance": {"pass": False, "criteria": [], "failed": [], "error": "no key"}}), [("criteria", "unsure", 0, 0)])
         self.assertEqual(self.stages({"acceptance": {"pass": True, "criteria": [], "failed": []}}), [])
 
+    def test_the_gate_the_round_recorded_beats_the_projects_file(self):
+        missed = {"task": "T1", "criterion": "it saves"}
+        judged = {"acceptance": {"pass": False, "criteria": [missed], "failed": [missed]}}
+        (self.proj / "verify.json").write_text(json.dumps({"acceptance_gate": False}))
+        self.assertEqual(self.stages({**judged, "acceptance_gate": True}), [("criteria", "failed", 1, 1)])
+        (self.proj / "verify.json").write_text(json.dumps({"acceptance_gate": True}))
+        self.assertEqual(self.stages({**judged, "acceptance_gate": False}), [("criteria", "unsure", 0, 1)])
+
+    def test_a_story_criterion_gates_unless_a_hand_test_proves_it(self):
+        issues = {"JOB-1": {"description": "## Acceptance criteria\n* AC1: it shows\n* AC2: it stores\n\n## Proof\n* AC1: hand\n* AC2: auto\n"},
+                  "JOB-2": {"description": "## Acceptance criteria\n* AC1: it shows\n"}}
+        (self.proj / "results").mkdir()
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {}, "tasks": [], "issues": issues}))
+        for sid, text, want in (("JOB-1", "AC2: it stores", ("failed", 1)), ("JOB-2", "AC1: it shows", ("failed", 1)), ("JOB-1", "AC1: it shows", ("unsure", 0))):
+            missed = {"task": f"story-{sid}", "criterion": text}
+            self.assertEqual(self.stages({"story_acceptance": {"pass": False, "criteria": [missed], "failed": [missed]}}), [("criteria", *want, 1)], (sid, text))
+
     def test_a_failed_layer_check_is_a_stage_of_its_own(self):
         self.assertEqual(self.stages({"checks": [{"exit": 0}]}, layers=["layer 1: lint", "layer 2: lint"]),
                          [("checks", "passed", 0, 1), ("layers", "failed", 2, 0)])
@@ -385,6 +402,10 @@ class InFleet(unittest.TestCase):
         self.assertEqual(v["product"], {"name": "Autofill", "url": self.URL})
         self.assertEqual(v["waiting"], [{"id": "WAIT1", "kind": "answer", "line": "Which resume?", "recommendation": "The one changed last", "stops": True,
                                          "opened": "2026-12-25 10:37:00", "seen": None, "by": "lead", "options": ["The one changed last", "The first one"]}])
+
+    def test_state_carries_the_stages_of_the_last_verify(self):
+        (self.proj / "results" / "verify.json").write_text(json.dumps({"passed": True, "rounds": [{"checks": [{"exit": 0}]}]}))
+        self.assertEqual(self.view()["verify"]["stages"], [{"name": "checks", "result": "passed", "bad": 0, "total": 1}])
 
     def test_a_damaged_verify_keeps_the_state(self):
         for passed in (True, False):

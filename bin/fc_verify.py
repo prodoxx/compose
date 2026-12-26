@@ -215,7 +215,7 @@ def run_stages(repo, proj, cfg, a, tests=None):
             acc = {"pass": False, "criteria": [], "failed": [], "error": str(e)}
         acc["seconds"] = round(time.time() - t1, 1)
         report["acceptance"] = acc
-        gate = bool(cfg.get("acceptance_gate", True))
+        gate = report["acceptance_gate"] = bool(cfg.get("acceptance_gate", True))  # kept for the app: the depth can force it on, and verify.json can change later
         fails = gate and bool(acc.get("failed"))  # only a confirmed NOT_MET: a doubt or a judge that errored is a warning
         ok &= not fails
         n = len(acc.get("criteria", []))
