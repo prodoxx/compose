@@ -198,7 +198,7 @@ class FleetView(unittest.TestCase):
         self.assertEqual((v["run"], v["verify"]["passed"], v["verify"]["why"], v["in_flight"]), ("none", False, "checks 1/2 failed", ["verify since 10:00  3m"]))
         self.assertEqual([(w["id"], w["stops"], w["line"]) for w in v["waiting"]], [("WAIT1", True, "Sign in to Linear")])  # open items only
         self.assertEqual((self.proj / "results" / "waiting.json").read_text(), before)  # read, never synced
-        self.assertEqual(v["stories"], [{"id": "JOB-5", "title": "Import a job", "status": "", "url": "https://linear.app/acme/issue/JOB-5", "tasks": {"total": 1, "built": 1}}])
+        self.assertEqual(v["stories"], [{"id": "JOB-5", "title": "Import a job", "status": "", "url": "https://linear.app/acme/issue/JOB-5", "tasks": {"total": 1, "built": 1}, "team": [], "waits": False}])
         self.assertEqual((v["cost"]["real"], v["cost"]["list"], v["cost"]["rows"][0]["tokens_in"]), (0.75, 3.0, 15))
         self.assertEqual(v["prs"][0]["body"], self.BODY)  # the whole PR text, for a panel that shows it
         plain = fc_fleetview.project_view(self.wt, self.proj)

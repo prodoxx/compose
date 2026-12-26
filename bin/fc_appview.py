@@ -1,6 +1,6 @@
 """What the Mac app draws of a project, in plain words: the stage a feature is at, who is on it, who asks what, and the product."""
 import re, urllib.parse
-import fc_accept, fc_core, fc_status, fc_waiting
+import fc_accept, fc_core, fc_host, fc_status, fc_waiting
 
 STEPS = ("shape", "plan", "design", "build", "review", "verify", "ship")
 ROLES = ("lead", "planner", "designer", "tests", "builder", "verify", "other")
@@ -104,13 +104,32 @@ def team(proj, rows, in_flight=()):
         out.append(_member(role, path.stem, status, str(last.get("message") or "")[:80], since=last.get("at"), session=record.get("pane")))
     if _verify_runs(in_flight) and not any(t["role"] == "verify" for t in out):
         out.append(_member("verify", "", "working", "Verifying"))
+    out += _builders(rows)
+    return sorted(out, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"])))
+
+
+def _builders(rows):
+    """The implementers of `rows` as team entries: one for the running, one for the paused, one for each failed. The whole board and each story group them alike."""
+    out = []
     for status, doing in (("working", "building"), ("paused", "paused")):
         if n := sum(_builder(r) == status for r in rows):
             out.append(_member("builder", "", status, f"{n} {doing}", count=n))
-    out += [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}")
-            for r in rows if _builder(r) == "stuck"]
-    return sorted(out, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"])))
+    return out + [_member("builder", r["id"], "stuck", f"{r['id']} {r['state'].replace('_', ' ')}, attempt {r['attempts']}")
+                  for r in rows if _builder(r) == "stuck"]
 
+def on_stories(proj, stories, rows, team, items, parents):
+    """The stories with `team`, who is on each in the shape of the project's `team`, and `waits`, whether an open item that stops
+    work is about it or one of its tasks. Only what compose records places anyone: an implementer by the parent of its row's issue,
+    a test writer by the task its name ends in. A lead, a planner or a designer is on no story, for their status line is free text;
+    an item about the feature marks none. `items` are the open ones as stored, `parents` is {issue id: parent's id}."""
+    asked, out = [i.get("issue") for i in items if i.get("stops")], []
+    for story in stories:
+        mine = [r for r in rows if parents.get(r["linear"]) == story["id"]]
+        writers = {fc_host.agent_name(proj.name, f"tests-{r['id']}") for r in mine}
+        on = _builders(mine) + [t for t in team if t["name"] in writers and t["status"] not in ("done", "idle")]
+        out.append({**story, "team": sorted(on, key=lambda t: (STATUSES.index(t["status"]), ROLES.index(t["role"]))),
+                    "waits": any(i == story["id"] or parents.get(i) == story["id"] for i in asked)})
+    return out
 
 def _member(role, name, status, doing, count=1, since=None, session=None):
     """One entry of `team`, with every key the app decodes."""

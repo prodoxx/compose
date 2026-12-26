@@ -96,7 +96,8 @@ def cost(repo, proj, rows):
 
 def stories(cache, feature, rows, base):
     """The feature's stories with how many of each one's tasks are built: an issue labelled Story, else one whose parent is the
-    feature and that has tasks of its own."""
+    feature and that has tasks of its own. Each has an empty `team` and `waits` False until fc_appview.on_stories says otherwise,
+    so the keys are there when it cannot."""
     issues = {k: v for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
     done = {r["id"] for r in rows if fc_status.built(r)}
     under = {}
@@ -105,7 +106,7 @@ def stories(cache, feature, rows, base):
         if parent:
             under.setdefault(parent, []).append(t.get("id") in done)
     return [{"id": k, "title": v.get("title", ""), "status": v.get("status") or "", "url": base + k if base else "",
-             "tasks": {"total": len(under.get(k, ())), "built": sum(under.get(k, ()))}}
+             "tasks": {"total": len(under.get(k, ())), "built": sum(under.get(k, ()))}, "team": [], "waits": False}
             for k, v in sorted(issues.items(), key=lambda kv: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", kv[0])])
             if "Story" in (v.get("labels") or ()) or (v.get("parentId") == feature and k in under)]
 
@@ -188,16 +189,22 @@ def state(repo, proj, cache, feature, base):
     in_flight = [l.strip().removeprefix("in flight").strip() for l in fc_status.in_flight(repo, proj)]
     questions = map_questions(cache)
     try:
+        items = fc_waiting.open_items(proj)
         waiting = [{**{k: i.get(k) for k in ("id", "kind", "line", "recommendation", "stops", "opened", "seen")}, **asked(proj, i, questions)}
-                   for i in fc_waiting.open_items(proj)]
+                   for i in items]
     except (OSError, ValueError, KeyError, TypeError):
-        waiting = []
+        items, waiting = [], []
     try:
         team = fc_appview.team(proj, rows, in_flight)
     except (OSError, ValueError, KeyError, TypeError):
         team = []
     run = "live" if m and fc_tasks.pid_alive(m.get("pid")) else "interrupted" if m and fc_tasks.run_ended(proj) else "none"
     by_story = stories(cache, feature, rows, base)
+    try:
+        parents = {k: v.get("parentId") for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
+        by_story = fc_appview.on_stories(proj, by_story, rows, team, items, parents)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        pass
     return {"board": {"total": len(rows), "built": sum(fc_status.built(r) for r in rows), "failed": [r["id"] for r in rows if r["state"] in fc_status.FAILED_STATES]},
             "run": run, "stage": fc_appview.stage(rows, run, verify, waiting, by_story, team, in_flight=in_flight), "team": team,
             "verify": verify, "in_flight": in_flight,

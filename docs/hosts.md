@@ -101,6 +101,12 @@ A feature is in `build` from the moment its first task runs, and in `verify` whi
 The tasks running now are one `builder` entry with their `count`, the paused ones another, and each failed task one of its own that is `stuck`; a task nobody works on (held, blocked, not started) is not on the team.
 A running `compose verify` is a `verify` entry with no name, unless a verify teammate is listed already.
 A hand tester (`handtest`, `handtest-qa`) counts as a verify teammate, and a role with a suffix as its family: `planner-895` is a `planner`, `design-003` a `designer`.
+Each story also has a `team`, with entries shaped as the project's, and `waits`.
+An implementer is on the story that is the parent of its task's issue, grouped per story as `team` groups the whole board.
+A test writer is on the story of the task it writes for, unless it is `done` or `idle`.
+Nobody else is on a story: compose records none for a team lead, a planner or a designer.
+`waits` is true when an open item that stops work is on the story or on an issue under it; an item on the feature marks no story.
+When this cannot be worked out, `team` is empty and `waits` is false.
 `product` is the `name` and `url` of the repo's Linear project, or `null` when the repo links none.
 `verify` also lists the `stages` its last round ran, each with a `name` (`checks`, `browser`, `review`, `criteria`, `design` or `layers`, in that order), a `result` (`passed`, `failed` or `unsure`), and how many were `bad` of its `total`.
 `unsure` is only for `criteria` that were doubted and failed nothing, and a damaged file gives no stages.

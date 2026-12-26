@@ -359,6 +359,53 @@ class VerifyStages(unittest.TestCase):
                          [("checks", "passed", 0, 1)])
 
 
+class OnStories(unittest.TestCase):
+    """Who stands on each story, and which story a question is about."""
+    PARENTS = {"JOB-11": "JOB-10", "JOB-12": "JOB-10", "JOB-21": "JOB-20", "JOB-22": "JOB-20", "JOB-10": "JOB-1", "JOB-20": "JOB-1"}
+
+    def on(self, rows=(), team=(), items=()):
+        got = fc_appview.on_stories(Path("/x/shop"), [{"id": "JOB-10"}, {"id": "JOB-20"}], list(rows), list(team), list(items), self.PARENTS)
+        self.assertEqual([s["id"] for s in got], ["JOB-10", "JOB-20"])
+        return got
+
+    def task(self, tid, linear, state):
+        return {**row(state, 1), "id": tid, "linear": linear}
+
+    def writer(self, status, name="shop-tests-21"):
+        return {"role": "tests", "name": name, "count": 1, "status": status, "doing": "writing", "since": None, "session": "w1:p2"}
+
+    def doing(self, stories):
+        return [[(t["role"], t["status"], t["doing"], t["count"]) for t in s["team"]] for s in stories]
+
+    def test_implementers_stand_on_the_story_of_their_task(self):
+        rows = [self.task("11", "JOB-11", "running"), self.task("12", "JOB-12", "running"), self.task("21", "JOB-21", "paused"),
+                self.task("22", "JOB-22", "failed"), self.task("30", "", "running")]
+        self.assertEqual(self.doing(self.on(rows)), [[("builder", "working", "2 building", 2)],
+                                                     [("builder", "stuck", "22 failed, attempt 1", 1), ("builder", "paused", "1 paused", 1)]])
+
+    def test_a_test_writer_stands_on_its_tasks_story(self):
+        writer = self.writer("working")
+        got = self.on([self.task("21", "JOB-21", "pending")], [writer])
+        self.assertEqual([s["team"] for s in got], [[], [writer]])
+
+    def test_a_finished_or_idle_test_writer_stands_nowhere(self):
+        for status in ("done", "idle"):
+            with self.subTest(status):
+                self.assertEqual(self.doing(self.on([self.task("21", "JOB-21", "pending")], [self.writer(status)])), [[], []])
+
+    def test_a_lead_is_on_no_story_whatever_it_says(self):
+        lead = {**self.writer("working", "shop-orchestrator"), "role": "lead", "doing": "21: reviewing JOB-21"}
+        self.assertEqual(self.doing(self.on([self.task("21", "JOB-21", "pending")], [lead])), [[], []])
+
+    def test_a_question_on_a_story_or_its_task_makes_it_wait_and_one_on_the_feature_does_not(self):
+        for issue, want in (("JOB-10", [True, False]), ("JOB-21", [False, True]), ("JOB-1", [False, False]), (None, [False, False])):
+            with self.subTest(issue):
+                self.assertEqual([s["waits"] for s in self.on(items=[{"issue": issue, "stops": True}])], want)
+
+    def test_an_item_that_does_not_stop_makes_nothing_wait(self):
+        self.assertEqual([s["waits"] for s in self.on(items=[{"issue": "JOB-10", "stops": False}])], [False, False])
+
+
 class InFleet(unittest.TestCase):
     """The four fields on a project of `compose fleet --json --state`, read from its own files."""
     URL = "https://linear.app/acme/project/autofill-1a2b3c4d5e6f"
@@ -433,6 +480,14 @@ class InFleet(unittest.TestCase):
         with mock.patch.object(fc_appview, "team", side_effect=OSError):
             v = self.view()
         self.assertEqual((v["team"], len(v["waiting"]), v["stage"]["step"]), ([], 1, "build"))
+
+    def test_a_story_always_has_its_team_and_whether_it_waits(self):
+        (self.proj / "results" / "tasks.json").write_text(json.dumps({"feature": {"id": "JOB-1"}, "tasks": [], "issues": {"JOB-2": {"title": "S", "labels": ["Story"]}}}))
+        for error in (OSError, ValueError, KeyError, TypeError, AttributeError):
+            with self.subTest(error), mock.patch.object(fc_appview, "on_stories", side_effect=error):
+                v = self.view()
+                self.assertEqual([(s["id"], s["team"], s["waits"]) for s in v["stories"]], [("JOB-2", [], False)])
+                self.assertEqual((len(v["team"]), len(v["waiting"])), (2, 1))
 
     def test_a_bad_waiting_item_still_shows_and_drops_no_other(self):
         store = self.proj / "results" / "waiting.json"
