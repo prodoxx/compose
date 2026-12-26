@@ -11,7 +11,7 @@ instead prints every workspace with the repositories recorded under it and which
 workspace's projects alone; it holds no key and needs no repository.
 `--state` also names the project's engineering manager session, and `--show-manager` takes the person to it, in whichever host it
 sits: the one place where the terminal host is asked."""
-import functools, json, re, subprocess, sys
+import contextlib, functools, json, re, signal, subprocess, sys
 from pathlib import Path
 import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
 
@@ -244,31 +244,70 @@ def workspaces():
     return {"active": fc_config.WORKSPACE,
             "workspaces": [{"name": n, "repos": {r: p for r, p in sorted(held.get(n, {}).items()) if Path(p).is_dir()}} for n in names]}
 
-def views(a, projects, asked):
+REPO_SECONDS = 10  # how long one of several repositories may take before it is left out
+
+class TookTooLong(BaseException):
+    """Not an Exception, so nothing that reads a file with care takes it for a file that cannot be read."""
+
+@contextlib.contextmanager
+def budget():
+    """Raises TookTooLong in the block once REPO_SECONDS are over; subprocess.run ends its child on the way out."""
+    def stop(*_):
+        raise TookTooLong
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.setitimer(signal.ITIMER_REAL, REPO_SECONDS)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, before)
+
+def left(asked, project, e):
+    """The `left_out` entries for a project, or for the whole repository when None: one for each folder that led to it, since a
+    program that asks about other folders next time knows it by any of them."""
+    why = "took too long" if isinstance(e, TookTooLong) else " ".join(f"{type(e).__name__}: {e}".split())[:300]
+    return [{"asked": r, "project": project, "why": why} for r in asked]
+
+def views(a, projects, asked, left_out=None):
     """The projects of one repository as `fleet` prints them, only those the --manager sessions drive when given. `asked` is the --repo
-    arguments that led to it: the first is each project's `asked`, the others its `asked_too`."""
-    if managers := getattr(a, "manager", None):  # before any project is read: a project left out costs its manager.json and nothing more
-        projects = {slug: at for slug, at in projects.items() if fc_fleet.manager_record(at[1]).get("session") in managers}
-    return [{**project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)), "asked": asked[0], "asked_too": asked[1:]}
-            for _, (wt, proj) in sorted(projects.items())]
+    arguments that led to it: the first is each project's `asked`, the others its `asked_too`. A project that cannot be read raises, or
+    with `left_out`, a list, is noted there."""
+    managers, out = getattr(a, "manager", None), []
+    for slug, (wt, proj) in sorted(projects.items()):
+        try:
+            if managers and fc_fleet.manager_record(proj).get("session") not in managers:
+                continue  # before the project is read: one left out costs its manager.json and nothing more
+            out.append({**project_view(wt, proj, getattr(a, "live", False), getattr(a, "state", False)), "asked": asked[0], "asked_too": asked[1:]})
+        except (Exception, SystemExit) as e:  # whatever a damaged record raises
+            if left_out is None:
+                raise
+            left_out += left(asked, slug, e)
+    return out
 
 def several(a):
-    """The projects of every --repo, in the order given, a repository named by several folders once. A folder in no repository adds
-    nothing, and a repository that cannot be read is named on stderr: neither blanks the others."""
-    by_repo, out = {}, []
+    """(projects, left_out) of every --repo, in the order given, a repository named by several folders once. A folder in no repository
+    adds nothing. What cannot be read, or a repository that takes too long, is in `left_out` and hides nothing else."""
+    by_repo, out, left_out = {}, [], []
     for r in a.repos:
         try:
-            c = fc_core.checkout(r)
-        except OSError:  # a folder this process may not look into
-            c = None
+            with budget():
+                c = fc_core.checkout(r)
+        except (OSError, TookTooLong) as e:  # a folder this process may not look into
+            left_out += left([r], None, e)
+            continue
         if c:
             by_repo.setdefault(c.common, []).append(r)
     for asked in by_repo.values():
+        damaged, missed = {}, []
         try:
-            out += views(a, fc_core.all_projects(Path(asked[0]).resolve()), asked)
-        except Exception as e:  # whatever a damaged record raises
-            print(f"fleet: {asked[0]} left out: {type(e).__name__}: {e}", file=sys.stderr)
-    return out
+            with budget():
+                found = views(a, fc_core.all_projects(Path(asked[0]).resolve(), damaged), asked, missed)
+        except (Exception, SystemExit, TookTooLong) as e:
+            left_out += left(asked, None, e)
+            continue
+        out += found
+        left_out += [x for slug, e in damaged.items() for x in left(asked, slug, e)] + missed
+    return out, left_out
 
 def cmd_fleet(a):
     """Print the projects of the repository, or of several (or --project's alone, or those the --manager sessions drive): the
@@ -292,10 +331,12 @@ def cmd_fleet(a):
         got = show_manager(projects[a.project][1])
         print(json.dumps(got, indent=2))
         sys.exit(0 if got["shown"] else 1)
-    found = several(a) if many else views(a, projects, [a.repo])
+    found, left_out = several(a) if many else (views(a, projects, [a.repo]), [])
     if a.json:
-        print(json.dumps({"projects": found}, indent=2))
+        print(json.dumps({"projects": found, **({"left_out": left_out} if many else {})}, indent=2))
         return
+    for x in left_out:
+        print(f"fleet: left out {x['project'] or 'every project'} of {x['asked']}: {x['why']}", file=sys.stderr)
     if not found:
         print(f"no compose projects in {'these repositories' if many else 'this repository'}" + (" driven by that manager session" if getattr(a, "manager", None) else ""))
     for v in found:

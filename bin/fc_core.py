@@ -213,9 +213,10 @@ def commit_rule(conv):
             "tests are test, dependencies and config are chore or build, docs are docs, the rest feat or fix. ")
 
 
-def all_projects(repo):
+def all_projects(repo, damaged=None):
     """{project name: (worktree path, project dir)} over every worktree. A project lives in its own worktree
-    (`compose-<name>` on the project's branch, `compose/<name>` unless `init --branch` chose one), created by `init`; older projects may sit in the main checkout."""
+    (`compose-<name>` on the project's branch, `compose/<name>` unless `init --branch` chose one), created by `init`; older projects may sit in the main checkout.
+    A project whose verify.json cannot be read raises, or with `damaged`, a dict, is left out and put there as {name: the error}."""
     found = {}
     for wt, on_branch in worktree_branches(repo):
         root = wt / ".compose"
@@ -226,9 +227,14 @@ def all_projects(repo):
                 continue
             # Once a project branch is merged, its folder shows up in other checkouts too; the project's own worktree
             # (checked out on its branch) wins, so clean and status keep pointing at the right place.
-            if p.name not in found or on_branch == project_branch(p):
-                found[p.name] = (wt, p)
-    return found
+            try:
+                if p.name not in found or on_branch == project_branch(p):
+                    found[p.name] = (wt, p)
+            except (OSError, ValueError, AttributeError) as e:
+                if damaged is None:
+                    raise
+                damaged[p.name] = e
+    return {name: at for name, at in found.items() if name not in (damaged or ())}
 
 RANGE_LIMIT = 10000  # ids one range may name: a typo such as 1..99999999 stops instead of building a list
 

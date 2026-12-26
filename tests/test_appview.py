@@ -1,5 +1,5 @@
 import hermetic  # first: no test sees the real home
-import io, json, os, tempfile, unittest
+import io, json, os, tempfile, time, unittest
 from types import SimpleNamespace
 from unittest import mock
 from pathlib import Path
@@ -413,7 +413,7 @@ class SeveralRepos(unittest.TestCase):
     """`compose fleet --repo <a> --repo <b>`: every repository's projects in one read, each naming the `--repo` that led to it."""
     REPOS = {"/shop": {"cart": "w1:p1", "pay": "w3:p4"}, "/blog": {"posts": "w3:p4", "cart": None}}
 
-    def fleet(self, *argv, broken=()):
+    def fleet(self, *argv, broken=(), slow=(), damaged=()):
         """What `compose fleet --json <argv>` prints; /shop/web is a folder of /shop and /shop-wt a linked worktree of it."""
         def checkout(path):
             if str(path) == "/locked":
@@ -421,15 +421,19 @@ class SeveralRepos(unittest.TestCase):
             top = next((r for r in self.REPOS if str(path).startswith(r)), None)
             return top and fc_core.Checkout((Path(top), Path(top) / ".git", Path(top) / ".git"))
 
-        def projects(repo):
+        def projects(repo, left_out=None):
             if str(repo) == "/gone":
                 raise FileNotFoundError(repo)
             top = next((r for r in self.REPOS if str(repo).startswith(r)), None)
+            if top in damaged:
+                raise RuntimeError("git died\n  twice")
             return {slug: (Path(top), Path(top) / ".compose" / slug) for slug in self.REPOS.get(top, {})}
 
         def view(wt, proj, live, full):
             if proj.name in broken:
                 raise ValueError("damaged")
+            if proj.name in slow:
+                time.sleep(5)
             return {"project": proj.name}
         self.read = []
         with mock.patch.object(fc_core, "checkout", side_effect=checkout), mock.patch.object(fc_core, "all_projects", side_effect=projects), \
@@ -439,7 +443,9 @@ class SeveralRepos(unittest.TestCase):
                 mock.patch("sys.argv", ["compose", "fleet", "--json", *argv]), mock.patch("sys.stderr", new_callable=io.StringIO) as self.err, \
                 mock.patch("sys.stdout", new_callable=io.StringIO) as out:
             fc.main()
-        return [(p["project"], p["asked"], p["asked_too"]) for p in json.loads(out.getvalue())["projects"]]
+        said = json.loads(out.getvalue())
+        self.left_out = [(x["asked"], x["project"], x["why"]) for x in said["left_out"]] if "left_out" in said else None
+        return [(p["project"], p["asked"], p["asked_too"]) for p in said["projects"]]
 
     def test_two_repos_print_both_sets_in_the_order_given(self):
         self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog"),
@@ -447,10 +453,12 @@ class SeveralRepos(unittest.TestCase):
 
     def test_a_folder_that_is_no_repo_or_cannot_be_read_is_skipped_among_several(self):
         self.assertEqual(self.fleet("--repo", "/notes", "--repo", "/gone", "--repo", "/locked", "--repo", "/blog"), [("cart", "/blog", []), ("posts", "/blog", [])])
-        self.assertEqual(self.fleet("--repo", "/notes", "--repo", "/gone"), [])
+        self.assertEqual(self.left_out, [("/locked", None, "PermissionError: /locked")])  # it may hold projects; the others hold none
+        self.assertEqual((self.fleet("--repo", "/notes", "--repo", "/gone"), self.left_out), ([], []))
 
     def test_one_repo_alone_is_as_before(self):
         self.assertEqual(self.fleet("--repo", "/shop/web"), [("cart", "/shop/web", []), ("pay", "/shop/web", [])])
+        self.assertIsNone(self.left_out)
         self.assertEqual(self.fleet("--repo", "/notes"), [])
         self.assertEqual(self.fleet(), [])  # "." is no repo here
         with self.assertRaises(FileNotFoundError):
@@ -466,9 +474,39 @@ class SeveralRepos(unittest.TestCase):
         self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog", "--manager", "w3:p4"), [("pay", "/shop", []), ("posts", "/blog", [])])
         self.assertEqual(self.read, ["pay", "posts"])
 
-    def test_a_repo_that_cannot_be_read_never_blanks_the_others(self):
-        self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog", broken=["pay"]), [("cart", "/blog", []), ("posts", "/blog", [])])
-        self.assertIn("/shop", self.err.getvalue())
+    def test_a_damaged_project_is_left_out_and_its_neighbours_are_printed(self):
+        self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog", broken=["pay"]), [("cart", "/shop", []), ("cart", "/blog", []), ("posts", "/blog", [])])
+        self.assertEqual(self.left_out, [("/shop", "pay", "ValueError: damaged")])
+
+    def test_a_repo_that_cannot_be_read_is_left_out_under_every_folder_that_led_to_it(self):
+        self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog", "--repo", "/shop-wt", damaged=["/shop"]), [("cart", "/blog", []), ("posts", "/blog", [])])
+        self.assertEqual(self.left_out, [(r, None, "RuntimeError: git died twice") for r in ("/shop", "/shop-wt")])
+
+    def test_a_repo_that_takes_too_long_is_left_out_whole(self):
+        start = time.monotonic()
+        with mock.patch.object(fc_fleetview, "REPO_SECONDS", 0.1):
+            self.assertEqual(self.fleet("--repo", "/shop", "--repo", "/blog", slow=["pay"]), [("cart", "/blog", []), ("posts", "/blog", [])])
+        self.assertEqual(self.left_out, [("/shop", None, "took too long")])
+        self.assertLess(time.monotonic() - start, 4)
+
+    def test_a_damaged_verify_json_or_manager_json_hides_only_its_own_project(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            checkouts = [(Path(tmp) / "main", "main"), (Path(tmp) / "wt", "compose/pay")]
+            for wt, _ in checkouts:  # a merged project's folder shows up in both
+                for slug in ("cart", "pay"):
+                    (wt / ".compose" / slug / "results").mkdir(parents=True)
+                    (wt / ".compose" / slug / "verify.json").write_text("{" if slug == "pay" else "{}")
+                    (wt / ".compose" / slug / "results" / "manager.json").write_text(json.dumps({"session": "w1:p1"}))
+            left = {}
+            with mock.patch.object(fc_core, "worktree_branches", return_value=checkouts):
+                self.assertEqual((list(fc_core.all_projects(tmp, left)), list(left)), (["cart"], ["pay"]))
+                with self.assertRaises(ValueError):  # everyone else still hears of it
+                    fc_core.all_projects(tmp)
+            (checkouts[0][0] / ".compose" / "pay" / "results" / "manager.json").write_text("[]")
+            left = []
+            with mock.patch.object(fc_fleetview, "project_view", side_effect=lambda wt, proj, live, full: {"project": proj.name}):
+                got = fc_fleetview.views(SimpleNamespace(manager=["w1:p1"]), {s: (checkouts[0][0], checkouts[0][0] / ".compose" / s) for s in ("cart", "pay")}, ["/r"], left)
+            self.assertEqual(([p["project"] for p in got], [x["project"] for x in left]), (["cart"], ["pay"]))
 
     def test_project_with_several_is_refused(self):
         with self.assertRaises(SystemExit) as stop:
