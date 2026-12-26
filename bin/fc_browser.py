@@ -21,14 +21,24 @@ CHECK_LIMIT, INSTALL_LIMIT = 60, 900  # seconds: a backstop above bp host's own 
 FOR_AGENTS = "ask the product owner"  # bp's lines that start so are written for an agent, not for the product owner compose talks to
 
 
+TAILSCALE = ("/opt/homebrew/bin/tailscale", "/usr/local/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale")  # where to look when PATH lacks it, as in an app opened from Finder
+
+
 def tailscale_status():
     """Tailscale's own status as a dict, {} when Tailscale is not installed, does not answer, or says nothing useful. Connects to no machine."""
+    tool = shutil.which("tailscale") or next((t for t in TAILSCALE if os.path.exists(t)), "tailscale")
     try:
-        p = fc_core.sh(["tailscale", "status", "--json"], Path.home(), check=False, timeout=5)
+        p = fc_core.sh([tool, "status", "--json"], Path.home(), check=False, timeout=5, env={**os.environ, "TAILSCALE_BE_CLI": "1"})  # the app's own binary then answers instead of opening the app
         out = json.loads(p.stdout) if p.returncode == 0 and p.stdout.strip() else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         return {}
     return out if isinstance(out, dict) else {}
+
+
+def last_seen(peer):
+    """Tailscale's timestamp of when a peer was last there, None when it gives none (the year 1)."""
+    seen = peer.get("LastSeen")
+    return seen if seen and not seen.startswith("0001-") else None
 
 
 def tailnet_macs(status):
@@ -39,9 +49,8 @@ def tailnet_macs(status):
         name = (peer.get("DNSName") or "").split(".")[0]
         if peer.get("OS") != "macOS" or not name:
             continue
-        seen = peer.get("LastSeen")
         macs.append({"name": name, "online": bool(peer.get("Online")), "ssh": bool(peer.get("sshHostKeys")),
-                     "last_seen": seen if seen and not seen.startswith("0001-") else None})
+                     "last_seen": last_seen(peer)})
     return macs
 
 

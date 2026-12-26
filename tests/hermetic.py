@@ -234,13 +234,13 @@ _guard = None
 
 
 def guard_dir():
-    """The directory holding the fake lsof, herdr, hc, herdr-app, rex and git, first on every test's PATH."""
+    """The directory holding the fake lsof, herdr, hc, herdr-app, rex, tailscale and git, first on every test's PATH."""
     global _guard
     if _guard is None:
         _guard = Path(_mkdtemp(prefix="compose-guard-")).resolve()
         atexit.register(shutil.rmtree, _guard, ignore_errors=True)
         for name, body in (("lsof", FAKE_LSOF.format(python=sys.executable)), ("herdr", FAKE_HERDR), ("git", FAKE_GIT),
-                           *((n, FAKE_HOST.format(name=n)) for n in ("hc", "herdr-app", "rex"))):
+                           *((n, FAKE_HOST.format(name=n)) for n in ("hc", "herdr-app", "rex", "tailscale"))):
             (_guard / name).write_text(body)
             _chmod(_guard / name, 0o755)
     return _guard

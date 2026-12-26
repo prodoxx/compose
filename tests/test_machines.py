@@ -23,9 +23,12 @@ Pages occupied by compressor:                 369791.
 """
 MAC = "\n".join(LINES) + "\n" + REST
 APP = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
-PEERS = {"Self": {"DNSName": "here.tail.ts.net."}, "Peer": {
-    "a": {"DNSName": "air.tail.ts.net.", "OS": "macOS", "Online": True},
-    "b": {"DNSName": "mini.tail.ts.net.", "OS": "macOS", "Online": False, "LastSeen": "2026-12-20T10:00:00Z"}}}
+SEEN = "2026-12-20T10:00:00Z"
+PEERS = {"Self": {"DNSName": "here.tail.ts.net.", "TailscaleIPs": ["100.64.0.1", "fd7a::1"]}, "Peer": {
+    "s": {"DNSName": "mini.other.ts.net.", "OS": "macOS", "Online": True, "TailscaleIPs": ["100.64.0.9"]},  # shared from another tailnet
+    "a": {"DNSName": "air.tail.ts.net.", "OS": "macOS", "Online": True, "TailscaleIPs": ["100.64.0.3"]},
+    "b": {"DNSName": "mini.tail.ts.net.", "OS": "macOS", "Online": False, "LastSeen": SEEN, "TailscaleIPs": ["100.64.0.2", "fd7a::2"]},
+    "c": {"DNSName": "box.tail.ts.net.", "OS": "linux", "Online": False, "LastSeen": "0001-01-01T00:00:00Z", "TailscaleIPs": ["100.64.0.4"]}}}
 
 
 class Facts(unittest.TestCase):
@@ -91,9 +94,14 @@ class Machines(unittest.TestCase):
         self.assertEqual(self.asked, ["me@air"])
 
     def test_an_offline_host_is_never_contacted_and_this_mac_is_not_listed_twice(self):
-        got = self.read(browser_host="Mini", verify_host="here")[1:]
-        self.assertEqual([(m["id"], m["state"], m["last_seen"], m["cores"], m["memory"]) for m in got], [("Mini", "offline", "2026-12-20T10:00:00Z", None, None)])
-        self.assertEqual(self.asked, [])
+        mini = lambda name: [(name, "offline", SEEN)]
+        for browser, verify, want in (("Mini", "here", mini("Mini")), ("me@100.64.0.2", "mini", mini("100.64.0.2")), ("FD7A:0::2", "100.64.0.1", mini("FD7A:0::2")),
+                                      ("mini.tail.ts.net", "here.tail.ts.net", mini("mini.tail.ts.net")), ("box", None, [("box", "offline", None)])):
+            with self.subTest(browser):
+                self.assertEqual([(m["id"], m["state"], m["last_seen"]) for m in self.read(browser_host=browser, verify_host=verify)[1:]], want)
+                self.assertEqual(self.asked, [])
+        self.read(browser_host="mini.other.ts.net", verify_host="here.other.ts.net")  # a full name is that machine alone
+        self.assertEqual(sorted(self.asked), ["here.other.ts.net", "mini.other.ts.net"])
 
     def test_a_host_that_fails_is_silent_and_the_rest_still_print(self):
         here, *others = self.read(browser_host="hangs", verify_host="raises")

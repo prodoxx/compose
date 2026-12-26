@@ -80,7 +80,18 @@ class Browser(unittest.TestCase):
                 self.assertIn("compose browser off", out)
                 self.assertIn("compose browser <machine>", out)
                 self.assertIn("MACHINE", out)  # the list still prints
-                self.assertEqual(self.sh.call_args.args[0], ["tailscale", "status", "--json"])
+                self.assertEqual(self.sh.call_args.args[0][1:], ["status", "--json"])
+
+    def test_tailscale_is_found_when_the_path_lacks_it(self):
+        """An app opened from Finder gives compose a PATH without Homebrew."""
+        d = Path(tempfile.mkdtemp()); here = d / "tailscale"; here.write_text("")
+        used = lambda: (fc_browser.tailscale_status(), self.sh.call_args.args[0][0])[1]
+        with mock.patch.object(fc_browser, "TAILSCALE", (str(d / "none"), str(here), "/later")), mock.patch("shutil.which", return_value="/on/path/tailscale") as which:
+            self.assertEqual(used(), "/on/path/tailscale")
+            which.return_value = None
+            self.assertEqual(used(), str(here))
+            here.unlink()
+            self.assertEqual(used(), "tailscale")  # nowhere: the call fails and says {}
 
     def test_list_still_answers_when_tailscale_is_missing_or_fails(self):
         bad_json = mock.Mock(returncode=0, stdout="{not json", stderr="")

@@ -3,7 +3,7 @@
 This Mac comes with what compose decides about it: the load marks, whether it holds new work now, the sessions the shed keeps paused, and
 the busiest program compose did not start. The browser host and the verify host are read over ssh, with one short limit, and never when
 Tailscale says they are offline; compose keeps no guard there, so those fields are null. Writes no file and moves no hold (fc_load.look)."""
-import os, re, subprocess
+import ipaddress, os, re, subprocess
 from concurrent.futures import ThreadPoolExecutor
 import fc_browser, fc_load, fc_shed, fc_started, fc_vhost, fc_where
 
@@ -76,6 +76,20 @@ def this_mac():
             "busiest": busiest(look["why"] == "memory")}
 
 
+def tailnet_entry(host, status):
+    """The entry of Tailscale's `status` that `host` (a name, a full DNS name or an address, with or without user@) means, this Mac's
+    included, or None. A short name is a machine of this Mac's own tailnet before one shared from another."""
+    name = host.rsplit("@", 1)[-1].lower().rstrip(".")
+    me = status.get("Self") or {}
+    dns = lambda e: (e.get("DNSName") or "").lower().rstrip(".")
+    entries = sorted([me, *(status.get("Peer") or {}).values()], key=lambda e: dns(e).partition(".")[2] != dns(me).partition(".")[2])
+    try:
+        address = str(ipaddress.ip_address(name))
+    except ValueError:
+        return next((e for e in entries if dns(e) and name == (dns(e) if "." in name else dns(e).split(".")[0])), None)
+    return next((e for e in entries if address in (e.get("TailscaleIPs") or [])), None)
+
+
 def hosts():
     """[(host as the config names it, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac."""
     try:
@@ -86,23 +100,20 @@ def hosts():
     if not named:
         return []
     status, found = fc_browser.tailscale_status(), {}
-    me = ((status.get("Self") or {}).get("DNSName") or "").split(".")[0]
     for host, use in named:
-        same = lambda name: fc_browser.same_machine(host.lower(), name)
-        if same(me):
-            continue
-        peer = next((m for m in fc_browser.tailnet_macs(status) if same(m["name"])), None)
-        found.setdefault(peer["name"] if peer else host.rsplit("@", 1)[-1], (host, [], peer))[1].append(use)
+        entry = tailnet_entry(host, status)
+        if entry is None or entry is not status.get("Self"):
+            found.setdefault(id(entry) if entry else host.rsplit("@", 1)[-1], (host, [], entry))[1].append(use)
     return list(found.values())
 
 
 def other(machine):
-    host, uses, peer = machine
-    offline = bool(peer) and not peer["online"]
+    host, uses, entry = machine
+    offline = entry is not None and not entry.get("Online")
     got = None if offline else read(fc_vhost.ssh_argv(host, SCRIPT))
     name = host.rsplit("@", 1)[-1]
     return {"id": name, "here": False, "name": name, "state": "offline" if offline else "online" if got else "silent",
-            "last_seen": peer["last_seen"] if offline else None, "uses": uses, **(got or facts("")), "marks": None, "guard": None, "busiest": None}
+            "last_seen": fc_browser.last_seen(entry) if offline else None, "uses": uses, **(got or facts("")), "marks": None, "guard": None, "busiest": None}
 
 
 def machines():
