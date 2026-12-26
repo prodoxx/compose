@@ -166,6 +166,7 @@ fc_detach
 fc_fixround
 fc_layergate
 fc_vhost
+fc_machines
 fc_increview
 fc_e2e
 fc_hostrun

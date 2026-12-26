@@ -1,0 +1,111 @@
+"""`compose fleet --machines`: how this Mac and the hosts the config names are doing, for a panel that polls it.
+
+This Mac comes with what compose decides about it: the load marks, whether it holds new work now, the sessions the shed keeps paused, and
+the busiest program compose did not start. The browser host and the verify host are read over ssh, with one short limit, and never when
+Tailscale says they are offline; compose keeps no guard there, so those fields are null. Writes no file and moves no hold (fc_load.look)."""
+import os, re, subprocess
+from concurrent.futures import ThreadPoolExecutor
+import fc_browser, fc_load, fc_shed, fc_started, fc_vhost, fc_where
+
+LIMIT = 6  # seconds for one machine's answer, the kill included
+SCRIPT = ("/usr/sbin/sysctl -n hw.ncpu hw.memsize vm.loadavg kern.memorystatus_vm_pressure_level; "
+          "/usr/sbin/ioreg -p IODeviceTree -r -n product -d1; /usr/bin/vm_stat")
+USED = (("Anonymous pages", 1), ("Pages purgeable", -1), ("Pages wired down", 1), ("Pages occupied by compressor", 1))  # Activity Monitor's sum
+
+
+def facts(text):
+    """{"model", "cores", "load", "memory"} from what SCRIPT printed, None for what is missing. sysctl -n leaves out the line of a value it
+    does not have, so each number is known by its form and its neighbour, never by its line number."""
+    def find(pattern, kind=str):
+        m = re.search(pattern, text, re.M)
+        return kind(m[1]) if m else None
+    total = find(r"^(\d{9,})$", int)
+    pages = [find(rf"^{name}:\s+(\d+)\.", int) for name, _ in USED]
+    size = find(r"page size of (\d+) bytes", int)
+    memory = None
+    if None not in (total, size, *pages):
+        used = size * sum(n * sign for n, (_, sign) in zip(pages, USED))
+        memory = {"used_gb": round(used / 2**30, 1), "total_gb": round(total / 2**30, 1), "level": find(r"^(?:\d{9,}|\{.*\})\n([124])$", int)}
+    load = find(r"^\{ ([\d.,]+) ", lambda n: float(n.replace(",", ".")))  # some languages write 4,12
+    return {"model": find(r'"product-name" = <"(.+?)(?: \(.*)?">'), "cores": find(r"^(\d{1,4})\n(?:\d{9,}$|\{)", int),
+            "load": None if load is None else round(load, 1), "memory": memory}
+
+
+def program(path):
+    """What a person calls the program at `path`: the outermost app it is part of, else its file name."""
+    app = re.search(r"([^/]+)\.app/", path)
+    return app[1] if app else os.path.basename(path)
+
+
+def ask(argv):
+    """Run `argv` for at most LIMIT seconds. Not fc_proc.run_limited, which gives a command up to 5 s more to end and then waits for whatever
+    still holds its output: here the kill is at once."""
+    return subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=LIMIT)
+
+
+def read(argv):
+    """The facts of the Mac `argv` runs SCRIPT on, or None when it gave no answer, whatever the reason."""
+    try:
+        p = ask(argv)
+        return facts(p.stdout) if p.returncode == 0 else None
+    except Exception:  # one machine's trouble is never another's
+        return None
+
+
+def busiest(memory):
+    """The program compose did not start that uses the most CPU, or the most memory when `memory` holds; None when there is none."""
+    rows = fc_shed.table()
+    ours = {p for pid in [os.getpid(), *(e["pid"] for e in fc_started.entries())] for p in fc_shed.tree(pid, rows)}
+    row = fc_shed.largest(ours) if memory else fc_shed.hottest(rows, ours)
+    path = ask(["ps", "-o", "comm=", "-p", str(row[0])]).stdout.strip() if row else ""
+    if not path:  # none, or it ended meanwhile
+        return None
+    return {"name": program(path), "cores": None if memory else round(row[2] / 100, 1), "gb": round(row[1], 1) if memory else None}
+
+
+def this_mac():
+    got, look = read(["sh", "-c", SCRIPT]) or facts(""), fc_load.look()
+    marks = fc_load.limits()
+    del marks["cores"]
+    if got["memory"]:
+        got["memory"]["level"] = look["memory"]  # the level the guard judged
+    return {"id": "here", "here": True, "name": got["model"] or "This Mac", "state": "online", "last_seen": None, "uses": [], **got,
+            "load": round(look["avg"], 1), "marks": marks,
+            "guard": {"state": "held" if look["held"] else "warned" if look["warn"] else "free", "why": look["why"],
+                      "paused": sum(fc_shed.alive(e["pid"]) for e in fc_shed.state()["paused"])},
+            "busiest": busiest(look["why"] == "memory")}
+
+
+def hosts():
+    """[(host as the config names it, what compose sends there, its Tailscale entry or None)], each machine once and never this Mac."""
+    try:
+        where = fc_where.resolve()
+    except SystemExit:  # a name ssh would misread: `compose status` tells it, and it is never contacted
+        return []
+    named = [(host, use) for host, use in ((where.browser_host, "browser"), (where.verify_host, "verify")) if host]
+    if not named:
+        return []
+    status, found = fc_browser.tailscale_status(), {}
+    me = ((status.get("Self") or {}).get("DNSName") or "").split(".")[0]
+    for host, use in named:
+        same = lambda name: fc_browser.same_machine(host.lower(), name)
+        if same(me):
+            continue
+        peer = next((m for m in fc_browser.tailnet_macs(status) if same(m["name"])), None)
+        found.setdefault(peer["name"] if peer else host.rsplit("@", 1)[-1], (host, [], peer))[1].append(use)
+    return list(found.values())
+
+
+def other(machine):
+    host, uses, peer = machine
+    offline = bool(peer) and not peer["online"]
+    got = None if offline else read(fc_vhost.ssh_argv(host, SCRIPT))
+    name = host.rsplit("@", 1)[-1]
+    return {"id": name, "here": False, "name": name, "state": "offline" if offline else "online" if got else "silent",
+            "last_seen": peer["last_seen"] if offline else None, "uses": uses, **(got or facts("")), "marks": None, "guard": None, "busiest": None}
+
+
+def machines():
+    with ThreadPoolExecutor() as pool:  # all at once: two dead hosts cost one limit
+        others = pool.map(other, hosts())
+        return {"machines": [this_mac(), *others]}

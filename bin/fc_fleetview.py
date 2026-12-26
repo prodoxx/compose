@@ -13,7 +13,7 @@ workspace's projects alone; it holds no key and needs no repository.
 sits: the one place where the terminal host is asked."""
 import contextlib, functools, json, re, signal, subprocess, sys
 from pathlib import Path
-import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
+import fc_appview, fc_ask, fc_cost, fc_config, fc_core, fc_background, fc_fleet, fc_hc, fc_herdr, fc_history, fc_host, fc_machines, fc_repos, fc_rex, fc_status, fc_tasks, fc_waiting
 
 ISSUE_LINE = re.compile(r"^(?:-\s*)?(?:Fixes|Closes|Resolves|Part of)\b[^A-Za-z0-9]*([A-Z][A-Z0-9]*-\d+)", re.I | re.M)
 TICKET = re.compile(r"\b([A-Z][A-Z0-9]*-\d+)\b")
@@ -327,8 +327,12 @@ def several(a):
 def cmd_fleet(a):
     """Print the projects of the repository, or of several (or --project's alone, or those the --manager sessions drive): the
     feature, task progress, and the stack's PRs with risk.
-    With --workspaces, print the workspaces and their repositories instead; with --show-manager, take the person to --project's
-    engineering manager and print what happened (exit 1 when it could not be shown)."""
+    With --machines, print how this Mac and the configured hosts are doing instead; with --workspaces, the workspaces and their
+    repositories; with --show-manager, take the person to --project's engineering manager and print what happened (exit 1 when it
+    could not be shown)."""
+    if getattr(a, "machines", False):
+        print(json.dumps(fc_machines.machines(), indent=2))
+        return
     if getattr(a, "workspaces", False):
         print(json.dumps(workspaces(), indent=2))
         return

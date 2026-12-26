@@ -1,0 +1,105 @@
+import hermetic  # first: no test sees the real home
+import json, os, subprocess, sys, unittest
+from pathlib import Path
+from unittest import mock
+os.environ["HERDR_ENV"] = ""
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "bin"))
+import fc_browser, fc_config, fc_load, fc_machines, fc_shed, fc_started
+
+LINES = ["16", "68719476736", "{ 4.12 5.86 4.49 }", "1"]  # what sysctl answers, one line a value
+REST = """+-o product  <class IOPlatformDevice, id 0x10000031b, registered, matched, active, busy 0 (115 ms), retain 20>
+    {
+      "product-name" = <"MacBook Pro (14-inch, Nov 2024)">
+      "product-soc-name" = <"Apple M4 Max">
+    }
+
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                   767072.
+Pages wired down:                             291052.
+Pages purgeable:                                5512.
+Anonymous pages:                             1998877.
+Pages stored in compressor:                  1124614.
+Pages occupied by compressor:                 369791.
+"""
+MAC = "\n".join(LINES) + "\n" + REST
+APP = "/Applications/Google Chrome.app/Contents/Frameworks/Google Chrome Framework.framework/Helpers/Google Chrome Helper.app/Contents/MacOS/Google Chrome Helper"
+PEERS = {"Self": {"DNSName": "here.tail.ts.net."}, "Peer": {
+    "a": {"DNSName": "air.tail.ts.net.", "OS": "macOS", "Online": True},
+    "b": {"DNSName": "mini.tail.ts.net.", "OS": "macOS", "Online": False, "LastSeen": "2026-12-20T10:00:00Z"}}}
+
+
+class Facts(unittest.TestCase):
+    def test_a_macs_answer_is_read_and_what_is_missing_is_none(self):
+        memory = {"used_gb": 40.5, "total_gb": 64.0, "level": 1}
+        whole = {"model": "MacBook Pro", "cores": 16, "load": 4.1, "memory": memory}
+        self.assertEqual(fc_machines.facts(MAC), whole)
+        self.assertEqual(fc_machines.facts(""), dict.fromkeys(whole))
+        for i, gone in enumerate(({"cores": None}, {"memory": None}, {"load": None}, {"memory": {**memory, "level": None}})):  # one line short: the others stay in place
+            with self.subTest(gone):
+                self.assertEqual(fc_machines.facts("\n".join(LINES[:i] + LINES[i + 1:]) + "\n" + REST), {**whole, **gone})
+
+    def test_a_program_goes_by_its_app_or_its_file_name(self):
+        self.assertEqual([fc_machines.program(p) for p in (APP, "/opt/homebrew/bin/node")], ["Google Chrome", "node"])
+
+
+class Machines(unittest.TestCase):
+    def setUp(self):
+        self.asked, self.level = [], 1
+        rows = [(os.getpid(), 1, 400.0, "me"), (50, 1, 300.0, "claude"), (51, 50, 250.0, "node"), (60, 1, 210.0, APP), (61, 1, 5.0, "x")]
+        for p in (mock.patch.object(fc_machines, "ask", self.ask), mock.patch.object(fc_shed, "table", return_value=rows),
+                  mock.patch.object(fc_shed, "largest", return_value=(61, 9.26, "x")), mock.patch.object(fc_started, "entries", return_value=[{"pid": 50}]),
+                  mock.patch.object(fc_shed, "alive", lambda pid: pid == 50), mock.patch.object(fc_load, "memory_level", lambda: self.level),
+                  mock.patch("os.getloadavg", return_value=(4.16, 1, 1)), mock.patch("os.cpu_count", return_value=16),
+                  mock.patch.object(fc_browser, "tailscale_status", return_value=PEERS)):
+            p.start(); self.addCleanup(p.stop)
+
+    def ask(self, argv):
+        if argv[0] == "ps":
+            return subprocess.CompletedProcess(argv, 0, {"60": APP, "61": "/usr/bin/x"}[argv[-1]] + "\n", "")
+        if argv[0] == "sh":
+            return subprocess.CompletedProcess(argv, 0, MAC, "")
+        self.asked.append(argv[-2])
+        if "raises" in argv:
+            raise OSError("no ssh")
+        return subprocess.CompletedProcess(argv, 124 if "hangs" in argv else 0, MAC, "")
+
+    def read(self, **config):
+        fc_config.CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+        fc_config.CONFIG_PATH.write_text(json.dumps(config)); self.addCleanup(fc_config.CONFIG_PATH.unlink, missing_ok=True)
+        return fc_machines.machines()["machines"]
+
+    def test_this_mac_is_whole_and_nothing_is_written(self):
+        home = Path.home() / ".compose"; home.mkdir(exist_ok=True)
+        (home / "shed.json").write_text(json.dumps({"paused": [{"pid": 50}, {"pid": 99}]}))  # 99 is gone
+        (home / "load.json").write_text(json.dumps({"held": True}))  # stale: the load is far below the low mark
+        files = lambda: {p: p.read_bytes() for p in home.rglob("*") if p.is_file()}
+        before = files()
+        here = {"id": "here", "here": True, "name": "MacBook Pro", "model": "MacBook Pro", "state": "online", "last_seen": None, "uses": [], "cores": 16, "load": 4.2,
+                "marks": {"high": 24.0, "low": 16.0, "warn": 20.0}, "memory": {"used_gb": 40.5, "total_gb": 64.0, "level": 1},
+                "guard": {"state": "free", "why": None, "paused": 1}, "busiest": {"name": "Google Chrome", "cores": 2.1, "gb": None}}
+        self.assertEqual(fc_machines.machines(), {"machines": [here]})
+        fc_browser.tailscale_status.assert_not_called()  # no host in the config: nothing to ask it
+        self.level = 2
+        got = fc_machines.machines()["machines"][0]
+        self.assertEqual((got["guard"], got["busiest"]), ({"state": "held", "why": "memory", "paused": 1}, {"name": "x", "cores": None, "gb": 9.3}))
+        self.assertEqual(files(), before)
+
+    def test_one_host_in_both_roles_is_one_machine(self):
+        self.assertEqual(self.read(browser_host="me@air", verify_host="air")[1:], [
+            {"id": "air", "here": False, "name": "air", "model": "MacBook Pro", "state": "online", "last_seen": None, "uses": ["browser", "verify"], "cores": 16, "load": 4.1,
+             "marks": None, "memory": {"used_gb": 40.5, "total_gb": 64.0, "level": 1}, "guard": None, "busiest": None}])
+        self.assertEqual(self.asked, ["me@air"])
+
+    def test_an_offline_host_is_never_contacted_and_this_mac_is_not_listed_twice(self):
+        got = self.read(browser_host="Mini", verify_host="here")[1:]
+        self.assertEqual([(m["id"], m["state"], m["last_seen"], m["cores"], m["memory"]) for m in got], [("Mini", "offline", "2026-12-20T10:00:00Z", None, None)])
+        self.assertEqual(self.asked, [])
+
+    def test_a_host_that_fails_is_silent_and_the_rest_still_print(self):
+        here, *others = self.read(browser_host="hangs", verify_host="raises")
+        self.assertEqual([(m["id"], m["state"], m["model"], m["cores"], m["load"], m["memory"]) for m in others], [(h, "silent", None, None, None, None) for h in ("hangs", "raises")])
+        self.assertEqual((here["state"], here["cores"]), ("online", 16))
+
+    def test_a_host_ssh_would_misread_leaves_this_mac_alone(self):
+        self.assertEqual([m["id"] for m in self.read(browser_host="-oProxyCommand=x")], ["here"])
+        self.assertEqual(self.asked, [])

@@ -45,6 +45,31 @@ def _read(path):
     return state
 
 
+def kinds(state, avg, mem, lim):
+    """What `avg` and the memory level `mem` change in `state`. A hold and a warning end below the `low` in the config now, whoever began them: every process reads the same marks, so a hold made under marks since edited does not outlive them."""
+    out = []
+    if (avg > lim["high"] or (mem or 0) >= 2) and not state["held"]:
+        out.append("held")
+    elif avg < lim["low"] and (mem or 0) < 2 and state["held"]:
+        out.append("released")
+    if lim["warn"] <= avg < lim["high"] and not state["warn"]:
+        out.append("warn")
+    elif avg < lim["low"] and state["warn"]:
+        out.append("cleared")
+    return out
+
+
+def look(avg=None):
+    """The hold and the warning as `update` would leave them, writing nothing: a panel that polls neither moves the hold nor adds an entry a watch tells."""
+    if avg is None:
+        avg = os.getloadavg()[0]
+    mem, state = memory_level(), _read(Path.home() / ".compose" / "load.json")
+    new = kinds(state, avg, mem, limits())
+    held = "held" in new or state["held"] and "released" not in new
+    return {"held": held, "warn": "warn" in new or state["warn"] and "cleared" not in new,
+            "why": ("memory" if (mem or 0) >= 2 else "load") if held else None, "avg": avg, "memory": mem}
+
+
 def update(avg=None):
     if avg is None:
         avg = os.getloadavg()[0]
@@ -54,28 +79,15 @@ def update(avg=None):
 
     mem = memory_level()
 
-    def kinds(state):
-        """A hold and a warning end below the `low` in the config now, whoever began them: every process reads the same marks, so a hold made under marks since edited does not outlive them."""
-        out = []
-        if (avg > lim["high"] or (mem or 0) >= 2) and not state["held"]:
-            out.append("held")
-        elif avg < lim["low"] and (mem or 0) < 2 and state["held"]:
-            out.append("released")
-        if lim["warn"] <= avg < lim["high"] and not state["warn"]:
-            out.append("warn")
-        elif avg < lim["low"] and state["warn"]:
-            out.append("cleared")
-        return out
-
     state = _read(path)
     new = []
-    if kinds(state):
+    if kinds(state, avg, mem, lim):
         home.mkdir(parents=True, exist_ok=True)
         with open(home / "load.lock", "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             state = _read(path)
             state["memory"] = mem
-            for kind in kinds(state):
+            for kind in kinds(state, avg, mem, lim):
                 state["n"] += 1
                 entry = {"n": state["n"], "at": time.time(), "kind": kind, "avg": float(avg)}
                 entry["limits"] = lim  # the marks that decided it, for the line that tells it

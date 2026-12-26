@@ -122,6 +122,13 @@ With several, `left_out` beside `projects` lists each: `asked`, a `--repo` it wa
 A panel should keep what it showed of those until a read answers them again.
 Each project says in `asked` which `--repo` led to it, exactly as it was given.
 Folders of one repository print its projects once: `asked` is the first of them and `asked_too` lists the others.
+
+`compose fleet --machines` prints how this Mac and the browser and verify hosts are doing, for a panel to poll; it writes nothing and moves no load hold.
+Each machine has a `state`: `online`, `offline` (Tailscale says so, with `last_seen`; it is not contacted) or `silent` (ssh failed or took over 6 seconds).
+Its `cores`, `load` and `memory` are `null` when they were not read.
+`marks`, `guard` and `busiest` are this Mac's alone, since compose guards the load nowhere else.
+Every call logs in to each host that is not offline, so poll it once a minute at most.
+
 Linear's public API does not give a pull request's own review page, so a PR links to its issue, where Linear shows the PR.
 The panels show one scope at a time, so work and personal projects stay apart: a workspace (its repos from `compose fleet --workspaces`, its agents by their `compose.workspace` label), the Herdr space shown (the projects whose agents or engineering manager are in it), or everything.
 They open on the active workspace.

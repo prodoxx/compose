@@ -37,6 +37,16 @@ class LoadState(unittest.TestCase):
         self.assertEqual((s["held"], s["since"], s["n"], [x["kind"] for x in s["log"]]), (False, None, 2, ["held", "released"]))
         self.assertEqual((fc_load.since(1), fc_load.since(2), fc_load.since(0)), (s["new"], [], s["log"]))
 
+    def test_look_says_what_update_would_and_writes_nothing(self):
+        f = Path.home() / ".compose" / "load.json"; f.parent.mkdir(exist_ok=True)
+        look = lambda avg: [fc_load.look(avg)[k] for k in ("held", "warn", "why")]
+        self.assertEqual((look(13.0), look(11.0), look(9.0)), ([True, False, "load"], [False, True, None], [False, False, None]))
+        with mock.patch.object(fc_load, "memory_level", return_value=2): self.assertEqual(look(1.0), [True, False, "memory"])
+        self.assertFalse(f.exists())
+        f.write_text('{"held": true, "warn": true}')
+        self.assertEqual((look(7.0), look(9.0)), ([False, False, None], [True, True, "load"]))  # between low and high a hold stays
+        self.assertEqual((f.read_text(), sorted(p.name for p in f.parent.iterdir())), ('{"held": true, "warn": true}', ["load.json"]))
+
     def write_config(self, load, path=None):
         path = Path(path or fc_config.CONFIG_PATH); path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps({"load": load} if load is not None else {})); self.addCleanup(path.unlink, missing_ok=True)
