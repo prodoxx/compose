@@ -195,3 +195,19 @@ def prune_paths():
     if gone:
         write_all({**data, fc_config.WORKSPACE: {n: p for n, p in mine.items() if n not in gone}})
     return gone
+
+def product(repo):
+    """The repo's product from its Linear link: the project's name read off its URL's slug, and the URL; None when it links none
+    or the link is damaged."""
+    url = fc_core.read_link(repo).get("project")
+    if not url or not isinstance(url, str):
+        return None
+    try:
+        path = urllib.parse.urlsplit(url).path
+    except ValueError:
+        return None
+    slug = path.partition("/project/")[2].split("/")[0]
+    if not slug:
+        return None
+    name = re.sub(r"-[0-9a-f]{12}$", "", slug).replace("-", " ")  # Linear ends a slug with its 12 digit id
+    return {"name": name[:1].upper() + name[1:], "url": url}

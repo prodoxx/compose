@@ -271,7 +271,7 @@ def project_view(repo, proj, live=False, full=False):
     base = fc_background.linear_url(repo, "X")[:-1]  # the organization's issue page, "" when the link names no project
     issues = {k: {"title": (v or {}).get("title", ""), "parent": (v or {}).get("parentId") or "", "url": base + k if base else ""}
               for k, v in (cache.get("issues") or {}).items() if isinstance(v, dict)}
-    more = {**state(repo, proj, cache, feature, base), "product": fc_appview.product(repo)} if full else {}
+    more = {**state(repo, proj, cache, feature, base), "product": fc_repos.product(repo)} if full else {}
     return {"project": proj.name, "worktree": str(repo), "repo": gh_repo, **more,
             "feature": {"id": feature, "title": titles[feature], "url": fc_background.linear_url(repo, feature) if feature else ""},
             "tasks": {"total": len(tasks), "done": sum(1 for t in tasks if fc_tasks.linear_done(t)), "states": states},

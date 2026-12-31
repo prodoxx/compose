@@ -6,7 +6,7 @@ from pathlib import Path
 os.environ["HERDR_ENV"] = ""
 
 from tests.test_trail_setup import fc  # loads compose.py, which puts bin/ on the path
-import fc_appview, fc_ask, fc_core, fc_fleetview, fc_host, fc_status
+import fc_appview, fc_ask, fc_core, fc_fleetview, fc_host, fc_repos, fc_status
 
 
 def row(state="pending", attempts=0):
@@ -340,7 +340,7 @@ class Asks(unittest.TestCase):
 
     def product(self, link):
         with mock.patch.object(fc_core, "read_link", return_value=link):
-            return fc_appview.product("/repo")
+            return fc_repos.product("/repo")
 
     def test_the_product_is_named_from_its_project_url(self):
         for slug, name in (("autofill-1a2b3c4d5e6f", "Autofill"), ("facade-decade", "Facade decade"), ("autofill-1a2b3c", "Autofill 1a2b3c"), ("resume-builder-1a2b3c4d5e6f/", "Resume builder"),
