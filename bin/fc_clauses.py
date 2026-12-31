@@ -36,6 +36,7 @@ def gaps(desc, owner, issues):
     """The spec-check lines for the clauses `desc` (the map of issue `owner`) lists: a clause that names no criterion, or one the story it names does not have.
     `issues` are the feature's issues ({id, description}); a ref with no issue id means `owner`."""
     stories = {i["id"]: i.get("description") or "" for i in issues}
+    stories[owner] = desc  # A feature is not among its own child issues.
     out = []
     for cid, clause, refs in parse(desc):
         if not refs:
