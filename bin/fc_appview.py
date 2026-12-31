@@ -190,8 +190,7 @@ def asked_by(proj, item):
         record = _agent_record(proj, name) if key.startswith("agent:") else fc_waiting._crew_record(proj, name)
     except ValueError:
         return ""
-    role = fc_spend.role(record) if record else ""
-    return "builder" if role == "other" else role  # the app names the manager for `other`
+    return fc_spend.role(record) if record else ""
 
 def options(item, questions):
     """What the product owner can pick for a waiting item, the recommended one first. `questions` is `{id: question}` as
