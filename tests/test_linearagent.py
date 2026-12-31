@@ -996,6 +996,12 @@ class Doors(unittest.TestCase):
         with self.assertRaisesRegex(OSError, '^The document "ENG-1: delivery plan" was created in Linear, but it could not be read back: .* Look for it'):
             self.answer(CREATE, new)
 
+    def test_a_new_project_is_read_back(self):
+        create = "mutation($in: ProjectCreateInput!) { projectCreate(input: $in) { success project { %s } } }" % fc_linearws.PROJECT
+        got, ran = self.calls(create, {"in": {"name": "Till", "teamIds": [uid(5, 1)]}})
+        self.assertEqual((got["projectCreate"]["project"]["name"], ran), ("Till", ["CreateProject", "RetrieveEntities"]))
+        self.assertEqual(self.ask.kit.ran[0][1], {"name": "Till", "teams": [{"id": uid(5, 1)}]})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -388,6 +388,12 @@ def _new_document(a):
                       "createdAt": WRITTEN, "updatedAt": WRITTEN, "project": a["input"]["projectId"]})
     return {"success": True, "document": DOCUMENTS[-1]}
 
+def _new_project(a):
+    n = len(PROJECTS) + 1
+    PROJECTS.append({**PROJECTS[0], "id": uid(7, n), "name": a["input"]["name"], "slugId": f"{n:012x}", "url": f"https://linear.app/acme/project/new-{n:012x}", "content": ""})
+    return {"success": True, "project": full(PROJECTS[-1])}
+
+CHANGES["projectCreate"] = _new_project
 _change(PROJECTS, "projectUpdate")
 _change(DOCUMENTS, "documentUpdate")
 CHANGES["documentCreate"] = _new_document
@@ -429,3 +435,4 @@ def _create_document(a):
     return {"document": {"id": made["id"], "title": made["title"]}}
 
 TOOLS["CreateDocument"] = _create_document
+TOOLS["CreateProject"] = lambda a: {"project": {"id": _new_project({"input": {"name": a["name"]}})["project"]["id"]}}

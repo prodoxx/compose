@@ -27,7 +27,7 @@ VALUES = {  # for each type a question declares, the values it is asked with in 
     "ProjectFilter": [{"or": [{"slugId": {"eq": "0b1c"}}, NAMED("Checkout")]}, {"or": [{"id": {"eq": UUID(1)}}]}, {"name": {"containsIgnoreCase": "check"}}, None],
     "IssueCreateInput!": [{"teamId": UUID(5), "title": "A ticket", "description": "Text", "labelIds": [UUID(3)], "priority": 2}],
     "IssueUpdateInput!": [{"title": "A ticket", "description": "Text", "assigneeId": None, "addedLabelIds": [UUID(3)]}],
-    "IssueLabelCreateInput!": [{"name": "Ready", "teamId": UUID(5)}], "ProjectUpdateInput!": [{"content": "Text"}], "DocumentUpdateInput!": [{"content": "Text"}],
+    "IssueLabelCreateInput!": [{"name": "Ready", "teamId": UUID(5)}], "ProjectCreateInput!": [{"name": "Checkout", "teamIds": [UUID(5)]}], "ProjectUpdateInput!": [{"content": "Text"}], "DocumentUpdateInput!": [{"content": "Text"}],
     "DocumentCreateInput!": [{"title": "A doc", "content": "Text", "projectId": UUID(1)}],
     "WorkflowStateCreateInput!": [{"teamId": UUID(5), "name": "Planning", "type": "unstarted", "color": "#bb87fc", "position": 1.5}]}
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)

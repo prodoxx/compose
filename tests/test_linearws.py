@@ -42,7 +42,7 @@ class Verbs(unittest.TestCase):
         return SimpleNamespace(**{**dict(repo=str(self.repo), project=None, action=action, target=list(target), body=False, comments=False, json=False, append=False,
                                          description=False, any_project=False, fresh=False, label=None, parent=None, search=None, state=None, title=None, priority=None,
                                          blocked_by=None, file=None, section=None, expect=None, create=None, into=None, add_label=None, skip_qa=False, drop_label=None,
-                                         add_blocked_by=None, drop_blocked_by=None, milestone=None, subsections=None, quote=None, assignee=None, out=None), **kw})
+                                         add_blocked_by=None, drop_blocked_by=None, milestone=None, subsections=None, quote=None, assignee=None, out=None, set=None, linked=False, team=None), **kw})
 
     def run_verb(self, action, *target, **kw):
         with redirect_stdout(io.StringIO()) as out:
@@ -101,6 +101,51 @@ class Verbs(unittest.TestCase):
         self.answers["projects(first: 100"] = self.page("projects", [])
         self.assertIn("no project 'Nope'", self.fails("projects", "Nope"))
         self.assertEqual(self.run_verb("projects"), [])
+
+    ENG, DES = {"id": "t1", "key": "ENG", "name": "Engineering"}, {"id": "t2", "key": "DES", "name": "Design"}
+
+    def test_project_set_writes_the_link_and_only_reads_linear(self):
+        file, slug = self.repo / ".compose" / "linear.json", "till-0123456789ab"
+        url, link = f"https://linear.app/acme/project/{slug}", lambda: json.loads(file.read_text())
+        till = lambda *teams: {"id": "p2", "name": "Till", "url": url, "teams": {"nodes": list(teams)}}
+        file.write_text(json.dumps({"project": URL, "team": "Old", "repo": "acme/shop", "types": {"task": "Task"}, "listed": URL, "repos": 2}))
+        self.answers["projects(first: 100"] = self.page("projects", [till(self.ENG)])
+        self.assertEqual(json.loads("\n".join(self.run_verb("project", set=slug, json=True))), {"project": url, "team": "Engineering", "name": "Till"})
+        self.assertEqual(link(), {"project": url, "team": "Engineering", "repo": "acme/shop", "types": {"task": "Task"}})
+        self.assertEqual(self.sent("projects(first: 100")[0]["f"]["or"][0], {"slugId": {"eq": "0123456789ab"}})
+        self.assertEqual(json.loads("\n".join(self.run_verb("project", linked=True, json=True))), {"project": url, "team": "Engineering", "name": "Till"})
+        self.answers["projects(first: 100"] = self.page("projects", [till(self.ENG, self.DES)])
+        self.assertIn("pass --team <name>: Engineering, Design", self.fails("project", set="Till"))
+        self.assertIn("no team 'ops' on project Till", self.fails("project", set="Till", team="ops"))
+        self.assertEqual(link()["team"], "Engineering")
+        self.run_verb("project", set="Till", team="des")
+        self.assertEqual(link()["team"], "Design")
+        for nodes, said in (([], "no project 'Till'"), ([till(self.ENG)] * 2, "2 projects are called")):
+            self.answers["projects(first: 100"] = self.page("projects", nodes)
+            self.assertIn(said, self.fails("project", set="Till"))
+        file.write_text("{damaged")
+        self.assertIn("is damaged, so nothing was written", self.fails("project", set="Till"))
+        self.assertEqual((file.read_text(), [q for q, _ in self.calls if q.startswith("mutation")]), ("{damaged", []))
+
+    def test_project_set_from_a_linked_worktree_writes_in_the_main_checkout(self):
+        main, tree = self.repo / "main", self.repo / "tree"
+        main.mkdir(); (tree / ".compose").mkdir(parents=True)
+        (tree / ".compose" / "linear.json").write_text(json.dumps({"repo": "acme/shop"}))
+        self.answers["projects(first: 100"] = self.page("projects", [{"name": "Shop", "url": URL, "teams": {"nodes": [self.ENG]}}])
+        with mock.patch.object(fc.fc_core, "checkout", lambda p: fc.fc_core.Checkout((Path(p), main / ".git", main / ".git"))):
+            self.run_verb("project", set=URL, repo=str(tree))
+        self.assertEqual(json.loads((main / ".compose" / "linear.json").read_text()), {"repo": "acme/shop", "project": URL, "team": "Engineering"})
+
+    def test_projects_create_refuses_a_taken_name_and_an_unknown_team_before_it_writes(self):
+        self.answers["teams(first: 100"] = self.page("teams", [self.ENG, self.DES])
+        self.answers["projects(first: 100"] = self.page("projects", [{"name": "Till", "url": URL}])
+        for said, kw in (("needs a name", {"create": " "}), ("needs --team", {"create": "Till", "team": None}), ("no team 'ops'", {"create": "Till", "team": "ops"}), ("there is a project 'Till' already", {"create": "till"})):
+            self.assertIn(said, self.fails("projects", **{"team": "ENG", **kw}))
+        self.assertEqual(self.sent("projects(first: 100"), [{"f": {"name": {"eqIgnoreCase": "till"}}, "after": None}])
+        self.answers["projects(first: 100"] = self.page("projects", [])
+        self.answers["projectCreate"] = {"projectCreate": {"success": True, "project": {"name": "Till", "url": URL, "status": {"name": "Backlog"}, "teams": {"nodes": [self.DES]}}}}
+        self.assertEqual(self.run_verb("projects", create=" Till ", team="design"), [f"Backlog Till (DES) {URL}"])
+        self.assertEqual(self.sent("projectCreate"), [{"in": {"name": "Till", "teamIds": ["t2"]}}])
 
     def issue(self, project="p1"):
         return {"issue": {"id": "i1", "identifier": "ENG-7", "project": {"id": project, "name": "Shop" if project == "p1" else "Other"}, "description": f"look ![a]({UP}) and ![b]({UP}) and ![c](https://example.com/x.png)",

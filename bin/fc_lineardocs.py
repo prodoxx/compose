@@ -18,6 +18,7 @@ expect("ListDocuments", {**_page, "select": {"id": True}}, {"parent": {"type": "
 expect("ListIssues", {"view": {"type": "Project", "projectId": ID}, "archiveMode": "all", "orderBy": "updatedAt", "orderDirection": "DESC", "limit": 2, "select": {"id": True}})
 expect("CreateDocument", {"title": TEXT, "content": TEXT, "parent": {"type": "Project", "id": ID}})
 expect("UpdateDocument", {"document": {"id": ID}, "title": TEXT}, {"document": {"id": ID}, **_new_text})
+expect("CreateProject", {"name": TEXT, "teams": [{"id": ID}]})
 expect("UpdateProject", {"project": {"id": ID}, **_new_text})
 
 SEEN_SECONDS = 60  # how long the titles a search read serve the next one: `ground` asks for ten terms in a row
@@ -237,15 +238,30 @@ def _document_create(door, field):
         raise Unknown("input")
     answer = _written(door, "Project", "CreateDocument", {"title": given["title"], "content": given["content"], "parent": {"type": "Project", "id": given["projectId"]}})
     _titles.pop(door.holder, None)
-    asked = next((f.tree for f in field.tree if f.name == "document"), ())
+    return _read_back(field, "document", answer, given["title"], "the project", lambda id, asked: _document_thing(door, id, asked))
+
+@root("projectCreate", "mutation")
+def _project_create(door, field):
+    _only(field.arguments, "input")
+    given = field.arguments["input"]
+    _only(given, "name", "teamIds")
+    if len(given) != 2:
+        raise Unknown("input")
+    answer = door.write("CreateProject", {"name": given["name"], "teams": [{"id": id} for id in given["teamIds"]]})
+    return _read_back(field, "project", answer, given["name"], "Linear",
+                      lambda id, asked: project_thing(door, _there(door, "Project", id, select("Project", _own(asked))), asked))
+
+def _read_back(field, kind, answer, title, where, read):
+    """What a mutation that made a thing answers: `read(id, fields)` of the one the tool's answer names under `kind`."""
+    asked = next((f.tree for f in field.tree if f.name == kind), ())
     if not asked:
         return {"success": True}
     try:
-        made = answer.get("document")
+        made = answer.get(kind)
         if not isinstance(made, dict) or not isinstance(made.get("id"), str):
             raise Changed
-        document = _document_thing(door, made["id"], asked)
-        return {"success": True, "document": {f.name: field_of(document, f.name, f.arguments) for f in asked}}
+        found = read(made["id"], asked)
+        return {"success": True, kind: {f.name: field_of(found, f.name, f.arguments) for f in asked}}
     except (RuntimeError, OSError) as e:  # an OSError, as for every write that may have gone through: it is not to be sent again
-        raise OSError(f"The document \"{given['title']}\" was created in Linear, but it could not be read back: {str(e).rstrip('.')}. "
-                      "Look for it in the project before creating it again.") from e
+        raise OSError(f"The {kind} \"{title}\" was created in Linear, but it could not be read back: {str(e).rstrip('.')}. "
+                      f"Look for it in {where} before creating it again.") from e

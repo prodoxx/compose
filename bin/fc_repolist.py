@@ -208,6 +208,11 @@ def cmd_linear(a):
     `--body`, whose section hashes end it), and every other verb as fc_linear_cmd has it."""
     if a.action != "repos" and any(getattr(a, f, None) for f in ("add", "about", "drop")):
         sys.exit("--add, --about and --drop belong to compose linear repos")
+    setting, linked = getattr(a, "set", None) is not None, getattr(a, "linked", False)
+    if (setting or linked) and (a.action != "project" or setting and linked):
+        sys.exit("--set and --linked belong to compose linear project, one at a time")
+    if getattr(a, "team", None) and not (setting or a.action == "projects" and a.create is not None):
+        sys.exit("--team goes with compose linear project --set or projects --create")
     if fc_linearws.takes(a):  # the workspace-wide verbs, which have no project to list the repo on
         return fc_linearws.run(a)
     if not fc_config.LINEAR_KEY or a.action not in ("project", "repos") or (a.action == "project" and fc_linear_cmd.writes_body(a, "project")):

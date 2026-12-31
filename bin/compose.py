@@ -224,6 +224,9 @@ def main():
                            "(me, a name, a display name or an email, or none to clear it), an unknown or ambiguous user stops before anything is written")
             s.add_argument("--skip-qa", action="store_true", help="create/update: mark the issue with the team's Skip QA label, when it keeps one: "
                            "nothing a person using the app could test by hand (every task gets it on its own)")
+            s.add_argument("--set", metavar="PROJECT", help="project: link the repo to this Linear project (its url, slug or exact name), in .compose/linear.json; Linear is only read")
+            s.add_argument("--linked", action="store_true", help="project: print the project the repo is linked to, from .compose/linear.json alone; Linear is not asked")
+            s.add_argument("--team", help="project --set: the project's team, needed when it has several; projects --create: the new project's team (a key or a name)")
             s.add_argument("--add", help="repos: list this <owner>/<name> in the project's ## Repos section")
             s.add_argument("--about", help="repos --add: the one line on what lives in that repo")
             s.add_argument("--drop", help="repos: take this <owner>/<name> out of the list")

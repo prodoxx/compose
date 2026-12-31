@@ -1,23 +1,27 @@
 """`compose linear` verbs beyond the repo's project, the ones a session reaches for when it would otherwise use a Linear MCP tool: who the key
 is (`whoami`), the workspace's users, teams, workflow states, projects and project milestones, an issue's attachments and a Linear upload downloaded to a file,
 assigning an issue, deleting a comment, and a search of the workspace's documents. Each prints one line per item, and `--json` prints it whole.
+`project --set` and `project --linked` are here too: they write and read the repo's link and nothing in Linear.
 A verb that reads or writes an issue is scoped to the repo's Linear project like every other (`--any-project` lifts it)."""
 import json, mimetypes, re, sys, tempfile, urllib.parse
 from pathlib import Path
 
-import fc_config, fc_linear, fc_linear_cmd, fc_linearapi, fc_signlinear, fc_states
+import fc_config, fc_core, fc_linear, fc_linear_cmd, fc_linearapi, fc_repos, fc_signlinear, fc_states
 
 VERBS = ("whoami", "users", "teams", "states", "projects", "milestones", "attachments", "download", "assign", "delete-comment")
 UPLOAD = re.compile(r"https://%s/[^\s)\"'<>\]]+" % re.escape(fc_linearapi.UPLOAD_HOST))
 UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PAGE = "pageInfo { hasNextPage endCursor }"
+PROJECT = "id name slugId url status { name } teams { nodes { key name } }"
 
 def takes(a):
-    """Whether this verb is here and not in fc_linear_cmd: the verbs above, and `doc search`."""
-    return a.action in VERBS or (a.action == "doc" and a.target[:1] == ["search"])
+    """Whether this verb is here and not in fc_linear_cmd: the verbs above, `doc search`, and `project` with --set or --linked."""
+    return a.action in VERBS or (a.action == "doc" and a.target[:1] == ["search"]) or (a.action == "project" and (getattr(a, "set", None) is not None or getattr(a, "linked", False)))
 
 def run(a):
     """The verb of `a` with the workspace's key, its failures as one line (as fc_linear_cmd.cmd_linear)."""
+    if getattr(a, "linked", False):  # the link file alone, so also with no key
+        return linked(a)
     if not fc_config.LINEAR_KEY:
         sys.exit(fc_config.needs_linear_key("compose linear"))
     try:
@@ -69,17 +73,88 @@ def verb_states(a):
 def project_line(p):
     return f"{(p.get('status') or {}).get('name', '-')} {p['name']} ({', '.join(t['key'] for t in p['teams']['nodes'])}) {p['url']}"
 
+def picked(want):
+    """The filter for the project `want` names: a project url, the slug in one (whole, or its id alone), a name in any case, or an id."""
+    if UUID.fullmatch(want):
+        return {"or": [{"id": {"eq": want}}]}
+    if want.startswith("http"):
+        slug = urllib.parse.urlsplit(want).path.split("/project/", 1)[-1].strip("/").split("/")[0].rsplit("-", 1)[-1]
+    else:
+        slug = want.rsplit("-", 1)[-1] if re.fullmatch(r"\S+-[0-9a-f]{12}", want) else want
+    return {"or": [{"slugId": {"eq": slug}}, {"name": {"eqIgnoreCase": want}}]}
+
+def projects_like(f, more=""):
+    return fc_linear.linear_pages("query($after: String, $f: ProjectFilter) { projects(first: 100, after: $after, filter: $f) { %s nodes { %s %s } } }"
+                                  % (PAGE, PROJECT, more), {"f": f}, "projects")
+
+def team_named(teams, want, where):
+    """The one of `teams` a key or a name picks, in any case; exits listing them for another."""
+    team = next((t for t in teams if want.strip().lower() in (t["key"].lower(), t["name"].lower())), None)
+    return team or sys.exit(f"no team '{want}' {where}: it has " + (", ".join(f"{t['key']} {t['name']}" for t in teams) or "none"))
+
+def create_project(a):
+    """projects --create <name> --team <key or name>: a new project of that team, printed as `projects` prints one."""
+    name = a.create.strip()
+    if a.target or a.search or a.body:
+        sys.exit("projects --create takes a name and --team alone")
+    if not name:
+        sys.exit("projects --create needs a name")
+    if not a.team:
+        sys.exit("projects --create needs --team <key or name>: compose linear teams lists them")
+    team = team_named(fc_linear.linear_pages("query($after: String) { teams(first: 100, after: $after) { %s nodes { id key name } } }" % PAGE, {}, "teams"), a.team, "in this workspace")
+    if there := projects_like({"name": {"eqIgnoreCase": name}}):
+        sys.exit(f"there is a project '{there[0]['name']}' already: {there[0]['url']}")
+    made = fc_linear.linear_gql("mutation($in: ProjectCreateInput!) { projectCreate(input: $in) { success project { %s } } }" % PROJECT,
+                                {"in": {"name": name, "teamIds": [team["id"]]}})["projectCreate"]
+    if not made["success"]:
+        raise RuntimeError(f"Linear did not create the project {name}")
+    out(a, [made["project"]], project_line)
+
+def verb_project(a):
+    """project --set <url, slug or name> [--team <name or key>]: the repo's link names that project from now on, for every worktree of the repo.
+    Linear is only read. `listed` and `repos` tell of the project before, so they go: the next `compose linear project` lists the repo on this one."""
+    want = a.set.strip()
+    if a.target or any(getattr(a, f, None) for f in ("body", "section", "append", "description", "file")):
+        sys.exit("project --set takes a project and --team alone")
+    if not want:
+        sys.exit("project --set needs a project's url, slug or name: compose linear projects lists them")
+    if not Path(a.repo).is_dir():
+        sys.exit(f"no folder {a.repo}")
+    now, path = fc_core.repo_link(a.repo), fc_core.repo_link(fc_core.main_checkout(a.repo))  # a link written in a linked worktree moves to the main checkout
+    try:
+        link = json.loads(now.read_text()) if now.exists() else {}
+    except ValueError:
+        link = None
+    if not isinstance(link, dict):
+        sys.exit(f"{now} is damaged, so nothing was written: mend it or remove it first")
+    found = projects_like(picked(want))
+    if len(found) != 1:
+        sys.exit(f"{len(found)} projects are called '{want}', so name one by its url: " + ", ".join(p["url"] for p in found) if found else
+                 f"no project '{want}' in the Linear of workspace '{fc_config.WORKSPACE}': compose linear projects lists them")
+    p, teams = found[0], found[0]["teams"]["nodes"]
+    if not a.team and len(teams) != 1:
+        sys.exit(f"project {p['name']} is on {len(teams)} teams, so pass --team <name>: " + ", ".join(t["name"] for t in teams))
+    team = team_named(teams, a.team, f"on project {p['name']}") if a.team else teams[0]
+    path.parent.mkdir(exist_ok=True)
+    fc_core.atomic_write(path, json.dumps({**{k: v for k, v in link.items() if k not in ("listed", "repos")}, "project": p["url"], "team": team["name"]}, indent=2) + "\n")
+    say_link(a, {"project": p["url"], "team": team["name"], "name": p["name"]})
+
+def linked(a):
+    """project --linked: what the repo's link says, with nothing asked of Linear, so the name is the one in the url."""
+    p = fc_repos.product(a.repo)
+    say_link(a, p and {"project": p["url"], "team": fc_core.read_link(a.repo).get("team"), "name": p["name"]})
+
+def say_link(a, link):
+    print(json.dumps(link, indent=1) if a.json else f"{link['name']} on team {link['team']}: {link['project']}" if link else "no Linear project linked")
+
 def verb_projects(a):
-    """The workspace's projects (--search narrows by name), or the one a name, a slug or a project url picks, with --body its description."""
-    want, f = " ".join(a.target), None
-    if want:
-        slug = urllib.parse.urlsplit(want).path.split("/project/", 1)[-1].strip("/").split("/")[0].rsplit("-", 1)[-1] if want.startswith("http") else want
-        f = {"or": [{"id": {"eq": want}}] if UUID.fullmatch(want) else [{"slugId": {"eq": slug}}, {"name": {"eqIgnoreCase": want}}]}
-    elif a.search:
-        f = {"name": {"containsIgnoreCase": a.search}}
+    """The workspace's projects (--search narrows by name), or the one a name, a slug or a project url picks, with --body its description; --create makes one."""
+    if a.create is not None:
+        return create_project(a)
+    want = " ".join(a.target)
+    f = picked(want) if want else {"name": {"containsIgnoreCase": a.search}} if a.search else None
     more = " content lead { name } targetDate" if want else ""
-    projects = fc_linear.linear_pages("query($after: String, $f: ProjectFilter) { projects(first: 100, after: $after, filter: $f) { %s nodes { id name slugId url status { name } teams { nodes { key } } %s } } }"
-                                      % (PAGE, more), {"f": f}, "projects")
+    projects = projects_like(f, more)
     if want and not projects:
         sys.exit(f"no project '{want}': compose linear projects lists them")
     out(a, projects, project_line)
